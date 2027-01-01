@@ -79,6 +79,8 @@
   "ledgerKind.chargebackReversal": "Chargeback reversal",
   "service.unknown": "Unknown service",
   "products.slug": "Organization slug",
+  "products.slugDescription": "Use the directory slug: 3 to 63 lowercase letters, numbers, or hyphens, starting and ending with a letter or number.",
+  "products.slugInvalid": "Enter a valid directory slug: 3 to 63 lowercase letters, numbers, or hyphens, starting and ending with a letter or number.",
   "products.help": "Only the organization owner can link this billing account. One link lets OwnSand, SandRun, SandFlow and Gateway Cloud use this account’s credits for the organization.",
   "products.link": "Link services",
   "products.unlink": "Unlink services",

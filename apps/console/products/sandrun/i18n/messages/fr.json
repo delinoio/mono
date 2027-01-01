@@ -426,6 +426,7 @@
   "profiles.form.wholeMilliseconds": "Saisissez une durée en millisecondes entières.",
   "profiles.form.nameInvalid": "Utilisez de 1 à 40 caractères : lettres minuscules (a–z), chiffres et tirets non consécutifs. Le nom doit commencer et se terminer par une lettre minuscule ou un chiffre, par exemple {example}.",
   "profiles.form.guestOsRequired": "Sélectionnez un système d’exploitation invité.",
+  "profiles.form.guestOsUnsupported": "Ce système d’exploitation invité n’est pas pris en charge. Sélectionnez Linux ou macOS.",
   "profiles.form.guestOsWindowsUnsupported": "Les profils d’exécuteur Windows ne sont pas encore pris en charge. Sélectionnez Linux ou macOS.",
   "profiles.form.templateRequired": "Saisissez l’identifiant d’un modèle OwnSand pour ce système d’exploitation invité.",
   "profiles.form.templateInvalid": "Saisissez un UUID v7 valide pour l’identifiant du modèle.",

@@ -1167,6 +1167,23 @@ describe("runner profile form", () => {
     expect(profileErrors(linux).workspacePath).toBeDefined();
   });
 
+  test("flags an unsupported guest OS instead of the workspace path", () => {
+    const values = {
+      ...emptyProfileForm(),
+      name: "newer-dev",
+      workloadKind: WorkloadKind.DEV_SESSION,
+      guestOs: 999 as GuestOs,
+      workspacePath: "/workspace",
+    };
+    expect(profileErrors(values)).toEqual({
+      guestOs: "This guest OS is not supported. Select Linux or macOS.",
+    });
+    expect(workspacePathIssue(999 as GuestOs, "/workspace")).toBeUndefined();
+    expect(profileErrors({ ...values, guestOs: GuestOs.UNSPECIFIED })).toEqual({
+      guestOs: "Select a guest OS.",
+    });
+  });
+
   test.each([
     [GuestOs.LINUX, ["/work/", "/a//b", "//work", "/work/../repo"]],
     [GuestOs.MACOS, ["/", "/Users/dev/./work"]],

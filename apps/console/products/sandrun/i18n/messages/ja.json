@@ -426,6 +426,7 @@
   "profiles.form.wholeMilliseconds": "時間をミリ秒単位の整数で入力してください。",
   "profiles.form.nameInvalid": "小文字の英字（a〜z）、数字、連続しないハイフンを使い、1〜40文字で入力してください。先頭と末尾は小文字の英字か数字にしてください（例：{example}）。",
   "profiles.form.guestOsRequired": "ゲストOSを選択してください。",
+  "profiles.form.guestOsUnsupported": "このゲストOSはサポートされていません。Linux または macOS を選択してください。",
   "profiles.form.guestOsWindowsUnsupported": "Windows ランナープロファイルはまだサポートされていません。Linux または macOS を選択してください。",
   "profiles.form.templateRequired": "このゲストOSに対応するOwnSandテンプレートのIDを入力してください。",
   "profiles.form.templateInvalid": "テンプレート ID に有効な UUID v7 を入力してください。",

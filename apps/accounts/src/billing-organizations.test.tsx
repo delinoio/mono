@@ -2,6 +2,7 @@
 import { describe, expect, test } from "@rstest/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
+import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
   BillingStatus,
@@ -15,6 +16,7 @@ import {
   click,
   holdAcceptance,
   openTab,
+  pageTokens,
   renderAccount,
   setupBillingTest,
   type,
@@ -24,13 +26,51 @@ import {
   ADMIN,
   addBillingAccounts,
   createFakeApi,
+  type FakeApi,
   OWNER,
   VIEWER,
 } from "./testing/fake-api.ts";
 import { deferNextCall } from "./testing/form-submit-deferral.ts";
+import { HEAVY_LIST_WAIT_MS, listRows } from "./testing/list-rows.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
 setupBillingTest();
+
+/**
+ * Intercepts `SetProductBilling` like the directory-backed server: only
+ * `acme-labs` exists, overlong slugs are `invalid_argument`, and every other
+ * syntactically valid slug is `not_found`.
+ */
+function interceptProductBilling(api: FakeApi) {
+  const sent: Array<{
+    organizationSlug: string;
+    action: ProductBillingAction;
+  }> = [];
+  const unary = api.transport.unary.bind(api.transport);
+  api.transport.unary = async (method, ...args) => {
+    if (method.name === "SetProductBilling") {
+      const request = args[3] as {
+        organizationSlug: string;
+        action: ProductBillingAction;
+      };
+      sent.push({
+        organizationSlug: request.organizationSlug,
+        action: request.action,
+      });
+      if (request.organizationSlug.length > 63) {
+        throw new ConnectError(
+          "organization slug required",
+          Code.InvalidArgument,
+        );
+      }
+      if (request.organizationSlug !== "acme-labs") {
+        throw new ConnectError("organization not found", Code.NotFound);
+      }
+    }
+    return unary(method, ...args);
+  };
+  return sent;
+}
 
 describe("organizations", () => {
   test("explains the shared payer before linking the organization", async () => {
@@ -128,6 +168,96 @@ describe("organizations", () => {
     },
   );
 
+  test("explains the directory slug and rejects malformed values before sending a product billing change", async () => {
+    const api = createFakeApi();
+    const sent = interceptProductBilling(api);
+    await renderAccount(ADMIN, { api });
+    await openTab("Organizations");
+    const slug = await screen.findByRole("textbox", {
+      name: "Organization slug",
+      description:
+        /3 to 63 lowercase letters, numbers, or hyphens, starting and ending with a letter or number/,
+    });
+    const link = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Link services",
+    });
+    const unlink = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Unlink services",
+    });
+    const invalidSlug =
+      "Enter a valid directory slug: 3 to 63 lowercase letters, numbers, or hyphens, starting and ending with a letter or number.";
+
+    await type(slug, "   ");
+    expect(link.disabled).toBe(true);
+    expect(unlink.disabled).toBe(true);
+    expect(slug.getAttribute("aria-invalid")).not.toBe("true");
+
+    for (const value of [
+      "ab",
+      "bad_slug",
+      "Upper Name",
+      "-leading",
+      "a".repeat(64),
+      "\u0085",
+    ]) {
+      await type(slug, value);
+      expect(link.disabled).toBe(false);
+      await click(link);
+      expect(slug.getAttribute("aria-invalid")).toBe("true");
+      expect(screen.getByText(invalidSlug)).toBeTruthy();
+      expect(sent).toEqual([]);
+    }
+
+    await type(slug, "  acme-labs  ");
+    expect(slug.getAttribute("aria-invalid")).not.toBe("true");
+    expect(screen.queryByText(invalidSlug)).toBeNull();
+    expect(link.disabled).toBe(false);
+    expect(unlink.disabled).toBe(false);
+    await click(link);
+    await waitFor(() =>
+      expect(sent).toEqual([
+        {
+          organizationSlug: "acme-labs",
+          action: ProductBillingAction.LINK,
+        },
+      ]),
+    );
+    expect(calls(api, "SetProductBilling")).toEqual([
+      expect.objectContaining({
+        organizationSlug: "acme-labs",
+        action: ProductBillingAction.LINK,
+      }),
+    ]);
+  });
+
+  test("shows a not-found failure for a well-formed slug that is not in the directory", async () => {
+    const api = createFakeApi();
+    const sent = interceptProductBilling(api);
+    await renderAccount(ADMIN, { api });
+    await openTab("Organizations");
+    const slug = screen.getByRole("textbox", { name: "Organization slug" });
+    await type(slug, "missing-org");
+    expect(slug.getAttribute("aria-invalid")).not.toBe("true");
+
+    const notFound =
+      "This item was not found, or you no longer have access to it.";
+    const before = new Set(
+      document.querySelectorAll('[data-slot="toast-title"]'),
+    );
+    await click(screen.getByRole("button", { name: "Link services" }));
+
+    expect(sent).toEqual([
+      { organizationSlug: "missing-org", action: ProductBillingAction.LINK },
+    ]);
+    await waitFor(() =>
+      expect(
+        Array.from(document.querySelectorAll('[data-slot="toast-title"]')).some(
+          (element) => !before.has(element) && element.textContent === notFound,
+        ),
+      ).toBe(true),
+    );
+  });
+
   test("shows organization IDs for linked organizations with duplicate names", async () => {
     const api = createFakeApi();
     const account = api.accounts.get(ACCOUNT_ID)!;
@@ -154,9 +284,79 @@ describe("organizations", () => {
       expect(within(rows[index]!).getByText(id)).toBeTruthy();
       expect(
         within(rows[index]!)
-          .getByRole("link", { name: /Open in OwnSand/ })
+          .getByRole("link", { name: `Open in OwnSand ${id}` })
           .getAttribute("href"),
       ).toContain(`/orgs/${id}/ownsand/settings`);
+    }
+  });
+  test("names OwnSand links by organization ID across failed pages", async () => {
+    const api = createFakeApi();
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    const seeded = account.linked[0]!;
+    const services = [ServiceId.SANDRUN, ServiceId.SANDFLOW, ServiceId.GATEWAY];
+    const firstPage = Array.from({ length: 200 }, (_, index) => {
+      const service = services[index % services.length]!;
+      const organizationId = `shared-${String(index + 1).padStart(4, "0")}`;
+      return {
+        ...seeded,
+        service,
+        organizationId,
+        organizationName: `Shared organization ${index + 1}`,
+        linkTime: timestampFromMs(Date.UTC(2026, 11, 1, 0, 0, 0, index)),
+        status: { ...seeded.status!, service, organizationId },
+      };
+    });
+    const linkTime = timestampFromMs(Date.UTC(2026, 11, 2));
+    const ownSand = ["org-1", "org-2"].map((organizationId) => ({
+      ...seeded,
+      organizationId,
+      organizationName: "Acme sandboxes",
+      linkTime,
+      status: { ...seeded.status!, organizationId },
+    }));
+    account.linked = [...firstPage, ...ownSand];
+    const failure = new ConnectError("unavailable", Code.Unavailable);
+    api.failNext.set("ListLinkedOrganizations", failure);
+    api.failContinuation.set("ListLinkedOrganizations", failure);
+
+    renderApp(`${ACCOUNT_PATH}/organizations`, { api });
+    const firstNotice = (
+      await screen.findByText(
+        /Delino Accounts is not available right now/,
+        {},
+        { timeout: HEAVY_LIST_WAIT_MS },
+      )
+    ).closest('[role="alert"]') as HTMLElement;
+    await click(within(firstNotice).getByRole("button", { name: "Try again" }));
+
+    const continuationNotice = (
+      await screen.findByText(
+        /Some items did not load/,
+        {},
+        { timeout: HEAVY_LIST_WAIT_MS },
+      )
+    ).closest('[role="alert"]') as HTMLElement;
+    expect(listRows("Linked organizations")).toHaveLength(200);
+    await click(
+      within(continuationNotice).getByRole("button", { name: "Try again" }),
+    );
+    await waitFor(
+      () => expect(listRows("Linked organizations")).toHaveLength(202),
+      { timeout: HEAVY_LIST_WAIT_MS },
+    );
+
+    const rows = listRows("Linked organizations").slice(-2);
+    expect(pageTokens(api, "ListLinkedOrganizations")).toHaveLength(4);
+    for (const [index, id] of ["org-1", "org-2"].entries()) {
+      const row = rows[index]!;
+      expect(within(row).getByText("Acme sandboxes")).toBeTruthy();
+      expect(within(row).getByText(id)).toBeTruthy();
+      const link = within(row).getByRole("link", {
+        name: `Open in OwnSand ${id}`,
+      });
+      expect(link.getAttribute("href")).toContain(
+        `/orgs/${id}/ownsand/settings`,
+      );
     }
   });
 

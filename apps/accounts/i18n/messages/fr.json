@@ -510,6 +510,8 @@
   "billing.credits.other": "{count} crédits",
   "topUp.payment": "Paiement hors taxes : {price}.",
   "products.slug": "Slug de l’organisation",
+  "products.slugDescription": "Le slug de l’annuaire doit contenir de 3 à 63 caractères : lettres minuscules, chiffres ou traits d’union uniquement, et commencer et finir par une lettre ou un chiffre.",
+  "products.slugInvalid": "Saisissez un slug de l’annuaire valide : de 3 à 63 caractères parmi les lettres minuscules, les chiffres ou les traits d’union, en commençant et en terminant par une lettre ou un chiffre.",
   "products.help": "Seul le propriétaire de l’organisation peut associer ce compte de facturation à l’organisation. Une seule association permet de payer l’utilisation d’OwnSand, de SandRun, de SandFlow et de Gateway Cloud avec les crédits de ce compte.",
   "products.link": "Associer les services",
   "products.unlink": "Dissocier les services",

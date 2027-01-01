@@ -275,8 +275,10 @@ describe("failed query refreshes", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Your new personal API key",
     });
-    const secret = dialog.querySelector("code");
-    expect(secret?.textContent).toMatch(/^sandrun_/);
+    const secret = dialog.querySelector(
+      "textarea",
+    ) as HTMLTextAreaElement | null;
+    expect(secret?.value).toMatch(/^sandrun_/);
 
     fixture.fail(new ConnectError("refresh failed", Code.Internal));
     await refetch(client);
@@ -285,7 +287,7 @@ describe("failed query refreshes", () => {
     expect(
       screen.getByRole("dialog", { name: "Your new personal API key" }),
     ).toBe(dialog);
-    expect(dialog.querySelector("code")).toBe(secret);
+    expect(dialog.querySelector("textarea")).toBe(secret);
   });
 
   for (const [code, message] of [

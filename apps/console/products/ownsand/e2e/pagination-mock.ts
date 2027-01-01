@@ -1299,7 +1299,9 @@ export function createMockTransport(): Transport {
           ...response,
           message: {
             ...response.message,
-            [credential.secret]: credential.fixture,
+            [credential.secret]:
+              sessionStorage.getItem("ownsand-e2e-credential-secret") ??
+              credential.fixture,
           },
         };
       }

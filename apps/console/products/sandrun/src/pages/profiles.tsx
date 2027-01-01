@@ -60,6 +60,7 @@ import {
   readNumberText,
   recheckedTtlErrors,
   SourceKind,
+  SUPPORTED_GUEST_OSES,
 } from "../forms.ts";
 import { enumLabel, formatDuration, guestOsName, labels } from "../format.ts";
 import { type MessageKey, useI18n, useLatestTranslate } from "../i18n.ts";
@@ -75,11 +76,6 @@ import { useOpenerFocus } from "../use-opener-focus.ts";
 const ALL_WORKLOADS = "all";
 
 const KINDS = [WorkloadKind.GITHUB_JOB, WorkloadKind.DEV_SESSION];
-// Windows stays out of the choices: OwnSand Windows guests need NONE
-// networking and SandRun requires OUTBOUND, so the API rejects Windows
-// profiles. A saved Windows profile still opens in the dialog and must move
-// to one of these guests before it can be saved.
-const GUEST_OSES = [GuestOs.LINUX, GuestOs.MACOS];
 const PRIORITIES = [Priority.HIGH, Priority.NORMAL, Priority.LOW];
 const RESOURCE_FIELDS = [
   ["vcpuCount", "profiles.dialog.vcpus"],
@@ -675,7 +671,7 @@ function ProfileDialog({
             <Select
               label={t("common.column.guestOs")}
               value={
-                GUEST_OSES.includes(values.guestOs)
+                SUPPORTED_GUEST_OSES.includes(values.guestOs)
                   ? String(values.guestOs)
                   : null
               }
@@ -684,7 +680,7 @@ function ProfileDialog({
               onValueChange={(v) => v && setGuestOs(Number(v) as GuestOs)}
               error={errorText.guestOs}
             >
-              {GUEST_OSES.map((g) => (
+              {SUPPORTED_GUEST_OSES.map((g) => (
                 <SelectOption key={g} value={String(g)}>
                   {guestOsName(g, t)}
                 </SelectOption>

@@ -108,6 +108,10 @@ import {
   ownSandCapacityFixture,
 } from "./ownsand-capacity-fixture.ts";
 import {
+  OVERVIEW_METER_USAGE_FIXTURE,
+  overviewMeterUsageFixture,
+} from "./overview-meter-usage-fixture.ts";
+import {
   OVERVIEW_NUMBERS_FIXTURE,
   overviewNumbersFixture,
 } from "./overview-numbers-fixture.ts";
@@ -591,6 +595,10 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
 
   if (sessionStorage.getItem(OVERVIEW_NUMBERS_FIXTURE) === "enabled") {
     return overviewNumbersFixture(createSettingsMock(options));
+  }
+
+  if (sessionStorage.getItem(OVERVIEW_METER_USAGE_FIXTURE) === "enabled") {
+    return overviewMeterUsageFixture(createSettingsMock(options));
   }
 
   const runningScenario = sessionStorage.getItem(OVERVIEW_RUNNING_FIXTURE);

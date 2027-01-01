@@ -426,6 +426,7 @@
   "profiles.form.wholeMilliseconds": "Geben Sie eine Dauer in ganzen Millisekunden ein.",
   "profiles.form.nameInvalid": "Verwenden Sie 1 bis 40 Zeichen: Kleinbuchstaben (a–z), Ziffern und einzelne Bindestriche. Der Name muss mit einem Kleinbuchstaben oder einer Ziffer beginnen und enden, zum Beispiel {example}.",
   "profiles.form.guestOsRequired": "Wählen Sie ein Gastbetriebssystem aus.",
+  "profiles.form.guestOsUnsupported": "Dieses Gastbetriebssystem wird nicht unterstützt. Wählen Sie Linux oder macOS aus.",
   "profiles.form.guestOsWindowsUnsupported": "Windows-Runner-Profile werden noch nicht unterstützt. Wählen Sie Linux oder macOS.",
   "profiles.form.templateRequired": "Geben Sie die ID einer OwnSand-Vorlage für dieses Gastbetriebssystem ein.",
   "profiles.form.templateInvalid": "Geben Sie eine gültige UUID v7 für die Vorlagen-ID ein.",
