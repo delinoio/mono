@@ -25,7 +25,7 @@ import {
   useDialogSubmission,
 } from "../../components/ui.tsx";
 import { suiteAppUrls } from "../../config.ts";
-import { formatDate } from "../../format.ts";
+import { formatCount, formatDate } from "../../format.ts";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import { BillingSection, Link, RouteId, routePath } from "../../router.tsx";
 
@@ -53,6 +53,7 @@ export function DangerSection() {
 
   const status = query.data;
   const blockers = status?.blockingBillingAccounts ?? [];
+  const blockerCount = formatCount(BigInt(blockers.length), lang);
   const personalLinked = status?.personalBillingLinked ?? false;
   const canDelete =
     Boolean(status?.canDelete) && blockers.length === 0 && !personalLinked;
@@ -179,11 +180,11 @@ export function DangerSection() {
                               <Badge variant={BadgeVariant.Warning}>
                                 {blockers.length === 1
                                   ? t("account.danger.ownershipBlockerCount", {
-                                      count: String(blockers.length),
+                                      count: blockerCount,
                                     })
                                   : t(
                                       "account.danger.ownershipBlockerCountPlural",
-                                      { count: String(blockers.length) },
+                                      { count: blockerCount },
                                     )}
                               </Badge>
                             ) : null}
