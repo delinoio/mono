@@ -1114,9 +1114,14 @@ h2 {
   margin: 8px 0;
 }
 
-.markdown ul,
-.markdown ol {
+.markdown ul {
   padding-left: 20px;
+}
+
+.markdown ol {
+  /* `OrderedList` sets the gutter to one ch per marker digit plus one for the
+     period and space. The 2px covers font metric rounding. */
+  padding-left: max(20px, calc(var(--markdown-list-gutter, 2ch) + 2px));
 }
 
 .markdown blockquote {
