@@ -215,6 +215,8 @@
   "newSession.description": "에이전트는 샌드박스 안의 빈 워크스페이스에서 시작합니다. 복제할 저장소 등 에이전트가 할 일을 알려 주세요.",
   "newSession.error.message": "첫 메시지를 입력하세요.",
   "newSession.error.label": "{limit}자 이내로 입력하고 제어 문자는 포함하지 마세요.",
+  "newSession.error.choice": "\"{choice}\" 선택지는 전송할 수 없습니다. ID는 {limit}자 이내여야 하며 제어 문자를 포함할 수 없습니다. 에이전트 기본값 또는 다른 선택지를 선택하세요.",
+  "newSession.error.optionSetting": "이 설정은 전송할 수 없습니다. ID는 비어 있지 않아야 하고 {limit}자 이내여야 하며 제어 문자를 포함할 수 없습니다. 에이전트 기본값을 선택하세요.",
   "newSession.firstMessage": "첫 메시지",
   "newSession.firstMessageHelp": "세션의 첫 프롬프트입니다.",
   "newSession.agent": "에이전트",
