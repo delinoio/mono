@@ -153,17 +153,20 @@ func (w *Workspace) status(now time.Time) []Status {
 	return result
 }
 
-func (w *Workspace) publishes(label string) bool {
-	return w != nil && slices.ContainsFunc(w.Config.Publish, func(p Publication) bool { return p.Label == label })
-}
-
 // The public status page names no workspace, so each label must be unique.
 func (s *State) checkLabels(workspace string, next []Publication) error {
+	used := make(map[string]struct{})
+	for id, other := range s.Workspaces {
+		if id == workspace || other == nil {
+			continue
+		}
+		for _, p := range other.Config.Publish {
+			used[p.Label] = struct{}{}
+		}
+	}
 	for i, p := range next {
-		for id, other := range s.Workspaces {
-			if id != workspace && other.publishes(p.Label) {
-				return schema.New(errConfig, schema.Path("Publish", i, "Label"), "The public status page already uses this label.", "Use a different label.")
-			}
+		if _, ok := used[p.Label]; ok {
+			return schema.New(errConfig, schema.Path("Publish", i, "Label"), "The public status page already uses this label.", "Use a different label.")
 		}
 	}
 	return nil
