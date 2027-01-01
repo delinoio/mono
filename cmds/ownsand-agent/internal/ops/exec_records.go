@@ -40,11 +40,9 @@ func (d *Dispatcher) persistPendingExecs() {
 			return
 		}
 		d.mu.Unlock()
-		err := d.saveExecRecords()
+		// saveExecRecords logs any failed admissions after rolling them back.
+		_ = d.saveExecRecords()
 		d.persistMu.Unlock()
-		if err != nil {
-			d.logger.Error("persist admitted exec records failed", "error", err)
-		}
 	}
 }
 
@@ -53,12 +51,16 @@ func (d *Dispatcher) persistPendingExecs() {
 // fails registrations that were still waiting for a write.
 func (d *Dispatcher) FenceForRemoval() {
 	d.persistMu.Lock()
-	defer d.persistMu.Unlock()
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	d.persistFenced = true
+	count := len(d.pendingExecs)
 	for id, pending := range d.pendingExecs {
 		d.finishExecRecordLocked(id, pending, errPersistFenced)
+	}
+	d.mu.Unlock()
+	d.persistMu.Unlock()
+	if count > 0 {
+		d.logger.Warn("pending exec records rejected by device removal fence", "count", count, "error", errPersistFenced)
 	}
 }
 
@@ -115,11 +117,11 @@ func (d *Dispatcher) saveExecRecords() error {
 		d.finishExecRecordLocked(admission.op.log.ExecID(), admission, err)
 	}
 	d.mu.Unlock()
-	if err == nil {
-		for _, admission := range pending {
-			if admission.evictedID != "" {
-				d.logger.Debug("evicted ended exec at sandbox capacity", "sandbox_id", admission.op.sandboxID, "exec_id", admission.evictedID)
-			}
+	for _, admission := range pending {
+		if err != nil {
+			d.logger.Error("persist exec record failed", "exec_id", admission.op.log.ExecID(), "sandbox_id", admission.op.sandboxID, "error", err)
+		} else if admission.evictedID != "" {
+			d.logger.Debug("evicted ended exec at sandbox capacity", "sandbox_id", admission.op.sandboxID, "exec_id", admission.evictedID)
 		}
 	}
 	return err

@@ -349,20 +349,29 @@ func (h *handler) attach(ctx context.Context, req *ownsandv1.AttachExecRequest) 
 }
 
 func (h *handler) streamRecordedExec(ctx context.Context, op *execOp, stdoutOff, stderrOff int64, allowPaused bool) (Outcome, error) {
-	select {
-	case <-op.recorded:
-	case <-ctx.Done():
-		return Outcome{}, nil
+	if h.req.OnAccepted == nil {
+		select {
+		case <-op.recorded:
+		case <-ctx.Done():
+			return Outcome{}, nil
+		}
+	} else {
+		// A relay request must report durable acceptance even after its
+		// stream closes, so the relay can release the used grant at exec end.
+		<-op.recorded
 	}
 	if op.recordErr != nil {
 		return Outcome{}, fail(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "agent could not record the exec")
+	}
+	h.accepted()
+	if ctx.Err() != nil {
+		return Outcome{}, nil
 	}
 	paused := false
 	if allowPaused {
 		state, _ := h.d.sb.State(op.sandboxID)
 		paused = state == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
 	}
-	h.accepted()
 	return h.streamExec(ctx, op, stdoutOff, stderrOff, paused)
 }
 

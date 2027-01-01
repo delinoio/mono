@@ -33,3 +33,11 @@ func (d *Dispatcher) SetPersistHookForTest(hook func()) {
 	d.persistHook = hook
 	d.persistMu.Unlock()
 }
+
+// ExecRecordWriterRunningForTest reports whether the admission writer is
+// still running, including after it saved its last pending registration.
+func (d *Dispatcher) ExecRecordWriterRunningForTest() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.recording
+}

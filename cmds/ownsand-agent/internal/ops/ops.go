@@ -98,7 +98,8 @@ type Request struct {
 	Grant *GrantCheck
 	// OnAccepted runs when the agent accepts an Exec, AttachExec or
 	// ReadFile request, before any output; the relay sends its request
-	// accepted notice from it.
+	// accepted notice from it. A durable exec record can trigger this
+	// callback after the request context was canceled.
 	OnAccepted func()
 }
 
