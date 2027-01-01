@@ -1217,6 +1217,7 @@
   "field.decision": "Decisão",
   "field.contextLimit": "Limite de contexto",
   "field.retirement": "Descontinuação",
+  "field.deprecated": "Obsoleto",
   "field.recommendedReplacement": "Substituto recomendado",
   "field.groupByForExampleModel": "Agrupar por (por exemplo, model ou tag:project)",
   "field.statementAmountInMicroUsd": "Valor da fatura em micro-USD",

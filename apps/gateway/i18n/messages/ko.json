@@ -1217,6 +1217,7 @@
   "field.decision": "결정",
   "field.contextLimit": "컨텍스트 제한",
   "field.retirement": "지원 종료",
+  "field.deprecated": "지원 중단",
   "field.recommendedReplacement": "권장 대체 모델",
   "field.groupByForExampleModel": "그룹 기준(예: model 또는 tag:project)",
   "field.statementAmountInMicroUsd": "명세서 금액(micro-USD)",

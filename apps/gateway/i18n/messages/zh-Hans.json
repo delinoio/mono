@@ -1217,6 +1217,7 @@
   "field.decision": "决定",
   "field.contextLimit": "上下文限制",
   "field.retirement": "停用时间",
+  "field.deprecated": "已弃用",
   "field.recommendedReplacement": "推荐替代模型",
   "field.groupByForExampleModel": "分组依据（例如 model 或 tag:project）",
   "field.statementAmountInMicroUsd": "账单金额（micro-USD）",

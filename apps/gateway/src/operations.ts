@@ -309,6 +309,7 @@ const definitions = {
       ["Context?", "field.contextLimit", "number"],
       ["Features?", "field.featuresCommaSeparated", "list"],
       ["RetiresAt?", "field.retirement", "date"],
+      ["Deprecated?", "field.deprecated", "check"],
       ["Replacement?", "field.recommendedReplacement"],
     ],
   },
@@ -862,9 +863,10 @@ export function changedModel(
     if (!field.endsWith("?")) continue;
     const key = field.slice(0, -1);
     const value = form.get(field);
-    if (typeof value !== "string") continue;
-    if (value.trim() === before.trim()) delete changed[key];
-    else if (!value.trim()) clear.push(key);
+    if (typeof value !== "string" && value !== null) continue;
+    const current = value ?? "";
+    if (current.trim() === before.trim()) delete changed[key];
+    else if (!current.trim()) clear.push(key);
   }
   if (clear.length) changed.Clear = clear;
   return changed;

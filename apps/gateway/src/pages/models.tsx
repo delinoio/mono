@@ -577,6 +577,9 @@ export function ModelsPage({
                                           "RetiresAt?": dateTimeInputValue(
                                             row.RetiresAt,
                                           ),
+                                          "Deprecated?": row.Deprecated
+                                            ? "on"
+                                            : "",
                                           "Replacement?": String(
                                             row.Replacement ?? "",
                                           ),

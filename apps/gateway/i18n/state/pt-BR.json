@@ -1187,6 +1187,7 @@
   "messages/field.decision": "640ae4baf96061fee1798e9181e2b7a5145585233df2c27a501623afb0096ec1",
   "messages/field.contextLimit": "284d7b18b494669377fff1b159168fdb0cc63b8b95fed9253160a892984c5a38",
   "messages/field.retirement": "f31f332adba1d6a200135e4d6e85de5a4b1404457c97079713de95ff720cf074",
+  "messages/field.deprecated": "6b2e8f83dd8e811ed238eb2d7dec8e948549aa06a20a9ebbe9c2a3a56bb47e94",
   "messages/field.recommendedReplacement": "949bc4a5cc917f3c7f450139c8c8e9938fd5904b790b26305174bbac1eca28db",
   "messages/field.groupByForExampleModel": "a5d163a874610ed2105f3a3d31d293b62ba70483c42997aafe1f89ecfa83d678",
   "messages/field.statementAmountInMicroUsd": "c64b25dbb10e911042d5e40c4936e13e279c95247fa2a2b10b4f75c78c306a5d",

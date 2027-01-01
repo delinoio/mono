@@ -1218,6 +1218,7 @@
   "field.decision": "Decision",
   "field.contextLimit": "Context limit",
   "field.retirement": "Retirement",
+  "field.deprecated": "Deprecated",
   "field.recommendedReplacement": "Recommended replacement",
   "field.groupByForExampleModel": "Group by (for example, model or tag:project)",
   "field.statementAmountInMicroUsd": "Statement amount in micro-USD",

@@ -1217,6 +1217,7 @@
   "field.decision": "判断",
   "field.contextLimit": "コンテキスト上限",
   "field.retirement": "提供終了",
+  "field.deprecated": "非推奨",
   "field.recommendedReplacement": "推奨される代替モデル",
   "field.groupByForExampleModel": "グループ化の基準 (例: model、tag:project)",
   "field.statementAmountInMicroUsd": "請求明細の金額 (micro-USD)",

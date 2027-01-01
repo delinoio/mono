@@ -1217,6 +1217,7 @@
   "field.decision": "Entscheidung",
   "field.contextLimit": "Kontextlimit",
   "field.retirement": "Abschaltung",
+  "field.deprecated": "Veraltet",
   "field.recommendedReplacement": "Empfohlener Ersatz",
   "field.groupByForExampleModel": "Gruppieren nach (zum Beispiel model oder tag:project)",
   "field.statementAmountInMicroUsd": "Abrechnungsbetrag in micro-USD",

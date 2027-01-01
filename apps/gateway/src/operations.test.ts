@@ -76,6 +76,25 @@ test("a model edit sends only what the person changed", () => {
     },
   );
 });
+test("a model deprecation can be set or cleared on its own", () => {
+  const initial = {
+    Provider: "p",
+    ID: "m",
+    "RetiresAt?": "2030-01-02T15:26",
+    "Deprecated?": "on",
+  };
+  const fields = new FormData();
+  for (const [key, value] of Object.entries(initial)) fields.set(key, value);
+  fields.delete("Deprecated?");
+  assert.deepEqual(
+    changedModel(inputFor(operations["model.set"], fields), initial, fields),
+    { Provider: "p", ID: "m", Clear: ["Deprecated"] },
+  );
+  assert.deepEqual(
+    form("model.set", { Provider: "p", ID: "m", "Deprecated?": "on" }),
+    { Provider: "p", ID: "m", Deprecated: true },
+  );
+});
 test("a model context limit cannot be set to zero", () => {
   assert.throws(
     () => form("model.set", { Provider: "p", ID: "m", "Context?": "0" }),

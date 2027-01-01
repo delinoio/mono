@@ -1217,6 +1217,7 @@
   "field.decision": "Décision",
   "field.contextLimit": "Limite de contexte",
   "field.retirement": "Retrait",
+  "field.deprecated": "Obsolète",
   "field.recommendedReplacement": "Remplacement recommandé",
   "field.groupByForExampleModel": "Grouper par (par exemple, model ou tag:project)",
   "field.statementAmountInMicroUsd": "Montant du relevé en micro-USD",
