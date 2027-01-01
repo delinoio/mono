@@ -285,6 +285,8 @@
   "chat.composer.sendAndResume": "送信して再開",
   "chat.composer.send": "送信",
   "chat.composer.accepted": "メッセージを受け付けました",
+  "chat.composer.failedMessage": "送信できなかったメッセージ",
+  "chat.composer.retryFailed": "送信できなかったメッセージを再試行",
   "chat.composer.queued.one": "{count} 件のメッセージが待機中です。停止すると破棄されます。",
   "chat.composer.queued.other": "{count} 件のメッセージが待機中です。停止すると破棄されます。",
   "chat.stop.title": "ターンを停止しますか？",

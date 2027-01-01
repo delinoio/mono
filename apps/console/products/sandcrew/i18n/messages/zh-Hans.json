@@ -285,6 +285,8 @@
   "chat.composer.sendAndResume": "发送并恢复",
   "chat.composer.send": "发送",
   "chat.composer.accepted": "消息已受理",
+  "chat.composer.failedMessage": "发送失败的消息",
+  "chat.composer.retryFailed": "重试发送失败的消息",
   "chat.composer.queued.one": "有 {count} 条消息正在排队。停止后会丢弃该消息。",
   "chat.composer.queued.other": "有 {count} 条消息正在排队。停止后会丢弃这些消息。",
   "chat.stop.title": "要停止当前轮次吗？",

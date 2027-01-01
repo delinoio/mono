@@ -2276,6 +2276,100 @@ test("reads the selected run again when the owner returns while the first run re
   }
 });
 
+test.each(["failed", "successful"])(
+  "disables timeline actions while a returning terminal summary outpaces its %s detail read",
+  async (detail) => {
+    let status = Status.WAITING;
+    let failDetail = false;
+    let listReads = 0;
+    const actions: InterveneRequest[] = [];
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [savedWorkflow("one", "First")] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listMemory: () => ({ memories: [] }),
+      listRuns: () => {
+        listReads += 1;
+        return { runs: [{ runId: "run", status }] };
+      },
+      getRun: ({ runId }) => {
+        if (failDetail)
+          throw new ConnectError("detail unavailable", Code.Unavailable);
+        return {
+          run: {
+            organizationId: "studio",
+            runId,
+            status,
+            steps:
+              status === Status.WAITING
+                ? [
+                    {
+                      stepId: "gate",
+                      kind: Kind.APPROVAL,
+                      name: "Gate",
+                      status: Status.WAITING,
+                    },
+                  ]
+                : [],
+          },
+        };
+      },
+      intervene: (request) => {
+        actions.push(request);
+        return {};
+      },
+    });
+    const rejectButton = () =>
+      screen.queryByRole("button", {
+        name: /^Reject 1 Gate Approval Waiting$/,
+      }) as HTMLButtonElement | null;
+    await screen.findByText("Gate");
+    await waitFor(() => expect(listReads).toBe(1));
+    expect(rejectButton()?.disabled).toBe(false);
+
+    tab(messages.edit);
+    status = Status.SUCCEEDED;
+    failDetail = detail === "failed";
+    tab(messages.runs);
+    await waitFor(() => expect(listReads).toBeGreaterThanOrEqual(2));
+    const choices = document.querySelector("aside.choices") as HTMLElement;
+    await waitFor(() =>
+      expect(within(choices).getByText(messages.succeeded)).toBeTruthy(),
+    );
+
+    if (detail === "failed") {
+      await screen.findByText(/detail unavailable/);
+      const reject = rejectButton();
+      if (reject) {
+        await waitFor(() => expect(reject.disabled).toBe(true));
+        fireEvent.click(reject);
+      }
+      const approve = screen.queryByRole("button", {
+        name: /^Approve 1 Gate Approval Waiting$/,
+      }) as HTMLButtonElement | null;
+      if (approve) {
+        await waitFor(() => expect(approve.disabled).toBe(true));
+        fireEvent.click(approve);
+      }
+      const cancel = screen.getByRole("button", {
+        name: messages.cancel,
+      }) as HTMLButtonElement;
+      await waitFor(() => expect(cancel.disabled).toBe(true));
+      fireEvent.click(cancel);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(rejectButton()).not.toBeNull();
+    } else {
+      await waitFor(() => expect(rejectButton()).toBeNull());
+      expect(
+        screen.queryByRole("button", { name: messages.cancel }),
+      ).toBeNull();
+    }
+    await act(async () => {});
+    expect(actions).toHaveLength(0);
+  },
+);
+
 test("refreshes an active memory search when the owner returns", async () => {
   const revisions = [{ revision: 1, markdown: "alpha before" }];
   const queries: string[] = [];
@@ -4715,6 +4809,116 @@ test("rejects nonzero command exit codes that JSON.parse rounds to zero", async 
       valueJson: '{"exitCode":0,"stdout":"out","stderr":"err"}',
     }),
   );
+});
+
+test("keeps a manual result draft for copying and requires review of a newer attempt", async () => {
+  rs.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    let attempts = [
+      { attemptId: "first", deviceId: "device-a", error: "exit 1" },
+    ];
+    let reads = 0;
+    const requests: InterveneRequest[] = [];
+    mount(<Runs workflow={savedWorkflow("one", "Check")} />, {
+      listRuns: () => ({
+        runs: [{ runId: "run", status: Status.PAUSED }],
+      }),
+      getRun: () => {
+        reads += 1;
+        return {
+          run: {
+            organizationId: "studio",
+            runId: "run",
+            status: Status.PAUSED,
+            steps: [
+              {
+                stepId: "build",
+                kind: Kind.COMMAND,
+                name: "Build",
+                status: Status.PAUSED,
+                attempts,
+              },
+            ],
+          },
+        };
+      },
+      intervene: (request) => {
+        requests.push(request);
+        return {};
+      },
+    });
+    fireEvent.click(
+      await screen.findByText(messages.resolve, { selector: "summary" }),
+    );
+    const textarea = (await screen.findByLabelText(
+      /Result \(JSON/,
+    )) as HTMLTextAreaElement;
+    const draft = '{"exitCode":0,"stdout":"verified A","stderr":""}';
+    fireEvent.change(textarea, { target: { value: draft } });
+    const submit = screen.getByRole("button", {
+      name: messages.resolve,
+    }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(false);
+
+    // A poll with the same attempt keeps the draft ready to submit.
+    await act(async () => {
+      rs.advanceTimersByTime(2500);
+    });
+    await waitFor(() => expect(reads).toBe(2));
+    expect(textarea.value).toBe(draft);
+    expect(submit.disabled).toBe(false);
+    expect(
+      screen.queryByRole("checkbox", {
+        name: messages.resolveReviewAttempt.replace("{attempt}", "2"),
+      }),
+    ).toBeNull();
+
+    // Another failed attempt on a different device requires review.
+    attempts = [
+      ...attempts,
+      { attemptId: "second", deviceId: "device-b", error: "exit 1" },
+    ];
+    await act(async () => {
+      rs.advanceTimersByTime(2500);
+    });
+    await waitFor(() => expect(reads).toBe(3));
+    await screen.findByText("device-b");
+    expect(document.querySelectorAll(".attempt")).toHaveLength(2);
+    expect(textarea.value).toBe(draft);
+    const reviewNotice = screen.getByText(
+      messages.resolveNewAttempt.replace("{attempt}", "2"),
+    );
+    expect(reviewNotice.getAttribute("role")).toBe("alert");
+    expect(submit.disabled).toBe(true);
+    fireEvent.click(submit);
+    expect(requests).toHaveLength(0);
+    const review = screen.getByRole("checkbox", {
+      name: messages.resolveReviewAttempt.replace("{attempt}", "2"),
+    }) as HTMLInputElement;
+    expect(review.checked).toBe(false);
+    fireEvent.click(review);
+    expect(review.checked).toBe(true);
+    expect(
+      screen.queryByText(messages.resolveNewAttempt.replace("{attempt}", "2")),
+    ).toBeNull();
+    const reviewedSubmit = screen.getByRole("button", {
+      name: messages.resolve,
+    }) as HTMLButtonElement;
+    expect(reviewedSubmit.disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(reviewedSubmit);
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      runId: "run",
+      action: Action.RESOLVE,
+      stepId: "build",
+      valueJson: draft,
+    });
+  } finally {
+    cleanup();
+    rs.useRealTimers();
+  }
 });
 
 test("reports a failed run history read without saying there are no runs", async () => {

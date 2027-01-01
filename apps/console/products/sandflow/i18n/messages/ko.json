@@ -108,5 +108,7 @@
   "resolveAgentShape": "에이전트 결과에는 sessionId와 text만 포함되어야 합니다.",
   "resolveAgentSessionId": "에이전트 결과에는 빈 sessionId가 필요합니다.",
   "resolveAgentText": "에이전트 결과에는 비어 있지 않은 text가 필요합니다.",
+  "resolveNewAttempt": "새로운 시도가 있습니다. 이 결과를 제출하기 전에 시도 {attempt} 항목을 검토하십시오.",
+  "resolveReviewAttempt": "시도 {attempt} 항목을 검토했습니다",
   "close": "닫기"
 }

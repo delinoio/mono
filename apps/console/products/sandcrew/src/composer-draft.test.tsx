@@ -310,6 +310,77 @@ describe("composer draft while a send is pending", () => {
       ),
     ).toBeTruthy();
   });
+
+  test("keeps a failed message recoverable beside a newer draft", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const sent: { clientMessageId: string; text: string }[] = [];
+    let failFirst = true;
+    let release!: () => void;
+    // Workaround: the console tsconfig lib is ES2023, which lacks
+    // Promise.withResolvers. Remove this wrapper when the lib includes ES2024.
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const transport: Transport = {
+      ...base,
+      async unary(method, signal, timeout, header, input, contextValues) {
+        if (method.name === SessionService.method.sendMessage.name) {
+          sent.push(input as { clientMessageId: string; text: string });
+          if (failFirst) {
+            failFirst = false;
+            await held;
+            throw new ConnectError("deadline exceeded", Code.DeadlineExceeded);
+          }
+        }
+        return base.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+      },
+    };
+    const field = await renderChat(transport);
+    const paragraph = "Explain the synthetic fix";
+    await submit(field, paragraph);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await type(field, "And add a test");
+    expect(field.value).toBe("And add a test");
+
+    await act(async () => release());
+    await waitFor(() =>
+      expect(screen.getByText("Failed message")).toBeTruthy(),
+    );
+    expect(field.value).toBe("And add a test");
+    expect(
+      screen.getByText("Something went wrong. Try again. (deadline_exceeded)"),
+    ).toBeTruthy();
+    expect(screen.getByText(paragraph)).toBeTruthy();
+
+    // Editing the newer draft leaves the failed message recoverable.
+    await type(field, "And add another test");
+    expect(screen.getByText(paragraph)).toBeTruthy();
+
+    // Sending the newer draft with Control+Enter keeps the failed message.
+    await act(async () =>
+      fireEvent.keyDown(field, { key: "Enter", ctrlKey: true }),
+    );
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]!.text).toBe("And add another test");
+    expect(sent[1]!.clientMessageId).not.toBe(sent[0]!.clientMessageId);
+    await waitFor(() => expect(field.value).toBe(""));
+    expect(screen.getByText("Failed message")).toBeTruthy();
+
+    await click(screen.getByRole("button", { name: "Retry failed message" }));
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2]!.text).toBe(paragraph);
+    expect(sent[2]!.clientMessageId).toBe(sent[0]!.clientMessageId);
+    await waitFor(() =>
+      expect(screen.queryByText("Failed message")).toBeNull(),
+    );
+  });
 });
 
 describe("composer send shortcut", () => {

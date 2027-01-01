@@ -285,6 +285,8 @@
   "chat.composer.sendAndResume": "Enviar e retomar",
   "chat.composer.send": "Enviar",
   "chat.composer.accepted": "Mensagem aceita",
+  "chat.composer.failedMessage": "Mensagem não enviada",
+  "chat.composer.retryFailed": "Tentar enviar a mensagem novamente",
   "chat.composer.queued.one": "{count} mensagem está na fila. Parar irá descartá-la.",
   "chat.composer.queued.other": "{count} mensagens estão na fila. Parar irá descartá-las.",
   "chat.stop.title": "Parar o turno?",
