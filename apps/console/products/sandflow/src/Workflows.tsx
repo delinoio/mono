@@ -535,10 +535,6 @@ function Editor({
   const draft = edits ?? initial ?? blank;
   // The source of the other authoring mode, after the owner switched modes.
   const [alternative, setAlternative] = useState<string>();
-  const update = (change: Partial<Workflow>) => {
-    drafting?.();
-    edit({ ...draft, ...change });
-  };
   const revert = useCallback(() => {
     edit(undefined);
     setAlternative(undefined);
@@ -651,6 +647,13 @@ function Editor({
   const conflicted =
     !save.isPending && (stale || save.error?.code === Code.Aborted);
   const { reset: resetSave } = save;
+  const update = (change: Partial<Workflow>) => {
+    drafting?.();
+    // A rejected save error describes the draft that was sent, not this edit.
+    // Keep an aborted save, which reports a conflict with a newer revision.
+    if (save.isError && save.error?.code !== Code.Aborted) resetSave();
+    edit({ ...draft, ...change });
+  };
   // A newer revision can arrive while a save is pending or as Edit closes.
   // Discard the draft only after the warning has appeared in the visible editor.
   const showedConflict = useRef(false);
