@@ -126,6 +126,9 @@ describe("Organization permissions", () => {
       expect(beforeCards).not.toBeNull();
 
       await browser.setViewport({ width: 390, height: 720 });
+      // Wait for the card layout before resolving the selector, because the
+      // matrix selector has the same accessible name until React switches.
+      await expect(screen.getByRole("table")).toHaveCount(0);
       const cardControl = screen.getByRole("combobox", "mock-user-15, SandRun");
       await expect(cardControl).toBeFocused();
       const afterCards = await cardControl.boundingBox();
