@@ -299,7 +299,18 @@ func removeLauncherDirectory(lock *os.File) ([]string, error) {
 }
 
 func removeLauncherDirectoryWithRetry(lock *os.File, retryWait time.Duration) ([]string, error) {
+	return removeLauncherDirectoryWithCleanup(lock, func(dir string) []string {
+		return removeSetupScratchDirectories(dir, retryWait, nil)
+	})
+}
+
+func removeLauncherDirectoryWithCleanup(lock *os.File, cleanup func(string) []string) ([]string, error) {
 	dir := filepath.Dir(lock.Name())
+	// Remove stale setup scratch directories while setup still holds the
+	// lock. Another setup cannot acquire the lock and create its own scratch
+	// directory during the scan. Retry a sharing violation for a bounded time
+	// and finish successfully when only scratch directories remain.
+	leftovers := cleanup(dir)
 	if err := releaseSetupLock(lock); err != nil {
 		return nil, err
 	}
@@ -314,22 +325,10 @@ func removeLauncherDirectoryWithRetry(lock *os.File, retryWait time.Duration) ([
 	if removeErr == nil || errors.Is(removeErr, fs.ErrNotExist) {
 		return nil, nil
 	}
-	if !errors.Is(removeErr, fs.ErrExist) {
-		return nil, removeErr
-	}
-	// A setup scratch directory left by an interrupted or current setup can
-	// keep the launcher directory non-empty after the service is deleted.
-	// Retry a sharing violation for a bounded time and finish successfully
-	// when only scratch directories remain.
-	leftovers := removeSetupScratchDirectories(dir, retryWait, nil)
-	retryErr := os.Remove(dir)
-	if retryErr == nil || errors.Is(retryErr, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if errors.Is(retryErr, fs.ErrExist) && onlySetupScratchDirectories(dir, leftovers) {
+	if errors.Is(removeErr, fs.ErrExist) && onlySetupScratchDirectories(dir, leftovers) {
 		return leftovers, nil
 	}
-	return nil, retryErr
+	return nil, removeErr
 }
 
 func (s *setup) checkRemovalTarget() error {
