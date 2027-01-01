@@ -60,6 +60,8 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
     "protos/delino/accounts/buf.gen.yaml",
     "protos/delino/accounts/package.json",
     "protos/delino/accounts/v1/credit_pb.ts",
+    "apps/accounts/package.json",
+    "packages/delino-ui/package.json",
     ".github/workflows/ci-go.yml",
     ".nvmrc",
     "package.json",
@@ -104,10 +106,8 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
   f.write("protos/AGENTS.md");
   f.write("protos/delino/ownsand/README.md");
   f.write("protos/delino/ownsand/v1/notes_pb.md");
-  f.write("apps/accounts/package.json");
   f.write("docs/buf.yaml");
   f.write("packages/ownsand-sdk-example/src/client.ts");
-  f.write("packages/delino-ui/package.json");
   f.write("apps/accounts/src/App.tsx");
   f.write("rstest.config.ts");
   f.write("servers/ownsand-api/README.md");
@@ -257,14 +257,14 @@ for (const operation of ["edit", "delete"]) {
   });
 }
 
-test("the device agent package manifest selects the Go checks with the workspace and fixtures", (t) => {
+test("the device agent package manifest selects Go and the jobs that install the workspace", (t) => {
   const f = fixture(t);
   f.write("cmds/ownsand-agent/package.json");
   const selected = plan(f.cwd, f.base, f.commit());
   assert.equal(selected.go, true);
   assert.equal(selected.workspace, true);
   assert.equal(selected.fixtures, true);
-  assert.equal(selected.e2e, false);
+  assert.equal(selected.e2e, true);
 });
 
 test("the kernel configuration selects no check", (t) => {

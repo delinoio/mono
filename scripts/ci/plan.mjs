@@ -40,10 +40,6 @@ const fixtureInputs = new Set([
   ".github/workflows/ci-tooling.yml",
   // The deploy fixtures check the single `queue` exception.
   ".github/actionlint.yaml",
-  ".nvmrc",
-  "package.json",
-  "pnpm-lock.yaml",
-  "pnpm-workspace.yaml",
   "rstack.config.ts",
   "lefthook.yml",
   "scripts/install-git-hooks.mjs",
@@ -64,10 +60,6 @@ const fixtureInputs = new Set([
 const changesetInputs = new Set([
   ".github/workflows/ci-changesets.yml",
   ".github/workflows/deploy.yml",
-  ".nvmrc",
-  "package.json",
-  "pnpm-lock.yaml",
-  "pnpm-workspace.yaml",
   "scripts/ci/validate-changesets.sh",
   "scripts/ci/deploy-plan.mjs",
   "scripts/ci/entitlements-plist.mjs",
@@ -420,7 +412,7 @@ function planFixtures(paths, existingSkillTests, root) {
       fixtureInputs.has(path) ||
       path.startsWith("scripts/ci/") ||
       path.startsWith("scripts/dev/") ||
-      isWorkspaceManifest(path)
+      isPnpmJobInput(path)
     ) {
       return { fixtures: true, fixtureTests: [] };
     } else if (
@@ -451,15 +443,7 @@ function planFixtures(paths, existingSkillTests, root) {
   return { fixtures: tests.size > 0, fixtureTests: [...tests].sort() };
 }
 
-// Shared runtime and workspace inputs that change every app e2e suite.
-const e2eInputs = new Set([
-  ".github/workflows/ci-e2e.yml",
-  ".nvmrc",
-  "package.json",
-  "pnpm-lock.yaml",
-  "pnpm-workspace.yaml",
-  "turbo.json",
-]);
+const e2eInputs = new Set([".github/workflows/ci-e2e.yml", "turbo.json"]);
 
 // The app e2e suites render sources from these workspace dependencies, direct
 // and transitive, in a browser. A change inside one of these packages changes
@@ -487,9 +471,22 @@ export const e2eWorkspacePackages = [
   "protos/delino/sandrun/",
 ];
 
-// pnpm checks these patch files against the lockfile during frozen install.
-function isPnpmPatchInput(path) {
-  return path.startsWith("patches/") && path.endsWith(".patch");
+// Every CI job that installs the workspace uses the pinned Node runtime and
+// a frozen install. pnpm checks all workspace manifests and the patch files
+// against the lockfile, even when the job runs tasks for only some packages.
+const pnpmJobInputs = new Set([
+  ".nvmrc",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+]);
+
+function isPnpmJobInput(path) {
+  return (
+    pnpmJobInputs.has(path) ||
+    isWorkspaceManifest(path) ||
+    (path.startsWith("patches/") && path.endsWith(".patch"))
+  );
 }
 
 // The logo files outside every package that the Rspress sites build with and
@@ -519,15 +516,15 @@ function isE2eAppInput(path) {
 
 // The workspace packages that only the native apps in `e2eExcludedApps` depend
 // on have no browser suite consumer, so their sources cannot change a browser
-// test job. Like the native apps, their manifests and Turbo configurations
-// stay inputs: every browser job installs the workspace and loads its task
-// graph. plan-checks.test.mjs fails when one of them gains a dependent outside
+// test job. Like the native apps, their Turbo configurations stay inputs:
+// every browser job loads the task graph. Frozen install separately selects
+// their manifests. plan-checks.test.mjs fails when one gains a dependent outside
 // `e2eExcludedApps` or another workspace package becomes native-only.
 export const e2eExcludedPackages = [
   "packages/byoa-tauri/",
   "protos/delino/lino/",
 ];
-const packageConfiguration = /^(?:package\.json|turbo\.jsonc?)$/;
+const packageConfiguration = /^turbo\.jsonc?$/;
 
 function isE2eExcludedPackageConfiguration(path) {
   const prefix = e2eExcludedPackages.find((pkg) => path.startsWith(pkg));
@@ -542,7 +539,7 @@ function isE2eExcludedPackageConfiguration(path) {
 export function isE2eInput(path) {
   return (
     e2eInputs.has(path) ||
-    isPnpmPatchInput(path) ||
+    isPnpmJobInput(path) ||
     siteLogo.test(path) ||
     path.startsWith(rspressE2eSupport) ||
     isE2eAppInput(path) ||
@@ -585,7 +582,7 @@ const e2eApiDirectories = [
 export function isE2eApiInput(path) {
   return (
     e2eInputs.has(path) ||
-    isPnpmPatchInput(path) ||
+    isPnpmJobInput(path) ||
     path === "go.mod" ||
     path === "go.sum" ||
     e2eApiDirectories.some((directory) => path.startsWith(directory))
@@ -627,12 +624,8 @@ const workspaceNodeHelper = "scripts/ci/workspace-node.mjs";
 // module that the server packages build, and this workflow.
 const workspaceTaskInputs = new Set([
   ".github/workflows/ci-workspace.yml",
-  ".nvmrc",
   "go.mod",
   "go.sum",
-  "package.json",
-  "pnpm-lock.yaml",
-  "pnpm-workspace.yaml",
   "turbo.json",
 ]);
 
@@ -714,7 +707,7 @@ export function isWorkspaceInput(path) {
     path.startsWith("internal/atomicfile/") ||
     path.startsWith("internal/logto/") ||
     isWorkspaceGoDependency(path) ||
-    isPnpmPatchInput(path) ||
+    isPnpmJobInput(path) ||
     path === workspaceNodeHelper ||
     path === relayDigestVectors ||
     siteLogo.test(path) ||
@@ -723,7 +716,6 @@ export function isWorkspaceInput(path) {
     // TypeScript tasks compile it.
     path.startsWith("scripts/dev/e2e-api/") ||
     path.startsWith(rspressE2eSupport) ||
-    isWorkspaceManifest(path) ||
     new RegExp(`^(${workspaceRoots.join("|")})/[^/]+/`).test(path) ||
     workspacePackageDirs.some(
       (dir) =>
@@ -774,18 +766,6 @@ const protoTypeScriptPackageInput =
 // the real components, so every path of the package (sources, tests, rstest
 // and TypeScript configuration) selects the Go checks.
 const ownsandSdkPackage = "packages/ownsand-sdk/";
-
-// The go-test and protos jobs install the workspace dependencies with the
-// Node.js runtime of `.nvmrc`, so the workspace manifests and the lockfile
-// change what the TypeScript SDK end-to-end test and the protobuf generators
-// run with. The workflow defines the jobs' steps, services and caches.
-const goWorkspaceInputs = new Set([
-  ".github/workflows/ci-go.yml",
-  ".nvmrc",
-  "package.json",
-  "pnpm-lock.yaml",
-  "pnpm-workspace.yaml",
-]);
 
 // The schema migrations, embedded into each service and applied by the
 // Postgres-backed tests (and the OwnSand end-to-end suite) that the go-test
@@ -916,7 +896,9 @@ export function isGoInput(path) {
     path.endsWith(".proto") ||
     protoInputs.has(path) ||
     protoTypeScriptPackageInput.test(path) ||
-    goWorkspaceInputs.has(path) ||
+    path === ".github/workflows/ci-go.yml" ||
+    // The OwnSand SDK e2e and protobuf generation jobs install the workspace.
+    isPnpmJobInput(path) ||
     path.startsWith(ownsandSdkPackage) ||
     goMigrations.test(path) ||
     isGatewayGoInput(path) ||
@@ -999,9 +981,7 @@ const delidevBuildInputs = new Set([
   "go.mod",
   "go.sum",
   "rust-toolchain",
-  // The Node.js version of the builds, and the script of the workflow that
-  // stages the bundles, with the module that it imports.
-  ".nvmrc",
+  // The script that stages the bundles, with the module that it imports.
   "scripts/ci/delidev-release.mjs",
   "scripts/ci/workspace-node.mjs",
 ]);
@@ -1009,6 +989,7 @@ const delidevBuildInputs = new Set([
 export function isDelidevBuildInput(path) {
   return (
     delidevBuildInputs.has(path) ||
+    isPnpmJobInput(path) ||
     // The Go packages and the generated protocol of the `byoa` command.
     (/^(?:go\/byoa|internal|protos\/delino\/byoa\/v1)\/.+\.go$/.test(path) &&
       !path.endsWith("_test.go")) ||
@@ -1023,7 +1004,6 @@ export function isDelidevBuildInput(path) {
 
 const linoBuildInputs = new Set([
   ".github/workflows/ci-lino.yml",
-  ".nvmrc",
   "Cargo.lock",
   "Cargo.toml",
   "rust-toolchain",
@@ -1039,6 +1019,7 @@ const linoBuildInputs = new Set([
 export function isLinoBuildInput(path) {
   return (
     linoBuildInputs.has(path) ||
+    isPnpmJobInput(path) ||
     (/^(?:apps\/lino|apps\/delidev\/license-texts|crates\/native-session)\//.test(
       path,
     ) &&
@@ -1057,12 +1038,8 @@ const licenseInputs = new Set([
   "LICENSE-APACHE",
   "go.mod",
   "go.sum",
-  "package.json",
-  "pnpm-lock.yaml",
-  "pnpm-workspace.yaml",
   "scripts/ci/dependency-licenses.json",
   "scripts/ci/dependency-licenses.mjs",
-  ".nvmrc",
   "rust-toolchain",
   // The check imports `scripts/dev/check-changed.mjs`, which loads the planner.
   "scripts/dev/check-changed.mjs",
@@ -1080,7 +1057,7 @@ const licenseInputs = new Set([
 export function isLicenseInput(path) {
   return (
     licenseInputs.has(path) ||
-    isWorkspaceManifest(path) ||
+    isPnpmJobInput(path) ||
     /(^|\/)Cargo\.(toml|lock)$/.test(path)
   );
 }
@@ -1117,7 +1094,7 @@ export function plan(cwd, base, head, { includeUntracked = false } = {}) {
   // non-regular working-tree entry selects formatting. The `format`
   // job's formatter checks the exclusions and gives the verdict. Both Defer
   // policies let this selection finish synchronously without an Rstack child.
-  const format =
+  const changedFormatting =
     changedFormatFiles(
       cwd,
       base,
@@ -1144,6 +1121,7 @@ export function plan(cwd, base, head, { includeUntracked = false } = {}) {
       maxBuffer: 32 * 1024 * 1024,
     },
   ).split("\0");
+  const format = changedFormatting || paths.some(isPnpmJobInput);
   // A deleted or renamed skill test has no file at head, and `node --test`
   // fails on a path that does not exist.
   const root = repositoryRoot(cwd);
@@ -1167,7 +1145,7 @@ export function plan(cwd, base, head, { includeUntracked = false } = {}) {
     (path) =>
       changesetInputs.has(path) ||
       path.startsWith(".changeset/") ||
-      isWorkspaceManifest(path) ||
+      isPnpmJobInput(path) ||
       releaseInputs.has(path) ||
       releaseDirectories.some(
         (directory) => path === directory || path.startsWith(`${directory}/`),
