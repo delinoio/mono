@@ -222,7 +222,12 @@ export function MemoryPanel({
   // A saved confirmation belongs to the saved document, not to a later draft.
   // A failed background read with a new draft reports the read failure and
   // keeps the draft unsaved.
-  const savedNotRefreshed = save.isSuccess && current.isRefetchError && !draft;
+  const deletionSearchFailed =
+    save.data?.memory?.markdown === "" && searchActive && matches.isError;
+  const savedNotRefreshed =
+    save.isSuccess &&
+    !draft &&
+    (current.isRefetchError || deletionSearchFailed);
   // A failed read hides the newer revision of a rejected save conflict too.
   const conflictNotRefreshed =
     current.isRefetchError && save.error?.code === Code.Aborted;

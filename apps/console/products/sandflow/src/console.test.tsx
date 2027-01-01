@@ -3715,19 +3715,24 @@ test("drops the cached results of earlier searches when the memory is deleted", 
   expect(screen.queryByText(messages.empty)).toBeNull();
 });
 
-test("refreshes the visible search and current document when retrying a failed deletion refresh", async () => {
+test("keeps retry available until both memory reads recover after deletion", async () => {
   let head = { revision: 2, markdown: "Current notes" };
-  let offline = false;
-  const searches: string[] = [];
+  let currentOffline = false;
+  let searchError = "";
+  const reads: string[] = [];
   mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
     listMemory: ({ query }) => {
-      if (query) searches.push(query);
-      if (offline) throw new ConnectError("offline", Code.Unavailable);
+      reads.push(query);
+      if (query && searchError)
+        throw new ConnectError(searchError, Code.Internal);
+      if (!query && currentOffline)
+        throw new ConnectError("document offline", Code.Internal);
       return { memories: head.markdown ? [head] : [] };
     },
     saveMemory: (request) => {
       head = { revision: head.revision + 1, markdown: request.markdown };
-      offline = true;
+      currentOffline = true;
+      searchError = "search offline";
       return { memory: head };
     },
   });
@@ -3746,16 +3751,29 @@ test("refreshes the visible search and current document when retrying a failed d
     );
   });
   await screen.findByText(messages.savedNotRefreshed);
-  offline = false;
-  const retried = searches.length;
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: messages.retry }));
-  });
-  await waitFor(() =>
-    expect(screen.queryByText(messages.savedNotRefreshed)).toBeNull(),
+  await screen.findByText(/search offline/);
+  expect(screen.queryByText("Current notes", { selector: "pre" })).toBeNull();
+
+  const retry = async () => {
+    reads.length = 0;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+    });
+    expect(reads).toEqual(expect.arrayContaining(["", "notes"]));
+  };
+  currentOffline = false;
+  searchError = "search still offline";
+  await retry();
+  await screen.findByText(/search still offline/);
+  expect(screen.queryByText("Current notes", { selector: "pre" })).toBeNull();
+  expect(screen.getByRole("button", { name: messages.retry })).toHaveProperty(
+    "disabled",
+    false,
   );
+
+  searchError = "";
+  await retry();
   await screen.findByText(messages.empty);
-  expect(searches.length).toBeGreaterThan(retried);
   expect(screen.queryByText("Current notes", { selector: "pre" })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
 });
