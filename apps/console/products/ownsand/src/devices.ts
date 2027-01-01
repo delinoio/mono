@@ -18,6 +18,7 @@ import { isTerminalError, showsFullError } from "./components/ui.tsx";
 import {
   boundaryOf,
   FOLLOW_ALL_PAGES_OPTIONS,
+  markContinuationRejections,
   useFollowAllPages,
 } from "./pagination.ts";
 import { uniqueRows } from "../../../src/shared/pagination.ts";
@@ -30,11 +31,18 @@ export function deviceListOptions(
   transport: Transport,
   organizationId: string,
 ) {
-  return createInfiniteQueryOptions(
+  const options = createInfiniteQueryOptions(
     DeviceService.method.listDevices,
     { organizationId, pageSize: 200, pageToken: "" },
     { transport, ...FOLLOW_ALL_PAGES_OPTIONS },
   );
+  return {
+    ...options,
+    queryFn: markContinuationRejections(
+      options.queryFn,
+      options.initialPageParam,
+    ),
+  };
 }
 
 /** Shares one cached device inventory per organization with the table and pickers. */

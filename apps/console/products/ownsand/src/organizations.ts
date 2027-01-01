@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   createConnectQueryKey,
-  useInfiniteQuery,
+  createInfiniteQueryOptions,
+  useTransport,
 } from "@connectrpc/connect-query";
 import type { Organization } from "@delino/ownsand-protos/v1/organization_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
-import type { QueryClient } from "@tanstack/react-query";
+import { type QueryClient, useInfiniteQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { invalidateServices, LIST_ORGANIZATIONS_REQUEST } from "./api.ts";
 import {
   type FollowedPages,
   FOLLOW_ALL_PAGES_OPTIONS,
+  markContinuationRejections,
   useFollowAllPages,
 } from "./pagination.ts";
 import { uniqueRows } from "../../../src/shared/pagination.ts";
@@ -58,11 +60,20 @@ export interface OrganizationsResult extends FollowedPages {
  * for how transient and terminal errors affect the list.
  */
 export function useOrganizations(): OrganizationsResult {
-  const query = useInfiniteQuery(
+  const transport = useTransport();
+  const options = createInfiniteQueryOptions(
     OrganizationService.method.listOrganizations,
     LIST_ORGANIZATIONS_REQUEST,
-    FOLLOW_ALL_PAGES_OPTIONS,
+    { ...FOLLOW_ALL_PAGES_OPTIONS, transport },
   );
+  const query = useInfiniteQuery({
+    ...options,
+    ...FOLLOW_ALL_PAGES_OPTIONS,
+    queryFn: markContinuationRejections(
+      options.queryFn,
+      options.initialPageParam,
+    ),
+  });
   const pages = useFollowAllPages(query);
   const { data } = query;
 

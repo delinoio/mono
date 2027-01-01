@@ -12,6 +12,7 @@ import {
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { SnapshotState } from "@delino/ownsand-protos/v1/common_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
+import type { ListTemplatesResponse } from "@delino/ownsand-protos/v1/snapshot_pb";
 import {
   act,
   cleanup,
@@ -385,6 +386,194 @@ describe("Snapshots page after the server rejects a Show more token", () => {
       ).toBeTruthy();
       expect(showMore()).toBeNull();
       expect(state.tokens).toEqual([""]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+/**
+ * Serves the Templates list in two 200-row pages: the first page offers `A`
+ * and the second offers `B`. A refresh starts a new walk from the first page;
+ * its second request uses the token of the refreshed first page, which offers
+ * `B` and the server rejects with `invalid_argument`. A manual restart returns
+ * a new continuation token `C`, and the server serves the first page for it.
+ */
+function refreshingTemplateTransport() {
+  const mock = createMockTransport({ extraTemplates: 399 });
+  const state = {
+    tokens: [] as string[],
+    firstPages: 0,
+    secondPageToken: "",
+    failRefreshedFirstPage: false,
+  };
+  const transport: Transport = {
+    ...mock,
+    async unary(m, signal, timeout, header, input, contextValues) {
+      if (m.name !== "ListTemplates") {
+        return mock.unary(m, signal, timeout, header, input, contextValues);
+      }
+      const send = (request: typeof input) =>
+        mock.unary(m, signal, timeout, header, request, contextValues);
+      const request = input as typeof input & {
+        pageSize: number;
+        pageToken: string;
+      };
+      state.tokens.push(request.pageToken);
+      if (request.pageToken === "") {
+        if (state.firstPages === 1 && state.failRefreshedFirstPage) {
+          throw new ConnectError("invalid page request", Code.InvalidArgument);
+        }
+        state.firstPages += 1;
+        if (state.firstPages === 1) {
+          const response = await send({
+            ...request,
+            pageSize: 200,
+            pageToken: "",
+          });
+          const message = response.message as ListTemplatesResponse;
+          state.secondPageToken = message.nextPageToken;
+          message.nextPageToken = "A";
+          return response;
+        }
+        const refreshed = state.firstPages === 2;
+        const response = await send({
+          ...request,
+          pageSize: 200,
+          pageToken: refreshed ? state.secondPageToken : "",
+        });
+        const message = response.message as ListTemplatesResponse;
+        message.nextPageToken = refreshed ? "B" : "C";
+        return response;
+      }
+      if (request.pageToken === "A" && state.firstPages === 1) {
+        const response = await send({
+          ...request,
+          pageSize: 200,
+          pageToken: state.secondPageToken,
+        });
+        const message = response.message as ListTemplatesResponse;
+        message.nextPageToken = "B";
+        return response;
+      }
+      if (request.pageToken === "B") {
+        throw new ConnectError("invalid page token", Code.InvalidArgument);
+      }
+      if (request.pageToken === "C") {
+        const response = await send({
+          ...request,
+          pageSize: 200,
+          pageToken: state.secondPageToken,
+        });
+        const message = response.message as ListTemplatesResponse;
+        message.nextPageToken = "";
+        return response;
+      }
+      throw new ConnectError("unexpected page token", Code.Internal);
+    },
+  };
+  return { transport, state };
+}
+
+describe("Templates page after a background refresh rejects its continuation", () => {
+  test(
+    "keeps the loaded rows, hides Show more and restarts from the first page",
+    async () => {
+      const { transport, state } = refreshingTemplateTransport();
+      renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots?tab=templates`, {
+        transport,
+      });
+      const rows = () =>
+        within(screen.getByRole("list", { name: "Templates" })).getAllByRole(
+          "listitem",
+        );
+      const showMore = () =>
+        screen.queryByRole("button", { name: "Show more templates" });
+      const notShown = "Some templates are not shown yet.";
+
+      await waitFor(() => expect(rows()).toHaveLength(200), WAIT);
+      await click(showMore()!);
+      await waitFor(() => expect(rows()).toHaveLength(400), WAIT);
+      expect(state.tokens).toEqual(["", "A"]);
+      expect(showMore()).not.toBeNull();
+
+      await click(screen.getByRole("link", { name: "Sandboxes" }));
+      await screen.findByRole("heading", { level: 1, name: "Sandboxes" }, WAIT);
+      state.tokens.length = 0;
+      await act(async () => {
+        window.history.back();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+
+      await waitFor(() => expect(state.tokens).toEqual(["", "B"]), WAIT);
+      expect(await screen.findByText(notShown, {}, WAIT)).toBeTruthy();
+      expect(rows()).toHaveLength(400);
+      expect(showMore()).toBeNull();
+      expect(screen.queryByText(/The last refresh failed/)).toBeNull();
+      await settle(60);
+      expect(state.tokens).toEqual(["", "B"]);
+
+      // Leaving and returning to the cached list must not send the rejected
+      // token again before the user restarts from the first page.
+      state.tokens.length = 0;
+      await click(screen.getByRole("link", { name: "Sandboxes" }));
+      await screen.findByRole("heading", { level: 1, name: "Sandboxes" }, WAIT);
+      await act(async () => {
+        window.history.back();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      await screen.findByText(notShown, {}, WAIT);
+      await settle(60);
+      expect(state.tokens).toEqual([]);
+
+      state.tokens.length = 0;
+      await click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(state.tokens).toEqual(["", "C"]), WAIT);
+      await waitFor(
+        () => expect(screen.queryByText(notShown)).toBeNull(),
+        WAIT,
+      );
+      expect(rows()).toHaveLength(400);
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "keeps the refresh failure when the first page rejects with invalid_argument",
+    async () => {
+      const { transport, state } = refreshingTemplateTransport();
+      renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots?tab=templates`, {
+        transport,
+      });
+      const rows = () =>
+        within(screen.getByRole("list", { name: "Templates" })).getAllByRole(
+          "listitem",
+        );
+      const showMore = () =>
+        screen.queryByRole("button", { name: "Show more templates" });
+      const notShown = "Some templates are not shown yet.";
+
+      await waitFor(() => expect(rows()).toHaveLength(200), WAIT);
+      await click(showMore()!);
+      await waitFor(() => expect(rows()).toHaveLength(400), WAIT);
+      expect(state.tokens).toEqual(["", "A"]);
+
+      await click(screen.getByRole("link", { name: "Sandboxes" }));
+      await screen.findByRole("heading", { level: 1, name: "Sandboxes" }, WAIT);
+      state.tokens.length = 0;
+      state.failRefreshedFirstPage = true;
+      await act(async () => {
+        window.history.back();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+
+      await waitFor(() => expect(state.tokens).toEqual([""]), WAIT);
+      expect(
+        await screen.findByText(/The last refresh failed/, {}, WAIT),
+      ).toBeTruthy();
+      expect(rows()).toHaveLength(400);
+      expect(showMore()).not.toBeNull();
+      expect(screen.queryByText(notShown)).toBeNull();
     },
     TEST_TIMEOUT_MS,
   );

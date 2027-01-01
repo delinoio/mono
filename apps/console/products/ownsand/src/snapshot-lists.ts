@@ -25,6 +25,7 @@ import {
   FOLLOW_ALL_PAGES_OPTIONS,
   boundaryOf,
   lastRequestFailedOnLaterPage,
+  markContinuationRejections,
   rejectedContinuationOf,
   useFollowAllPages,
 } from "./pagination.ts";
@@ -61,7 +62,14 @@ export function snapshotListOptions(
       ...FOLLOW_ALL_PAGES_OPTIONS,
     },
   );
-  return { ...options, queryKey: listKey(options.queryKey, surface) };
+  return {
+    ...options,
+    queryKey: listKey(options.queryKey, surface),
+    queryFn: markContinuationRejections(
+      options.queryFn,
+      options.initialPageParam,
+    ),
+  };
 }
 
 /**
@@ -234,7 +242,14 @@ export function templateListOptions(
       ...FOLLOW_ALL_PAGES_OPTIONS,
     },
   );
-  return { ...options, queryKey: listKey(options.queryKey, surface) };
+  return {
+    ...options,
+    queryKey: listKey(options.queryKey, surface),
+    queryFn: markContinuationRejections(
+      options.queryFn,
+      options.initialPageParam,
+    ),
+  };
 }
 
 export function useTemplates(

@@ -47,6 +47,7 @@ import {
   FOLLOW_ALL_PAGES_OPTIONS,
   boundaryOf,
   cancelUncachedList,
+  markContinuationRejections,
   useFollowAllPages,
 } from "../pagination.ts";
 import { uniqueRows } from "../../../../src/shared/pagination.ts";
@@ -163,8 +164,8 @@ export function EnrollmentTokensPage() {
   const refresh = () => invalidateServices(queryClient, DeviceService);
   // The control plane lists tokens in ascending ID order, so a new token is on
   // the last page. Read every page, or it could not be revoked from here.
-  const listOptions = (listOrganizationId: string) =>
-    createInfiniteQueryOptions(
+  const listOptions = (listOrganizationId: string) => {
+    const options = createInfiniteQueryOptions(
       DeviceService.method.listEnrollmentTokens,
       { organizationId: listOrganizationId, pageSize: 200, pageToken: "" },
       {
@@ -172,6 +173,14 @@ export function EnrollmentTokensPage() {
         ...FOLLOW_ALL_PAGES_OPTIONS,
       },
     );
+    return {
+      ...options,
+      queryFn: markContinuationRejections(
+        options.queryFn,
+        options.initialPageParam,
+      ),
+    };
+  };
   const list = useInfiniteQuery({
     ...listOptions(organizationId),
     ...FOLLOW_ALL_PAGES_OPTIONS,

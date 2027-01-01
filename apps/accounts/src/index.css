@@ -566,8 +566,18 @@ h2 {
     width: 100%;
   }
 
+  /* Keep the localized amount and its credit unit on one line. A row
+     narrower than the amount scrolls the amount horizontally instead of
+     clipping the unit at the list edge. */
   .ledger-row .amount {
-    white-space: normal;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  /* The running balance wraps inside the row even when its prefix and
+     number have no break opportunity in a wide fallback font. */
+  .ledger-row .list-amount > .muted {
+    max-width: 100%;
     overflow-wrap: anywhere;
   }
 }
