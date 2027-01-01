@@ -9,6 +9,7 @@ function assess(pr, allowAutoMerge) {
   if (pr.state !== "open") return ["error", "state"];
   if (pr.isDraft === true) return ["hold", "draft"];
   const statuses = ["passed", "pending", "failed"];
+  const trailers = pr.trailers ?? "passed";
   const fields = {
     head: typeof pr.head === "string" && /^[a-f0-9]{40}$/.test(pr.head),
     headBranch: typeof pr.headBranch === "string" && pr.headBranch.length > 0,
@@ -25,10 +26,18 @@ function assess(pr, allowAutoMerge) {
       (pr.highRisk === false && pr.independent === "not-required"),
     unresolved: Array.isArray(pr.unresolved),
     mergeability: ["clean", "pending", "conflict"].includes(pr.mergeability),
+    trailers: trailers === "passed" || trailers === "failed",
   };
   const missing = Object.keys(fields).filter((key) => !fields[key]);
   if (missing.length) return ["error", ...missing];
-  const checks = ["ci", "codex", "codspeed", "independent", "mergeability"];
+  const checks = [
+    "ci",
+    "codex",
+    "codspeed",
+    "independent",
+    "mergeability",
+    "trailers",
+  ];
   const failures = checks.filter((key) =>
     ["failed", "conflict"].includes(pr[key]),
   );

@@ -221,3 +221,15 @@ test("review quota still enforces other checks, stacks and validation", () => {
   assert.equal(single({ codex: "quota", head: "bad" }).verdict, "error");
   assert.equal(single({ codex: "quota", baseBranch: "other" }).verdict, "hold");
 });
+
+test("missing AI commit trailers block merge and disable unsafe auto-merge", () => {
+  assert.equal(single({ trailers: "passed" }).verdict, "merge");
+  const missing = single({ trailers: "failed", autoMergeEnabled: true });
+  assert.equal(missing.verdict, "repair");
+  assert.deepEqual(missing.reasons, ["trailers"]);
+  assert.equal(missing.disableAutoMerge, true);
+  const bad = single({ trailers: "pending", autoMergeEnabled: true });
+  assert.equal(bad.verdict, "error");
+  assert.deepEqual(bad.reasons, ["trailers"]);
+  assert.equal(bad.disableAutoMerge, true);
+});
