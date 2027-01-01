@@ -40,6 +40,7 @@ import {
   DeviceService,
   GetAgentVersionPolicyResponseSchema,
   type GetDeviceResponse,
+  type ListDevicesResponse,
   type UpdateAgentVersionPolicyRequest,
 } from "@delino/ownsand-protos/v1/device_pb";
 import type {
@@ -78,6 +79,10 @@ import {
   LONG_KEY_PREFIX,
 } from "./api-key-collision-fixture.ts";
 import { revokeCollisionTransport } from "../src/mock/revoke-collision-fixture.ts";
+import {
+  DEVICE_METER_FIXTURE,
+  withEmptyVcpuMeter,
+} from "./device-meter-fixture.ts";
 import { organizationUuidTransport } from "./organization-uuid-fixture.ts";
 import {
   LAST_KNOWN_STATE_SWITCH_FIXTURE,
@@ -864,6 +869,42 @@ export function createMockTransport(): Transport {
   return {
     ...base,
     async unary(method, signal, timeout, header, input, contextValues) {
+      if (
+        sessionStorage.getItem(DEVICE_METER_FIXTURE) === "empty-vcpu" &&
+        (method.name === "GetDevice" || method.name === "ListDevices")
+      ) {
+        const response = await base.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+        if (method.name === "GetDevice") {
+          const { device } = response.message as GetDeviceResponse;
+          if (device?.deviceId !== MOCK_IDS.buildBox) return response;
+          return {
+            ...response,
+            message: {
+              ...response.message,
+              device: withEmptyVcpuMeter(device),
+            },
+          } as typeof response;
+        }
+        const { devices } = response.message as ListDevicesResponse;
+        return {
+          ...response,
+          message: {
+            ...response.message,
+            devices: devices.map((device) =>
+              device.deviceId === MOCK_IDS.buildBox
+                ? withEmptyVcpuMeter(device)
+                : device,
+            ),
+          },
+        } as typeof response;
+      }
       if (snapshotExportRefresh && method.name === "ExportSnapshot") {
         const response = await base.unary(
           method,

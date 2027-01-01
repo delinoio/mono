@@ -399,6 +399,7 @@ h2[tabindex="-1"]:focus {
 .meter-bar-track {
   width: 100%;
   height: 6px;
+  border: 1px solid var(--dui-color-border);
   border-radius: 999px;
   background: var(--dui-color-neutral-hover);
   overflow: hidden;
@@ -434,6 +435,7 @@ h2[tabindex="-1"]:focus {
   width: 100%;
   max-width: 140px;
   height: 4px;
+  border: 1px solid var(--dui-color-border);
   border-radius: 999px;
   background: var(--dui-color-neutral-hover);
   overflow: hidden;
