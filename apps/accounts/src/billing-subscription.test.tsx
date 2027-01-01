@@ -313,6 +313,101 @@ describe("subscription", () => {
   });
 });
 
+describe("paid period boundary", () => {
+  const PERIOD_END = new Date(2026, 11, 27, 12);
+  const NOW = new Date(PERIOD_END.getTime() - 10_000);
+  const SETTLE_MS = 100;
+
+  async function advance(ms: number) {
+    await act(async () => {
+      await rs.advanceTimersByTimeAsync(ms);
+      await new Promise((resolve) =>
+        rs.getRealTimers().setTimeout(resolve, 20),
+      );
+    });
+  }
+
+  async function renderBeforePeriodEnd() {
+    rs.useFakeTimers({
+      now: NOW,
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "Date",
+      ],
+    });
+    const api = createFakeApi();
+    api.now = () => Date.now();
+    api.accounts.get(ACCOUNT_ID)!.subscription = {
+      status: SubscriptionStatus.ACTIVE,
+      periodEnd: PERIOD_END,
+      cancelAtPeriodEnd: true,
+    };
+    renderApp(ACCOUNT_PATH, { api });
+    await advance(SETTLE_MS);
+    await advance(SETTLE_MS);
+    return api;
+  }
+
+  test("updates the subscription when the paid period ends while mounted", async () => {
+    const api = await renderBeforePeriodEnd();
+    const card = screen.getByRole("region", { name: "Subscription" });
+    expect(within(card).getByText("Ends on Dec 27, 2026.")).toBeTruthy();
+    expect(within(card).queryByText(/^The paid period ended on /)).toBeNull();
+    const resume = within(card).getByRole("button", {
+      name: "Resume subscription",
+    }) as HTMLButtonElement;
+    expect(resume.disabled).toBe(false);
+
+    const remaining = PERIOD_END.getTime() - Date.now();
+    expect(remaining).toBeGreaterThan(0);
+    await advance(remaining - 1);
+    expect(within(card).getByText("Ends on Dec 27, 2026.")).toBeTruthy();
+    expect(resume.disabled).toBe(false);
+
+    await advance(1);
+    expect(
+      within(card).getByText("The paid period ended on Dec 27, 2026."),
+    ).toBeTruthy();
+    expect(
+      within(card).getByText(
+        "Linked organizations can no longer use paid features.",
+      ),
+    ).toBeTruthy();
+    expect(within(card).queryByText("Ends on Dec 27, 2026.")).toBeNull();
+    expect(resume.disabled).toBe(true);
+    expect(calls(api, "ResumeSubscription")).toEqual([]);
+  });
+
+  test("rechecks the paid period deadline before sending ResumeSubscription", async () => {
+    const api = await renderBeforePeriodEnd();
+    const card = screen.getByRole("region", { name: "Subscription" });
+    const resume = within(card).getByRole("button", {
+      name: "Resume subscription",
+    }) as HTMLButtonElement;
+    expect(resume.disabled).toBe(false);
+
+    // The browser clock passes the deadline before the boundary timer runs.
+    rs.setSystemTime(PERIOD_END.getTime() + 1_000);
+    await act(async () => {
+      fireEvent.click(resume);
+    });
+
+    expect(calls(api, "ResumeSubscription")).toEqual([]);
+    expect(
+      within(card).getByText("The paid period ended on Dec 27, 2026."),
+    ).toBeTruthy();
+    expect(
+      within(card).getByText(
+        "Linked organizations can no longer use paid features.",
+      ),
+    ).toBeTruthy();
+    expect(resume.disabled).toBe(true);
+  });
+});
+
 describe("pending subscription polling", () => {
   /** The subscription poll interval of the overview. */
   const POLL_MS = 2000;

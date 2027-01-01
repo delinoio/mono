@@ -96,6 +96,51 @@ export const ACTIVATION_CREDIT_WAIT_MS = 2 * 60 * 1000;
 export const TOP_UP_CREDIT_POLL_MS = 10_000;
 
 const SUBSCRIPTION_CREDIT_CAP_USD_MICROS = usd(10n);
+/** Browsers fire a longer `setTimeout` delay immediately. */
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+/**
+ * Tracks whether a paid period end has passed while the component stays
+ * mounted. The boundary timer updates the rendered state when the recorded end
+ * time passes, and the returned recheck lets an action handler validate the
+ * deadline again before it sends a request.
+ */
+function usePaidPeriodEnded(periodEndMs: number | undefined) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (periodEndMs === undefined) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const update = () => {
+      clearTimeout(timer);
+      const now = Date.now();
+      setNowMs((previous) => (previous === now ? previous : now));
+      const remaining = periodEndMs - now;
+      if (remaining > 0) {
+        timer = setTimeout(update, Math.min(remaining, MAX_TIMEOUT_MS));
+      }
+    };
+    update();
+    // A background tab can delay timers, so catch up when the tab returns.
+    const refreshOnVisible = () => {
+      if (document.visibilityState === "visible") update();
+    };
+    document.addEventListener("visibilitychange", refreshOnVisible);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refreshOnVisible);
+    };
+  }, [periodEndMs]);
+
+  return {
+    ended:
+      periodEndMs !== undefined && periodEndMs <= Math.max(nowMs, Date.now()),
+    recheck: () => {
+      const now = Date.now();
+      setNowMs((previous) => (previous === now ? previous : now));
+      return periodEndMs !== undefined && periodEndMs <= now;
+    },
+  };
+}
 
 /** The overview section: balance + subscription hero, credit grants and linked orgs. */
 export function OverviewSection() {
@@ -317,16 +362,17 @@ function SubscriptionCard() {
   const canCancel = canPay && current && sub?.cancelAtPeriodEnd === false;
   const cancelOpen = canCancel && canceling;
   if (canceling && !cancelOpen) setCanceling(false);
-  const paidPeriodEnded =
+  const paidPeriodEndMs =
     current &&
     sub?.currentPeriodEnd !== undefined &&
-    timestampMs(sub.currentPeriodEnd) <= Date.now();
+    (status === SubscriptionStatus.PAST_DUE || sub?.cancelAtPeriodEnd === true)
+      ? timestampMs(sub.currentPeriodEnd)
+      : undefined;
   // A scheduled cancellation stays stored as ACTIVE until the server records
   // the cancellation event, but billing stops counting it as active at the
   // period end. Show that effective end and disable resuming it.
-  const paidServiceEnded =
-    paidPeriodEnded &&
-    (status === SubscriptionStatus.PAST_DUE || sub?.cancelAtPeriodEnd === true);
+  const { ended: paidPeriodEnded, recheck: recheckPaidPeriodEnd } =
+    usePaidPeriodEnded(paidPeriodEndMs);
 
   // End the checkout lifetime as soon as a committed view loses payment
   // access, changes accounts, or unmounts. Keep the guard in the scope so
@@ -435,7 +481,7 @@ function SubscriptionCard() {
         <>
           <p>
             {t(
-              paidServiceEnded
+              paidPeriodEnded
                 ? "subscription.paidPeriodEndedOn"
                 : sub.cancelAtPeriodEnd
                   ? "subscription.endsOn"
@@ -443,7 +489,7 @@ function SubscriptionCard() {
               { date: formatDate(sub.currentPeriodEnd, lang) },
             )}
           </p>
-          {paidServiceEnded ? (
+          {paidPeriodEnded ? (
             <p>{t("subscription.paidFeaturesEnded")}</p>
           ) : null}
         </>
@@ -478,6 +524,7 @@ function SubscriptionCard() {
               pendingAnnouncement={t("common.loading")}
               disabled={paidPeriodEnded}
               onClick={async () => {
+                if (recheckPaidPeriodEnd()) return;
                 try {
                   const resumed = await resume.mutateAsync({
                     billingAccountId,
