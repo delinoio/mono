@@ -11,7 +11,7 @@ import {
 import { attemptOrder, candidateWeight } from "../alias-route-order";
 import { canOperate, execute, friendly, type Values } from "../operations";
 import { plural, t } from "../i18n";
-import { ResultContent } from "../result";
+import { hasRoutePreview, ResultContent } from "../result";
 import {
   Badge,
   EmptyState,
@@ -102,18 +102,21 @@ function RouteDecision({ data }: { data: Values }) {
           >
             {routes.map((route, index) => {
               const quote = quotes[index];
-              const unknown =
+              // A quote with unavailable pricing is not a zero charge.
+              const unpriced =
                 quote?.Known === false || Boolean(route.UnknownCost);
-              const cost = unknown
-                ? t("overview.unknown")
+              const expected = unpriced
+                ? t("usage.unpriced")
                 : formatMicroUSD(quote?.Expected ?? route.Cost);
+              const maximum = unpriced
+                ? t("usage.unpriced")
+                : formatMicroUSD(quote?.Maximum ?? route.Cost);
               const meta = [
                 route.Key
                   ? t("aliases.key", { key: String(route.Key) })
                   : route.Pool
                     ? t("aliases.accountPool")
                     : null,
-                t("aliases.estimatedCost", { cost }),
               ].filter(Boolean);
               const chosen = accepted && index === selected;
               return (
@@ -122,7 +125,19 @@ function RouteDecision({ data }: { data: Values }) {
                     <span className="cell-strong cell-mono">
                       {candidateLabel(route)}
                     </span>
-                    <span className="caption">{meta.join(" · ")}</span>
+                    {meta.length > 0 && (
+                      <span className="caption">{meta.join(" · ")}</span>
+                    )}
+                    <dl className="kv-compact">
+                      <div className="kv-row">
+                        <dt>{t("result.expectedCost")}</dt>
+                        <dd className="cell-numeric">{expected}</dd>
+                      </div>
+                      <div className="kv-row">
+                        <dt>{t("result.maximumCost")}</dt>
+                        <dd className="cell-numeric">{maximum}</dd>
+                      </div>
+                    </dl>
                   </div>
                   <Badge tone={chosen ? BadgeTone.Success : BadgeTone.Neutral}>
                     {chosen
@@ -625,7 +640,11 @@ export function AliasesPage({
                   description={t("aliases.chooseAVirtualKeyAnd")}
                 />
               )}
-              {simResult && <RawJsonDetails value={simResult.data} />}
+              {simResult &&
+                (isRouteDecision(simResult.data) ||
+                  !hasRoutePreview(simResult.data)) && (
+                  <RawJsonDetails value={simResult.data} />
+                )}
             </article>
           </div>
         )}
