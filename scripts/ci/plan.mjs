@@ -309,8 +309,8 @@ const e2eInputs = new Set([
 // The app e2e suites render sources from these workspace dependencies, direct
 // and transitive, in a browser. A change inside one of these packages changes
 // the app behavior without touching an `apps/<app>/` path. Keep this list equal
-// to the directories of the workspace dependencies of the browser-tested apps
-// (the apps outside `e2eExcludedApps`) and of those dependencies;
+// to the directories of the workspace dependencies of the apps outside
+// `e2eExcludedApps` and of those dependencies;
 // plan-checks.test.mjs cross-checks it against the package manifests, because
 // the planner runs without installing dependencies and cannot derive it itself.
 // `packages/byoa-tauri/` and `protos/delino/lino/` are dependencies only of the
@@ -366,8 +366,8 @@ function isE2eAppInput(path) {
 // on have no browser suite consumer, so their sources cannot change a browser
 // test job. Like the native apps, their manifests and Turbo configurations
 // stay inputs: every browser job installs the workspace and loads its task
-// graph. plan-checks.test.mjs fails when one of them gains a browser-tested
-// dependent or another workspace package becomes native-only.
+// graph. plan-checks.test.mjs fails when one of them gains a dependent outside
+// `e2eExcludedApps` or another workspace package becomes native-only.
 export const e2eExcludedPackages = [
   "packages/byoa-tauri/",
   "protos/delino/lino/",

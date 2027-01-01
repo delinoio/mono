@@ -649,8 +649,8 @@ function assertE2eWorkspacePackages(packages, plannerPackages) {
     packages.map(({ dir, manifest }) => [dir, manifest]),
   );
   const expected = new Set();
-  // The browser-tested apps, followed by each workspace package that they
-  // reach.
+  // The apps outside `e2eExcludedApps`, followed by each workspace package that
+  // they reach.
   const pending = packages.filter(
     ({ dir }) =>
       dir.startsWith("apps/") && !e2eExcludedApps.includes(`${dir}/`),
@@ -728,6 +728,8 @@ test("the native-only workspace packages are the dependencies of the excluded ap
       for (const targetDir of workspaceDependencyDirs(packages, dir, manifest, [
         "dependencies",
         "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
       ])) {
         targets.add(targetDir);
         if (visited.has(targetDir)) continue;
@@ -743,6 +745,19 @@ test("the native-only workspace packages are the dependencies of the excluded ap
     .map((dir) => `${dir}/`)
     .sort();
   assert.deepEqual(nativeOnly, [...e2eExcludedPackages].sort());
+  for (const prefix of e2eExcludedPackages) {
+    const dir = prefix.replace(/\/$/, "");
+    const excluded = packages.find((pkg) => pkg.dir === dir);
+    assert.ok(excluded, `${dir} is not a workspace package`);
+    // A browser suite reads the package, so it has to select the browser jobs.
+    assert.deepEqual(
+      Object.keys(excluded.manifest.scripts ?? {}).filter((script) =>
+        script.startsWith("test:e2e"),
+      ),
+      [],
+      `${dir} has a browser suite: remove it from e2eExcludedPackages`,
+    );
+  }
 });
 
 test("native-only workspace package sources do not select the e2e suites", () => {
