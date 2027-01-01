@@ -304,6 +304,8 @@
   "providerKeys.usersCount.one": "{count} Benutzer",
   "providerKeys.usersCount.other": "{count} Benutzer",
   "providerKeys.inspect": "{name} prüfen",
+  "providerKeys.rotate": "{name} rotieren",
+  "providerKeys.revoke": "{name} widerrufen",
   "providerKeys.secretsAreNeverDisplayedAfter": "Secrets werden nach der Registrierung nie angezeigt. Verwenden Sie „Rotieren“ mit demselben Schlüsselnamen, um Zugangsdaten zu ersetzen, ohne die Einschränkungen zu ändern.",
   "routing.stateActive": "Aktiv",
   "routing.stateCooldown": "Abkühlphase",

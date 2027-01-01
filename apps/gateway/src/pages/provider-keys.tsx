@@ -391,6 +391,7 @@ export function ProviderKeysPage({
                               <button
                                 type="button"
                                 className="link"
+                                aria-label={t("providerKeys.rotate", { name })}
                                 onClick={() =>
                                   open({
                                     action: "credential.set",
@@ -426,6 +427,7 @@ export function ProviderKeysPage({
                               <button
                                 type="button"
                                 className="danger-subtle small"
+                                aria-label={t("providerKeys.revoke", { name })}
                                 onClick={() =>
                                   open({
                                     action: "credential.revoke",
