@@ -172,7 +172,9 @@ Delino Gateway를 업데이트하려면 먼저 [Delino Gateway 가이드](/ko/gu
 
 ## 제거 {#uninstall}
 
-1. 실행 파일을 삭제하세요. Linux 및 macOS에서는 다음 명령어를 사용하세요.
+1. 도구에서 사용한 키를 폐기하세요. OwnSand와 SandRun은 콘솔에서 **API 키**를 열어 폐기합니다. SandCrew와 SandFlow는 실행 파일과 설정 디렉터리를 삭제하기 전에 Logto 사용자로 로그인한 상태에서 `delino sandcrew api-key revoke <api-key-id>` 또는 `delino sandflow api-key revoke <api-key-id>`를 실행하세요.
+
+2. 실행 파일을 삭제하세요. Linux 및 macOS에서는 다음 명령어를 사용하세요.
 
    ```sh
    sudo rm /usr/local/bin/delino
@@ -180,15 +182,13 @@ Delino Gateway를 업데이트하려면 먼저 [Delino Gateway 가이드](/ko/gu
 
    Windows에서는 `%LOCALAPPDATA%\Programs\Delino`에서 `delino.exe`를 삭제하세요.
 
-2. 설정 디렉터리가 있으면 삭제하세요.
+3. 설정 디렉터리가 있으면 삭제하세요.
 
    | 시스템  | 디렉터리                               |
    | ------- | -------------------------------------- |
    | Linux   | `~/.config/delino`                     |
    | macOS   | `~/Library/Application Support/delino` |
    | Windows | `%AppData%\delino`                     |
-
-3. 도구에서 사용한 키를 폐기하세요. OwnSand와 SandRun은 콘솔에서 **API 키**를 열어 폐기합니다. SandCrew와 SandFlow는 실행 파일을 삭제하기 전에 Logto 사용자로 로그인한 상태에서 `delino sandcrew api-key revoke <api-key-id>` 또는 `delino sandflow api-key revoke <api-key-id>`를 실행하세요.
 
 기기 에이전트를 제거하기 전에 OwnSand 콘솔에서 해당 기기를 제거하세요. 기기에 대한 자세한 내용은 [OwnSand 가이드](/ko/guide/ownsand)를 참조하세요.
 

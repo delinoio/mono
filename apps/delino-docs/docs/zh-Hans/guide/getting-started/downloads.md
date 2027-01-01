@@ -172,7 +172,9 @@ sudo systemctl restart ownsand-agent
 
 ## 卸载 {#uninstall}
 
-1. 删除可执行文件。在 Linux 和 macOS 上：
+1. 撤销该工具使用的密钥。对于 OwnSand 和 SandRun，请在控制台中打开 **API 密钥**。对于 SandCrew 和 SandFlow，请在删除可执行文件和设置目录之前，以 Logto 用户身份登录并运行 `delino sandcrew api-key revoke <api-key-id>` 或 `delino sandflow api-key revoke <api-key-id>`。
+
+2. 删除可执行文件。在 Linux 和 macOS 上：
 
    ```sh
    sudo rm /usr/local/bin/delino
@@ -180,15 +182,13 @@ sudo systemctl restart ownsand-agent
 
    在 Windows 上，从 `%LOCALAPPDATA%\Programs\Delino` 中删除 `delino.exe`。
 
-2. 如果存在设置目录，请将其删除：
+3. 如果存在设置目录，请将其删除：
 
    | 系统    | 目录                                   |
    | ------- | -------------------------------------- |
    | Linux   | `~/.config/delino`                     |
    | macOS   | `~/Library/Application Support/delino` |
    | Windows | `%AppData%\delino`                     |
-
-3. 撤销该工具使用的密钥。对于 OwnSand 和 SandRun，请在控制台中打开 **API 密钥**。对于 SandCrew 和 SandFlow，请在删除可执行文件之前，以 Logto 用户身份登录并运行 `delino sandcrew api-key revoke <api-key-id>` 或 `delino sandflow api-key revoke <api-key-id>`。
 
 卸载设备代理程序之前，请先在 OwnSand 控制台中移除该设备。有关设备的更多信息，请参阅 [OwnSand 指南](/zh-Hans/guide/ownsand)。
 

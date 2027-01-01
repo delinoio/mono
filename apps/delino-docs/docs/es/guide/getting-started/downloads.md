@@ -172,7 +172,9 @@ Para actualizar Delino Gateway, lea primero la [guía de Delino Gateway](/es/gui
 
 ## Desinstalar {#uninstall}
 
-1. Elimine el archivo ejecutable. En Linux y macOS:
+1. Revoque la clave que usaba la herramienta. Para OwnSand y SandRun, abra **Claves de API** en la consola. Para SandCrew y SandFlow, ejecute `delino sandcrew api-key revoke <api-key-id>` o `delino sandflow api-key revoke <api-key-id>` con sesión iniciada como usuario de Logto antes de eliminar el archivo ejecutable y el directorio de configuración.
+
+2. Elimine el archivo ejecutable. En Linux y macOS:
 
    ```sh
    sudo rm /usr/local/bin/delino
@@ -180,15 +182,13 @@ Para actualizar Delino Gateway, lea primero la [guía de Delino Gateway](/es/gui
 
    En Windows, elimine `delino.exe` de `%LOCALAPPDATA%\Programs\Delino`.
 
-2. Elimine el directorio de configuración, si existe:
+3. Elimine el directorio de configuración, si existe:
 
    | Sistema | Directorio                             |
    | ------- | -------------------------------------- |
    | Linux   | `~/.config/delino`                     |
    | macOS   | `~/Library/Application Support/delino` |
    | Windows | `%AppData%\delino`                     |
-
-3. Revoque la clave que usaba la herramienta. Para OwnSand y SandRun, abra **Claves de API** en la consola. Para SandCrew y SandFlow, ejecute `delino sandcrew api-key revoke <api-key-id>` o `delino sandflow api-key revoke <api-key-id>` con sesión iniciada como usuario de Logto antes de eliminar el archivo ejecutable.
 
 Antes de desinstalar el agente de dispositivo, elimine el dispositivo en la consola de OwnSand. Consulte la [guía de OwnSand](/es/guide/ownsand) para obtener más información sobre los dispositivos.
 

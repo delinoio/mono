@@ -172,7 +172,9 @@ Delino Gateway を更新する場合は、先に [Delino Gateway ガイド](/ja/
 
 ## アンインストール {#uninstall}
 
-1. 実行ファイルを削除します。Linux と macOS では、次のコマンドを実行してください。
+1. ツールが使用していたキーを失効させます。OwnSand と SandRun の場合は、コンソールで **API キー**を開きます。SandCrew と SandFlow の場合は、実行ファイルと設定ディレクトリを削除する前に、Logto ユーザーとしてログインした状態で `delino sandcrew api-key revoke <api-key-id>` または `delino sandflow api-key revoke <api-key-id>` を実行してください。
+
+2. 実行ファイルを削除します。Linux と macOS では、次のコマンドを実行してください。
 
    ```sh
    sudo rm /usr/local/bin/delino
@@ -180,15 +182,13 @@ Delino Gateway を更新する場合は、先に [Delino Gateway ガイド](/ja/
 
    Windows では、`%LOCALAPPDATA%\Programs\Delino` から `delino.exe` を削除してください。
 
-2. 設定ディレクトリが存在する場合は削除します。
+3. 設定ディレクトリが存在する場合は削除します。
 
    | システム | ディレクトリ                           |
    | -------- | -------------------------------------- |
    | Linux    | `~/.config/delino`                     |
    | macOS    | `~/Library/Application Support/delino` |
    | Windows  | `%AppData%\delino`                     |
-
-3. ツールが使用していたキーを失効させます。OwnSand と SandRun の場合は、コンソールで **API キー**を開きます。SandCrew と SandFlow の場合は、実行ファイルを削除する前に、Logto ユーザーとしてログインした状態で `delino sandcrew api-key revoke <api-key-id>` または `delino sandflow api-key revoke <api-key-id>` を実行してください。
 
 デバイスエージェントを削除する前に、OwnSand コンソールでデバイスを削除してください。デバイスについて詳しくは、[OwnSand ガイド](/ja/guide/ownsand)をご覧ください。
 
