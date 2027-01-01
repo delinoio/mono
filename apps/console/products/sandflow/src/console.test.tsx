@@ -1218,7 +1218,7 @@ test("keeps the drafts of one workflow across views and never gives them to anot
   });
   await screen.findByRole("heading", { name: "First" });
   enter(messages.triggers, "event");
-  enter(messages.input, '{"draft":true}');
+  enter(messages.runInput, '{"draft":true}');
   tab(messages.edit);
   enter(messages.goal, "Unsaved goal");
   tab(messages.memory);
@@ -1226,7 +1226,7 @@ test("keeps the drafts of one workflow across views and never gives them to anot
   enter("Markdown", "Unsaved notes");
   tab(messages.runs);
   expect(field(messages.triggers)).toBe("event");
-  expect(field(messages.input)).toBe('{"draft":true}');
+  expect(field(messages.runInput)).toBe('{"draft":true}');
   tab(messages.edit);
   expect(field(messages.goal)).toBe("Unsaved goal");
   tab(messages.memory);
@@ -1235,7 +1235,7 @@ test("keeps the drafts of one workflow across views and never gives them to anot
   fireEvent.click(screen.getByRole("button", { name: /^Second/ }));
   await screen.findByRole("heading", { name: "Second" });
   expect(field(messages.triggers)).toBe("manual");
-  expect(field(messages.input)).toBe("{}");
+  expect(field(messages.runInput)).toBe("{}");
   tab(messages.edit);
   expect(field(messages.goal)).toBe("Second goal");
   memory = { revision: 2, markdown: "Other notes" };
@@ -1829,7 +1829,7 @@ test.each(["wide", "compact"])(
         .getByRole("heading", { name: messages.timeline })
         .closest("section") as HTMLElement;
     const draft = '{"ok":true}';
-    fireEvent.change(within(timeline()).getByLabelText(messages.input), {
+    fireEvent.change(within(timeline()).getByLabelText(messages.eventInput), {
       target: { value: draft },
     });
     runs = [
@@ -1857,15 +1857,21 @@ test.each(["wide", "compact"])(
       within(timeline()).getByText("run-second", { selector: "code" }),
     ).toBeTruthy();
     expect(
-      (within(timeline()).getByLabelText(messages.input) as HTMLInputElement)
-        .value,
+      (
+        within(timeline()).getByLabelText(
+          messages.eventInput,
+        ) as HTMLInputElement
+      ).value,
     ).toBe(draft);
     if (viewport === "compact")
       fireEvent.change(picker(), { target: { value: "run-second" } });
     else fireEvent.click(within(choices()).getByText("n-second"));
     expect(
-      (within(timeline()).getByLabelText(messages.input) as HTMLInputElement)
-        .value,
+      (
+        within(timeline()).getByLabelText(
+          messages.eventInput,
+        ) as HTMLInputElement
+      ).value,
     ).toBe(draft);
   },
 );
@@ -2091,6 +2097,50 @@ test("names repeated approval controls and step articles for their step", async 
       stepId: "review",
     }),
   );
+});
+
+test("names the run input and repeated event inputs for their control and step", async () => {
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({
+      workflows: [savedWorkflow("one", "Check")],
+    }),
+    listRuns: () => ({
+      runs: [{ runId: "run", status: Status.WAITING }],
+    }),
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.WAITING,
+        steps: [
+          {
+            stepId: "first",
+            kind: Kind.EVENT,
+            name: "Wait",
+            status: Status.WAITING,
+            payloadJson: '{"event":"release"}',
+          },
+          {
+            stepId: "second",
+            kind: Kind.EVENT,
+            name: "Wait",
+            status: Status.WAITING,
+            payloadJson: '{"event":"release"}',
+          },
+        ],
+      },
+    }),
+  });
+  const runInput = await screen.findByRole("textbox", {
+    name: messages.runInput,
+  });
+  const first = await screen.findByRole("textbox", {
+    name: `${messages.eventInput} 1 Wait Event Waiting`,
+  });
+  const second = screen.getByRole("textbox", {
+    name: `${messages.eventInput} 2 Wait Event Waiting`,
+  });
+  expect(new Set([runInput, first, second]).size).toBe(3);
+  expect(screen.getAllByRole("textbox")).toHaveLength(3);
 });
 
 test("keeps a pending decision locked after switching to another run and back", async () => {
@@ -2429,10 +2479,10 @@ test("shows the entire proposed batch before approval and sends JSON only to the
   await waitFor(() =>
     expect(actions[0]).toMatchObject({ action: Action.APPROVE, stepId: "a" }),
   );
-  enter(messages.input, "invalid");
+  enter(messages.eventInput, "invalid");
   const send = screen.getByRole("button", { name: messages.send });
   expect(send.hasAttribute("disabled")).toBe(true);
-  enter(messages.input, '{"ok":true}');
+  enter(messages.eventInput, '{"ok":true}');
   await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
   fireEvent.click(send);
   await waitFor(() =>
@@ -2479,7 +2529,7 @@ test("brings a failed step action into view and keeps focus on its error", async
   const article = await screen.findByRole("article", {
     name: /^19 Wait for event Event Waiting$/,
   });
-  enter(messages.input, '{"ok":true}');
+  enter(messages.eventInput, '{"ok":true}');
   const send = within(article).getByRole("button", {
     name: messages.send,
   }) as HTMLButtonElement;
@@ -2568,7 +2618,9 @@ test("locks the submitted event input until its pending delivery completes", asy
   await screen.findByRole("heading", { name: "Check" });
   tab(messages.runs);
   const step = await screen.findByRole("article", { name: /Wait/ });
-  const input = within(step).getByLabelText(messages.input) as HTMLInputElement;
+  const input = within(step).getByLabelText(
+    messages.eventInput,
+  ) as HTMLInputElement;
   fireEvent.change(input, { target: { value: "1" } });
   fireEvent.click(within(step).getByRole("button", { name: messages.send }));
   await waitFor(() => expect(actions).toHaveLength(1));
@@ -2584,7 +2636,7 @@ test("locks the submitted event input until its pending delivery completes", asy
   expect(input.value).toBe("1");
   await act(async () => release?.());
   await waitFor(() =>
-    expect(within(step).queryByLabelText(messages.input)).toBeNull(),
+    expect(within(step).queryByLabelText(messages.eventInput)).toBeNull(),
   );
   expect(await screen.findByText(/"received"/)).toBeTruthy();
   expect(actions).toHaveLength(1);
@@ -3849,10 +3901,12 @@ test("places inline Start and Event validation errors cleanly below the input ro
   });
 
   await screen.findByRole("button", { name: messages.send });
-  const inputs = screen.getAllByLabelText(messages.input);
-  expect(inputs).toHaveLength(2);
-  fireEvent.change(inputs[0], { target: { value: "{bad" } });
-  fireEvent.change(inputs[1], { target: { value: "{bad" } });
+  const start = screen.getByRole("textbox", { name: messages.runInput });
+  const event = screen.getByRole("textbox", {
+    name: `${messages.eventInput} 1 Wait Event Waiting`,
+  });
+  fireEvent.change(start, { target: { value: "{bad" } });
+  fireEvent.change(event, { target: { value: "{bad" } });
 
   const errors = screen.getAllByText(messages.invalidJson);
   expect(errors).toHaveLength(2);
@@ -4280,20 +4334,20 @@ test("does not start a run with input over 64 KiB of UTF-8", async () => {
     },
   });
   await screen.findByText(messages.noRuns);
-  const input = screen.getByLabelText(messages.input);
+  const input = screen.getByLabelText(messages.runInput);
   const start = screen.getByRole("button", {
     name: messages.start,
   }) as HTMLButtonElement;
   // The quotes of a JSON string take two of the bytes.
   const atLimit = `"${"a".repeat(65534)}"`;
   for (const value of [atLimit, `"${"é".repeat(32767)}"`]) {
-    enter(messages.input, value);
+    enter(messages.runInput, value);
     expect(input.getAttribute("aria-invalid")).toBe("false");
     expect(start.disabled).toBe(false);
     expect(screen.queryByText(messages.inputTooLarge)).toBeNull();
   }
   for (const value of [`"${"a".repeat(65535)}"`, `"${"é".repeat(32768)}"`]) {
-    enter(messages.input, value);
+    enter(messages.runInput, value);
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(start.disabled).toBe(true);
     screen.getByText(messages.inputTooLarge);
@@ -4780,19 +4834,19 @@ test("does not deliver event data over 64 KiB of UTF-8", async () => {
       return {};
     },
   });
-  const input = await screen.findByLabelText(messages.input);
+  const input = await screen.findByLabelText(messages.eventInput);
   const send = screen.getByRole("button", {
     name: messages.send,
   }) as HTMLButtonElement;
   // The quotes of a JSON string take two of the bytes.
   for (const value of [`"${"a".repeat(65534)}"`, `"${"é".repeat(32767)}"`]) {
-    enter(messages.input, value);
+    enter(messages.eventInput, value);
     expect(input.getAttribute("aria-invalid")).toBe("false");
     expect(send.disabled).toBe(false);
     expect(screen.queryByText(messages.eventInputTooLarge)).toBeNull();
   }
   for (const value of [`"${"a".repeat(65535)}"`, `"${"é".repeat(32768)}"`]) {
-    enter(messages.input, value);
+    enter(messages.eventInput, value);
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(send.disabled).toBe(true);
     screen.getByText(messages.eventInputTooLarge);
@@ -4801,7 +4855,7 @@ test("does not deliver event data over 64 KiB of UTF-8", async () => {
   await act(async () => {});
   expect(actions).toHaveLength(0);
   // Valid data of an allowed size still goes through.
-  enter(messages.input, '{"ok":true}');
+  enter(messages.eventInput, '{"ok":true}');
   fireEvent.click(send);
   await waitFor(() =>
     expect(actions).toEqual([
