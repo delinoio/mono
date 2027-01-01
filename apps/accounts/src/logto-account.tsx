@@ -67,6 +67,7 @@ export enum SessionDeviceKind {
 export enum SessionBrowser {
   Edge = "edge",
   Opera = "opera",
+  OperaMini = "opera-mini",
   SamsungInternet = "samsung-internet",
   Firefox = "firefox",
   Chrome = "chrome",
@@ -309,6 +310,7 @@ function classifyPasskeyKind(agent?: string, name?: string): PasskeyKind {
 // token first.
 function mobileBrowser(ua: string): SessionBrowser {
   if (/\b(?:edg|edga|edgios)\//.test(ua)) return SessionBrowser.Edge;
+  if (ua.includes("opera mini/")) return SessionBrowser.OperaMini;
   if (/\b(?:opr|opt)\//.test(ua)) return SessionBrowser.Opera;
   if (ua.includes("samsungbrowser/")) return SessionBrowser.SamsungInternet;
   if (ua.includes("firefox/") || ua.includes("fxios/"))
@@ -376,6 +378,8 @@ function sessionBrowserLabel(browser: SessionBrowser, text: Text): string {
       return "Edge";
     case SessionBrowser.Opera:
       return "Opera";
+    case SessionBrowser.OperaMini:
+      return "Opera Mini";
     case SessionBrowser.SamsungInternet:
       return "Samsung Internet";
     case SessionBrowser.Firefox:

@@ -61,6 +61,11 @@ const sessions = [
     userAgent:
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0",
   },
+  {
+    uid: "opera-mini-android",
+    userAgent:
+      "Opera/9.80 (Android 14; Opera Mini/78.0/123.456; U; en) Presto/2.12.423 Version/12.16",
+  },
 ];
 
 beforeEach(() => {
@@ -141,6 +146,7 @@ test.each(languages)(
       on("Chrome", "Android"),
       on("Chrome", "Linux"),
       on("Firefox", "Windows"),
+      on("Opera Mini", "Android"),
     ];
     expect(within(list).getAllByRole("listitem")).toHaveLength(labels.length);
     for (const label of labels) {
@@ -153,7 +159,7 @@ test.each(languages)(
     fireEvent.click(signOutButtons[signOutButtons.length - 1]);
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog.textContent).toContain(
-      catalog["account.sessions.revokeTitle"].replace("{device}", labels[4]),
+      catalog["account.sessions.revokeTitle"].replace("{device}", labels[5]),
     );
   },
 );

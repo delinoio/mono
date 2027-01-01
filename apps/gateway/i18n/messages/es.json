@@ -308,6 +308,7 @@
   "providerKeys.rotate": "Rotar {name}",
   "providerKeys.revoke": "Revocar {name}",
   "providerKeys.secretsAreNeverDisplayedAfter": "Los secretos nunca se muestran después del registro. Use «Rotar» con el mismo nombre de clave para reemplazar una credencial sin cambiar las restricciones.",
+  "providerKeys.staleSnapshot": "Esta clave ya no está en la lista actual. Se muestra una instantánea anterior.",
   "routing.stateActive": "Activa",
   "routing.stateCooldown": "Enfriamiento",
   "routing.stateError": "Error",

@@ -2044,11 +2044,16 @@ strong.value {
   background: var(--gw-neutral);
   border: 1px solid var(--gw-border);
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
+/* Labels follow the console language, so let them wrap inside the shell's
+   nowrap button text on narrow screens. */
 .filter-pill,
 .seg-btn {
   min-height: 32px;
+  max-width: 100%;
   padding: 0 0.7rem;
   border: 0;
   border-radius: 8px;
@@ -2056,6 +2061,7 @@ strong.value {
   color: var(--gw-text-muted);
   font-size: 0.8125rem;
   font-weight: 600;
+  white-space: normal;
 }
 
 .filter-pill:hover:not(:disabled),
