@@ -1132,7 +1132,7 @@ func TestRunningEmptyEnumeration(t *testing.T) { //nolint:paralleltest // Not pa
 	if err != nil || len(ids) != 0 {
 		t.Fatalf("Running = %v, %v, want no IDs and no error", ids, err)
 	}
-	passed, detail := hyperVCheck(t.Context(), func() bool { return true })
+	passed, detail := hyperVCheck(t.Context(), func() bool { return true }, Owner)
 	if !passed || !strings.Contains(detail, "0 compute systems") {
 		t.Errorf("hyperVCheck = %t, %q, want success with zero compute systems", passed, detail)
 	}
@@ -1162,7 +1162,7 @@ func TestMissingInventory(t *testing.T) { //nolint:paralleltest // Not parallel:
 			if len(ids) != 0 || !errors.Is(err, errMissingSystemList) {
 				t.Errorf("Running = %v, %v, want no IDs and an error wrapping %v", ids, err, errMissingSystemList)
 			}
-			passed, detail := hyperVCheck(t.Context(), func() bool { return true })
+			passed, detail := hyperVCheck(t.Context(), func() bool { return true }, Owner)
 			if passed || !strings.Contains(detail, errMissingSystemList.Error()) {
 				t.Errorf("hyperVCheck = %t, %q, want failure with %v", passed, detail, errMissingSystemList)
 			}

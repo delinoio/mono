@@ -583,6 +583,7 @@ h2 {
 
 .api-key-title,
 .github-installation-title,
+.github-installation-meta,
 .profile-workspace-path,
 .profile-title {
   overflow-wrap: anywhere;
@@ -687,9 +688,10 @@ h2 {
 }
 
 /*
- * The login in the title can be longer than the row. The row wraps its actions
- * below the text column, and the title breaks inside the login. The row does
- * not set overflow-wrap itself, so the action labels keep their whole words.
+ * The login in the title and the runner group name in the metadata line can
+ * be longer than the row. The row wraps its actions below the text column, and
+ * the title and metadata break inside those names. The row does not set
+ * overflow-wrap itself, so the action labels keep their whole words.
  */
 .github-installation-row {
   flex-wrap: wrap;

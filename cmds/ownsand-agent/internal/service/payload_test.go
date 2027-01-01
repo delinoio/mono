@@ -481,3 +481,98 @@ func TestPruneRemovesAbandonedSelectionFiles(t *testing.T) {
 		t.Errorf("Recover after Prune = %+v, %v, want %+v", again, err, selected)
 	}
 }
+
+func TestPruneKeepsRecentUnselectedPayloads(t *testing.T) {
+	t.Parallel()
+	payloads := Payloads{Dir: t.TempDir(), Write: store.WriteFileAtomic}
+	if err := payloads.Initialize([]byte("prior executable")); err != nil {
+		t.Fatal(err)
+	}
+	selected, err := payloads.Recover()
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshDigest := digestBytes([]byte("fresh executable"))
+	oldDigest := digestBytes([]byte("obsolete executable"))
+	fresh := []string{
+		writeAged(t, payloads.Dir, "payload-"+freshDigest+".exe", time.Minute),
+		writeAged(t, payloads.Dir, "run-"+freshDigest+".exe", time.Minute),
+	}
+	obsolete := []string{
+		writeAged(t, payloads.Dir, "payload-"+oldDigest+".exe", time.Hour),
+		writeAged(t, payloads.Dir, "run-"+oldDigest+".exe.old", time.Hour),
+	}
+
+	if err := payloads.Prune(selected); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range fresh {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("%s: %v, want it kept", filepath.Base(path), err)
+		}
+	}
+	for _, path := range obsolete {
+		if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: stat returned %v, want removal", filepath.Base(path), err)
+		}
+	}
+
+	// A later start keeps an unreferenced payload that is still recent.
+	fresh = append(fresh, writeAged(t, payloads.Dir, "payload-"+digestBytes([]byte("next executable"))+".exe", time.Minute))
+	prepared, err := payloads.Prepare(func(message string, err error) {
+		t.Errorf("unexpected warning %q: %v", message, err)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared.Digest != selected.Digest {
+		t.Errorf("Prepare digest = %s, want %s", prepared.Digest, selected.Digest)
+	}
+	for _, path := range fresh {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("%s after Prepare: %v, want it kept", filepath.Base(path), err)
+		}
+	}
+}
+
+// TestInitializeKeepsFreshPayloadsDuringPrune reproduces a launcher start that
+// overlaps setup: Prune runs after setup writes the run- executable and before
+// setup writes the selection record.
+func TestInitializeKeepsFreshPayloadsDuringPrune(t *testing.T) {
+	t.Parallel()
+	payloads := Payloads{Dir: t.TempDir(), Write: store.WriteFileAtomic}
+	if err := payloads.Initialize([]byte("prior executable")); err != nil {
+		t.Fatal(err)
+	}
+	running, err := payloads.Recover()
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := []byte("new executable")
+	nextDigest := digestBytes(next)
+	runName := filepath.Base(payloads.working(nextDigest))
+	payloads.Write = func(path string, data []byte, perm fs.FileMode) error {
+		err := store.WriteFileAtomic(path, data, perm)
+		if err == nil && filepath.Base(path) == runName {
+			// Another start recovers the old selection and prunes while setup
+			// has not written the selection record for the new digest.
+			if err := payloads.Prune(running); err != nil {
+				return err
+			}
+		}
+		return err
+	}
+
+	if err := payloads.Initialize(next); err != nil {
+		t.Fatal(err)
+	}
+	payloads.Write = store.WriteFileAtomic
+	selected, err := payloads.Recover()
+	if err != nil {
+		t.Fatalf("Recover after pruning during Initialize = %v, want no error", err)
+	}
+	if selected.Digest != nextDigest || selected.Path != payloads.working(nextDigest) {
+		t.Errorf("Recover = %+v, want digest %s at %s", selected, nextDigest, payloads.working(nextDigest))
+	}
+	assertPayloadBytes(t, selected.Path, next)
+}

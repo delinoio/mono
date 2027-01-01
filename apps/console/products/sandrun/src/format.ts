@@ -6,6 +6,7 @@ import {
   timestampDate,
   timestampMs,
 } from "@bufbuild/protobuf/wkt";
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   AuditAction,
   AuditTargetKind,
@@ -26,10 +27,28 @@ import {
   RunnerState,
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
-import { errorMessage } from "../../../src/shared/errors.ts";
+import { errorMessage as sharedErrorMessage } from "../../../src/shared/errors.ts";
 import type { Localizer, MessageKey, Translate } from "./i18n.ts";
 
-export { errorMessage };
+/**
+ * The message of a failed request in the selected language. An unavailable
+ * OwnSand device pool keeps the upstream explanation, which names OwnSand,
+ * instead of the generic SandRun outage message.
+ */
+export function errorMessage(
+  error: unknown,
+  t: Translate,
+  fallback = t("errors.generic"),
+): string {
+  if (
+    error instanceof ConnectError &&
+    error.code === Code.Unavailable &&
+    error.rawMessage.startsWith("OwnSand ")
+  ) {
+    return error.rawMessage;
+  }
+  return sharedErrorMessage(error, t, fallback);
+}
 
 const UNKNOWN = "enum.unknown";
 
