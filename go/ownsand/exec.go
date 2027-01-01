@@ -408,7 +408,7 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 		if cerr := callerDeadlineEnded(ctx, err, s.c.timing.callerDeadlineSkew, nil); cerr != nil {
 			return nil, cerr
 		}
-		if at.authErr && connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		if isCleartextProxyError(err) || (at.authErr && connect.CodeOf(err) != connect.CodeFailedPrecondition) {
 			return nil, op.dpErr(err, false)
 		}
 		kind, delay := classify(ctx, err)

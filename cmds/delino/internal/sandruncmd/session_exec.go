@@ -94,6 +94,8 @@ var errOutputAbandoned = errors.New("output write abandoned after interrupt")
 // The abandoned write keeps running in its own goroutine until the process
 // exits, and its outcome is unknown. Every later write fails immediately with
 // errOutputAbandoned, so no later data can interleave with the unfinished one.
+// The abandoned write reads a private copy of the input, so the caller may
+// reuse its buffer as soon as Write returns, as io.Writer allows.
 type cancelableWriter struct {
 	ctx       context.Context
 	w         io.Writer
@@ -109,8 +111,10 @@ func (c *cancelableWriter) Write(p []byte) (int, error) {
 		err error
 	}
 	done := make(chan result, 1)
+	// The goroutine can outlive this call, so it must not retain p.
+	buf := append([]byte(nil), p...)
 	go func() {
-		n, err := c.w.Write(p)
+		n, err := c.w.Write(buf)
 		done <- result{n, err}
 	}()
 	select {

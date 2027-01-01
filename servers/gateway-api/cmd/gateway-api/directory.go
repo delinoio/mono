@@ -29,10 +29,14 @@ func accessDenied() error {
 
 func (s *server) selected(ctx context.Context, subject string, header http.Header) (identity.DirectoryMember, error) {
 	ids := header.Values(productaccess.OrganizationHeader)
-	if len(ids) != 1 || !uuidv7.Valid(ids[0]) {
+	if len(ids) != 1 {
 		return identity.DirectoryMember{}, accessDenied()
 	}
-	return s.check(ctx, subject, ids[0])
+	organization, err := uuidv7.Parse(ids[0])
+	if err != nil {
+		return identity.DirectoryMember{}, accessDenied()
+	}
+	return s.check(ctx, subject, organization.String())
 }
 
 func (s *server) check(ctx context.Context, subject, organization string) (identity.DirectoryMember, error) {

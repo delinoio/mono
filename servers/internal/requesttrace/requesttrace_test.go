@@ -122,7 +122,10 @@ func TestServerSpan(t *testing.T) {
 			req.Header.Set("Authorization", "Bearer "+secret)
 			req.Header.Set("Traceparent", "00-"+testTraceID+"-"+testParentID+"-01")
 			req.Header.Set("Tracestate", "vendor="+secret)
-			resp, err := http.DefaultClient.Do(req)
+			// Each test server owns its transport. Closing another httptest
+			// server closes idle connections on the default transport while a
+			// request can be in progress.
+			resp, err := srv.Client().Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -261,7 +264,7 @@ func TestResponseWriterCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := srv.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

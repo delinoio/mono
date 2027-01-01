@@ -3,8 +3,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -282,6 +284,115 @@ func TestServiceAccess(t *testing.T) {
 		time.Sleep(400 * time.Millisecond)
 		call(brief.Token, ws, "config.get", object{}, unauthenticated)
 	})
+}
+
+func TestServiceTokenVerificationOutcome(t *testing.T) { //nolint:paralleltest // Not parallel: replaces the default logger.
+	ctx := t.Context()
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	validator, token := testAuth(t)
+	alice := token("alice", "gateway:manage")
+	engine, err := gateway.OpenManaged(ctx, fixture.NewEmptyURL(t), make([]byte, 32), func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(engine.Close)
+	api := &server{engine: engine, validator: validator, directory: grants()}
+	srv := httptest.NewServer(api.handler())
+	t.Cleanup(srv.Close)
+	client := gatewayv1connect.NewManagementServiceClient(srv.Client(), srv.URL, connect.WithProtoJSON())
+	call := func(auth, action string, input any) (*v1.ExecuteResponse, error) {
+		raw, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := client.Execute(ctx, authorized(auth, &v1.ExecuteRequest{Action: action, InputJson: string(raw)}))
+		if err != nil {
+			return nil, err
+		}
+		return res.Msg, nil
+	}
+	if _, err := call(alice, "team.create", map[string]any{"Name": "Studio", "Organization": testOrg}); err != nil {
+		t.Fatalf("team.create returned %v", err)
+	}
+	res, err := call(alice, "identity.list", map[string]any{})
+	if err != nil {
+		t.Fatalf("identity.list returned %v", err)
+	}
+	var directory identity.Directory
+	if err := json.Unmarshal([]byte(res.ResultJson), &directory); err != nil || len(directory.Workspaces) != 1 {
+		t.Fatalf("unexpected directory %+v: %v", directory, err)
+	}
+	res, err = call(alice, "service.create", map[string]any{"Name": "agent", "Scope": directory.Workspaces[0].ID, "Role": "member", "Permissions": []string{"view", "use"}})
+	if err != nil {
+		t.Fatalf("service.create returned %v", err)
+	}
+	var issued identity.IssuedService
+	if err := json.Unmarshal([]byte(res.ResultJson), &issued); err != nil || issued.Token == "" {
+		t.Fatalf("unexpected service %+v: %v", issued, err)
+	}
+	if _, err := call(issued.Token, "identity.list", map[string]any{}); err != nil {
+		t.Fatalf("valid service token returned %v", err)
+	}
+
+	reject := func(token string, wantCode connect.Code, wantOutcome string) {
+		t.Helper()
+		logs.Reset()
+		_, err := call(token, "identity.list", map[string]any{})
+		var rpc *connect.Error
+		if !errors.As(err, &rpc) || rpc.Code() != wantCode {
+			t.Fatalf("Execute returned %v, want %v", err, wantCode)
+		}
+		id := rpc.Meta().Get("X-Request-ID")
+		if id == "" || len(rpc.Details()) != 1 {
+			t.Fatalf("failure has no request ID or detail: %v", err)
+		}
+		value, err := rpc.Details()[0].Value()
+		if err != nil {
+			t.Fatal(err)
+		}
+		failure := value.(*v1.Failure)
+		if failure.RequestId != id || failure.Code != wantOutcome || failure.Retryable {
+			t.Fatalf("failure = %v, request ID = %q", failure, id)
+		}
+		rejected := 0
+		for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+			if line == "" {
+				continue
+			}
+			var entry map[string]any
+			if err := json.Unmarshal([]byte(line), &entry); err != nil {
+				t.Fatalf("invalid log line %q: %v", line, err)
+			}
+			if entry["msg"] != "auth_rejected" {
+				continue
+			}
+			rejected++
+			if entry["request_id"] != id || entry["outcome"] != wantOutcome || entry["retryable"] != false {
+				t.Errorf("unexpected log %s", line)
+			}
+			for key := range entry {
+				switch key {
+				case "time", "level", "msg", "request_id", "outcome", "retryable":
+				default:
+					t.Errorf("unexpected log field %q", key)
+				}
+			}
+		}
+		if rejected != 1 {
+			t.Fatalf("logged %d auth_rejected records, want 1: %s", rejected, logs.String())
+		}
+		if strings.Contains(logs.String(), token) || strings.Contains(logs.String(), "Bearer") {
+			t.Error("log contains the credential")
+		}
+	}
+
+	reject(identity.ServiceTokenPrefix+"unknown", connect.CodeUnauthenticated, "authentication_required")
+	engine.Close()
+	reject(issued.Token, connect.CodeUnavailable, "state_unavailable")
 }
 
 func infer(t *testing.T, srv *httptest.Server, token string) int {
