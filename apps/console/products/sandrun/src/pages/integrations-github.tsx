@@ -286,9 +286,28 @@ export function GitHubSection({
             ? t("integrations.github.unlinkDialog.titleUnnamed")
             : t("integrations.github.unlinkDialog.title", {
                 name: currentUnlinking.githubAccountLogin,
+                state: t(
+                  enumLabel(
+                    labels.gitHubInstallationState,
+                    currentUnlinking.state,
+                  ),
+                ),
               })
         }
-        description={t("integrations.github.unlinkDialog.description")}
+        description={
+          currentUnlinking === undefined ? (
+            t("integrations.github.unlinkDialog.description")
+          ) : (
+            <>
+              <span className="github-unlink-target">
+                {t("integrations.github.unlinkDialog.target", {
+                  installationId: currentUnlinking.installationId,
+                })}
+              </span>{" "}
+              {t("integrations.github.unlinkDialog.description")}
+            </>
+          )
+        }
         confirmLabel={t("integrations.github.unlink")}
         onConfirm={async () => {
           if (

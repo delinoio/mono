@@ -165,7 +165,7 @@ describe("GitHub installation rows", () => {
 
     const unlink = screen.getByRole(
       "alertdialog",
-      `Unlink ${LONG_GITHUB_LOGIN}?`,
+      `Unlink ${LONG_GITHUB_LOGIN} (Active)?`,
     );
     await row.getByRole("button", "Unlink", { exact: true }).tap();
     await expect(unlink).toBeVisible();

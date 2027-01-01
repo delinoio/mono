@@ -588,6 +588,14 @@ h2 {
   overflow-wrap: anywhere;
 }
 
+.github-unlink-target {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--dui-color-text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .list-actions {
   display: flex;
   align-items: center;

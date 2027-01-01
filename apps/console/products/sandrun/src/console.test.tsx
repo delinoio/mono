@@ -3687,7 +3687,7 @@ describe("integrations", () => {
       ).closest("li")!;
       await click(within(installation).getByRole("button", { name: "Unlink" }));
       const dialog = await screen.findByRole("alertdialog", {
-        name: "Unlink acme-robotics?",
+        name: "Unlink acme-robotics (Active)?",
       });
       const submit = within(dialog).getByRole<HTMLButtonElement>("button", {
         name: "Unlink",
@@ -3756,16 +3756,16 @@ describe("integrations", () => {
     ).closest("li")!;
     await click(within(installation).getByRole("button", { name: "Unlink" }));
     const dialog = await screen.findByRole("alertdialog", {
-      name: "Unlink acme-robotics?",
+      name: "Unlink acme-robotics (Active)?",
     });
 
     login = "acme-renamed";
     await refetch(queryClient);
 
     const renamed = await screen.findByRole("alertdialog", {
-      name: "Unlink acme-renamed?",
+      name: "Unlink acme-renamed (Active)?",
     });
-    expect(screen.queryByText("Unlink acme-robotics?")).toBeNull();
+    expect(screen.queryByText("Unlink acme-robotics (Active)?")).toBeNull();
     await click(
       within(renamed).getByRole("button", {
         name: "Unlink",

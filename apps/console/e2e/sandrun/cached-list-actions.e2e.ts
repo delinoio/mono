@@ -85,7 +85,7 @@ const actions = [
     row: "acme-robotics · Active",
     opener: "Unlink",
     role: "alertdialog",
-    title: "Unlink acme-robotics?",
+    title: "Unlink acme-robotics (Active)?",
     confirm: "Unlink",
     mutation: "UnlinkGitHubInstallation",
   },

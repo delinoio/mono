@@ -312,7 +312,10 @@ describe("integrations", () => {
       .getByRole("listitem")
       .filter({ hasText: "acme-robotics · Active" });
     await installation.getByRole("button", "Unlink").tap();
-    const confirm = screen.getByRole("alertdialog", "Unlink acme-robotics?");
+    const confirm = screen.getByRole(
+      "alertdialog",
+      "Unlink acme-robotics (Active)?",
+    );
     await expect(confirm).toBeVisible();
     await app.screenshot("github-unlink-confirmation");
     await expect(
@@ -580,7 +583,7 @@ describe("integrations", () => {
     await later.getByRole("button", "Unlink").tap();
     const confirm = screen.getByRole(
       "alertdialog",
-      "Unlink acme-robotics-201?",
+      "Unlink acme-robotics-201 (Active)?",
     );
     await confirm.getByRole("button", "Unlink").tap();
     await expect(later).toBeHidden();
@@ -997,7 +1000,7 @@ describe("integrations", () => {
     const installation = await openRunnerGroupFixture({ app, browser, screen });
     await installation.getByRole("button", "Unlink").tap();
     await expect(
-      screen.getByRole("alertdialog", "Unlink acme-robotics?"),
+      screen.getByRole("alertdialog", "Unlink acme-robotics (Active)?"),
     ).toBeVisible();
 
     await browser.evaluate(async () => {
@@ -1006,7 +1009,7 @@ describe("integrations", () => {
     });
 
     await expect(
-      screen.getByRole("alertdialog", "Unlink acme-renamed?"),
+      screen.getByRole("alertdialog", "Unlink acme-renamed (Active)?"),
     ).toBeVisible();
     await app.screenshot("unlink-renamed-login");
   });

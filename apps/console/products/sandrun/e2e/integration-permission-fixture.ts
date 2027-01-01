@@ -61,7 +61,7 @@ export const integrationOpenings: readonly IntegrationOpening[] = [
   },
   {
     opener: "Unlink",
-    title: "Unlink acme-robotics?",
+    title: "Unlink acme-robotics (Active)?",
     action: "Unlink",
     role: "alertdialog",
     mutation: "UnlinkGitHubInstallation",
