@@ -148,6 +148,7 @@
   "subscription.loading": "Cargando la suscripción",
   "subscription.price": "{price} al mes. Cada pago añade hasta {creditCap}, según el importe pagado después de aplicar los descuentos y antes de impuestos. Para usar los servicios, necesita una suscripción activa.",
   "subscription.pending": "Estamos esperando a que Paddle confirme el primer pago. Esta página se actualizará cuando se confirme el pago. Si cerró la página de pago antes de pagar, retome el proceso.",
+  "subscription.pendingViewer": "Estamos esperando a que Paddle confirme el primer pago. Esta página se actualizará cuando se confirme el pago. Si cerró la página de pago antes de pagar, pida a un propietario o administrador de la cuenta de facturación que continúe con el pago.",
   "subscription.pastDue": "Su suscripción está en pausa o hay un pago de renovación vencido.",
   "subscription.endsOn": "Finaliza el {date}.",
   "subscription.renewsOn": "Se renueva el {date}.",

@@ -504,7 +504,9 @@ function SubscriptionCard() {
         })}
       </p>
       {status === SubscriptionStatus.PENDING ? (
-        <p role="status">{t("subscription.pending")}</p>
+        <p role="status">
+          {t(canPay ? "subscription.pending" : "subscription.pendingViewer")}
+        </p>
       ) : null}
       {status === SubscriptionStatus.PAST_DUE ? (
         <p role="status">{t("subscription.pastDue")}</p>

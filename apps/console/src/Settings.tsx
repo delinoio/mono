@@ -37,7 +37,7 @@ import { Select, SelectOption } from "delino-ui/select";
 import { Skeleton } from "delino-ui/skeleton";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { access, organizationPath, products } from "./catalog.ts";
 import { QueuedChangeCancelled, useDirectoryMutation } from "./changes.ts";
 import { useI18n, useLatestTranslate } from "./i18n.ts";
@@ -59,7 +59,7 @@ import {
   organizationNameError,
   trimOrganizationName,
 } from "./shared/organization-name.ts";
-import { useMediaQuery } from "./shared/use-media-query.ts";
+import { matchesMedia, useMediaQuery } from "./shared/use-media-query.ts";
 
 enum ConfirmKind {
   Transfer = "transfer",
@@ -283,6 +283,22 @@ function productRoleVariant(role: ProductRole): BadgeVariant {
   return BadgeVariant.Neutral;
 }
 
+const PERMISSION_CARDS_MEDIA = "(max-width: 760px)";
+
+type PermissionControlFocus = {
+  memberId: string;
+  productPath: string;
+  viewportTop: number;
+};
+
+function permissionControlFor(element: Element | null) {
+  return element instanceof HTMLElement
+    ? element.closest<HTMLElement>(
+        "[data-permission-member][data-permission-product]",
+      )
+    : null;
+}
+
 export function Settings({
   api,
   org,
@@ -296,7 +312,113 @@ export function Settings({
 }) {
   const { t, lang } = useI18n();
   const latestT = useLatestTranslate();
-  const isCompactTable = useMediaQuery("(max-width: 760px)");
+  const permissionControlFocus = useRef<PermissionControlFocus | null>(null);
+  const compactTableLayout = useRef<boolean | null>(null);
+  function rememberPermissionControl(wrapper: HTMLElement) {
+    const memberId = wrapper.dataset.permissionMember;
+    const productPath = wrapper.dataset.permissionProduct;
+    const combobox = wrapper.querySelector<HTMLElement>('[role="combobox"]');
+    if (!memberId || !productPath || !combobox) return;
+    permissionControlFocus.current = {
+      memberId,
+      productPath,
+      viewportTop: combobox.getBoundingClientRect().top,
+    };
+  }
+  const isCompactTable = useMediaQuery(PERMISSION_CARDS_MEDIA, () => {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement)) {
+      permissionControlFocus.current = null;
+      return;
+    }
+    const control = permissionControlFor(active);
+    const memberId = control?.dataset.permissionMember;
+    const productPath = control?.dataset.permissionProduct;
+    if (!control || !memberId || !productPath) {
+      permissionControlFocus.current = null;
+      return;
+    }
+    const remembered = permissionControlFocus.current;
+    if (
+      remembered?.memberId !== memberId ||
+      remembered.productPath !== productPath
+    ) {
+      permissionControlFocus.current = {
+        memberId,
+        productPath,
+        viewportTop: active.getBoundingClientRect().top,
+      };
+    }
+  });
+  const previousCompactTable = useRef(isCompactTable);
+  useLayoutEffect(() => {
+    compactTableLayout.current = isCompactTable;
+    if (previousCompactTable.current === isCompactTable) return;
+    previousCompactTable.current = isCompactTable;
+    const target = permissionControlFocus.current;
+    permissionControlFocus.current = null;
+    if (!target) return;
+    for (const control of document.querySelectorAll<HTMLElement>(
+      "[data-permission-member][data-permission-product]",
+    )) {
+      if (
+        control.dataset.permissionMember !== target.memberId ||
+        control.dataset.permissionProduct !== target.productPath
+      ) {
+        continue;
+      }
+      const combobox = control.querySelector<HTMLElement>('[role="combobox"]');
+      if (!combobox) return;
+      combobox.focus({ preventScroll: true });
+      const region = combobox.closest<HTMLElement>(
+        ".console-permissions-region",
+      );
+      if (region) {
+        const view = region.getBoundingClientRect();
+        const item = combobox.getBoundingClientRect();
+        // Reveal the restored selector in the horizontal matrix scroller
+        // without changing the page's vertical anchor.
+        const horizontalDelta = Math.min(
+          item.left - view.left,
+          Math.max(0, item.right - view.right),
+        );
+        if (horizontalDelta !== 0) region.scrollLeft += horizontalDelta;
+      }
+      const delta = combobox.getBoundingClientRect().top - target.viewportTop;
+      if (delta !== 0) window.scrollBy(0, delta);
+      permissionControlFocus.current = {
+        memberId: target.memberId,
+        productPath: target.productPath,
+        viewportTop: combobox.getBoundingClientRect().top,
+      };
+      return;
+    }
+  }, [isCompactTable]);
+  useEffect(() => {
+    const rememberViewportTop = () => {
+      if (matchesMedia(PERMISSION_CARDS_MEDIA) !== compactTableLayout.current) {
+        return;
+      }
+      const stored = permissionControlFocus.current;
+      const active = document.activeElement;
+      if (!stored || !(active instanceof HTMLElement)) return;
+      const control = permissionControlFor(active);
+      if (
+        !control ||
+        control.dataset.permissionMember !== stored.memberId ||
+        control.dataset.permissionProduct !== stored.productPath
+      ) {
+        return;
+      }
+      stored.viewportTop = active.getBoundingClientRect().top;
+    };
+    window.addEventListener("scroll", rememberViewportTop, { passive: true });
+    window.addEventListener("resize", rememberViewportTop);
+    return () => {
+      window.removeEventListener("scroll", rememberViewportTop);
+      window.removeEventListener("resize", rememberViewportTop);
+    };
+  }, []);
   const { organizationId, membership } = org;
   const isTeam = org.kind === OrganizationKind.TEAM;
   const isOwner = membership?.role === OrganizationRole.OWNER;
@@ -812,7 +934,14 @@ export function Settings({
                               <span>{item.name}</span>
                             </span>
                             {editable ? (
-                              <div className="console-inline-select">
+                              <div
+                                className="console-inline-select"
+                                data-permission-member={member.membershipId}
+                                data-permission-product={item.path}
+                                onFocus={(event) =>
+                                  rememberPermissionControl(event.currentTarget)
+                                }
+                              >
                                 <Select
                                   label={
                                     <span className="visually-hidden">
@@ -962,7 +1091,14 @@ export function Settings({
                                 <span>{t("admin")}</span>
                               </Badge>
                             ) : editable ? (
-                              <div className="console-inline-select">
+                              <div
+                                className="console-inline-select"
+                                data-permission-member={member.membershipId}
+                                data-permission-product={item.path}
+                                onFocus={(event) =>
+                                  rememberPermissionControl(event.currentTarget)
+                                }
+                              >
                                 <Select
                                   label={
                                     <span className="visually-hidden">

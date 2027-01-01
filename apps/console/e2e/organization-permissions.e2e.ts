@@ -98,4 +98,99 @@ describe("Organization permissions", () => {
     await browser.keyboard.press("Enter");
     await expect(screen.getByRole("option", "Admin")).toBeVisible();
   });
+
+  test("keeps the focused permission control in place when the matrix becomes cards", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/orgs/acme/");
+    await browser.evaluate(() => {
+      sessionStorage.setItem("console.memberCount", "15");
+      return null;
+    });
+
+    for (const [wide, narrowed] of [
+      [1280, 1270],
+      [800, 790],
+    ] as const) {
+      await browser.setViewport({ width: wide, height: 720 });
+      await app.open(path);
+      const control = screen.getByRole("combobox", "mock-user-15, SandRun");
+      await control.focus();
+      await expect(control).toBeFocused();
+
+      await browser.setViewport({ width: narrowed, height: 720 });
+      await expect(control).toBeFocused();
+      const beforeCards = await control.boundingBox();
+      expect(beforeCards).not.toBeNull();
+
+      await browser.setViewport({ width: 390, height: 720 });
+      // Wait for the card layout before resolving the selector, because the
+      // matrix selector has the same accessible name until React switches.
+      await expect(screen.getByRole("table")).toHaveCount(0);
+      const cardControl = screen.getByRole("combobox", "mock-user-15, SandRun");
+      await expect(cardControl).toBeFocused();
+      const afterCards = await cardControl.boundingBox();
+      expect(afterCards).not.toBeNull();
+      expect(
+        Math.abs(afterCards!.y - beforeCards!.y),
+        `${wide}px to 390px keeps the focused selector in the viewport (${beforeCards!.y} -> ${afterCards!.y})`,
+      ).toBeLessThanOrEqual(1);
+    }
+  });
+
+  test("reveals the focused permission control when cards become the matrix", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/orgs/acme/");
+    await browser.evaluate(() => {
+      sessionStorage.setItem("console.memberCount", "15");
+      return null;
+    });
+    await browser.setViewport({ width: 390, height: 720 });
+    await app.open(path);
+    const cardControl = screen.getByRole("combobox", {
+      name: "mock-user-10, Gateway Cloud",
+    });
+    await cardControl.focus();
+    await expect(cardControl).toBeFocused();
+    const beforeMatrix = await cardControl.boundingBox();
+    expect(beforeMatrix).not.toBeNull();
+
+    await browser.setViewport({ width: 790, height: 720 });
+    await expect(screen.getByRole("table")).toHaveCount(1);
+    const matrixControl = screen.getByRole("combobox", {
+      name: "mock-user-10, Gateway Cloud",
+    });
+    await expect(matrixControl).toBeFocused();
+    const layout = await browser.evaluate(() => {
+      const region = document.querySelector<HTMLElement>(
+        ".console-permissions-region",
+      );
+      const active = document.activeElement;
+      if (!region || !(active instanceof HTMLElement)) {
+        throw new Error("Missing permission matrix or focused control");
+      }
+      const view = region.getBoundingClientRect();
+      const item = active.getBoundingClientRect();
+      return {
+        scrollLeft: region.scrollLeft,
+        regionLeft: view.left,
+        regionRight: view.right,
+        itemLeft: item.left,
+        itemRight: item.right,
+        itemTop: item.top,
+      };
+    });
+    expect(layout.scrollLeft).toBeGreaterThan(0);
+    expect(layout.itemLeft).toBeGreaterThanOrEqual(layout.regionLeft - 1);
+    expect(layout.itemRight).toBeLessThanOrEqual(layout.regionRight + 1);
+    expect(
+      Math.abs(layout.itemTop - beforeMatrix!.y),
+      `390px to 790px keeps the focused selector in the viewport (${beforeMatrix!.y} -> ${layout.itemTop})`,
+    ).toBeLessThanOrEqual(1);
+  });
 });

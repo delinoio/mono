@@ -787,6 +787,77 @@ test("details load older usage from the oldest returned hour", async () => {
   expect(screen.queryByRole("button", { name: "Load older usage" })).toBeNull();
 });
 
+test("details use a newer installation snapshot returned while loading older usage", async () => {
+  const initial = installation({
+    version: 2n,
+    status: { ...serving, version: 2n, held: 0n },
+  });
+  const newer = installation({
+    version: 3n,
+    revoked: true,
+    status: { ...serving, version: 3n, held: 5n },
+  });
+  let olderLoads = 0;
+  open({
+    listInstallations: () => ({ installations: [initial] }),
+    getInstallation: ({ beforeUnix }) => {
+      if (beforeUnix === 0n) {
+        return {
+          installation: initial,
+          configurationJson: '{"first":{"workspace":"first"}}',
+          usage: Array.from({ length: 168 }, (_, index) => ({
+            hourUnix: (1000n - BigInt(index)) * 3600n,
+            requests: 1n,
+          })),
+        };
+      }
+      olderLoads += 1;
+      if (olderLoads === 1) throw new ConnectError("fixture", Code.Internal);
+      return {
+        installation: newer,
+        configurationJson: '{"second":{"workspace":"second"}}',
+        usage: Array.from({ length: 3 }, (_, index) => ({
+          hourUnix: (832n - BigInt(index)) * 3600n,
+          requests: 2n,
+        })),
+      };
+    },
+  });
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Details edge-seoul" }),
+  );
+  const details = within(await screen.findByRole("dialog"));
+  await details.findByText("Published policy (v2)");
+  const fact = (label: string) => details.getByText(label).nextElementSibling;
+  const usage = details.getByRole("region", { name: "Hourly usage table" });
+  const policyText = () =>
+    details
+      .getByText(/^Published policy/)
+      .closest("details")
+      ?.querySelector("pre")?.textContent;
+  expect(fact("Status")?.textContent).toBe("Serving");
+  expect(fact("Held events")?.textContent).toBe("0");
+  expect(within(usage).getAllByRole("row")).toHaveLength(1 + 168);
+  expect(policyText()).toContain('"first"');
+
+  click("Load older usage");
+  expect((await details.findByRole("alert")).textContent).toContain(
+    "Could not verify",
+  );
+  expect(within(usage).getAllByRole("row")).toHaveLength(1 + 168);
+
+  click("Load older usage");
+  await waitFor(() => expect(details.queryByRole("alert")).toBeNull());
+  await waitFor(() => expect(fact("Status")?.textContent).toBe("Revoked"));
+  expect(fact("Held events")?.textContent).toBe("5");
+  expect(fact("Active policy")?.textContent).toBe("v3");
+  expect(within(usage).getAllByRole("row")).toHaveLength(1 + 171);
+  expect(details.getByText("Published policy (v3)")).toBeTruthy();
+  expect(policyText()).toContain('"second"');
+  expect(policyText()).not.toContain('"first"');
+});
+
 test("details distinguish an unreported held-event count from zero", async () => {
   let listed = installation({ status: undefined, reportedUnix: 0n });
   open({

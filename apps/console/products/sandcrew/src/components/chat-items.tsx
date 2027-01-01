@@ -97,7 +97,12 @@ export function ContentBlockView({ block }: { block: ContentBlock }) {
       return <Markdown text={block.block.value} />;
     case "resourceLink": {
       const link = block.block.value;
-      const name = link.title || link.name || link.uri;
+      const name =
+        link.title.trim() !== ""
+          ? link.title
+          : link.name.trim() !== ""
+            ? link.name
+            : link.uri;
       const href = safeHref(link.uri);
       return (
         <p className="resource-link">

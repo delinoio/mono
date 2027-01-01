@@ -113,6 +113,74 @@ describe("new-session form", () => {
     expect(window.location.pathname).toBe(settingsPath);
   });
 
+  test.each([
+    {
+      reply: "opens the returned session",
+      sessionId: "0194c200-1111-7000-8000-000000000099",
+    },
+    { reply: "shows the incomplete-reply notice", sessionId: undefined },
+  ])(
+    "shows the creation result before a held agent options refresh settles and $reply",
+    async ({ sessionId }) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      const held = holdResponse();
+      let holdOptions = false;
+      const { transport, calls } = recording({
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name === "GetAgentOptions" && holdOptions) {
+            await held.promise;
+          }
+          const response = await base.unary(method, ...rest);
+          if (method.name !== "CreateSession") return response;
+          const message = response.message as {
+            session?: { sessionId?: string };
+          };
+          return {
+            ...response,
+            message: {
+              ...message,
+              session:
+                sessionId === undefined
+                  ? undefined
+                  : { ...message.session, sessionId },
+            },
+          } as never;
+        },
+      });
+      renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+      await type(
+        await screen.findByRole("textbox", { name: "First message" }),
+        "Build",
+      );
+      await screen.findByRole("combobox", { name: "Model" });
+      holdOptions = true;
+      const start = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Start session",
+      });
+      await click(start);
+      await waitFor(() =>
+        expect(
+          calls.filter((call) => call.method === "CreateSession"),
+        ).toHaveLength(1),
+      );
+
+      if (sessionId === undefined) {
+        expect(await screen.findByText(INCOMPLETE_REPLY_MESSAGE)).toBeTruthy();
+        expect(start.disabled).toBe(false);
+      } else {
+        await waitFor(() =>
+          expect(window.location.pathname).toBe(
+            `/orgs/${ACME}/sessions/${sessionId}`,
+          ),
+        );
+      }
+
+      await act(async () => held.resolve());
+      await settle();
+    },
+  );
+
   test("names credential and secret read failures and recovers each read with its own retry", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const failures = new Set(["ListVendorCredentials", "ListSessionSecrets"]);
