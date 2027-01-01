@@ -114,6 +114,7 @@
   "billingAccount.tab.settings": "設定",
   "invitation.missing.title": "招待",
   "invitation.missing.description": "このページを開くには、招待メールに記載されたリンクが必要です。請求先アカウントのオーナーまたは管理者に、招待を再送するよう依頼してください。",
+  "invitation.noLongerValid": "この招待は無効になりました。請求先アカウントのオーナーまたは管理者に、招待を再送するよう依頼してください。",
   "invitation.join.title": "請求先アカウントに参加",
   "invitation.join.description": "現在ログインしているアカウントで参加します。招待は、招待先のメールアドレスでのみ、1回限り使用できます。",
   "invitation.mayHaveJoined": "請求先アカウントにすでに参加している可能性があります。",

@@ -114,6 +114,7 @@
   "billingAccount.tab.settings": "Configurações",
   "invitation.missing.title": "Convite",
   "invitation.missing.description": "Para acessar esta página, use o link do e-mail de convite. Peça ao proprietário ou a um administrador da conta de faturamento que envie outro convite.",
+  "invitation.noLongerValid": "Este convite não é mais válido. Peça ao proprietário ou a um administrador da conta de faturamento que envie outro convite.",
   "invitation.join.title": "Entrar na conta de faturamento",
   "invitation.join.description": "Você entrará com a conta em que está conectado. O convite só pode ser usado uma vez e apenas pelo endereço de e-mail convidado.",
   "invitation.mayHaveJoined": "Talvez você já tenha entrado na conta de faturamento.",

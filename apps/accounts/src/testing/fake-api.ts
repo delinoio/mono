@@ -1223,7 +1223,7 @@ export function createFakeApi({
         }
         if (!isPendingInvitation(invitation, timestampFromMs(api.now()))) {
           throw new ConnectError(
-            "invitation is no longer pending",
+            "the invitation is no longer valid",
             Code.FailedPrecondition,
           );
         }
@@ -1241,7 +1241,7 @@ export function createFakeApi({
         // Reject before changing the membership or invitation state.
         if (account.deleted) {
           throw new ConnectError(
-            "the billing account was deleted",
+            "the invitation is no longer valid",
             Code.FailedPrecondition,
           );
         }
@@ -1253,7 +1253,7 @@ export function createFakeApi({
         }
         if (!isPendingInvitation(invitation, timestampFromMs(api.now()))) {
           throw new ConnectError(
-            "invitation is no longer pending",
+            "the invitation is no longer valid",
             Code.FailedPrecondition,
           );
         }

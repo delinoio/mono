@@ -114,6 +114,7 @@
   "billingAccount.tab.settings": "Configuración",
   "invitation.missing.title": "Invitación",
   "invitation.missing.description": "Para acceder a esta página, necesita el enlace del correo de invitación. Pida a un propietario o administrador de la cuenta de facturación que le vuelva a invitar.",
+  "invitation.noLongerValid": "Esta invitación ya no es válida. Pida a un propietario o administrador de la cuenta de facturación que le vuelva a invitar.",
   "invitation.join.title": "Únase a la cuenta de facturación",
   "invitation.join.description": "Se unirá con la cuenta con la que ha iniciado sesión. La invitación solo se puede usar una vez y con la dirección de correo electrónico a la que se envió.",
   "invitation.mayHaveJoined": "Es posible que ya se haya unido a la cuenta de facturación.",

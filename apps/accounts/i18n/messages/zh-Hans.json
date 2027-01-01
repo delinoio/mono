@@ -114,6 +114,7 @@
   "billingAccount.tab.settings": "设置",
   "invitation.missing.title": "邀请",
   "invitation.missing.description": "此页面需要通过邀请邮件中的链接打开。请让结算账户的所有者或管理员重新邀请您。",
+  "invitation.noLongerValid": "此邀请已不再有效。请让结算账户的所有者或管理员重新邀请您。",
   "invitation.join.title": "加入结算账户",
   "invitation.join.description": "您将使用当前登录的账户加入。邀请仅可使用一次，且仅限受邀的邮箱地址使用。",
   "invitation.mayHaveJoined": "您可能已加入该结算账户。",
