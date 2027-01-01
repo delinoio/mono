@@ -273,7 +273,7 @@
   "alert.refreshFailed": "No se pudo actualizar la configuración de la alerta de saldo bajo. La configuración mostrada puede estar desactualizada.",
   "alert.retry": "Volver a intentar: configuración de alerta de saldo bajo",
   "alert.loading": "Cargando la alerta de saldo bajo",
-  "alert.description": "Mientras la recarga automática esté desactivada, los propietarios y administradores recibirán un correo electrónico cuando el saldo baje de este importe.",
+  "alert.description": "Mientras la recarga automática esté desactivada, los propietarios y administradores recibirán un correo electrónico cuando el saldo baje de este importe, pero solo si mantienen activada la opción «Avisos de facturación y de la cuenta» en Preferencias.",
   "alert.threshold": "Umbral de alerta (créditos)",
   "alert.thresholdHint": "Como mínimo, {min}. El valor predeterminado es {default}.",
   "alert.saved": "Se ha guardado la alerta.",

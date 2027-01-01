@@ -273,7 +273,7 @@
   "alert.refreshFailed": "Les paramètres d’alerte de solde faible n’ont pas pu être actualisés. Les paramètres affichés peuvent ne pas être à jour.",
   "alert.retry": "Réessayer : paramètres d’alerte de solde faible",
   "alert.loading": "Chargement de l’alerte de solde faible",
-  "alert.description": "Lorsque la recharge automatique est désactivée, les propriétaires et les administrateurs reçoivent un e-mail si le solde passe sous ce montant.",
+  "alert.description": "Lorsque la recharge automatique est désactivée, les propriétaires et les administrateurs reçoivent un e-mail si le solde passe sous ce montant, mais seulement s’ils laissent l’option « Avis relatifs à la facturation et au compte » activée dans Préférences.",
   "alert.threshold": "Seuil d’alerte (crédits)",
   "alert.thresholdHint": "Minimum : {min}. Valeur par défaut : {default}.",
   "alert.saved": "L’alerte a été enregistrée.",
