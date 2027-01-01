@@ -4194,6 +4194,66 @@ describe("chat view", () => {
     expect(within(reopened).queryByText(modeError)).toBeNull();
   });
 
+  test("keeps session option controls disabled after reopening while a change is pending", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const held = holdResponse();
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "SetSessionMode") await held.promise;
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(chatPath, { transport });
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    const mode = within(dialog).getByRole("combobox", { name: "Mode" });
+    const model = within(dialog).getByRole("combobox", { name: "Model" });
+    try {
+      await choose(mode, "Plan");
+      await waitFor(() =>
+        expect(
+          calls.filter((call) => call.method === "SetSessionMode"),
+        ).toHaveLength(1),
+      );
+      expect(isDisabled(mode)).toBe(true);
+      expect(isDisabled(model)).toBe(true);
+      await act(async () => {
+        fireEvent.keyDown(dialog, { key: "Escape" });
+      });
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("dialog", { name: "Mode and model" }),
+        ).toBeNull(),
+      );
+      await click(screen.getByRole("button", { name: "Mode and model" }));
+      const reopened = await screen.findByRole("dialog", {
+        name: "Mode and model",
+      });
+      const reopenedMode = within(reopened).getByRole("combobox", {
+        name: "Mode",
+      });
+      const reopenedModel = within(reopened).getByRole("combobox", {
+        name: "Model",
+      });
+      expect(isDisabled(reopenedMode)).toBe(true);
+      expect(isDisabled(reopenedModel)).toBe(true);
+      await click(reopenedMode);
+      expect(screen.queryByRole("option", { name: "Plan" })).toBeNull();
+      expect(
+        calls.filter((call) => call.method === "SetSessionMode"),
+      ).toHaveLength(1);
+      await act(async () => held.resolve());
+      await settle();
+      await waitFor(() => expect(isDisabled(reopenedMode)).toBe(false));
+      expect(isDisabled(reopenedModel)).toBe(false);
+    } finally {
+      held.resolve();
+    }
+  });
+
   test("shows the device-offline banner", async () => {
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.disconnectedSession}`);
     expect(
