@@ -317,6 +317,16 @@ function SubscriptionCard() {
   const canCancel = canPay && current && sub?.cancelAtPeriodEnd === false;
   const cancelOpen = canCancel && canceling;
   if (canceling && !cancelOpen) setCanceling(false);
+  const paidPeriodEnded =
+    current &&
+    sub?.currentPeriodEnd !== undefined &&
+    timestampMs(sub.currentPeriodEnd) <= Date.now();
+  // A scheduled cancellation stays stored as ACTIVE until the server records
+  // the cancellation event, but billing stops counting it as active at the
+  // period end. Show that effective end and disable resuming it.
+  const paidServiceEnded =
+    paidPeriodEnded &&
+    (status === SubscriptionStatus.PAST_DUE || sub?.cancelAtPeriodEnd === true);
 
   // End the checkout lifetime as soon as a committed view loses payment
   // access, changes accounts, or unmounts. Keep the guard in the scope so
@@ -422,17 +432,21 @@ function SubscriptionCard() {
         <p role="status">{t("subscription.pastDue")}</p>
       ) : null}
       {current && sub?.currentPeriodEnd !== undefined ? (
-        <p>
-          {t(
-            status === SubscriptionStatus.PAST_DUE &&
-              timestampMs(sub.currentPeriodEnd) <= Date.now()
-              ? "subscription.paidPeriodEndedOn"
-              : sub.cancelAtPeriodEnd
-                ? "subscription.endsOn"
-                : "subscription.renewsOn",
-            { date: formatDate(sub.currentPeriodEnd, lang) },
-          )}
-        </p>
+        <>
+          <p>
+            {t(
+              paidServiceEnded
+                ? "subscription.paidPeriodEndedOn"
+                : sub.cancelAtPeriodEnd
+                  ? "subscription.endsOn"
+                  : "subscription.renewsOn",
+              { date: formatDate(sub.currentPeriodEnd, lang) },
+            )}
+          </p>
+          {paidServiceEnded ? (
+            <p>{t("subscription.paidFeaturesEnded")}</p>
+          ) : null}
+        </>
       ) : null}
       {startError !== undefined ? <ErrorNotice error={startError} /> : null}
       {canPay ? (
@@ -462,6 +476,7 @@ function SubscriptionCard() {
           {current && sub!.cancelAtPeriodEnd ? (
             <Button
               pendingAnnouncement={t("common.loading")}
+              disabled={paidPeriodEnded}
               onClick={async () => {
                 try {
                   const resumed = await resume.mutateAsync({

@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import {
   act,
   cleanup,
@@ -139,6 +146,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  rs.useRealTimers();
   cleanup();
   // The toast queue is shared across mounts and outlives the DOM cleanup, so
   // an earlier case's toast would otherwise satisfy a later case's assertion.
@@ -259,6 +267,7 @@ describe("invoices", () => {
 
 describe("subscription", () => {
   async function resume(failure: ConnectError | undefined) {
+    rs.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 24, 12) });
     const rendered = await renderAccount(ADMIN, (api) => {
       api.accounts.get(ACCOUNT_ID)!.subscription.cancelAtPeriodEnd = true;
       if (failure !== undefined)

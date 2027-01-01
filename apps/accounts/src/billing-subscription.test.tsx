@@ -96,6 +96,7 @@ describe("subscription", () => {
   });
 
   test("cancels at the period end and resumes", async () => {
+    rs.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 24, 12) });
     const { api } = await renderAccount(ADMIN);
     expect(await screen.findByText(/Renews on Dec 1, 2026/)).toBeTruthy();
     await click(screen.getByRole("button", { name: "Cancel subscription" }));
@@ -111,6 +112,50 @@ describe("subscription", () => {
     expect(calls(api, "ResumeSubscription")).toHaveLength(1);
     expect(await screen.findByText(/Renews on Dec 1, 2026/)).toBeTruthy();
   });
+
+  test.each([
+    {
+      status: SubscriptionStatus.ACTIVE,
+      name: "an active subscription",
+      badge: "Active",
+    },
+    {
+      status: SubscriptionStatus.PAST_DUE,
+      name: "a past-due subscription",
+      badge: "Subscription inactive",
+    },
+  ] as const)(
+    "disables resuming a scheduled cancellation after the paid period ends for $name",
+    async ({ status, badge }) => {
+      rs.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 27, 12) });
+      const api = createFakeApi();
+      api.accounts.get(ACCOUNT_ID)!.subscription = {
+        status,
+        periodEnd: new Date(2026, 6, 7, 12),
+        cancelAtPeriodEnd: true,
+      };
+      await renderAccount(ADMIN, { api });
+
+      const card = await screen.findByRole("region", { name: "Subscription" });
+      expect(within(card).getByText(badge)).toBeTruthy();
+      expect(
+        within(card).getByText("The paid period ended on Jul 7, 2026."),
+      ).toBeTruthy();
+      expect(
+        within(card).getByText(
+          "Linked organizations can no longer use paid features.",
+        ),
+      ).toBeTruthy();
+      expect(within(card).queryByText(/^Ends on /)).toBeNull();
+      expect(within(card).queryByText(/^Renews on /)).toBeNull();
+      const resumeButton = within(card).getByRole("button", {
+        name: "Resume subscription",
+      }) as HTMLButtonElement;
+      expect(resumeButton.disabled).toBe(true);
+      await click(resumeButton);
+      expect(calls(api, "ResumeSubscription")).toEqual([]);
+    },
+  );
 
   test("a resume of a past-due subscription removes its cancellation without announcing an active subscription", async () => {
     rs.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 27, 12) });

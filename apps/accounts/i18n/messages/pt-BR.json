@@ -149,6 +149,7 @@
   "subscription.endsOn": "Termina em {date}.",
   "subscription.renewsOn": "Renova em {date}.",
   "subscription.paidPeriodEndedOn": "O período pago terminou em {date}.",
+  "subscription.paidFeaturesEnded": "As organizações vinculadas não poderão mais usar os recursos pagos.",
   "subscription.continueCheckout": "Continuar para o pagamento",
   "subscription.start": "Iniciar assinatura",
   "subscription.cancel": "Cancelar assinatura",
