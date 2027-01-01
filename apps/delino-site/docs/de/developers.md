@@ -15,7 +15,7 @@ Beginnen Sie mit einem Computer, den Sie selbst verwalten. Registrieren Sie ihn 
 
 ### Delino Gateway
 
-Stellen Sie Ihren Anwendungen einen gemeinsamen Endpunkt für Ihre Modellanbieter bereit. Verwalten Sie Modellaliase, Schlüssel für Arbeitsbereiche, die Rotation von Zugangsdaten, Budgets und die Sichtbarkeit von Anfragen, ohne Ihre Anwendungen zu ändern. Verfügbar als selbst gehostete Entwicklervorschau unter der Apache-Lizenz 2.0 und als gehostete Vorschau (Gateway Cloud).
+Stellen Sie Ihren Anwendungen einen gemeinsamen Endpunkt für Ihre Modellanbieter bereit. Verwalten Sie Modellaliase, Schlüssel für Arbeitsbereiche, die Rotation von Zugangsdaten, Budgets und die Sichtbarkeit von Anfragen, ohne Anwendungscode zu ändern. Verfügbar als selbst gehostete Entwicklervorschau unter der Apache-Lizenz 2.0 und als gehostete Vorschau (Gateway Cloud).
 
 [Leitfaden zu Delino Gateway lesen](https://docs.delino.io/guide/gateway) · [Gateway Cloud öffnen](https://console.delino.io/products/gateway)
 
@@ -27,7 +27,7 @@ Verwandeln Sie Ihre Linux-, macOS- und Windows-Computer in eine private Sandbox-
 
 ### SandRun
 
-Führen Sie GitHub-Actions-Jobs und interaktive Entwicklungssitzungen über eine gemeinsame priorisierte Warteschlange auf Ihren OwnSand-Geräten aus. Jeder Job und jede Sitzung erhält eine neue Sandbox in Form einer virtuellen Maschine, die nach Abschluss der Arbeit automatisch entfernt wird.
+Führen Sie GitHub-Actions-Jobs über eine priorisierte Warteschlange auf Ihren OwnSand-Geräten aus. Jeder Job erhält eine neue Sandbox in Form einer virtuellen Maschine, die nach Abschluss der Arbeit automatisch gelöscht wird.
 
 [Leitfaden zu SandRun lesen](https://docs.delino.io/guide/sandrun) · [SandRun öffnen](https://console.delino.io/products/sandrun)
 
@@ -53,8 +53,9 @@ Mit einer einzigen nativen Desktop-App können Sie ein SandCrew-Gespräch fortse
 
 Die zum Download verfügbare CLI unterstützt `delino login` noch nicht. Verwenden Sie für jeden Dienst einen eigenen API-Schlüssel:
 
-- Verwenden Sie einen OwnSand-Organisationsschlüssel mit `delino ownsand`, um Geräte aufzulisten und Sandboxes zu verwalten.
-- Verwenden Sie einen persönlichen SandRun-Schlüssel mit `delino sandrun` ausschließlich für Entwicklungssitzungen und den MCP-Server. Prüfen Sie GitHub Actions-Jobs in [Delino Console](https://console.delino.io/products/sandrun).
+- Verwenden Sie einen persönlichen oder organisationsweiten OwnSand-API-Schlüssel (`OWNSAND_API_KEY`) mit `delino ownsand`, um Geräte aufzulisten und Sandboxes zu verwalten.
+- Verwenden Sie `delino sandcrew` (`SANDCREW_API_KEY`) zum Verwalten von Coding-Agenten-Sitzungen und `delino sandflow` (`SANDFLOW_API_KEY`) zum Verwalten von Workflows.
+- Verwenden Sie `delino mcp`, um den gemeinsamen MCP-Server für alle konfigurierten Dienste auszuführen. Prüfen Sie SandRun-Jobs für GitHub Actions in [Delino Console](https://console.delino.io/products/sandrun).
 
 [Delino CLI installieren](https://docs.delino.io/guide/getting-started/downloads) · [API-Schlüssel einrichten](https://docs.delino.io/guide/getting-started/downloads#access)
 
@@ -70,9 +71,9 @@ Wählen Sie in [Delino Console](https://console.delino.io) eine Organisation aus
 
 - **Delino Gateway** funktioniert eigenständig. Für ein selbst gehostetes Gateway benötigen Sie kein Delino-Konto.
 - **OwnSand** funktioniert eigenständig mit Ihrem Delino-Konto, Ihrer Organisation, Ihrem Abrechnungskonto und mindestens einem registrierten Gerät.
-- **SandRun** baut auf OwnSand auf, sodass CI-Jobs und Entwicklungssitzungen dieselbe Warteschlange und dieselben Computer nutzen.
-- **SandCrew** führt jede Agentensitzung in einer SandRun-Entwicklungssitzung aus. Ein Administrator legt fest, welche Runner-Profile das Team verwenden kann.
-- **SandFlow** sendet Befehle an SandRun und Aufgaben für Agenten an SandCrew. Öffnen Sie die in einer Ausführung verknüpfte Sitzung, um zu sehen, was der Agent getan hat.
+- **SandRun** baut auf OwnSand auf, um GitHub-Actions-CI-Jobs über eine priorisierte Warteschlange auf denselben Computern einzuplanen.
+- **SandCrew** führt Coding-Agenten-Sitzungen direkt in OwnSand-Sandboxes aus oder, sofern konfiguriert, in älteren SandRun-Runner-Profilen. Ein Administrator legt fest, welche Profile das Team verwenden kann.
+- **SandFlow** führt Sandbox-Befehle auf OwnSand oder SandRun aus und sendet Aufgaben für Agenten an SandCrew. Öffnen Sie die in einer Ausführung verknüpfte Sitzung, um zu sehen, was der Agent getan hat.
 - **DeliDev** und die **Delino CLI** sind Clients. Sie müssen den Computer, mit dem Sie eine Verbindung zu einer Sandbox herstellen, nicht registrieren.
 - **BYOA by Delino** funktioniert eigenständig und erfordert kein Delino-Konto.
 

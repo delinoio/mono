@@ -79,7 +79,7 @@ describe("home", () => {
     );
   });
 
-  test("discloses where Lino data is stored and which vendor processes it", async ({
+  test("discloses where Lino data is stored and which provider processes it", async ({
     app,
     screen,
   }) => {
@@ -94,7 +94,7 @@ describe("home", () => {
     await expect(
       screen.getByRole(
         "cell",
-        /^Assistant state is kept in Delino's hosted storage\. The model vendor you select processes Lino’s requests to the model\./,
+        /^Assistant state is kept in Delino's hosted storage\. The model provider you select processes Lino’s requests to the model\./,
       ),
     ).toBeVisible();
   });
@@ -217,7 +217,7 @@ describe("home", () => {
       "BYOA by Delino",
     ]);
     await expect(browser.locator("body")).toContainText(
-      "Run GitHub Actions jobs and dev sessions from one queue.",
+      "Run GitHub Actions jobs from a prioritized queue on your OwnSand devices.",
     );
   });
 

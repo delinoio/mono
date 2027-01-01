@@ -15,7 +15,7 @@ Start with a machine you control. Register it once, then use it for a CI job, a 
 
 ### Delino Gateway
 
-Give your applications one endpoint for your model providers. Manage model aliases, workspace keys, credential rotation, budgets, and request visibility without modifying your applications. Available as a self-hosted development preview under Apache 2.0 and as a hosted preview (Gateway Cloud).
+Give your applications one endpoint for your model providers. Manage model aliases, workspace keys, credential rotation, budgets, and request visibility without modifying application code. Available as a self-hosted development preview under Apache 2.0 and as a hosted preview (Gateway Cloud).
 
 [Read the Delino Gateway guide](https://docs.delino.io/guide/gateway) · [Open Gateway Cloud](https://console.delino.io/products/gateway)
 
@@ -27,7 +27,7 @@ Turn your Linux, macOS, and Windows machines into a private sandbox cloud. Each 
 
 ### SandRun
 
-Run GitHub Actions jobs and interactive dev sessions from one prioritized queue on your OwnSand devices. Each job or session gets a fresh virtual machine sandbox and is cleaned up automatically when the work ends.
+Run GitHub Actions jobs on your OwnSand devices from a prioritized queue. Each job gets a fresh virtual machine sandbox that is deleted automatically when the work ends.
 
 [Read the SandRun guide](https://docs.delino.io/guide/sandrun) · [Open SandRun](https://console.delino.io/products/sandrun)
 
@@ -53,8 +53,9 @@ Use one native desktop app to continue a SandCrew conversation, respond to a per
 
 The downloadable CLI does not yet support `delino login`. Use a separate API key for each service:
 
-- Use an OwnSand organization key with `delino ownsand` to list devices and manage sandboxes.
-- Use a SandRun personal key with `delino sandrun` for dev sessions and the MCP server only. Check GitHub Actions jobs in [Delino Console](https://console.delino.io/products/sandrun).
+- Use a personal or organization OwnSand API key (`OWNSAND_API_KEY`) with `delino ownsand` to list devices and manage sandboxes.
+- Use `delino sandcrew` (`SANDCREW_API_KEY`) to manage coding agent sessions and `delino sandflow` (`SANDFLOW_API_KEY`) to manage workflows.
+- Use `delino mcp` to run the shared MCP server across configured services. Check SandRun GitHub Actions jobs in [Delino Console](https://console.delino.io/products/sandrun).
 
 [Install the Delino CLI](https://docs.delino.io/guide/getting-started/downloads) · [Set up API keys](https://docs.delino.io/guide/getting-started/downloads#access)
 
@@ -70,9 +71,9 @@ In [Delino Console](https://console.delino.io), choose an organization and switc
 
 - **Delino Gateway** works on its own. A self-hosted gateway requires no Delino account.
 - **OwnSand** works on its own with your Delino account, organization, billing account, and at least one enrolled device.
-- **SandRun** builds on OwnSand so CI jobs and dev sessions share one queue and the same machines.
-- **SandCrew** runs each agent session in a SandRun dev session. An administrator selects which runner profiles the team can use.
-- **SandFlow** sends commands to SandRun and agent work to SandCrew. Open the linked session from a run to see what the agent did.
+- **SandRun** builds on OwnSand to schedule GitHub Actions CI jobs from a prioritized queue on the same machines.
+- **SandCrew** runs coding agent sessions directly in OwnSand sandboxes, or in legacy SandRun runner profiles when configured. An administrator selects which profiles the team can use.
+- **SandFlow** runs sandbox commands on OwnSand or SandRun and sends agent work to SandCrew. Open the linked session from a run to see what the agent did.
 - **DeliDev** and the **Delino CLI** are clients. You do not need to register the computer you use to connect to a sandbox.
 - **BYOA by Delino** works on its own and requires no Delino account.
 

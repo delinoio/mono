@@ -17,13 +17,13 @@ hero:
     alt: Logotipo do Delino
 features:
   - title: Delino Gateway
-    details: Use um único endpoint nas suas aplicações para acessar seus provedores de modelos. Altere rotas, faça a rotação de credenciais e defina orçamentos sem modificar suas aplicações. Disponível em uma versão preliminar auto-hospedada para desenvolvimento e em uma versão preliminar hospedada.
+    details: Use um único endpoint nas suas aplicações para acessar seus provedores de modelos. Troque rotas, faça a rotação de credenciais e defina orçamentos sem mexer no código das aplicações. Disponível em uma versão preliminar auto-hospedada para desenvolvimento e em uma versão preliminar hospedada.
     link: https://docs.delino.io/guide/gateway
   - title: OwnSand
     details: Transforme seus dispositivos Linux, macOS e Windows em uma nuvem privada de sandboxes. Cada sandbox é uma máquina virtual, e o disco dele permanece no seu dispositivo.
     link: https://docs.delino.io/guide/ownsand
   - title: SandRun
-    details: Execute tarefas do GitHub Actions e sessões de desenvolvimento a partir de uma única fila. Cada tarefa ou sessão recebe um novo sandbox nos seus dispositivos OwnSand.
+    details: Execute tarefas do GitHub Actions a partir de uma fila com prioridades nos seus dispositivos OwnSand. Cada tarefa recebe um novo sandbox.
     link: https://docs.delino.io/guide/sandrun
   - title: SandCrew
     details: Trabalhe com o Claude Code ou o OpenAI Codex em um sandbox. Revise alterações, responda a solicitações de permissão e retome a conversa mais tarde.
@@ -35,7 +35,7 @@ features:
     details: Retome sessões de agentes, consulte a fila e gerencie sandboxes em um único aplicativo para computador. As versões para dispositivos móveis estão em testes internos.
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
-    details: Use uma chave de API diferente para cada serviço para gerenciar sandboxes do OwnSand e executar sessões de desenvolvimento do SandRun pelo terminal.
+    details: Gerencie sandboxes do OwnSand, sessões do SandCrew, fluxos de trabalho do SandFlow e o servidor MCP compartilhado pelo terminal usando chaves de API específicas para cada serviço.
     link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
     details: Adicione agentes de programação a aplicativos para computador para que cada usuário execute o agente com seu próprio login e plano.

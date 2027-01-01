@@ -15,7 +15,7 @@ outline: false
 
 ### Delino Gateway
 
-让您的应用通过统一的端点访问各家模型提供商的服务。无需修改应用，即可管理模型别名、工作区密钥、凭据轮换、预算和请求可见性。提供采用 Apache 2.0 许可证的自托管开发预览版，以及托管预览版（Gateway Cloud）。
+让您的应用通过统一的端点访问各家模型提供商的服务。无需修改应用代码，即可管理模型别名、工作区密钥、凭据轮换、预算和请求可见性。提供采用 Apache 2.0 许可证的自托管开发预览版，以及托管预览版（Gateway Cloud）。
 
 [阅读 Delino Gateway 指南](https://docs.delino.io/guide/gateway) · [打开 Gateway Cloud](https://console.delino.io/products/gateway)
 
@@ -27,7 +27,7 @@ outline: false
 
 ### SandRun
 
-通过同一个优先级队列，在您的 OwnSand 设备上运行 GitHub Actions 作业和交互式开发会话。每个作业或会话都会获得一个全新的虚拟机沙箱，工作结束后系统会自动清理该沙箱。
+通过优先级队列在您的 OwnSand 设备上运行 GitHub Actions 作业。每个作业都会获得一个全新的虚拟机沙箱，工作结束后系统会自动删除该沙箱。
 
 [阅读 SandRun 指南](https://docs.delino.io/guide/sandrun) · [打开 SandRun](https://console.delino.io/products/sandrun)
 
@@ -53,8 +53,9 @@ outline: false
 
 目前可下载的 CLI 尚不支持 `delino login`。请为每项服务使用单独的 API 密钥：
 
-- 使用 OwnSand 组织密钥配合 `delino ownsand` 列出设备并管理沙箱。
-- 在 `delino sandrun` 中，SandRun 个人密钥仅适用于开发会话和 MCP 服务器。请在 [Delino Console](https://console.delino.io/products/sandrun) 中查看 GitHub Actions 作业。
+- 使用个人或组织级 OwnSand API 密钥（`OWNSAND_API_KEY`）配合 `delino ownsand` 列出设备并管理沙箱。
+- 使用 `delino sandcrew`（`SANDCREW_API_KEY`）管理编程智能体会话，使用 `delino sandflow`（`SANDFLOW_API_KEY`）管理工作流。
+- 使用 `delino mcp` 在已配置的服务间运行共享 MCP 服务器。请在 [Delino Console](https://console.delino.io/products/sandrun) 中查看 SandRun 的 GitHub Actions 作业。
 
 [安装 Delino CLI](https://docs.delino.io/guide/getting-started/downloads) · [设置 API 密钥](https://docs.delino.io/guide/getting-started/downloads#access)
 
@@ -70,9 +71,9 @@ outline: false
 
 - **Delino Gateway** 可独立使用。使用自托管网关无需 Delino 账户。
 - **OwnSand** 可独立使用，您需要有 Delino 账户、组织、结算账户和至少一台已注册的设备。
-- **SandRun** 基于 OwnSand 构建，让 CI 作业和开发会话共用一个队列和同一批机器。
-- **SandCrew** 在 SandRun 开发会话中运行每个智能体会话。管理员可指定团队能够使用的运行器配置文件。
-- **SandFlow** 将命令发送给 SandRun，将智能体任务交给 SandCrew。您可以从工作流运行记录中打开关联会话，查看智能体执行了哪些操作。
+- **SandRun** 基于 OwnSand 构建，通过优先级队列在同一批机器上调度 GitHub Actions CI 作业。
+- **SandCrew** 直接在 OwnSand 沙箱中运行编程智能体会话，或在已配置的情况下于旧版 SandRun 运行器配置文件中运行。管理员可指定团队能够使用的配置文件。
+- **SandFlow** 在 OwnSand 或 SandRun 上运行沙箱命令，并将智能体任务交给 SandCrew。您可以从工作流运行记录中打开关联会话，查看智能体执行了哪些操作。
 - **DeliDev** 和 **Delino CLI** 都是客户端。您无需注册用于连接沙箱的计算机。
 - **BYOA by Delino** 可独立使用，无需 Delino 账户。
 

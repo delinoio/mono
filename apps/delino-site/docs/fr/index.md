@@ -17,13 +17,13 @@ hero:
     alt: Logo de Delino
 features:
   - title: Delino Gateway
-    details: Offrez à vos applications un point de terminaison unique pour vos fournisseurs de modèles. Modifiez les routes, renouvelez les identifiants et définissez des budgets sans modifier vos applications. Disponible en version préliminaire auto-hébergée pour le développement et en version préliminaire hébergée.
+    details: Offrez à vos applications un point de terminaison unique pour vos fournisseurs de modèles. Changez de route, renouvelez les identifiants et définissez des budgets sans toucher au code de vos applications. Disponible en version préliminaire auto-hébergée pour le développement et en version préliminaire hébergée.
     link: https://docs.delino.io/guide/gateway
   - title: OwnSand
     details: Transformez vos appareils Linux, macOS et Windows en un cloud privé de bacs à sable. Chaque bac à sable est une machine virtuelle dont le disque reste sur votre appareil.
     link: https://docs.delino.io/guide/ownsand
   - title: SandRun
-    details: Exécutez des tâches GitHub Actions et des sessions de développement à partir d’une même file d’attente. Chaque tâche ou session dispose d’un nouveau bac à sable sur vos appareils OwnSand.
+    details: Exécutez des tâches GitHub Actions à partir d’une file d’attente avec gestion des priorités sur vos appareils OwnSand. Chaque tâche dispose d’un nouveau bac à sable.
     link: https://docs.delino.io/guide/sandrun
   - title: SandCrew
     details: Travaillez avec Claude Code ou OpenAI Codex dans un bac à sable. Examinez les modifications, répondez aux demandes d’autorisation et reprenez la conversation plus tard.
@@ -35,7 +35,7 @@ features:
     details: Reprenez vos sessions avec les agents, consultez la file d’attente et gérez vos bacs à sable depuis une seule application de bureau. Les versions mobiles sont en test interne.
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
-    details: Utilisez une clé API distincte pour chaque service afin de gérer vos bacs à sable OwnSand et d’exécuter vos sessions de développement SandRun depuis votre terminal.
+    details: Gérez vos bacs à sable OwnSand, vos sessions SandCrew, vos workflows SandFlow et le serveur MCP partagé depuis votre terminal à l’aide de clés API propres à chaque service.
     link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
     details: Intégrez des agents de développement à vos applications de bureau pour que chaque utilisateur puisse exécuter l’agent avec ses propres identifiants et son propre forfait.

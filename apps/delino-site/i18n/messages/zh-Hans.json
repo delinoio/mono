@@ -80,7 +80,7 @@
   "developers.stack.hardware": "您的硬件",
   "developers.stack.hardwareSub": "Linux · macOS · Windows",
   "developers.stack.ownsandSub": "虚拟机沙箱",
-  "developers.stack.sandrunSub": "CI 与开发任务队列",
+  "developers.stack.sandrunSub": "CI 运行器队列",
   "developers.stack.standalone": "独立工具",
   "developers.stack.gatewaySub": "模型路由与预算",
   "developers.stack.byoaSub": "桌面编程智能体",

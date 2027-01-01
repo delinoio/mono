@@ -17,13 +17,13 @@ hero:
     alt: Delino logo
 features:
   - title: Delino Gateway
-    details: Give your applications one endpoint for your model providers. Change routes, rotate credentials and set budgets without changing your applications. Available as a self-hosted development preview and a hosted preview.
+    details: Give your applications one endpoint for your model providers. Switch routes, rotate credentials, and set budgets without touching application code. Available as a self-hosted development preview and a hosted preview.
     link: https://docs.delino.io/guide/gateway
   - title: OwnSand
     details: Turn your Linux, macOS and Windows devices into a private sandbox cloud. Each sandbox is a virtual machine, and its disk stays on your device.
     link: https://docs.delino.io/guide/ownsand
   - title: SandRun
-    details: Run GitHub Actions jobs and dev sessions from one queue. Each one gets a new sandbox on your OwnSand devices.
+    details: Run GitHub Actions jobs from a prioritized queue on your OwnSand devices. Each job gets a fresh sandbox.
     link: https://docs.delino.io/guide/sandrun
   - title: SandCrew
     details: Work with Claude Code or OpenAI Codex in a sandbox. Review changes, answer permission requests, and resume the conversation later.
@@ -35,7 +35,7 @@ features:
     details: Continue agent sessions, check the queue, and manage sandboxes from one desktop app. Mobile builds are in internal testing.
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
-    details: Use a separate API key for each service to manage OwnSand sandboxes and run SandRun dev sessions from your terminal.
+    details: Manage OwnSand sandboxes, SandCrew sessions, SandFlow workflows, and the shared MCP server from your terminal using per-service API keys.
     link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
     details: Add coding agents to desktop applications so each user runs the agent with their own login and plan.

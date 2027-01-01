@@ -14,12 +14,12 @@ Delino は、個人向け AI アシスタントとエンジニアリングチー
 Delino は、ユーザーが主導権を保ちながら、便利に使える AI ツールを目指しています。
 
 - **個人向け：** [Lino](/ja/lino) は、共有した情報を記憶し、依頼した対象を継続的にチェックして、見つけた情報ごとに根拠を示すパーソナルアシスタントです。
-- **開発者とチーム向け：** [OwnSand と SandRun](/ja/developers) は、隔離された仮想マシンで CI ジョブや開発セッションを実行します。SandCrew は、これらのセッションでコーディングエージェントを実行します。SandFlow では、コマンド、エージェントのセッション、承認を組み合わせて、繰り返し実行できるワークフローを作成できます。
+- **開発者とチーム向け：** [OwnSand](/ja/developers) はお使いのマシンを隔離された仮想マシンのサンドボックスへと変え、SandRun はその上で GitHub Actions の CI ジョブをスケジュール実行します。SandCrew は、それらのサンドボックス内でコーディングエージェントを実行します。SandFlow では、サンドボックスコマンド、エージェントセッション、承認を組み合わせて、繰り返し実行できるワークフローを作成できます。
 - **アプリ開発者向け：** [Delino Gateway と BYOA by Delino](/ja/developers) を使うと、モデルへのリクエストをルーティングしたり、デスクトップアプリにローカルのコーディングエージェントを組み込んだりできます。
 
 ## チームでの作業方法
 
-[Delino Console](https://console.delino.io) では、同じ組織内で製品を切り替えたり、SandRun のジョブを確認したりできます。[DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) でエージェントセッションを再開することも、[Delino CLI](https://docs.delino.io/guide/getting-started/downloads) を使ってターミナルから OwnSand のサンドボックスを管理したり、SandRun の開発セッションを実行したりすることもできます。
+[Delino Console](https://console.delino.io) では、同じ組織内で製品を切り替えたり、SandRun のジョブを確認したりできます。[DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) でエージェントセッションを再開することも、[Delino CLI](https://docs.delino.io/guide/getting-started/downloads) を使ってターミナルから OwnSand サンドボックス、SandCrew セッション、SandFlow ワークフローを管理することもできます。
 
 ## オープンソースとソースアベイラブルのコード
 

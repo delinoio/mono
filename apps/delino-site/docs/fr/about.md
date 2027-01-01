@@ -14,12 +14,12 @@ Delino développe un assistant IA personnel et des outils pour les équipes d’
 Delino veut rendre les outils d’IA pratiques sans vous en faire perdre le contrôle.
 
 - **Pour les particuliers :** [Lino](/fr/lino) est un assistant personnel qui retient ce que vous lui confiez, surveille ce que vous lui demandez de surveiller et présente les éléments à l’appui de chaque constat.
-- **Pour les développeurs et les équipes :** [OwnSand et SandRun](/fr/developers) exécutent des tâches d’intégration continue et des sessions de développement dans des machines virtuelles isolées. SandCrew exécute des agents de programmation dans ces sessions. SandFlow combine des commandes, des sessions d’agents et des approbations dans des flux de travail reproductibles.
+- **Pour les développeurs et les équipes :** [OwnSand](/fr/developers) transforme vos machines en bacs à sable de machines virtuelles isolées, et SandRun y planifie les tâches de CI GitHub Actions. SandCrew exécute des agents de programmation dans ces bacs à sable. SandFlow combine des commandes de bac à sable, des sessions d’agents et des approbations dans des flux de travail reproductibles.
 - **Pour les créateurs d’applications :** [Delino Gateway et BYOA by Delino](/fr/developers) vous permettent d’acheminer les requêtes vers les modèles ou d’intégrer des agents de programmation locaux dans des applications de bureau.
 
 ## Comment travailler avec votre équipe
 
-Utilisez [Delino Console](https://console.delino.io) pour passer d’un produit à l’autre au sein d’une même organisation et consulter les tâches SandRun. Poursuivez une session d’agent dans [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) ou utilisez la [Delino CLI](https://docs.delino.io/guide/getting-started/downloads) pour gérer les bacs à sable OwnSand et lancer des sessions de développement SandRun depuis votre terminal.
+Utilisez [Delino Console](https://console.delino.io) pour passer d’un produit à l’autre au sein d’une même organisation et consulter les tâches SandRun. Poursuivez une session d’agent dans [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) ou utilisez la [Delino CLI](https://docs.delino.io/guide/getting-started/downloads) pour gérer vos bacs à sable OwnSand, vos sessions SandCrew et vos flux de travail SandFlow depuis votre terminal.
 
 ## Code open source et code source accessible
 

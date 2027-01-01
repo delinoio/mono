@@ -17,13 +17,13 @@ hero:
     alt: Delino-Logo
 features:
   - title: Delino Gateway
-    details: Geben Sie Ihren Anwendungen einen gemeinsamen Endpunkt für Ihre Modellanbieter. Ändern Sie Routen, wechseln Sie Zugangsdaten und legen Sie Budgets fest, ohne Ihre Anwendungen anzupassen. Als selbst gehostete Entwicklungsvorschau und als gehostete Vorschau verfügbar.
+    details: Geben Sie Ihren Anwendungen einen gemeinsamen Endpunkt für Ihre Modellanbieter. Wechseln Sie Routen, rotieren Sie Zugangsdaten und legen Sie Budgets fest, ohne Anwendungscode anzufassen. Als selbst gehostete Entwicklungsvorschau und als gehostete Vorschau verfügbar.
     link: https://docs.delino.io/guide/gateway
   - title: OwnSand
     details: Verwandeln Sie Ihre Linux-, macOS- und Windows-Geräte in eine private Sandbox-Cloud. Jede Sandbox ist eine virtuelle Maschine, deren virtuelle Festplatte auf Ihrem Gerät bleibt.
     link: https://docs.delino.io/guide/ownsand
   - title: SandRun
-    details: Führen Sie GitHub-Actions-Jobs und Entwicklungssitzungen über eine gemeinsame Warteschlange aus. Jeder Job und jede Sitzung erhält eine neue Sandbox auf Ihren OwnSand-Geräten.
+    details: Führen Sie GitHub-Actions-Jobs über eine priorisierte Warteschlange auf Ihren OwnSand-Geräten aus. Jeder Job erhält eine neue Sandbox.
     link: https://docs.delino.io/guide/sandrun
   - title: SandCrew
     details: Arbeiten Sie mit Claude Code oder OpenAI Codex in einer Sandbox. Prüfen Sie Änderungen, beantworten Sie Berechtigungsanfragen und setzen Sie die Unterhaltung später fort.
@@ -35,7 +35,7 @@ features:
     details: Setzen Sie Agentensitzungen fort, prüfen Sie die Warteschlange und verwalten Sie Sandboxes – alles in einer einzigen Desktop-App. Die mobilen Versionen befinden sich im internen Test.
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
-    details: Verwenden Sie für jeden Dienst einen eigenen API-Schlüssel, um OwnSand-Sandboxes zu verwalten und SandRun-Entwicklungssitzungen über Ihr Terminal auszuführen.
+    details: Verwalten Sie OwnSand-Sandboxes, SandCrew-Sitzungen, SandFlow-Workflows und den gemeinsamen MCP-Server mit dienstspezifischen API-Schlüsseln über Ihr Terminal.
     link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
     details: Integrieren Sie Coding-Agenten in Desktop-Anwendungen, sodass jeder Nutzer den Agenten mit seinen eigenen Zugangsdaten und seinem eigenen Tarif ausführt.

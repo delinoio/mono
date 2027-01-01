@@ -14,12 +14,12 @@ Delino 打造个人 AI 助手和面向工程团队的工具。您可以自行选
 Delino 希望让您在享受 AI 工具带来的便利的同时，始终掌握主导权。
 
 - **面向个人：**[Lino](/zh-Hans/lino) 是一款个人助手，能记住您分享的内容，持续关注您指定的事项，并为每项发现提供依据。
-- **面向开发者和团队：**[OwnSand 和 SandRun](/zh-Hans/developers) 在隔离的虚拟机中运行 CI 作业和开发会话。SandCrew 在这些会话中运行编程智能体。SandFlow 将命令、智能体会话和审批整合为可重复执行的工作流。
+- **面向开发者和团队：**[OwnSand](/zh-Hans/developers) 将您的机器转变为隔离的虚拟机沙箱，SandRun 在这些沙箱上调度 GitHub Actions CI 作业。SandCrew 在这些沙箱中运行编程智能体。SandFlow 将沙箱命令、智能体会话和审批整合为可重复执行的工作流。
 - **面向应用开发者：**[Delino Gateway 和 BYOA by Delino](/zh-Hans/developers) 让您能够路由模型请求，或在桌面应用中嵌入本地编程智能体。
 
 ## 团队协作方式
 
-使用 [Delino Console](https://console.delino.io) 在同一组织内切换产品并查看 SandRun 作业。您可以在 [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) 中继续智能体会话，也可以使用 [Delino CLI](https://docs.delino.io/guide/getting-started/downloads) 在终端中管理 OwnSand 沙箱并运行 SandRun 开发会话。
+使用 [Delino Console](https://console.delino.io) 在同一组织内切换产品并查看 SandRun 作业。您可以在 [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) 中继续智能体会话，也可以使用 [Delino CLI](https://docs.delino.io/guide/getting-started/downloads) 在终端中管理 OwnSand 沙箱、SandCrew 会话和 SandFlow 工作流。
 
 ## 开源代码与源码可用代码
 

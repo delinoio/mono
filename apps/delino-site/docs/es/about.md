@@ -14,12 +14,12 @@ Delino desarrolla un asistente personal de IA y herramientas para equipos de ing
 Delino quiere que las herramientas de IA sean fáciles de usar sin que usted pierda el control.
 
 - **Para particulares:** [Lino](/es/lino) es un asistente personal que recuerda lo que usted comparte, supervisa lo que le pide que supervise y muestra las pruebas que respaldan cada hallazgo.
-- **Para desarrolladores y equipos:** [OwnSand y SandRun](/es/developers) ejecutan trabajos de CI y sesiones de desarrollo en máquinas virtuales aisladas. SandCrew ejecuta agentes de programación en esas sesiones. SandFlow combina comandos, sesiones de agentes y aprobaciones en flujos de trabajo repetibles.
+- **Para desarrolladores y equipos:** [OwnSand](/es/developers) convierte sus máquinas en sandboxes de máquinas virtuales aisladas y SandRun programa trabajos de CI de GitHub Actions en ellos. SandCrew ejecuta agentes de programación en esos sandboxes. SandFlow combina comandos de sandbox, sesiones de agentes y aprobaciones en flujos de trabajo repetibles.
 - **Para desarrolladores de aplicaciones:** [Delino Gateway y BYOA by Delino](/es/developers) le permiten enrutar solicitudes a modelos o integrar agentes de programación locales en aplicaciones de escritorio.
 
 ## Formas de trabajar con su equipo
 
-Utilice [Delino Console](https://console.delino.io) para alternar entre productos dentro de una misma organización y consultar los trabajos de SandRun. Continúe una sesión de agente en [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) o utilice la [Delino CLI](https://docs.delino.io/guide/getting-started/downloads) para gestionar los sandboxes de OwnSand y ejecutar sesiones de desarrollo de SandRun desde su terminal.
+Utilice [Delino Console](https://console.delino.io) para alternar entre productos dentro de una misma organización y consultar los trabajos de SandRun. Continúe una sesión de agente en [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) o utilice la [Delino CLI](https://docs.delino.io/guide/getting-started/downloads) para gestionar sandboxes de OwnSand, sesiones de SandCrew y flujos de trabajo de SandFlow desde su terminal.
 
 ## Código abierto y código fuente disponible
 
