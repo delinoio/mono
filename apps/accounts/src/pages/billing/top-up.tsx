@@ -6,6 +6,7 @@ import {
   createContextValues,
 } from "@connectrpc/connect";
 import { createConnectQueryKey, useTransport } from "@connectrpc/connect-query";
+import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
   CreditService,
   TopUpReplayRejectionSchema,
@@ -38,8 +39,12 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  billingAccountLabel,
+  sharedNameAccountIds,
+} from "../../account-names.ts";
+import {
   cancelPendingFirstRead,
-  invalidateServices,
+  invalidateBillingAccountService,
   sendAllowedKey,
   SendNotAllowedError,
 } from "../../api.ts";
@@ -58,7 +63,8 @@ import {
   toAmountInput,
   withAmountInputGuidance,
 } from "../../money.ts";
-import { uuidV7 } from "../../uuid.ts";
+import { useAllPages } from "../../paging.ts";
+import { sameBillingAccountId, uuidV7 } from "../../uuid.ts";
 
 // The server's 24-hour window starts when it records the top-up. Start the
 // client window earlier, at the first submission, and never extend it on retry.
@@ -290,7 +296,9 @@ export function TopUpQueueProvider({ children }: { children?: ReactNode }) {
     finish(AttemptStatus.Accepted);
     // Invalidation reuses an in-flight first balance read, and its response
     // can predate this payment. Cancel that read for the paying account first
-    // so the invalidation starts a new request. Other accounts are unaffected.
+    // so the invalidation starts a new request. The invalidation refreshes
+    // only the paying account, so another account's active reads, including
+    // an invoice continuation, keep their in-flight requests.
     const cancellation = cancelPendingFirstRead(queryClient, {
       queryKey: createConnectQueryKey({
         schema: CreditService.method.getBalance,
@@ -300,9 +308,20 @@ export function TopUpQueueProvider({ children }: { children?: ReactNode }) {
       }),
       exact: true,
     });
+    const billingAccountId = attempt.request.billingAccountId;
     void (cancellation
-      ? cancellation.then(() => invalidateServices(queryClient, CreditService))
-      : invalidateServices(queryClient, CreditService));
+      ? cancellation.then(() =>
+          invalidateBillingAccountService(
+            queryClient,
+            CreditService,
+            billingAccountId,
+          ),
+        )
+      : invalidateBillingAccountService(
+          queryClient,
+          CreditService,
+          billingAccountId,
+        ));
   };
 
   const queue = (attempt: TopUpAttempt, replay: boolean) => {
@@ -384,6 +403,30 @@ function useTopUpQueue(): TopUpQueue {
     throw new Error("useTopUpQueue needs a top-up queue provider");
   }
   return value;
+}
+
+/**
+ * The billing accounts that the app already loaded for the Home preview, the
+ * billing list or the switcher. Reading the cached list lets the top-up
+ * dialog compare names with the loaded accounts without a list read of its
+ * own.
+ */
+function useLoadedBillingAccounts() {
+  return useAllPages(
+    BillingAccountService.method.listBillingAccounts,
+    {},
+    (page) => ({
+      items: page.billingAccounts,
+      nextPageToken: page.nextPageToken,
+    }),
+    (account) => account.billingAccountId,
+    {
+      enabled: false,
+      refetchOnMount: false,
+      refetchOnReconnect: false,
+      refetchOnWindowFocus: false,
+    },
+  ).items;
 }
 
 /** Top-up controls and dialog for the billing overview. */
@@ -538,7 +581,18 @@ function TopUpForm({
   useEffect(() => {
     if (online) queueing.current = false;
   }, [online]);
-  const { billingAccountId } = useBillingAccount();
+  const { billingAccountId, name } = useBillingAccount();
+  const loadedAccounts = useLoadedBillingAccounts();
+  const accountLabel = billingAccountLabel({ billingAccountId, name });
+  // Compare the current account with the accounts the app already loaded so
+  // that a namesake gets the account ID at the point of payment.
+  const nameShared = sharedNameAccountIds([
+    ...loadedAccounts.filter(
+      (account) =>
+        !sameBillingAccountId(account.billingAccountId, billingAccountId),
+    ),
+    { billingAccountId, name },
+  ]).has(billingAccountId);
   const [amount, setAmount] = useState(toAmountInput(TOP_UP_MIN_USD_MICROS));
   // The rejected input, not the message text, so that the dialog translates the
   // error with the current catalog.
@@ -678,6 +732,14 @@ function TopUpForm({
 
   return (
     <>
+      <p className="top-up-account">
+        <span>{t("topUp.account", { name: accountLabel })}</span>
+        {nameShared ? (
+          <span className="muted account-id">
+            {t("billingAccounts.accountId", { id: billingAccountId })}
+          </span>
+        ) : null}
+      </p>
       <DialogDescription>
         {attempt === undefined
           ? withAmountInputGuidance(

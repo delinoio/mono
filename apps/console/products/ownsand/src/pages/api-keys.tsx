@@ -413,6 +413,7 @@ function KeyList({
             ? "apiKeys.createDialog.personalDescription"
             : "apiKeys.createDialog.organizationDescription",
         )}
+        errorResetKey={name.trim()}
         submitLabel={t("apiKeys.createDialog.submit")}
         onSubmit={async (opening) => {
           const trimmedName = name.trim();

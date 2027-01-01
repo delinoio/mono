@@ -19,6 +19,25 @@ export const RUN_PICKER_IDS = [
   "0193a000-0000-7000-8000-000000000081",
 ] as const;
 
+export const EVENT_SPACING_KEY = "sandflow-e2e-event-spacing";
+export const EVENT_SPACING_WORKFLOWS = [
+  {
+    workflowId: "0193a000-0000-7000-8000-000000003001",
+    name: "Release east",
+    eventName: "release east",
+  },
+  {
+    workflowId: "0193a000-0000-7000-8000-000000003002",
+    name: "Release east double",
+    eventName: "release  east",
+  },
+  {
+    workflowId: "0193a000-0000-7000-8000-000000003003",
+    name: "Release west",
+    eventName: "release west",
+  },
+] as const;
+
 export type RunChain = "two" | "deep";
 
 const ACME = "0193a000-0000-7000-8000-000000000001";
@@ -102,4 +121,14 @@ export function runPickerFixture(): {
       createdAt,
     })),
   };
+}
+
+export function eventSpacingFixture(): MessageInitShape<
+  typeof WorkflowSchema
+>[] {
+  return EVENT_SPACING_WORKFLOWS.map((workflow) => ({
+    ...workflow,
+    mode: Mode.GOAL,
+    organizationId: ACME,
+  }));
 }
