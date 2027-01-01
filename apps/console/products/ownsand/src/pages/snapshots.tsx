@@ -22,6 +22,7 @@ import {
 import { type RefObject, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import {
+  focusHeadingAfterRowRemoval,
   keepRowFocus,
   useOpenerRemovalFocus,
   useShowMoreFocus,
@@ -371,7 +372,11 @@ export function SnapshotsPage() {
                       s.snapshotId,
                     );
                     return (
-                      <li key={s.snapshotId} className="list-row snapshot-row">
+                      <li
+                        key={s.snapshotId}
+                        ref={focusHeadingAfterRowRemoval}
+                        className="list-row snapshot-row"
+                      >
                         <div className="list-main">
                           <span className="list-title list-title-row">
                             {displayId === shortIdText(s.snapshotId) ? (
