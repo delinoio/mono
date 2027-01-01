@@ -222,6 +222,9 @@ const usage: Field[] = [
   ["Model?", "common.model"],
   ["Alias?", "field.alias"],
   ["Run?", "field.runId"],
+  ["Team?", "field.teamId"],
+  ["User?", "field.userId"],
+  ["ProviderKey?", "field.providerKeyName"],
   ["Tags?", "field.costTagsJsonObject", "json"],
 ];
 function confirmed(
