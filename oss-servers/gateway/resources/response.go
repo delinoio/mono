@@ -48,6 +48,7 @@ type stateRewriter struct {
 	createdID    string
 	deferred     bool
 	finalReports [][]byte
+	changed      bool
 }
 
 type responseStatus string
@@ -117,6 +118,7 @@ func (s *stateRewriter) proxy(g Grant, account string, k Kind, upstream string, 
 	}
 	id := newID(k, now)
 	s.Records[id] = Record{Workspace: g.Workspace, Key: g.Key, Account: account, Kind: k, Upstream: upstream, Expires: g.Expires}
+	s.changed = true
 	s.remember(want, id)
 	return id, nil
 }
@@ -175,13 +177,15 @@ func (s *stateRewriter) item(g Grant, q Request, account string, data map[string
 	if q.id != "" && id != q.id {
 		return ErrUnavailable
 	}
-	r := s.Records[id]
+	original := s.Records[id]
+	r := original
 	if create && q.kind == File {
 		r.Input = q.Input
 	}
 	data["id"] = id
 	if q.method == http.MethodDelete && data["deleted"] == true {
 		delete(s.Records, id)
+		s.changed = true
 		return nil
 	}
 	r.Expires = earliest(r.Expires, g.Expires)
@@ -250,7 +254,10 @@ func (s *stateRewriter) item(g Grant, q Request, account string, data map[string
 			}
 		}
 	}
-	s.Records[id] = r
+	if r != original {
+		s.Records[id] = r
+		s.changed = true
+	}
 	if create && (q.kind == Response || q.kind == Video) {
 		s.createdID = id
 	}
@@ -299,6 +306,7 @@ func (s *stateRewriter) list(g Grant, q Request, account string, data map[string
 		}
 		id := newID(q.kind, now)
 		s.Cursors[id] = Record{Workspace: g.Workspace, Key: g.Key, Account: account, Kind: q.kind, Upstream: boundary, Expires: earliest(g.Expires, now.Add(15*time.Minute))}
+		s.changed = true
 		last = id
 	}
 	clear(data)
@@ -444,36 +452,34 @@ func (q Request) Bound() bool {
 }
 
 // Response runs before releasing a successful JSON body, binary chunk or
-// complete SSE event. Commit the record changes before forwarding the bytes.
+// complete SSE event. It reports whether it changed any record or cursor.
+// Commit those changes before forwarding the bytes.
 // Pass the same request to settlement so a streamed usage report can use the
 // newly granted handle even though the report still has the upstream ID.
 // Discard changes to State on error along with the rest of the transaction.
-func (s *State) Response(g Grant, q *Request, account string, body []byte, now time.Time) ([]byte, error) {
+func (s *State) Response(g Grant, q *Request, account string, body []byte, now time.Time) ([]byte, bool, error) {
 	if !q.Bound() {
-		return body, nil
+		return body, false, nil
 	}
 	// A reference can expire or be deleted while inference is in flight.
 	// Recheck the grant, account and every resolved reference before
 	// releasing any result, including unmanaged passthrough responses.
 	if !g.valid(now) || q.workspace != g.Workspace || q.key != g.Key || account == "" || (q.Account != "" && account != q.Account) {
-		return nil, ErrUnavailable
+		return nil, false, ErrUnavailable
 	}
 	for _, id := range q.cursors {
 		if c, ok := s.Cursors[id]; !ok || !c.allowed(g, now) || c.Account != account || c.Kind != q.kind {
-			return nil, ErrUnavailable
+			return nil, false, ErrUnavailable
 		}
 	}
 	for _, id := range q.refs {
 		r, ok := s.Records[id]
 		if !ok || !r.allowed(g, now) || r.Account != account {
-			return nil, ErrUnavailable
+			return nil, false, ErrUnavailable
 		}
 	}
-	if !q.Managed {
-		return body, nil
-	}
-	if q.binary {
-		return body, nil
+	if !q.Managed || q.binary {
+		return body, false, nil
 	}
 	rewriter := &stateRewriter{State: s}
 	var rewritten []byte
@@ -494,7 +500,7 @@ func (s *State) Response(g Grant, q *Request, account string, body []byte, now t
 		q.createdID = rewriter.createdID
 		q.deferred = q.deferred || q.background
 	}
-	return rewritten, err
+	return rewritten, rewriter.changed, err
 }
 
 // rewriteStream rewrites each complete SSE event in body. One event can split
