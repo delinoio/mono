@@ -742,7 +742,11 @@ export function OperationDialog({
     const formElement = event.currentTarget;
     try {
       const form = new FormData(formElement);
-      const params = inputFor(op, form);
+      const params = inputFor(
+        op,
+        form,
+        view.action === "model.set" ? view.initial : undefined,
+      );
       if (
         (view.action === "team.create" || view.action === "workspace.create") &&
         (!directoryFresh ||

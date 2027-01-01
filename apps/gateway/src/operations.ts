@@ -781,7 +781,11 @@ export class FormInputError extends Error {
   }
 }
 
-export function inputFor(op: Operation, form: FormData): Values {
+export function inputFor(
+  op: Operation,
+  form: FormData,
+  initial?: Record<string, string>,
+): Values {
   const data: Values = {};
   for (const [field, label, type] of op.fields) {
     const raw = form.get(field);
@@ -792,6 +796,16 @@ export function inputFor(op: Operation, form: FormData): Values {
         ? raw
         : raw?.trim();
     if (!value && field.endsWith("?")) continue;
+    // A prefilled optional field that keeps its text is not sent, so an
+    // unchanged comma-separated list is not parsed even when a stored item
+    // contains a comma.
+    if (
+      initial &&
+      field.endsWith("?") &&
+      typeof value === "string" &&
+      value === initial[field]?.trim()
+    )
+      continue;
     if (!value)
       throw new FormInputError(t("form.check", { label: t(label) }), field);
     const key = field.replace(/\?$/, "");
