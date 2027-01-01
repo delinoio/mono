@@ -2,6 +2,7 @@
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import {
   BillingAccountRole,
+  CreateBillingAccountRequestSchema,
   CreateBillingAccountResponseSchema,
   GetBillingAccountRequestSchema,
   GetBillingAccountResponseSchema,
@@ -37,6 +38,7 @@ async function deferBillingCreate(
   browser: Browser,
   holdList: "initial" | "refresh" | "none",
   failCreate = false,
+  accountToCreate = newAccount,
 ) {
   let markCreateStarted!: () => void;
   let markHeldListStarted!: () => void;
@@ -63,6 +65,7 @@ async function deferBillingCreate(
   let creates = 0;
   let reads = 0;
   let created = false;
+  const submittedNames: string[] = [];
   let heldListDone = false;
   void heldListSettled.then(() => {
     heldListDone = true;
@@ -88,6 +91,12 @@ async function deferBillingCreate(
     switch (method) {
       case "CreateBillingAccount":
         creates += 1;
+        submittedNames.push(
+          fromBinary(
+            CreateBillingAccountRequestSchema,
+            Buffer.from(route.request.postData ?? ""),
+          ).name,
+        );
         markCreateStarted();
         await createGate;
         if (failCreate) {
@@ -102,7 +111,7 @@ async function deferBillingCreate(
         body = toBinary(
           CreateBillingAccountResponseSchema,
           create(CreateBillingAccountResponseSchema, {
-            billingAccount: newAccount,
+            billingAccount: accountToCreate,
           }),
         );
         break;
@@ -112,7 +121,7 @@ async function deferBillingCreate(
           ListBillingAccountsResponseSchema,
           create(ListBillingAccountsResponseSchema, {
             billingAccounts: created
-              ? [existingAccount, newAccount]
+              ? [existingAccount, accountToCreate]
               : [existingAccount],
           }),
         );
@@ -128,7 +137,7 @@ async function deferBillingCreate(
           Buffer.from(route.request.postData ?? ""),
         );
         const accounts = created
-          ? [existingAccount, newAccount]
+          ? [existingAccount, accountToCreate]
           : [existingAccount];
         const account = accounts.find(
           (account) => account.billingAccountId === billingAccountId,
@@ -165,6 +174,7 @@ async function deferBillingCreate(
     answered: () => answered,
     releaseCreate,
     releaseList,
+    submittedNames,
     counts() {
       return { creates, reads };
     },
@@ -172,6 +182,62 @@ async function deferBillingCreate(
 }
 
 describe("billing account creation", () => {
+  for (const width of [320, 1280]) {
+    test(`shows an account ID for an invisible name at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 800 });
+      await seedFixtureSession(browser, app.baseUrl);
+      const invisibleAccount = { ...newAccount, name: "\u200B" };
+      const id = invisibleAccount.billingAccountId;
+      const billing = await deferBillingCreate(
+        browser,
+        "none",
+        false,
+        invisibleAccount,
+      );
+      billing.releaseCreate();
+
+      await app.open("/billing");
+      await expect(screen.getByRole("link", /Acme Robotics/)).toBeVisible();
+      await screen.getByRole("button", "Create billing account").click();
+      await screen.getByRole("textbox", "Name").fill(invisibleAccount.name);
+      await screen.getByRole("button", "Create", { exact: true }).click();
+
+      await expect(browser).toHaveURL(`${app.baseUrl}/billing/${id}`);
+      expect(billing.submittedNames).toEqual([invisibleAccount.name]);
+      await expect(screen.getByRole("heading", id, { level: 1 })).toBeVisible();
+      await expect(
+        screen.getByRole("button", `${id}, Switch billing account`),
+      ).toBeVisible();
+
+      await app.open("/");
+      await expect(screen.getByRole("link", `${id} Owner`)).toBeVisible();
+
+      await app.open("/billing");
+      const ordinaryLink = screen.getByRole("link", /Acme Robotics/);
+      const fallbackLink = screen.getByRole("link", `${id} Owner`);
+      await expect(fallbackLink).toBeVisible();
+      const search = screen.getByRole("searchbox", "Search billing accounts");
+      await search.fill(id);
+      await expect(ordinaryLink).toBeHidden();
+      await expect(fallbackLink).toBeVisible();
+      await search.fill("");
+      await ordinaryLink.click();
+      await screen
+        .getByRole("button", `${existingAccount.name}, Switch billing account`)
+        .click();
+      const item = screen.getByRole("menuitem", id, { exact: true });
+      await expect(item).toBeVisible();
+      await item.click();
+      await expect(browser).toHaveURL(`${app.baseUrl}/billing/${id}`);
+      await screen.getByRole("link", "Settings").click();
+      await expect(screen.getByRole("link", id, { exact: true })).toBeVisible();
+    });
+  }
+
   for (const leave of [true, false]) {
     test(
       leave

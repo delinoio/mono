@@ -6,7 +6,7 @@ import {
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize } from "delino-ui/button";
 import { useState } from "react";
-import { sharedNameAccountIds } from "../account-names.ts";
+import { billingAccountLabel, sharedNameAccountIds } from "../account-names.ts";
 import { useAuth } from "../auth.tsx";
 import { Page } from "../components/shell.tsx";
 import {
@@ -136,7 +136,9 @@ function BillingAccountsPreview({ onCreate }: { onCreate: () => void }) {
                     className="list-link"
                   >
                     <div className="list-main">
-                      <span className="list-title">{account.name}</span>
+                      <span className="list-title">
+                        {billingAccountLabel(account)}
+                      </span>
                       {account.createTime !== undefined ? (
                         <span className="muted">
                           {t("billingAccounts.created", {
