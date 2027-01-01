@@ -8956,6 +8956,77 @@ describe("chat view", () => {
     expect(within(list).queryByText("Fix the flaky upload test")).toBeNull();
   });
 
+  test("keeps a reopened delete confirmation disabled while the first request is pending", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const first = holdResponse();
+    let firstSettled = false;
+    let deleteCalls = 0;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name !== "DeleteSession") {
+          return base.unary(method, ...rest);
+        }
+        deleteCalls += 1;
+        if (deleteCalls === 1) {
+          try {
+            await first.promise;
+          } finally {
+            firstSettled = true;
+          }
+        }
+        if (!firstSettled) {
+          throw new ConnectError("item was not found", Code.NotFound);
+        }
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`, {
+      transport,
+    });
+    await screen.findByRole("region", { name: "Session ended" });
+    await click(await screen.findByRole("button", { name: "Delete session" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await click(within(dialog).getByRole("button", { name: "Delete session" }));
+    const confirmButton = () =>
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Delete session",
+      }) as HTMLButtonElement;
+    try {
+      await act(async () => {
+        fireEvent.keyDown(dialog, { key: "Escape" });
+      });
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      await click(
+        await screen.findByRole("button", { name: "Delete session" }),
+      );
+      await screen.findByRole("alertdialog");
+      expect(confirmButton().disabled).toBe(true);
+      await click(confirmButton());
+      expect(deleteCalls).toBe(1);
+      expect(
+        calls.filter((call) => call.method === "DeleteSession"),
+      ).toHaveLength(1);
+      expect(screen.queryByText(/not_found/)).toBeNull();
+      await act(async () => {
+        first.reject(new ConnectError("delete failed", Code.Unavailable));
+      });
+      await settle();
+      expect(confirmButton().disabled).toBe(false);
+      await click(confirmButton());
+      await waitFor(() =>
+        expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`),
+      );
+      expect(
+        calls.filter((call) => call.method === "DeleteSession"),
+      ).toHaveLength(2);
+    } finally {
+      if (!firstSettled) {
+        first.reject(new ConnectError("delete failed", Code.Unavailable));
+      }
+    }
+  });
+
   describe("a delete whose reply is held after the session is gone", () => {
     // The mock removes the session, then holds the reply. A metadata read in
     // between reports not_found and unmounts the chat view.

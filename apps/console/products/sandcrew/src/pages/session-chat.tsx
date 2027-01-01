@@ -560,6 +560,7 @@ function OwnerChat({ session }: { session: Session }) {
         title={t("chat.deleteTitle", { session: sessionTitle(session, t) })}
         description={t("chat.deleteDescription")}
         confirmLabel={t("chat.delete")}
+        pendingKey={sessionId}
         onConfirm={async (opening) => {
           // Capture the route visit at submission. A metadata read that
           // reports not_found unmounts this chat while the delete is still
