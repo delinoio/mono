@@ -426,6 +426,7 @@
   "account.sessions.activeDescription": "Wenn Sie eine Sitzung beenden, wird auf diesem Gerät in sämtlichen Delino-Webanwendungen kein neuer Zugriff mehr gewährt. Bestehender Zugriff kann bis zum Ablauf des aktuellen Zugriffstokens fortbestehen.",
   "account.sessions.activeList": "Aktive Sitzungen",
   "account.sessions.activeEmpty": "Keine aktiven Sitzungen gefunden.",
+  "account.sessions.updated": "Aktive Sitzungen wurden aktualisiert.",
   "account.sessions.currentBadge": "Aktuelle Sitzung",
   "account.sessions.deviceAuthBadge": "Geräteanmeldung",
   "account.sessions.thisDevice": "Dieses Gerät",

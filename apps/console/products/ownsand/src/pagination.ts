@@ -6,7 +6,8 @@ import type {
   QueryKey,
 } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
-import { type BoundaryQuery, isTerminalError } from "./components/ui.tsx";
+import type { BoundaryQuery } from "./components/ui.tsx";
+import { isTerminalError } from "../../../src/shared/errors.ts";
 import {
   hasRepeatedContinuation,
   nextPageTokenUnlessRepeated,
@@ -19,6 +20,16 @@ interface TokenPage {
 interface PagedData {
   pages: readonly TokenPage[];
   pageParams: readonly unknown[];
+}
+
+function isPagedData(data: unknown): data is PagedData {
+  if (typeof data !== "object" || data === null) return false;
+  return (
+    "pages" in data &&
+    Array.isArray(data.pages) &&
+    "pageParams" in data &&
+    Array.isArray(data.pageParams)
+  );
 }
 
 /**
@@ -95,7 +106,64 @@ interface QueryRequestState {
     data: PagedData | undefined;
     dataUpdatedAt: number;
     error: Error | null;
+    errorUpdatedAt: number;
   };
+}
+
+/** The state of a blocked query when an invalidation asked for a refresh. */
+interface SupersededContinuation {
+  status: string;
+  dataUpdatedAt: number;
+  error: Error | null;
+  errorUpdatedAt: number;
+}
+
+/**
+ * The queries whose blocked continuation was superseded by an invalidation.
+ * A failed query state is already invalidated, so `invalidateQueries` cannot
+ * distinguish the older failure from a later write. Keep the invalidation
+ * mark beside the query and drop it once the query state changes.
+ */
+const supersededContinuations = new WeakMap<object, SupersededContinuation>();
+
+/**
+ * Lets a later invalidation refresh a cached list from the first page even
+ * while its failed continuation or repeated token would suppress automatic
+ * refreshes. Call it before invalidating the queries of a service after a
+ * successful write.
+ */
+export function supersedeContinuationFailures(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+): void {
+  for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
+    if (!isPagedData(query.state.data)) continue;
+    // The cache stores untyped queries; the pagination options shape a list query.
+    const list = query as unknown as QueryRequestState;
+    if (refetchUnlessContinuationFailed(list)) continue;
+    supersededContinuations.set(query, {
+      status: query.state.status,
+      dataUpdatedAt: query.state.dataUpdatedAt,
+      error: query.state.error,
+      errorUpdatedAt: query.state.errorUpdatedAt,
+    });
+  }
+}
+
+function invalidationSupersedesContinuation(query: QueryRequestState): boolean {
+  const superseded = supersededContinuations.get(query);
+  if (superseded === undefined) return false;
+  const { state } = query;
+  if (
+    state.status === superseded.status &&
+    state.dataUpdatedAt === superseded.dataUpdatedAt &&
+    state.error === superseded.error &&
+    state.errorUpdatedAt === superseded.errorUpdatedAt
+  ) {
+    return true;
+  }
+  supersededContinuations.delete(query);
+  return false;
 }
 
 /**
@@ -211,6 +279,7 @@ export function refetchUnlessRetryableOrRepeated(
  * invalidated. A terminal full refresh can still retry on these triggers.
  */
 function refetchUnlessContinuationFailed(query: QueryRequestState): boolean {
+  if (invalidationSupersedesContinuation(query)) return true;
   return (
     !lastRequestFailedOnLaterPage(query) &&
     !replaySendsRejectedContinuation(query) &&

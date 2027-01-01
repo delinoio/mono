@@ -426,6 +426,7 @@
   "account.sessions.activeDescription": "Cerrar una sesión detiene el acceso nuevo en ese dispositivo en todas las aplicaciones web de Delino. El acceso existente puede continuar hasta que caduque el token de acceso actual.",
   "account.sessions.activeList": "Sesiones activas",
   "account.sessions.activeEmpty": "No se encontraron sesiones activas.",
+  "account.sessions.updated": "Se han actualizado las sesiones activas.",
   "account.sessions.currentBadge": "Sesión actual",
   "account.sessions.deviceAuthBadge": "Inicio de sesión desde dispositivo",
   "account.sessions.thisDevice": "Este dispositivo",

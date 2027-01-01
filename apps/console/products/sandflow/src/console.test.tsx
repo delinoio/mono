@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync } from "node:fs";
 import { create } from "@bufbuild/protobuf";
-import { timestampFromMs } from "@bufbuild/protobuf/wkt";
+import { timestampDate, timestampFromMs } from "@bufbuild/protobuf/wkt";
 import {
   Code,
   ConnectError,
@@ -44,7 +44,7 @@ import SandFlow from "./embed.tsx";
 import { Workflows } from "./Workflows.tsx";
 import { MemoryPanel } from "./Memory.tsx";
 import { formatJson, Runs, Timeline } from "./Runs.tsx";
-import { I18nProvider } from "./i18n.ts";
+import { I18nProvider, useI18n } from "./i18n.ts";
 import messages from "../i18n/messages/en.json";
 import registry from "../i18n/locales.json";
 
@@ -73,9 +73,33 @@ function stubMatchMedia(matcher: (query: string) => boolean) {
     }) as MediaQueryList) as typeof window.matchMedia;
 }
 
+function messagesFor(lang: string) {
+  return lang === "en"
+    ? messages
+    : (JSON.parse(
+        readFileSync(
+          new URL(`../i18n/messages/${lang}.json`, import.meta.url),
+          "utf8",
+        ),
+      ) as typeof messages);
+}
+
+function LanguageSwitch({ to }: { to: string }) {
+  const { setLanguage } = useI18n();
+  return (
+    <button type="button" onClick={() => void setLanguage(to)}>
+      Switch language
+    </button>
+  );
+}
+
 function mount(
   ui: ReactNode,
   service: Partial<ServiceImpl<typeof WorkflowService>> = {},
+  locale: { lang: string; messages: typeof messages } = {
+    lang: "en",
+    messages,
+  },
 ) {
   const transport = createRouterTransport((router) =>
     router.service(WorkflowService, service),
@@ -85,7 +109,7 @@ function mount(
   });
   clients.add(client);
   render(
-    <I18nProvider initial={{ lang: "en", messages }}>
+    <I18nProvider initial={locale}>
       <TransportProvider transport={transport}>
         <QueryClientProvider client={client}>{ui}</QueryClientProvider>
       </TransportProvider>
@@ -192,6 +216,291 @@ test("authors a scheduled goal with a chosen Linux profile, preserving drafts wh
     allowDelegation: false,
   });
 });
+
+test.each(registry.locales.map(({ lang }) => lang))(
+  "saves the repeat interval as displayed in %s and without grouping",
+  async (lang) => {
+    const text = messagesFor(lang);
+    const saved: number[] = [];
+    const workflow = create(WorkflowSchema, {
+      workflowId: "wf-interval",
+      name: "Nightly audit",
+      mode: Mode.GOAL,
+      organizationId: "studio",
+      source: "Check the branch",
+      runnerProfileId: "linux",
+      revision: 1,
+      intervalSeconds: 3600,
+    });
+    mount(
+      <Workflows organizationId="studio" />,
+      {
+        listWorkflows: () => ({ workflows: [workflow] }),
+        listRunnerProfiles: () => ({
+          profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+        }),
+        listRuns: () => ({ runs: [] }),
+        saveWorkflow: ({ workflow: next }) => {
+          if (!next) throw new Error("missing workflow");
+          saved.push(next.intervalSeconds);
+          return {
+            workflow: create(WorkflowSchema, {
+              ...next,
+              workflowId: "wf-interval",
+              revision: next.revision + 1,
+            }),
+          };
+        },
+      },
+      { lang, messages: text },
+    );
+    await screen.findByRole("heading", { name: "Nightly audit" });
+    fireEvent.click(screen.getByRole("button", { name: text.edit }));
+    const displayed = new Intl.NumberFormat(lang).format(60_000);
+    const grouped = await screen.findByLabelText(text.interval);
+    fireEvent.change(grouped, { target: { value: displayed } });
+    expect((grouped as HTMLInputElement).value).toBe(displayed);
+    fireEvent.click(screen.getByRole("button", { name: text.save }));
+    await waitFor(() => expect(saved).toEqual([60_000]));
+    fireEvent.click(await screen.findByRole("button", { name: text.edit }));
+    const ungrouped = await screen.findByLabelText(text.interval);
+    fireEvent.change(ungrouped, { target: { value: "60000" } });
+    fireEvent.click(screen.getByRole("button", { name: text.save }));
+    await waitFor(() => expect(saved).toEqual([60_000, 60_000]));
+  },
+);
+
+test("follows a newer workflow revision after the owner restores the saved interval in localized form", async () => {
+  let head = create(WorkflowSchema, {
+    workflowId: "one",
+    revision: 1,
+    name: "Check",
+    source: "Check the branch",
+    mode: Mode.GOAL,
+    organizationId: "studio",
+    runnerProfileId: "linux",
+    intervalSeconds: 60_000,
+  });
+  const saves: Workflow[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [head] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      saves.push(workflow);
+      head = create(WorkflowSchema, {
+        ...workflow,
+        revision: workflow.revision + 1,
+      });
+      return { workflow: head };
+    },
+  });
+  await screen.findByRole("heading", { name: "Check" });
+  fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+  const interval = await screen.findByLabelText(messages.interval);
+  const localized = new Intl.NumberFormat("en").format(60_000);
+  fireEvent.change(interval, { target: { value: localized } });
+  expect((interval as HTMLInputElement).value).toBe(localized);
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(false);
+
+  // Another client stores revision 2 while the restored interval is shown.
+  head = create(WorkflowSchema, {
+    ...head,
+    revision: 2,
+    name: "Renamed",
+    intervalSeconds: 3600,
+  });
+  const [client] = clients;
+  await act(async () => {
+    await client.invalidateQueries();
+  });
+  await screen.findByRole("heading", { name: "Renamed" });
+  expect(screen.queryByText(messages.saveConflict)).toBeNull();
+  expect((interval as HTMLInputElement).value).toBe("3600");
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() =>
+    expect(saves).toEqual([
+      expect.objectContaining({
+        name: "Renamed",
+        intervalSeconds: 3600,
+        revision: 2,
+      }),
+    ]),
+  );
+});
+
+test("keeps an accepted localized interval when the language changes", async () => {
+  const saved: number[] = [];
+  const workflow = create(WorkflowSchema, {
+    workflowId: "wf-interval",
+    name: "Nightly audit",
+    mode: Mode.GOAL,
+    organizationId: "studio",
+    source: "Check the branch",
+    runnerProfileId: "linux",
+    revision: 1,
+    intervalSeconds: 3600,
+  });
+  const de = messagesFor("de");
+  mount(
+    <>
+      <Workflows organizationId="studio" />
+      <LanguageSwitch to="en" />
+    </>,
+    {
+      listWorkflows: () => ({ workflows: [workflow] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listRuns: () => ({ runs: [] }),
+      saveWorkflow: ({ workflow: next }) => {
+        if (!next) throw new Error("missing workflow");
+        saved.push(next.intervalSeconds);
+        return {
+          workflow: create(WorkflowSchema, {
+            ...next,
+            workflowId: "wf-interval",
+            revision: next.revision + 1,
+          }),
+        };
+      },
+    },
+    { lang: "de", messages: de },
+  );
+  await screen.findByRole("heading", { name: "Nightly audit" });
+  fireEvent.click(screen.getByRole("button", { name: de.edit }));
+  const field = await screen.findByLabelText(de.interval);
+  const grouped = new Intl.NumberFormat("de").format(60_000);
+  fireEvent.change(field, { target: { value: grouped } });
+  expect((field as HTMLInputElement).value).toBe(grouped);
+
+  fireEvent.click(screen.getByRole("button", { name: "Switch language" }));
+  const localized = new Intl.NumberFormat("en").format(60_000);
+  await waitFor(() =>
+    expect(
+      (screen.getByLabelText(messages.interval) as HTMLInputElement).value,
+    ).toBe(localized),
+  );
+  const switched = screen.getByLabelText(messages.interval);
+  expect(switched.getAttribute("aria-invalid")).toBeNull();
+  expect(screen.queryByText(messages.intervalInvalid)).toBeNull();
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  expect(save.disabled).toBe(false);
+  fireEvent.click(save);
+  await waitFor(() => expect(saved).toEqual([60_000]));
+});
+
+test("keeps an invalid interval draft when the stored interval is off", async () => {
+  let head = create(WorkflowSchema, {
+    workflowId: "one",
+    revision: 1,
+    name: "Check",
+    source: "Check the branch",
+    mode: Mode.GOAL,
+    organizationId: "studio",
+    runnerProfileId: "linux",
+    intervalSeconds: 0,
+  });
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [head] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByRole("heading", { name: "Check" });
+  fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+  const field = await screen.findByLabelText(messages.interval);
+  fireEvent.change(field, { target: { value: "59" } });
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  expect(screen.getByText(messages.intervalInvalid)).toBeTruthy();
+
+  head = create(WorkflowSchema, {
+    ...head,
+    revision: 2,
+    name: "Renamed",
+    intervalSeconds: 3600,
+  });
+  const [client] = clients;
+  await act(async () => {
+    await client.invalidateQueries();
+  });
+  await screen.findByRole("heading", { name: "Renamed" });
+  expect(screen.getByText(messages.saveConflict)).toBeTruthy();
+  expect((field as HTMLInputElement).value).toBe("59");
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+});
+
+test.each([
+  ["de", "60,000"],
+  ["de", "60.00"],
+  ["es", "60,000"],
+  ["pt-BR", "60.00"],
+  ["en", "60.000"],
+  ["fr", "60,5"],
+  ["en", "59"],
+  ["en", "31536001"],
+] as const)(
+  "rejects the ambiguous or out-of-range repeat interval %j in %s",
+  async (lang, typed) => {
+    const text = messagesFor(lang);
+    const saved: number[] = [];
+    const workflow = create(WorkflowSchema, {
+      workflowId: "wf-interval",
+      name: "Nightly audit",
+      mode: Mode.GOAL,
+      organizationId: "studio",
+      source: "Check the branch",
+      runnerProfileId: "linux",
+      revision: 1,
+      intervalSeconds: 3600,
+    });
+    mount(
+      <Workflows organizationId="studio" />,
+      {
+        listWorkflows: () => ({ workflows: [workflow] }),
+        listRunnerProfiles: () => ({
+          profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+        }),
+        listRuns: () => ({ runs: [] }),
+        saveWorkflow: ({ workflow: next }) => {
+          saved.push(next?.intervalSeconds ?? -1);
+          throw new Error("invalid interval reached SaveWorkflow");
+        },
+      },
+      { lang, messages: text },
+    );
+    await screen.findByRole("heading", { name: "Nightly audit" });
+    fireEvent.click(screen.getByRole("button", { name: text.edit }));
+    const field = await screen.findByLabelText(text.interval);
+    fireEvent.change(field, { target: { value: typed } });
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(field.getAttribute("aria-describedby")).toBeTruthy();
+    expect(screen.getByText(text.intervalInvalid)).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: text.save }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.submit(field.closest("form")!);
+    expect(saved).toEqual([]);
+  },
+);
 
 test.each([true, false])(
   "keeps a goal delegation choice of %s across mode switches and never saves it for TypeScript",
@@ -3902,6 +4211,77 @@ test.each([
 
     await selectAndCancel(runIds[1]);
     await selectAndCancel(runIds[0]);
+  },
+);
+
+test.each([
+  ["ko", 320],
+  ["fr", 320],
+  ["en", 320],
+  ["ko", 520],
+  ["fr", 520],
+  ["en", 520],
+])(
+  "keeps the selected run suffix visible before localized status and date in %s at %dpx",
+  async (lang, width) => {
+    stubMatchMedia((query) => {
+      const limit = /^\(max-width: (\d+)px\)$/.exec(query);
+      return limit ? width <= Number(limit[1]) : false;
+    });
+    const catalog = JSON.parse(
+      readFileSync(
+        new URL(`../i18n/messages/${lang}.json`, import.meta.url),
+        "utf8",
+      ),
+    ) as typeof messages;
+    const createdAt = timestampFromMs(1_700_000_000_000);
+    const runIds = [
+      "0193a000-0000-7000-8000-000000000080",
+      "0193a000-0000-7000-8000-000000000081",
+    ] as const;
+    mount(
+      <Runs workflow={savedWorkflow("one", "Check")} />,
+      {
+        listRuns: () => ({
+          runs: runIds.map((runId) => ({
+            runId,
+            status: Status.PAUSED,
+            createdAt,
+          })),
+        }),
+        getRun: ({ runId }) => ({
+          run: {
+            organizationId: "studio",
+            runId,
+            status: Status.PAUSED,
+            createdAt,
+          },
+        }),
+      },
+      { lang, messages: catalog },
+    );
+    const picker = (await screen.findByLabelText(
+      catalog.runs,
+    )) as HTMLSelectElement;
+    await waitFor(() => expect(picker.options).toHaveLength(2));
+    const expectedDate = timestampDate(createdAt).toLocaleString(lang, {
+      dateStyle: "short",
+      timeStyle: "short",
+    });
+    for (const runId of [runIds[0], runIds[1], runIds[0]]) {
+      fireEvent.change(picker, { target: { value: runId } });
+      await screen.findByText(runId, { selector: "code" });
+      expect(picker.value).toBe(runId);
+      const option = Array.from(picker.options).find(
+        (candidate) => candidate.value === runId,
+      );
+      if (!option) throw new Error("missing selected run option");
+      const parts = (option.textContent ?? "").split(" · ");
+      expect(parts[0]).toBe(`…${runId.slice(-8)}`);
+      expect(parts[1]).toBe(catalog.paused);
+      expect(parts[2]).toBe(expectedDate);
+      expect(option.title).toBe(runId);
+    }
   },
 );
 

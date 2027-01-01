@@ -447,6 +447,7 @@
   "account.sessions.activeDescription": "Signing out a session stops new access on that device across all Delino web apps. Existing access can continue until the current access token expires.",
   "account.sessions.activeList": "Active sessions",
   "account.sessions.activeEmpty": "No active sessions found.",
+  "account.sessions.updated": "Active sessions updated.",
   "account.sessions.currentBadge": "Current session",
   "account.sessions.deviceAuthBadge": "Device sign-in",
   "account.sessions.thisDevice": "This device",

@@ -2840,6 +2840,77 @@ test("focuses the Members heading after retrying a failed roster refresh", async
   await waitFor(() => expect(document.activeElement).toBe(heading));
 });
 
+test.each([
+  ["/orgs/studio/settings/members", "members"],
+  ["/orgs/studio/settings/permissions", "permissions"],
+] as const)(
+  "keeps a roster refresh retry pending until the read settles on %s",
+  async (path, page) => {
+    let reads = 0;
+    let phase: "ok" | "fail" | "hold" = "ok";
+    const held: (() => void)[] = [];
+    mount(path, {
+      listOrganizationMembers: async () => {
+        reads += 1;
+        if (phase === "fail") {
+          throw new ConnectError("offline", Code.Unavailable);
+        }
+        if (phase === "hold") {
+          // Workaround: the console tsconfig lib lacks Promise.withResolvers.
+          // Remove this wrapper when the lib target includes ES2024.
+          await new Promise<void>((resolve) => {
+            held.push(resolve);
+          });
+        }
+        return { members: [owner] };
+      },
+    });
+    await screen.findByRole("heading", {
+      name: messages[page],
+      level: 1,
+    });
+    expect(reads).toBe(1);
+
+    phase = "fail";
+    await act(async () => onlineManager.setOnline(false));
+    await act(async () => onlineManager.setOnline(true));
+    const retry = await screen.findByRole("button", { name: messages.retry });
+    expect(reads).toBe(2);
+
+    phase = "hold";
+    retry.focus();
+    // A click event is what Enter produces on a native button.
+    fireEvent.keyDown(retry, { key: "Enter" });
+    fireEvent.click(retry);
+    await waitFor(() => expect(reads).toBe(3));
+    const pending = screen.getByRole("button", { name: messages.retry });
+    expect(pending.getAttribute("aria-busy")).toBe("true");
+    expect(pending.getAttribute("aria-disabled")).toBe("true");
+    expect(pending.hasAttribute("data-pending")).toBe(true);
+
+    fireEvent.keyDown(pending, { key: "Enter" });
+    fireEvent.click(pending);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(reads).toBe(3);
+    expect(held).toHaveLength(1);
+
+    await act(async () => {
+      for (const release of held) release();
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: messages.retry })).toBeNull(),
+    );
+    expect(screen.queryByText(messages.failed)).toBeNull();
+    await screen.findByRole("heading", {
+      name: messages[page],
+      level: 1,
+    });
+    expect(reads).toBe(3);
+  },
+);
+
 test("shows the expiry date and time of a new invitation", async () => {
   const expiresAt = new Date("2027-01-03T14:30:00Z");
   const email = "invited@example.test";
