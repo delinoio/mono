@@ -23,6 +23,25 @@ enum RouteFocusControl {
   Target = "Target",
 }
 
+enum AliasField {
+  Name = "Name",
+  RouteTo = "RouteTo",
+  Provider = "Provider",
+  Pool = "Pool",
+  Model = "Model",
+  Context = "Context",
+  Priority = "Priority",
+  KeyPriority = "KeyPriority",
+  Features = "Features",
+}
+
+interface LocalValidationError {
+  message: string;
+  // The route and control that a route validation error belongs to.
+  routeId?: number;
+  field?: AliasField;
+}
+
 // Zero keeps the limit of the model, which a pool always takes from the catalog.
 const defaultContext: Record<RouteTarget, string> = {
   [RouteTarget.Provider]: "8192",
@@ -233,8 +252,10 @@ export function AliasRouteBuilder({
 }) {
   const nextRouteId = useRef(0);
   const submittedRouteIds = useRef<number[]>([]);
-  const routeTargetRefs = useRef(new Map<number, HTMLSelectElement>());
+  const routeControlRefs = useRef(new Map<string, HTMLElement>());
   const routeMoveRefs = useRef(new Map<string, HTMLButtonElement>());
+  const nameInput = useRef<HTMLInputElement>(null);
+  const errorAlert = useRef<HTMLParagraphElement>(null);
   const pendingFocus = useRef<{
     routeId: number;
     control: RouteFocusControl;
@@ -247,6 +268,7 @@ export function AliasRouteBuilder({
   );
   const localOnly = Boolean(stored.LocalOnly);
   const localOnlyHelpId = useId();
+  const errorId = useId();
   const [routes, setRoutes] = useState<RouteDraft[]>(() => {
     const drafts = asArray(stored.Routes);
     return drafts.length
@@ -261,9 +283,29 @@ export function AliasRouteBuilder({
       focus.control === RouteFocusControl.Target
         ? undefined
         : routeMoveRefs.current.get(`${focus.routeId}:${focus.control}`);
-    (moveButton ?? routeTargetRefs.current.get(focus.routeId))?.focus();
+    (
+      moveButton ??
+      routeControlRefs.current.get(`${focus.routeId}:${AliasField.RouteTo}`)
+    )?.focus();
   }, [routes]);
-  const [localError, setLocalError] = useState("");
+  const [localError, setLocalError] = useState<LocalValidationError | null>(
+    null,
+  );
+  // A route error belongs to its control. Keep focus there, or on the summary
+  // alert, and reveal the alert near that control.
+  useLayoutEffect(() => {
+    if (!localError) return;
+    const target =
+      localError.field === AliasField.Name
+        ? nameInput.current
+        : localError.routeId !== undefined && localError.field !== undefined
+          ? routeControlRefs.current.get(
+              `${localError.routeId}:${localError.field}`,
+            )
+          : errorAlert.current;
+    target?.focus({ preventScroll: true });
+    errorAlert.current?.scrollIntoView?.({ block: "nearest" });
+  }, [localError]);
   // The name that the operator has seen the replacement warning for.
   const [warnedName, setWarnedName] = useState("");
   const routeField = validationField?.match(/^\/Routes\/(\d+)\/([^/]+)$/);
@@ -279,6 +321,14 @@ export function AliasRouteBuilder({
         providerFields.includes(invalidField) &&
         validatedRoute.Target !== RouteTarget.Provider) ||
       (invalidField === "Pool" && validatedRoute.Target !== RouteTarget.Pool));
+
+  function controlRef(routeId: number, field: AliasField) {
+    return (element: HTMLElement | null) => {
+      const key = `${routeId}:${field}`;
+      if (element) routeControlRefs.current.set(key, element);
+      else routeControlRefs.current.delete(key);
+    };
+  }
 
   const { ranks, weightedCandidates } = attemptRanks(routes);
 
@@ -329,10 +379,13 @@ export function AliasRouteBuilder({
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
-    setLocalError("");
+    setLocalError(null);
     const trimmedName = name.trim();
     if (!trimmedName) {
-      setLocalError(t("aliasForm.checkName"));
+      setLocalError({
+        message: t("aliasForm.checkName"),
+        field: AliasField.Name,
+      });
       return;
     }
     const built: Values[] = [];
@@ -340,22 +393,36 @@ export function AliasRouteBuilder({
       const r = routes[i];
       const pooled = r.Target === RouteTarget.Pool;
       if (localOnly && pooled) {
-        setLocalError(t("aliasForm.localOnlyPoolRoute", { number: i + 1 }));
+        setLocalError({
+          message: t("aliasForm.localOnlyPoolRoute", { number: i + 1 }),
+          routeId: r.id,
+          field: AliasField.RouteTo,
+        });
         return;
       }
       const target = r[r.Target].trim();
       if (!target || !r.Model.trim()) {
-        setLocalError(
-          t("dialog.routeIncomplete", {
+        setLocalError({
+          message: t("dialog.routeIncomplete", {
             number: i + 1,
             target: t(pooled ? "dialog.routePool" : "dialog.routeProvider"),
           }),
-        );
+          routeId: r.id,
+          field: !target
+            ? pooled
+              ? AliasField.Pool
+              : AliasField.Provider
+            : AliasField.Model,
+        });
         return;
       }
       const ctx = Number(r.Context.trim() || defaultContext[r.Target]);
       if (!Number.isSafeInteger(ctx) || ctx < 0) {
-        setLocalError(t("aliasForm.routeNeedsAWholeNumber", { number: i + 1 }));
+        setLocalError({
+          message: t("aliasForm.routeNeedsAWholeNumber", { number: i + 1 }),
+          routeId: r.id,
+          field: AliasField.Context,
+        });
         return;
       }
       const entry: Values = {
@@ -367,14 +434,19 @@ export function AliasRouteBuilder({
       const priority = wholeNumber(r.Priority);
       const keyPriority = wholeNumber(r.KeyPriority);
       if (priority === undefined || (!pooled && keyPriority === undefined)) {
-        setLocalError(
-          t(
+        setLocalError({
+          message: t(
             priority === undefined
               ? "aliasForm.routePriorityNeedsAWholeNumber"
               : "aliasForm.routeKeyPriorityNeedsAWholeNumber",
             { number: i + 1 },
           ),
-        );
+          routeId: r.id,
+          field:
+            priority === undefined
+              ? AliasField.Priority
+              : AliasField.KeyPriority,
+        });
         return;
       }
       if (priority !== null) entry.Priority = priority;
@@ -388,9 +460,13 @@ export function AliasRouteBuilder({
       } else if (r.Features.trim()) {
         const parts = r.Features.split(",").map((s) => s.trim());
         if (parts.includes("")) {
-          setLocalError(
-            t("aliasForm.removeEmptyEntriesInRoute", { number: i + 1 }),
-          );
+          setLocalError({
+            message: t("aliasForm.removeEmptyEntriesInRoute", {
+              number: i + 1,
+            }),
+            routeId: r.id,
+            field: AliasField.Features,
+          });
           return;
         }
         entry.Features = parts;
@@ -410,12 +486,12 @@ export function AliasRouteBuilder({
       (rule) => !built.some((entry) => entry.Model === rule.Model),
     );
     if (orphaned) {
-      setLocalError(
-        t("aliasForm.routingRulePrefersModelKeep", {
+      setLocalError({
+        message: t("aliasForm.routingRulePrefersModelKeep", {
           name: String(orphaned.Name),
           model: String(orphaned.Model),
         }),
-      );
+      });
       return;
     }
     // alias.set replaces the alias with the submitted name. Another alias with
@@ -430,17 +506,33 @@ export function AliasRouteBuilder({
     onSubmitParams({ ...stored, Name: trimmedName, Routes: built });
   }
 
+  const errorNotice = localError ? (
+    <p
+      ref={errorAlert}
+      id={errorId}
+      className="notice"
+      role="alert"
+      tabIndex={-1}
+    >
+      {localError.message}
+    </p>
+  ) : null;
+  const invalidName = localError?.field === AliasField.Name;
+
   return (
     <form autoComplete="off" onSubmit={handleSubmit}>
       <label>
         <span>{t("aliasForm.aliasName")}</span>
         <input
+          ref={nameInput}
           name="Name"
           required
           spellCheck={false}
           placeholder="coding-primary"
           value={name}
           readOnly={pending}
+          aria-invalid={invalidName || undefined}
+          aria-describedby={invalidName ? errorId : undefined}
           onChange={(e) => {
             if (pending) return;
             setName(e.target.value);
@@ -450,15 +542,25 @@ export function AliasRouteBuilder({
           }}
         />
       </label>
+      {invalidName && errorNotice}
       {localOnly && (
         <p className="dialog-help" id={localOnlyHelpId}>
           {t("aliasForm.localOnlyRestriction")}
         </p>
       )}
+      {localError && !localError.field && errorNotice}
       <div className="route-builder-list">
         {routes.map((route, index) => {
           const rank = ranks.get(route.id) ?? index;
           const weightedCandidate = weightedCandidates.get(route.id);
+          const routeError =
+            localError?.routeId === route.id ? localError.field : undefined;
+          const ariaInvalid = (field: AliasField) =>
+            routeError === field || undefined;
+          const describedBy = (field: AliasField, extra?: string) =>
+            [routeError === field ? errorId : undefined, extra]
+              .filter(Boolean)
+              .join(" ") || undefined;
           return (
             <fieldset
               className="route-builder-card"
@@ -536,13 +638,13 @@ export function AliasRouteBuilder({
                 <label>
                   <span>{t("aliasForm.routeTo")}</span>
                   <select
-                    ref={(element) => {
-                      if (element)
-                        routeTargetRefs.current.set(route.id, element);
-                      else routeTargetRefs.current.delete(route.id);
-                    }}
+                    ref={controlRef(route.id, AliasField.RouteTo)}
                     disabled={pending}
-                    aria-describedby={localOnly ? localOnlyHelpId : undefined}
+                    aria-invalid={ariaInvalid(AliasField.RouteTo)}
+                    aria-describedby={describedBy(
+                      AliasField.RouteTo,
+                      localOnly ? localOnlyHelpId : undefined,
+                    )}
                     value={route.Target}
                     onChange={(e) =>
                       retarget(index, route, e.target.value as RouteTarget)
@@ -556,48 +658,65 @@ export function AliasRouteBuilder({
                     </option>
                   </select>
                 </label>
+                {routeError === AliasField.RouteTo && errorNotice}
                 {route.Target === RouteTarget.Pool ? (
-                  <label>
-                    <span>{t("aliasForm.poolName")}</span>
-                    <input
-                      required
-                      spellCheck={false}
-                      placeholder="coding-pool"
-                      value={route.Pool}
-                      readOnly={pending}
-                      onChange={(e) =>
-                        updateRoute(index, { Pool: e.target.value })
-                      }
-                    />
-                  </label>
+                  <>
+                    <label>
+                      <span>{t("aliasForm.poolName")}</span>
+                      <input
+                        ref={controlRef(route.id, AliasField.Pool)}
+                        required
+                        spellCheck={false}
+                        placeholder="coding-pool"
+                        value={route.Pool}
+                        readOnly={pending}
+                        aria-invalid={ariaInvalid(AliasField.Pool)}
+                        aria-describedby={describedBy(AliasField.Pool)}
+                        onChange={(e) =>
+                          updateRoute(index, { Pool: e.target.value })
+                        }
+                      />
+                    </label>
+                    {routeError === AliasField.Pool && errorNotice}
+                  </>
                 ) : (
-                  <label>
-                    <span>{t("aliasForm.providerName")}</span>
-                    <input
-                      required
-                      spellCheck={false}
-                      placeholder="openai"
-                      value={route.Provider}
-                      readOnly={pending}
-                      onChange={(e) =>
-                        updateRoute(index, { Provider: e.target.value })
-                      }
-                    />
-                  </label>
+                  <>
+                    <label>
+                      <span>{t("aliasForm.providerName")}</span>
+                      <input
+                        ref={controlRef(route.id, AliasField.Provider)}
+                        required
+                        spellCheck={false}
+                        placeholder="openai"
+                        value={route.Provider}
+                        readOnly={pending}
+                        aria-invalid={ariaInvalid(AliasField.Provider)}
+                        aria-describedby={describedBy(AliasField.Provider)}
+                        onChange={(e) =>
+                          updateRoute(index, { Provider: e.target.value })
+                        }
+                      />
+                    </label>
+                    {routeError === AliasField.Provider && errorNotice}
+                  </>
                 )}
                 <label>
                   <span>{t("aliasForm.upstreamModel")}</span>
                   <input
+                    ref={controlRef(route.id, AliasField.Model)}
                     required
                     spellCheck={false}
                     placeholder="gpt-5"
                     value={route.Model}
                     readOnly={pending}
+                    aria-invalid={ariaInvalid(AliasField.Model)}
+                    aria-describedby={describedBy(AliasField.Model)}
                     onChange={(e) =>
                       updateRoute(index, { Model: e.target.value })
                     }
                   />
                 </label>
+                {routeError === AliasField.Model && errorNotice}
                 {route.Target === RouteTarget.Provider && (
                   <label>
                     <span>{t("aliasForm.providerKeyNameOptional")}</span>
@@ -619,11 +738,14 @@ export function AliasRouteBuilder({
                       : t("aliasForm.contextLimitInTokens")}
                   </span>
                   <input
+                    ref={controlRef(route.id, AliasField.Context)}
                     type="number"
                     min={0}
                     required
                     value={route.Context}
                     readOnly={pending}
+                    aria-invalid={ariaInvalid(AliasField.Context)}
+                    aria-describedby={describedBy(AliasField.Context)}
                     onChange={(e) =>
                       updateRoute(index, {
                         Context: e.target.value,
@@ -633,6 +755,7 @@ export function AliasRouteBuilder({
                     }
                   />
                 </label>
+                {routeError === AliasField.Context && errorNotice}
                 <label>
                   <span>{t("aliasForm.inputUsdPerTokenOptional")}</span>
                   <input
@@ -664,45 +787,59 @@ export function AliasRouteBuilder({
                 <label>
                   <span>{t("aliasForm.priorityOptional")}</span>
                   <input
+                    ref={controlRef(route.id, AliasField.Priority)}
                     inputMode="numeric"
                     spellCheck={false}
                     placeholder="0"
                     value={route.Priority}
                     readOnly={pending}
+                    aria-invalid={ariaInvalid(AliasField.Priority)}
+                    aria-describedby={describedBy(AliasField.Priority)}
                     onChange={(e) =>
                       updateRoute(index, { Priority: e.target.value })
                     }
                   />
                 </label>
+                {routeError === AliasField.Priority && errorNotice}
                 {route.Target === RouteTarget.Provider && (
-                  <label>
-                    <span>{t("aliasForm.keyPriorityOptional")}</span>
-                    <input
-                      inputMode="numeric"
-                      spellCheck={false}
-                      placeholder="0"
-                      value={route.KeyPriority}
-                      readOnly={pending}
-                      onChange={(e) =>
-                        updateRoute(index, { KeyPriority: e.target.value })
-                      }
-                    />
-                  </label>
+                  <>
+                    <label>
+                      <span>{t("aliasForm.keyPriorityOptional")}</span>
+                      <input
+                        ref={controlRef(route.id, AliasField.KeyPriority)}
+                        inputMode="numeric"
+                        spellCheck={false}
+                        placeholder="0"
+                        value={route.KeyPriority}
+                        readOnly={pending}
+                        aria-invalid={ariaInvalid(AliasField.KeyPriority)}
+                        aria-describedby={describedBy(AliasField.KeyPriority)}
+                        onChange={(e) =>
+                          updateRoute(index, { KeyPriority: e.target.value })
+                        }
+                      />
+                    </label>
+                    {routeError === AliasField.KeyPriority && errorNotice}
+                  </>
                 )}
               </div>
               <div className="form-grid-2">
                 <label>
                   <span>{t("aliasForm.featuresCommaSeparatedOptional")}</span>
                   <input
+                    ref={controlRef(route.id, AliasField.Features)}
                     spellCheck={false}
                     placeholder="tools, vision"
                     value={route.Features}
                     readOnly={pending}
+                    aria-invalid={ariaInvalid(AliasField.Features)}
+                    aria-describedby={describedBy(AliasField.Features)}
                     onChange={(e) =>
                       updateRoute(index, { Features: e.target.value })
                     }
                   />
                 </label>
+                {routeError === AliasField.Features && errorNotice}
                 <label className="field-check">
                   <span>{t("aliasForm.thisModelIsFreeOptional")}</span>
                   <input
@@ -732,11 +869,6 @@ export function AliasRouteBuilder({
           {t("aliasForm.addFallbackRoute")}
         </button>
       </div>
-      {localError && (
-        <p className="notice" role="alert">
-          {localError}
-        </p>
-      )}
       {confirmsReplacement && (
         <p className="notice" role="alert">
           {t("aliasForm.replacesExistingAlias", { name: name.trim() })}
