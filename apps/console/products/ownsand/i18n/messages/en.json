@@ -505,6 +505,8 @@
   "snapshots.showMore": "Show more snapshots",
   "snapshots.deleteDialog.title": "Delete the snapshot {id}?",
   "snapshots.deleteDialog.description": "Delete its templates first. Sandboxes made from it keep running.",
+  "snapshots.deleteDialog.descriptionExporting": "Delete its templates first. Deleting this snapshot cancels its in-progress export. Sandboxes made from it keep running.",
+  "snapshots.deleteDialog.descriptionExported": "Delete its templates first. Deleting this snapshot also removes its exported copy from remote storage. Sandboxes made from it keep running.",
   "snapshots.deleteDialog.confirm": "Delete snapshot",
   "templates.title": "Templates",
   "templates.empty.title": "No templates",

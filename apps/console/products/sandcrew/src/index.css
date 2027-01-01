@@ -269,6 +269,19 @@ h2 {
   margin-bottom: var(--app-gap);
 }
 
+/* Keep the desktop chat header lines on whole pixels. When an open chat ends,
+   the options button leaves the header and the title or description can wrap
+   or unwrap. A fractional line box makes the browser scroll anchor round the
+   scroll offset, which shifts a scrolled-back transcript by 0.5 px. The two
+   values keep the title and description block at its earlier 61 px height. */
+.chat-page > .page-header .dui-page-title {
+  line-height: 33px;
+}
+
+.chat-page > .page-header .dui-page-description {
+  line-height: 22px;
+}
+
 /* The session metadata header carries the localized end reason in its action
    slot. Bound the badge to the header and wrap its text so it stays readable
    without widening the page at 320 px. */
