@@ -46,6 +46,7 @@ import {
   MorePagesNotice,
   QueryBoundary,
   shortIdText,
+  TextWithAccountsLink,
 } from "./ui.tsx";
 import { isDeviceUnavailableInCache, useDevices } from "../devices.ts";
 import {
@@ -865,7 +866,13 @@ export function CreateSandboxDialog({
           {earlier.map((item) => {
             const lapsed = hasLapsed(item);
             const values = {
-              source: item.sourceLabel,
+              // Derive the label from the source value so a language change
+              // translates the notice too. Fall back to the submitted label
+              // when the source is not in the current lists.
+              source:
+                sourceOptions.find(
+                  (option) => option.value === item.form.source,
+                )?.label ?? item.sourceLabel,
               time: formatTime(
                 timestampFromMs(item.wallDeadline - CREATE_RESERVATION_MS),
                 i18n.lang,
@@ -1144,11 +1151,15 @@ export function CreateSandboxDialog({
               </p>
               {replayError === undefined ? null : (
                 <p>
-                  {isNoDeviceAvailable(replayError)
-                    ? t("sandboxes.createDialog.retryNoDevice", {
-                        message: replayError.rawMessage,
-                      })
-                    : errorMessage(replayError, i18n)}
+                  <TextWithAccountsLink
+                    text={
+                      isNoDeviceAvailable(replayError)
+                        ? t("sandboxes.createDialog.retryNoDevice", {
+                            message: replayError.rawMessage,
+                          })
+                        : errorMessage(replayError, i18n)
+                    }
+                  />
                 </p>
               )}
             </div>

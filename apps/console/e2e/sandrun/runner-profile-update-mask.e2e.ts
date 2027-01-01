@@ -210,6 +210,21 @@ describe("runner profile source edits", () => {
     await browser.keyboard.press("ControlOrMeta+A");
     await browser.keyboard.type("/work");
     await dialog.getByRole("button", "Save changes").tap();
+    await expect(
+      dialog.getByText(
+        "The inherited Windows template does not match the selected guest OS. Select a base image or enter a template ID for the selected guest OS.",
+      ),
+    ).toBeVisible();
+    expect(
+      await browser.evaluate(() => window.sandrunProfileUpdates ?? null),
+    ).toEqual([]);
+    await dialog.getByRole("combobox", "Source").tap();
+    await screen
+      .getByRole("option", "OwnSand base image of the guest OS", {
+        exact: true,
+      })
+      .tap();
+    await dialog.getByRole("button", "Save changes").tap();
     await expect(dialog).toBeHidden();
     await expect(
       screen
@@ -221,7 +236,7 @@ describe("runner profile source edits", () => {
     );
     expect(updates).toHaveLength(1);
     expect(updates?.[0]?.paths).toEqual(
-      expect.arrayContaining(["guest_os", "workspace_path"]),
+      expect.arrayContaining(["guest_os", "workspace_path", "base_image"]),
     );
   });
 });

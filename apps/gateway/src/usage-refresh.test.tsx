@@ -394,6 +394,7 @@ test("Advanced refines the displayed Usage scope and preserves its request bound
       From: new Date(from).toISOString(),
       To: new Date(until).toISOString(),
       Provider: "openai",
+      GroupBy: "model",
       Model: "openai-model",
     },
   });
@@ -524,6 +525,103 @@ test("submitting the corrected Usage form clears the date range error", async ()
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+test("the Usage filters reject nonexistent local times on the spring-forward date", async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const fixture = openUsage([record("r1", "openai")]);
+    fixture.beforeRead(async (_, input) => {
+      if (
+        typeof input.From === "string" &&
+        typeof input.To === "string" &&
+        input.From >= input.To
+      ) {
+        return Response.json(
+          {
+            code: "invalid_argument",
+            details: [
+              {
+                debug: { message: "From must be before To", field: "/From" },
+              },
+            ],
+          },
+          { status: 400 },
+        );
+      }
+    });
+    await screen.findByRole("region", { name: "Usage records table" });
+    fixture.reads.length = 0;
+
+    const from = screen.getByLabelText<HTMLInputElement>("From");
+    const until = screen.getByLabelText<HTMLInputElement>("Until");
+    const apply = screen.getByRole("button", { name: "Apply" });
+    const nonexistentFrom =
+      "The From time does not exist on this date in your local time zone. Choose another time.";
+    const nonexistentUntil =
+      "The Until time does not exist on this date in your local time zone. Choose another time.";
+    const reversed = "Until must be later than From.";
+
+    // 02:30 does not exist when the clock moves forward on March 8, 2026.
+    setPeriod("2026-03-08T02:30", "2026-03-08T04:30");
+    fireEvent.click(apply);
+    expect(screen.getByRole("alert").textContent).toBe(nonexistentFrom);
+    expect(from.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(from);
+    expect(from.value).toBe("2026-03-08T02:30");
+    expect(fixture.reads).toEqual([]);
+
+    // A visibly increasing range ending at 03:15 must not send reversed bounds.
+    fireEvent.change(until, { target: { value: "2026-03-08T03:15" } });
+    fireEvent.click(apply);
+    expect(screen.getByRole("alert").textContent).toBe(nonexistentFrom);
+    expect(fixture.reads).toEqual([]);
+
+    // A valid start of 01:30 with the same 03:15 end sends EST and EDT bounds.
+    setPeriod("2026-03-08T01:30", "2026-03-08T03:15");
+    fireEvent.click(apply);
+    await waitFor(() => expect(fixture.reads).toHaveLength(2));
+    expect(fixture.reads).toEqual([
+      {
+        action: "usage.get",
+        input: {
+          From: "2026-03-08T06:30:00.000Z",
+          To: "2026-03-08T07:15:00.000Z",
+          GroupBy: "model",
+        },
+      },
+      {
+        action: "usage.list",
+        input: {
+          From: "2026-03-08T06:30:00.000Z",
+          To: "2026-03-08T07:15:00.000Z",
+        },
+      },
+    ]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(rows()).toEqual([["openai", "provider"]]));
+    fixture.reads.length = 0;
+
+    // 02:30 is also rejected when it is the Until bound.
+    fireEvent.change(until, { target: { value: "2026-03-08T02:30" } });
+    fireEvent.click(apply);
+    expect(screen.getByRole("alert").textContent).toBe(nonexistentUntil);
+    expect(until.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(until);
+    expect(fixture.reads).toEqual([]);
+    expect(rows()).toEqual([["openai", "provider"]]);
+
+    // A reversed range of existing times is still rejected before sending.
+    setPeriod("2026-03-08T04:30", "2026-03-08T03:15");
+    fireEvent.click(apply);
+    expect(screen.getByRole("alert").textContent).toBe(reversed);
+    expect(fixture.reads).toEqual([]);
+    expect(rows()).toEqual([["openai", "provider"]]);
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
+
 test("a delayed reply keeps edits unapplied and refresh uses the submitted scope", async () => {
   const fixture = openUsage([
     record("r1", "free"),
@@ -556,3 +654,61 @@ test("a delayed reply keeps edits unapplied and refresh uses the submitted scope
   await waitFor(() => expect(rows()).toEqual([["paid", "unknown"]]));
   expect(screen.queryByText(unapplied)).toBeNull();
 });
+
+test.each([
+  ["usage.list", "usage.get"],
+  ["usage.get", "usage.list"],
+] as const)(
+  "both failed Usage reads keep the field explanation and request IDs when %s fails first",
+  async (first, second) => {
+    const fixture = openUsage([record("r1", "openai")]);
+    await screen.findByRole("region", { name: "Usage records table" });
+    fixture.reads.length = 0;
+    const failures: string[] = [];
+    fixture.beforeRead(async (action) => {
+      if (action !== "usage.get" && action !== "usage.list") return;
+      if (action === second) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
+      failures.push(action);
+      if (action === "usage.get") {
+        return Response.json(
+          {
+            code: "invalid_argument",
+            requestId: "qa-report-400",
+            details: [
+              {
+                debug: {
+                  message: "The end must be after the start.",
+                  field: "/To",
+                },
+              },
+            ],
+          },
+          { status: 400 },
+        );
+      }
+      return Response.json(
+        { code: "unavailable", requestId: "qa-list-503" },
+        { status: 503 },
+      );
+    });
+
+    setPeriod("2026-11-01T00:00", "2026-11-02T00:00");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    const alert = await screen.findByRole("alert", undefined, {
+      timeout: 2000,
+    });
+    expect(alert.textContent).toBe(
+      "The end must be after the start. (/To) Request ID qa-report-400 · " +
+        "Could not verify the result. Check your connection and the current state before retrying. " +
+        "Request ID qa-list-503",
+    );
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(fixture.reads.map(({ action }) => action).sort()).toEqual([
+      "usage.get",
+      "usage.list",
+    ]);
+    expect(failures).toEqual([first, second]);
+  },
+);

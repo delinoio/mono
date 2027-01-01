@@ -49,3 +49,23 @@ export function agentChoiceLabels(
   }
   return new Map(choices.map(({ id }, index) => [id, labels[index]!]));
 }
+
+/** One advertised agent configuration option that a select shows as a field. */
+export interface AdvertisedOption {
+  /** The config option ID that the session request sends for this field. */
+  id: string;
+  /** The display name that the agent advertises. */
+  name: string;
+  /** The description that the agent advertises. */
+  description: string;
+}
+
+/**
+ * The visible and accessible field label of an advertised configuration
+ * option. A blank name uses the advertised description, then the option ID.
+ */
+export function agentOptionLabel(option: AdvertisedOption): string {
+  if (renderedText(option.name) !== "") return option.name;
+  if (renderedText(option.description) !== "") return option.description;
+  return renderedText(option.id);
+}

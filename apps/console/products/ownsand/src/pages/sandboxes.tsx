@@ -125,9 +125,20 @@ export function SandboxesPage() {
       changeFilters({ device: { id: deviceFilter.id, name, missing } });
     }
   }
-  const missingDeviceLabel = deviceFilter?.missing
-    ? deviceFilter.name || deviceFilter.id
-    : undefined;
+  // The status uses the same distinct labels as the filter options, so an
+  // omitted device that shares a name with a listed device or the All devices
+  // option also shows its ID.
+  const missingDeviceLabel = useMemo(() => {
+    if (deviceFilter?.missing !== true) return undefined;
+    const label = deviceFilter.name || deviceFilter.id;
+    return deviceSelectLabels(
+      [
+        ...devices.map((d) => ({ deviceId: d.deviceId, label: d.name })),
+        { deviceId: deviceFilter.id, label },
+      ],
+      [allDevicesLabel],
+    ).get(deviceFilter.id);
+  }, [allDevicesLabel, deviceFilter, devices]);
   // An explicit state decides whether ended sandboxes show: DELETED and FAILED
   // select only ended rows, and any other state selects none. Only All states
   // lets the saved preference decide, so the request sends it only there.
@@ -355,9 +366,11 @@ export function SandboxesPage() {
               ·
             </span>
             <span className="muted">
-              {t("sandboxes.status.devicesOnline", {
-                count: formatPlainNumber(onlineDeviceCount, lang),
-              })}
+              {i18n.plural(
+                "sandboxes.status.devicesOnline",
+                onlineDeviceCount,
+                { count: formatPlainNumber(onlineDeviceCount, lang) },
+              )}
             </span>
           </span>
           <div className="actions">

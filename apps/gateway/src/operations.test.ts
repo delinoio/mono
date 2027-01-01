@@ -77,6 +77,16 @@ test("a model edit sends only what the person changed", () => {
     },
   );
 });
+test("a model retirement window stays within 0 to 3650 days", () => {
+  assert.deepEqual(form("model.retirements", { Days: "0" }), { Days: 0 });
+  assert.deepEqual(form("model.retirements", { Days: "3650" }), {
+    Days: 3650,
+  });
+  assert.throws(
+    () => form("model.retirements", { Days: "3651" }),
+    /Enter a whole number from 0 to 3650 for Days ahead \(0–3650\)\./,
+  );
+});
 test("a model context limit cannot be set to zero", () => {
   assert.throws(
     () => form("model.set", { Provider: "p", ID: "m", "Context?": "0" }),

@@ -51,6 +51,7 @@ import { useAnswerRetryStore } from "../answer-retry.tsx";
 import { agentChoiceLabels } from "../agent-choice-labels.ts";
 import { invalidateServices, uuidV7 } from "../api.ts";
 import { ChatItemView } from "../components/chat-items.tsx";
+import { useRemovedControlFocus } from "../components/focus.ts";
 import {
   scheduledDeletionText,
   SessionStateBadge,
@@ -210,6 +211,10 @@ function OwnerChat({ session }: { session: Session }) {
     ? PermissionMode.READ_ONLY
     : (transcriptPermissionMode ?? session.permissionMode);
   const canConfigure = !ended && !readOnly;
+  const pageRef = useRef<HTMLDivElement>(null);
+  // Keep the keyboard position when a streamed update removes the focused
+  // chat control, such as a permission option, Stop or a tool details trigger.
+  useRemovedControlFocus(pageRef);
   const composerRef = useRef<HTMLFormElement>(null);
   // The unsent text of the composer. The composer unmounts when the session
   // ends, and the restart field of the ended panel starts from this text, so
@@ -348,7 +353,7 @@ function OwnerChat({ session }: { session: Session }) {
   ) : undefined;
 
   return (
-    <div className="chat-page">
+    <div ref={pageRef} className="chat-page">
       {compact ? (
         <header
           className={
@@ -792,6 +797,8 @@ export function TranscriptView({
     // wrapper layout-neutral while the transcript is not loaded.
     <section
       ref={chat}
+      data-chat-transcript=""
+      tabIndex={-1}
       className={loaded ? "chat" : "chat-contents"}
       aria-label={loaded ? t("chat.transcript.label") : undefined}
     >

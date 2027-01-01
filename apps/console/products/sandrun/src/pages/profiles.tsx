@@ -22,7 +22,7 @@ import {
   type RunnerProfile,
   RunnerProfileService,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   invalidateOrganizationDevSessions,
   refreshAuditEventsAfterWrite,
@@ -62,6 +62,7 @@ import {
   readNumberText,
   recheckedTtlErrors,
   SourceKind,
+  SUPPORTED_GUEST_OSES,
 } from "../forms.ts";
 import { enumLabel, formatDuration, guestOsName, labels } from "../format.ts";
 import { type MessageKey, useI18n, useLatestTranslate } from "../i18n.ts";
@@ -77,11 +78,6 @@ import { useOpenerFocus } from "../use-opener-focus.ts";
 const ALL_WORKLOADS = "all";
 
 const KINDS = [WorkloadKind.GITHUB_JOB, WorkloadKind.DEV_SESSION];
-// Windows stays out of the choices: OwnSand Windows guests need NONE
-// networking and SandRun requires OUTBOUND, so the API rejects Windows
-// profiles. A saved Windows profile still opens in the dialog and must move
-// to one of these guests before it can be saved.
-const GUEST_OSES = [GuestOs.LINUX, GuestOs.MACOS];
 const PRIORITIES = [Priority.HIGH, Priority.NORMAL, Priority.LOW];
 const RESOURCE_FIELDS = [
   ["vcpuCount", "profiles.dialog.vcpus"],
@@ -161,6 +157,11 @@ export function ProfilesPage() {
   const filters = useListFilters();
   const workloadFilter =
     filters.readChoice(FilterParam.Kind, KINDS) ?? ALL_WORKLOADS;
+  // Creating from a workload filter starts with that workload, so the new
+  // profile does not land hidden behind the filter.
+  const createWorkloadKind =
+    KINDS.find((kind) => String(kind) === workloadFilter) ??
+    WorkloadKind.GITHUB_JOB;
   const availableProfiles = usableQueryData(list);
   const canManageProfile = (
     profile: RunnerProfile,
@@ -449,6 +450,7 @@ export function ProfilesPage() {
       {editOpen && editing !== undefined ? (
         <ProfileDialog
           profile={editing === "new" ? undefined : editing}
+          defaultWorkloadKind={createWorkloadKind}
           currentProfile={currentProfile}
           onCreated={profileCreated}
           onClose={() => setEditing(undefined)}
@@ -480,11 +482,13 @@ export function ProfilesPage() {
 /** The create and edit dialog of a runner profile. */
 function ProfileDialog({
   profile,
+  defaultWorkloadKind,
   currentProfile,
   onCreated,
   onClose,
 }: {
   profile: RunnerProfile | undefined;
+  defaultWorkloadKind: WorkloadKind;
   currentProfile: (profile: RunnerProfile) => RunnerProfile | undefined;
   onCreated: (profile: RunnerProfile) => void;
   onClose: () => void;
@@ -495,23 +499,28 @@ function ProfileDialog({
   const queryClient = useQueryClient();
   const initial = useMemo(
     () =>
-      profile === undefined ? emptyProfileForm() : formFromProfile(profile),
-    [profile],
+      profile === undefined
+        ? { ...emptyProfileForm(), workloadKind: defaultWorkloadKind }
+        : formFromProfile(profile),
+    [profile, defaultWorkloadKind],
   );
   const [values, setValues] = useState<ProfileFormValues>(initial);
-  // After a conflict, compare only Source with the saved template. Other
-  // fields still use the opening snapshot so untouched edits stay unmasked.
-  const [savedTemplate, setSavedTemplate] = useState<string>();
+  // A template belongs to one guest OS. After a conflict, validate the
+  // pair together and keep the opening snapshot for unrelated fields.
+  const [savedTemplate, setSavedTemplate] =
+    useState<Pick<ProfileFormValues, "guestOs" | "templateId">>();
   const before =
     savedTemplate === undefined
       ? initial
       : {
           ...initial,
           sourceKind: SourceKind.Template,
-          templateId: savedTemplate,
+          ...savedTemplate,
         };
   const [errors, setErrors] = useState<ProfileErrors>({});
   const warmCountDraft = useRef<NumberInputDraft>(null);
+  const workspacePathLineBreak = useRef(false);
+  const workspacePathField = useRef<HTMLDivElement>(null);
   const transport = useTransport();
   const createProfile = useMutation(
     RunnerProfileService.method.createRunnerProfile,
@@ -531,12 +540,49 @@ function ProfileDialog({
       [key]: undefined,
     }));
   };
-  // The workspace path message was computed for the previous Guest OS, so it
-  // no longer describes the draft. The draft path stays; the next save checks
-  // it against the selected Guest OS.
+  const setWorkspacePath = (workspacePath: string) => {
+    workspacePathLineBreak.current = false;
+    set("workspacePath", workspacePath);
+  };
+  // A single-line input turns a line feed into a space before React receives
+  // the change, so the workspace path validator never sees the line feed.
+  // Reject the insertion and keep the text the field held before it.
+  useEffect(() => {
+    const field = workspacePathField.current;
+    if (field === null) return;
+    const rejectLineBreak = (event: Event) => {
+      const text =
+        event.type === "paste"
+          ? (event as ClipboardEvent).clipboardData?.getData("text/plain")
+          : (event as InputEvent).data;
+      if (text == null || !/[\r\n]/.test(text)) return;
+      event.preventDefault();
+      workspacePathLineBreak.current = true;
+      setErrors((e) => ({
+        ...e,
+        workspacePath: ["profiles.form.workspacePath.invalidCharacter"],
+      }));
+    };
+    field.addEventListener("beforeinput", rejectLineBreak, true);
+    field.addEventListener("paste", rejectLineBreak, true);
+    return () => {
+      field.removeEventListener("beforeinput", rejectLineBreak, true);
+      field.removeEventListener("paste", rejectLineBreak, true);
+    };
+  }, [values.workloadKind]);
+  // The workspace path and inherited template messages were computed for the
+  // previous Guest OS, so they no longer describe the draft. The draft values
+  // stay; the next save checks them against the selected Guest OS.
   const setGuestOs = (guestOs: GuestOs) => {
     set("guestOs", guestOs);
-    setErrors((e) => ({ ...e, workspacePath: undefined }));
+    setErrors((e) => ({
+      ...e,
+      workspacePath: undefined,
+      templateId:
+        e.templateId?.[0] === "profiles.form.templateGuestOsMismatch"
+          ? undefined
+          : e.templateId,
+    }));
   };
   const setWorkloadKind = (workloadKind: WorkloadKind) => {
     set("workloadKind", workloadKind);
@@ -575,23 +621,33 @@ function ProfileDialog({
         const found = profileErrors(
           submitted,
           warmCountDraft.current?.hasFraction(),
+          profile === undefined ? undefined : before,
         );
-        const source = profile && currentProfile(profile)?.source;
+        const current = profile && currentProfile(profile);
         if (
-          source?.case === "ownsandTemplateId" &&
+          current?.source.case === "ownsandTemplateId" &&
           (requiresBaseImage(before, submitted) ||
             (savedTemplate !== undefined &&
               submitted.sourceKind === SourceKind.Unknown))
         ) {
-          setSavedTemplate(source.value);
+          const templateId = current.source.value;
+          setSavedTemplate({ guestOs: current.guestOs, templateId });
           setValues({
             ...values,
             sourceKind: SourceKind.Unknown,
-            templateId: source.value,
+            templateId,
           });
           found.sourceKind = [
             "profiles.form.sourceChanged",
-            { id: source.value },
+            { id: templateId },
+          ];
+        }
+        if (
+          workspacePathLineBreak.current &&
+          submitted.workloadKind === WorkloadKind.DEV_SESSION
+        ) {
+          found.workspacePath = [
+            "profiles.form.workspacePath.invalidCharacter",
           ];
         }
         if (Object.keys(found).length === 0) return true;
@@ -714,7 +770,7 @@ function ProfileDialog({
             <Select
               label={t("common.column.guestOs")}
               value={
-                GUEST_OSES.includes(values.guestOs)
+                SUPPORTED_GUEST_OSES.includes(values.guestOs)
                   ? String(values.guestOs)
                   : null
               }
@@ -723,7 +779,7 @@ function ProfileDialog({
               onValueChange={(v) => v && setGuestOs(Number(v) as GuestOs)}
               error={errorText.guestOs}
             >
-              {GUEST_OSES.map((g) => (
+              {SUPPORTED_GUEST_OSES.map((g) => (
                 <SelectOption key={g} value={String(g)}>
                   {guestOsName(g, t)}
                 </SelectOption>
@@ -731,20 +787,22 @@ function ProfileDialog({
             </Select>
           </div>
           {values.workloadKind === WorkloadKind.DEV_SESSION ? (
-            <TextField
-              label={t("profiles.dialog.workspacePath")}
-              description={t("profiles.dialog.workspacePathDescription")}
-              value={values.workspacePath}
-              onValueChange={(v) => set("workspacePath", v)}
-              error={errorText.workspacePath}
-              required
-              autoComplete="off"
-              placeholder={
-                values.guestOs === GuestOs.WINDOWS
-                  ? "C:\\work"
-                  : "/home/dev/work"
-              }
-            />
+            <div ref={workspacePathField}>
+              <TextField
+                label={t("profiles.dialog.workspacePath")}
+                description={t("profiles.dialog.workspacePathDescription")}
+                value={values.workspacePath}
+                onValueChange={setWorkspacePath}
+                error={errorText.workspacePath}
+                required
+                autoComplete="off"
+                placeholder={
+                  values.guestOs === GuestOs.WINDOWS
+                    ? "C:\\work"
+                    : "/home/dev/work"
+                }
+              />
+            </div>
           ) : null}
           <div className="field-row">
             <Select

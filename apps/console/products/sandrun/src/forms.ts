@@ -24,6 +24,7 @@ import {
   RunnerProfileSchema,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { isUuidV7 } from "sandrun-sdk";
+import { guestOsLabel } from "./format.ts";
 import type { Localizer, Translate } from "./i18n.ts";
 
 export const MINUTE_MS = 60_000;
@@ -87,6 +88,18 @@ export enum SourceKind {
   Unknown = "unknown",
 }
 
+/**
+ * Guest OS values that the console offers and can validate. Windows stays
+ * out: OwnSand Windows guests need NONE networking and SandRun requires
+ * OUTBOUND, so the API rejects Windows profiles. A saved Windows profile
+ * still opens in the dialog and must move to one of these guests before it
+ * can be saved.
+ */
+export const SUPPORTED_GUEST_OSES: readonly GuestOs[] = [
+  GuestOs.LINUX,
+  GuestOs.MACOS,
+];
+
 /** The values of the runner profile form. */
 export interface ProfileFormValues {
   name: string;
@@ -140,6 +153,11 @@ export function workspacePathIssue(
   guestOs: GuestOs,
   path: string,
 ): Parameters<Translate> | undefined {
+  const windows = guestOs === GuestOs.WINDOWS;
+  // An unsupported guest OS has no path syntax to check. The Guest OS field
+  // error explains the missing choice, so the path must not show a misleading
+  // syntax error.
+  if (!windows && !SUPPORTED_GUEST_OSES.includes(guestOs)) return undefined;
   if (path.trim() === "") {
     return ["profiles.form.workspacePath.required"];
   }
@@ -156,7 +174,6 @@ export function workspacePathIssue(
     return ["profiles.form.workspacePath.invalidCharacter"];
   }
 
-  const windows = guestOs === GuestOs.WINDOWS;
   if (windows) {
     if (!WINDOWS_DRIVE_ROOT.test(path)) {
       return [
@@ -166,10 +183,7 @@ export function workspacePathIssue(
         },
       ];
     }
-  } else if (
-    (guestOs !== GuestOs.LINUX && guestOs !== GuestOs.MACOS) ||
-    !path.startsWith("/")
-  ) {
+  } else if (!path.startsWith("/")) {
     return [
       "profiles.form.workspacePath.absolute",
       {
@@ -514,6 +528,7 @@ export function recheckedTtlErrors(
 export function profileErrors(
   values: ProfileFormValues,
   warmCountDraftHasFraction = false,
+  saved?: Pick<ProfileFormValues, "guestOs" | "sourceKind" | "templateId">,
 ): ProfileErrors {
   const WHOLE_MILLISECONDS: ProfileError = ["profiles.form.wholeMilliseconds"];
   const errors: ProfileErrors = {};
@@ -535,6 +550,10 @@ export function profileErrors(
     // networking and SandRun requires OUTBOUND. Remove this rule together
     // with the API rejection when SandRun supports Windows guests again.
     errors.guestOs = ["profiles.form.guestOsWindowsUnsupported"];
+  } else if (!SUPPORTED_GUEST_OSES.includes(values.guestOs)) {
+    // A newer server can send a guest OS value that this console does not
+    // know; the profile needs a supported choice before it can save.
+    errors.guestOs = ["profiles.form.guestOsUnsupported"];
   }
   if (values.sourceKind === SourceKind.Unknown) {
     errors.sourceKind = ["profiles.form.sourceRequired"];
@@ -545,6 +564,11 @@ export function profileErrors(
     } else if (!isUuidV7(templateId.toLowerCase())) {
       errors.templateId = ["profiles.form.templateInvalid"];
     }
+  }
+  const inheritedTemplate =
+    saved === undefined ? undefined : inheritedTemplateError(saved, values);
+  if (inheritedTemplate !== undefined && errors.templateId === undefined) {
+    errors.templateId = inheritedTemplate;
   }
   if (values.vcpuCount === null || values.vcpuCount <= 0) {
     errors.vcpuCount = ["profiles.form.vcpuRequired"];
@@ -688,6 +712,35 @@ function canonicalTemplateId(value: string): string {
   const trimmed = value.trim();
   const lowered = trimmed.toLowerCase();
   return isUuidV7(lowered) ? lowered : trimmed;
+}
+
+/**
+ * The error of a template that a saved profile inherited from another guest
+ * OS. A template belongs to one guest OS, so changing the guest OS while
+ * keeping the saved template ID produces an incompatible source.
+ */
+export function inheritedTemplateError(
+  saved: Pick<ProfileFormValues, "guestOs" | "sourceKind" | "templateId">,
+  values: Pick<ProfileFormValues, "guestOs" | "sourceKind" | "templateId">,
+): ProfileError | undefined {
+  if (
+    saved.sourceKind !== SourceKind.Template ||
+    values.sourceKind !== SourceKind.Template ||
+    values.guestOs === saved.guestOs ||
+    (values.guestOs !== GuestOs.LINUX && values.guestOs !== GuestOs.MACOS)
+  ) {
+    return undefined;
+  }
+  const savedTemplateId = canonicalTemplateId(saved.templateId);
+  if (
+    !isUuidV7(savedTemplateId) ||
+    canonicalTemplateId(values.templateId) !== savedTemplateId
+  ) {
+    return undefined;
+  }
+  const guestOs = guestOsLabel(saved.guestOs);
+  if (guestOs === undefined) return undefined;
+  return ["profiles.form.templateGuestOsMismatch", { guestOs }];
 }
 
 /** Builds the runner profile of a valid form. */

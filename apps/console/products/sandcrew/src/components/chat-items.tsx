@@ -34,6 +34,13 @@ import {
 } from "../transcript.ts";
 import { StateBadge } from "./ui.tsx";
 
+/**
+ * Props of a top-level chat row. A row is a programmatic focus target when a
+ * streamed update removes the focused control inside it, so the keyboard
+ * reader keeps their place.
+ */
+const chatRow = { "data-chat-row": "", tabIndex: -1 } as const;
+
 /** What a permission request can do in the current view. */
 export interface PermissionActions {
   /** Answers a pending request; unset when the user cannot answer. */
@@ -201,6 +208,7 @@ function ToolCallView({ item }: { item: ToolCallItem }) {
     item.rawOutput !== "";
   return (
     <article
+      {...chatRow}
       className="chat-tool"
       aria-label={t("chat.tool.label", {
         title: item.title || t("chat.tool.untitled"),
@@ -358,6 +366,7 @@ function PermissionView({
   }
   return (
     <article
+      {...chatRow}
       className={
         response === undefined && !ended
           ? "chat-permission chat-permission-pending"
@@ -430,6 +439,7 @@ export function ChatItemView({
     case ChatItemKind.UserMessage:
       return (
         <article
+          {...chatRow}
           className="chat-message chat-user"
           aria-label={t("chat.userMessage")}
         >
@@ -441,6 +451,7 @@ export function ChatItemView({
     case ChatItemKind.AgentMessage:
       return (
         <article
+          {...chatRow}
           className="chat-message chat-agent"
           aria-label={t("chat.agentMessage")}
         >
@@ -451,7 +462,7 @@ export function ChatItemView({
       );
     case ChatItemKind.AgentThought:
       return (
-        <div className="chat-thought">
+        <div {...chatRow} className="chat-thought">
           <Disclosure label={t("chat.thought")}>
             {item.blocks.map((b, i) => (
               <ContentBlockView key={i} block={b} />
@@ -534,7 +545,7 @@ export function ChatItemView({
       );
     case ChatItemKind.Unknown:
       return (
-        <div className="chat-unknown">
+        <div {...chatRow} className="chat-unknown">
           <Disclosure
             label={t("chat.unknownUpdate", {
               update: item.sessionUpdate || t("chat.unknownUpdateName"),

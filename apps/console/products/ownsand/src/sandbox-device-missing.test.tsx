@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
+import { clone, create } from "@bufbuild/protobuf";
 import {
+  DeviceSchema,
   DeviceService,
   type ListDevicesResponse,
 } from "@delino/ownsand-protos/v1/device_pb";
 import {
   type ListSandboxesRequest,
+  type ListSandboxesResponse,
+  ListSandboxesRequestSchema,
+  SandboxSchema,
   SandboxService,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { QueryClient } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, test } from "@rstest/core";
+import { afterEach, beforeEach, expect, rs, test } from "@rstest/core";
 import {
   act,
   cleanup,
@@ -18,12 +23,15 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { createQueryClient } from "./api.ts";
 import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
 import { TEST_SETUP_MS, renderConsole, settle } from "./test-support.tsx";
 
 const WAIT = { timeout: 10_000 };
 const MISSING =
   "build-box-1 is no longer in the device inventory. Select All devices to clear the filter.";
+const STUDIO_REMAINING = "0192f3c4-0000-7000-8000-000000000101";
+const STUDIO_REMOVED = "0192f3c4-0000-7000-8000-000000000102";
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -32,6 +40,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  rs.useRealTimers();
 });
 
 /** How the next device inventory read behaves. */
@@ -255,3 +264,145 @@ test(
   },
   8 * WAIT.timeout + TEST_SETUP_MS,
 );
+
+test(
+  "identifies the missing selection by ID when another device keeps its name",
+  async () => {
+    rs.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    rs.setSystemTime(Date.UTC(2027, 0, 1));
+    const fixture = sameNameInventoryTransport();
+    renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
+      transport: fixture.transport,
+      queryClient: createQueryClient(),
+    });
+
+    await screen.findAllByRole(
+      "cell",
+      { name: `Studio (${STUDIO_REMAINING})` },
+      WAIT,
+    );
+    const filter = screen.getByRole("combobox", { name: "Device" });
+    await act(async () => {
+      fireEvent.click(filter);
+    });
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual([
+      "All devices",
+      `Studio (${STUDIO_REMAINING})`,
+      `Studio (${STUDIO_REMOVED})`,
+    ]);
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("option", { name: `Studio (${STUDIO_REMOVED})` }),
+      );
+    });
+    await waitFor(
+      () => expect(fixture.requests.at(-1)?.deviceId).toBe(STUDIO_REMOVED),
+      WAIT,
+    );
+
+    rs.setSystemTime(Date.now() + 11_000);
+    fixture.state.includeRemoved = false;
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    const notice =
+      `Studio (${STUDIO_REMOVED}) is no longer in the device inventory. ` +
+      "Select All devices to clear the filter.";
+    await screen.findByText(notice, {}, WAIT);
+    expect(screen.getByText(notice).getAttribute("role")).toBe("status");
+
+    await act(async () => {
+      fireEvent.click(filter);
+    });
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["All devices", "Studio"]);
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("checkbox", { name: "Show ended sandboxes" }),
+      );
+    });
+    await waitFor(
+      () =>
+        expect(fixture.requests.at(-1)).toMatchObject({
+          deviceId: STUDIO_REMOVED,
+          includeEnded: true,
+        }),
+      WAIT,
+    );
+    expect(screen.getByText(notice)).toBeTruthy();
+  },
+  8 * WAIT.timeout + TEST_SETUP_MS,
+);
+
+/**
+ * A control plane that lists two Studio devices and answers each sandbox
+ * query with matching sandboxes. `includeRemoved` decides whether the complete
+ * inventory also lists the device whose ID ends in 0102.
+ */
+function sameNameInventoryTransport() {
+  const mock = createMockTransport();
+  const state = { includeRemoved: true };
+  const requests: ListSandboxesRequest[] = [];
+  const transport: Transport = {
+    ...mock,
+    async unary(method, ...args) {
+      if (method.name === "ListDevices") {
+        const response = await mock.unary(method, ...args);
+        const { devices } = response.message as ListDevicesResponse;
+        const base = devices.find((d) => d.deviceId === MOCK_IDS.buildBox)!;
+        const ids = state.includeRemoved
+          ? [STUDIO_REMAINING, STUDIO_REMOVED]
+          : [STUDIO_REMAINING];
+        return {
+          ...response,
+          message: {
+            ...response.message,
+            devices: ids.map((deviceId) => {
+              const device = clone(DeviceSchema, base);
+              device.deviceId = deviceId;
+              device.name = "Studio";
+              return device;
+            }),
+            nextPageToken: "",
+          },
+        } as typeof response;
+      }
+      if (method.name === "ListSandboxes") {
+        const request = args[3] as ListSandboxesRequest;
+        requests.push(request);
+        const forwardedArgs = [...args] as typeof args;
+        const forwarded = create(ListSandboxesRequestSchema, {
+          organizationId: request.organizationId,
+          pageSize: request.pageSize,
+          pageToken: request.pageToken,
+          deviceId: MOCK_IDS.buildBox,
+          state: request.state,
+          includeEnded: request.includeEnded,
+        });
+        forwardedArgs[3] = forwarded as unknown as (typeof args)[3];
+        const response = await mock.unary(method, ...forwardedArgs);
+        const message = response.message as ListSandboxesResponse;
+        const deviceId = request.deviceId ?? STUDIO_REMAINING;
+        return {
+          ...response,
+          message: {
+            ...response.message,
+            sandboxes: message.sandboxes.map((sandbox) => {
+              const copy = clone(SandboxSchema, sandbox);
+              copy.deviceId = deviceId;
+              return copy;
+            }),
+          },
+        } as typeof response;
+      }
+      return mock.unary(method, ...args);
+    },
+  };
+  return { transport, state, requests };
+}

@@ -136,8 +136,15 @@ export function PreferencesSection() {
     };
   }, []);
 
-  const selectedLanguage = draft.language ?? (saved?.language || lang);
-  const selectedTimeZone = draft.timeZone ?? (saved?.timeZone || "UTC");
+  const savedLanguage = saved?.language ?? "";
+  const savedTimeZone = saved?.timeZone ?? "";
+  const selectedLanguage = draft.language ?? (savedLanguage || lang);
+  const selectedTimeZone = draft.timeZone ?? (savedTimeZone || "UTC");
+  // The controls show the effective display language and UTC when the account
+  // has no saved value, but a save keeps those stored preferences empty until
+  // the user chooses an explicit value.
+  const submittedLanguage = draft.language ?? savedLanguage;
+  const submittedTimeZone = draft.timeZone ?? savedTimeZone;
   const selectedAppearance =
     draft.appearance ??
     (saved?.appearance !== undefined &&
@@ -149,14 +156,14 @@ export function PreferencesSection() {
   const productUpdates =
     draft.productUpdates ?? saved?.productUpdatesEnabled ?? false;
 
-  const timeZones = COMMON_TIME_ZONES.some(
-    (tz) => tz.value === selectedTimeZone,
-  )
-    ? COMMON_TIME_ZONES
-    : [
-        { value: selectedTimeZone, label: selectedTimeZone },
-        ...COMMON_TIME_ZONES,
-      ];
+  // Keep the saved zone selectable next to the previewed one, so a selection
+  // outside the common list can be undone without leaving the form.
+  const extraTimeZones = [savedTimeZone, selectedTimeZone]
+    .filter((value) => value !== "")
+    .filter((value, index, values) => values.indexOf(value) === index)
+    .filter((value) => !COMMON_TIME_ZONES.some((tz) => tz.value === value))
+    .map((value) => ({ value, label: value }));
+  const timeZones = [...extraTimeZones, ...COMMON_TIME_ZONES];
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -165,8 +172,8 @@ export function PreferencesSection() {
     setSubmitError(undefined);
     try {
       await update.mutateAsync({
-        language: selectedLanguage,
-        timeZone: selectedTimeZone,
+        language: submittedLanguage,
+        timeZone: submittedTimeZone,
         appearance: selectedAppearance,
         billingAndAccountNoticesEnabled: billingNotices,
         productUpdatesEnabled: productUpdates,
@@ -185,16 +192,16 @@ export function PreferencesSection() {
         storeSavedAppearance(selectedAppearance);
       }
       if (
-        selectedLanguage &&
-        selectedLanguage !== lang &&
-        (latest.language === undefined || latest.language === selectedLanguage)
+        submittedLanguage &&
+        submittedLanguage !== lang &&
+        (latest.language === undefined || latest.language === submittedLanguage)
       ) {
         try {
-          await setLanguage(selectedLanguage);
+          await setLanguage(submittedLanguage);
         } catch {
           const languageLabel =
-            locales.find((locale) => locale.lang === selectedLanguage)?.label ??
-            selectedLanguage;
+            locales.find((locale) => locale.lang === submittedLanguage)
+              ?.label ?? submittedLanguage;
           toast.error(
             currentI18n.current.t("common.languageLoadFailed", {
               language: languageLabel,
@@ -204,9 +211,9 @@ export function PreferencesSection() {
       }
       setDraft((current) => ({
         language:
-          current.language === selectedLanguage ? undefined : current.language,
+          current.language === submittedLanguage ? undefined : current.language,
         timeZone:
-          current.timeZone === selectedTimeZone ? undefined : current.timeZone,
+          current.timeZone === submittedTimeZone ? undefined : current.timeZone,
         appearance:
           current.appearance === selectedAppearance
             ? undefined

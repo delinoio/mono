@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Recovery of a create request whose dialog was dismissed before its outcome.
+import { create } from "@bufbuild/protobuf";
+import { createConnectQueryKey } from "@connectrpc/connect-query";
 import {
   afterEach,
   beforeEach,
@@ -13,22 +15,46 @@ import {
   cleanup,
   fireEvent,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import type { Transport } from "@connectrpc/connect";
 import {
+  BillingPhase,
+  BillingService,
+  type GetBillingStatusResponse,
+} from "@delino/ownsand-protos/v1/billing_pb";
+import {
+  BaseImage,
+  BillingReason,
+  ErrorCode,
+  ErrorDetailSchema,
+} from "@delino/ownsand-protos/v1/common_pb";
+import {
   type CreateSandboxRequest,
   type CreateSandboxResponse,
   SandboxService,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
-import { MOCK_IDS } from "./mock/mock-api.ts";
+import { ACCOUNTS_URL } from "./config.ts";
+import englishMessages from "../i18n/messages/en.json";
+import germanMessages from "../i18n/messages/de.json";
+import koreanMessages from "../i18n/messages/ko.json";
+import { I18nProvider, loadInitialLanguage } from "./i18n.ts";
+import {
+  MOCK_IDS,
+  MockBillingState,
+  createMockTransport,
+} from "./mock/mock-api.ts";
 import {
   holdingTransport,
   onFixtureTeardown,
   renderConsole,
   settle,
+  TEST_SETUP_MS,
 } from "./test-support.tsx";
+
+const WAIT = { timeout: 10_000 };
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -37,6 +63,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  document.documentElement.lang = "en";
 });
 
 const SANDBOXES = `/orgs/${MOCK_IDS.acme}/sandboxes`;
@@ -462,6 +489,135 @@ describe("create sandbox recovery after dismissal", () => {
     expect(createDialog()).toBeNull();
   });
 
+  test("keeps the uncertain request and links the billing reason of a rejected replay", async () => {
+    const allowed = createMockTransport();
+    const blocked = createMockTransport({
+      billing: { [MOCK_IDS.acme]: MockBillingState.BlockedUnlinked },
+    });
+    const serverMessage = "the control plane billing message";
+    const billingRejection = () =>
+      new ConnectError(serverMessage, Code.ResourceExhausted, undefined, [
+        {
+          desc: ErrorDetailSchema,
+          value: create(ErrorDetailSchema, {
+            code: ErrorCode.RESOURCE_EXHAUSTED,
+            message: serverMessage,
+            billingReason: BillingReason.ACCOUNT_REQUIRED,
+          }),
+        },
+      ]);
+    let blockedStatus = false;
+    let statusReads = 0;
+    let createCalls = 0;
+    const requests: CreateSandboxRequest[] = [];
+    const transport: Transport = {
+      ...allowed,
+      async unary(method, ...rest) {
+        if (method.name === "GetBillingStatus") {
+          statusReads += 1;
+          return (blockedStatus ? blocked : allowed).unary(method, ...rest);
+        }
+        if (method.name === "CreateSandbox") {
+          requests.push(rest[3] as CreateSandboxRequest);
+          createCalls += 1;
+          if (createCalls === 1 || createCalls === 3) {
+            throw billingRejection();
+          }
+          throw new ConnectError("internal", Code.Internal);
+        }
+        return allowed.unary(method, ...rest);
+      },
+    };
+    const { queryClient } = renderConsole(SANDBOXES, { transport });
+    const expectBillingPhase = async (phase: BillingPhase) => {
+      await waitFor(() => {
+        const status = queryClient.getQueryCache().find({
+          queryKey: createConnectQueryKey({
+            schema: BillingService.method.getBillingStatus,
+            cardinality: "finite",
+          }),
+          exact: false,
+        })?.state.data as GetBillingStatusResponse | undefined;
+        expect(status?.billing?.phase).toBe(phase);
+      }, WAIT);
+    };
+    await screen.findByRole("button", { name: "Create sandbox" }, WAIT);
+    await waitFor(() => expect(statusReads).toBe(1), WAIT);
+    await settle();
+
+    // Control: a first submission shows the reason and one billing link.
+    blockedStatus = true;
+    const dialog = await openForm();
+    await typeLabels(dialog, "team=control");
+    await click(dialog, "Create");
+    await settle();
+    const controlAlert = dialog.getByRole("alert");
+    expect(controlAlert.textContent).toContain(
+      "No billing account is linked to this organization.",
+    );
+    expect(controlAlert.textContent).not.toContain(serverMessage);
+    expect(
+      within(controlAlert)
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href")),
+    ).toEqual([ACCOUNTS_URL]);
+    await expectBillingPhase(BillingPhase.BLOCKED);
+
+    // Restore the allowed status, then start a new uncertain request.
+    blockedStatus = false;
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        queryKey: createConnectQueryKey({
+          schema: BillingService.method.getBillingStatus,
+          cardinality: undefined,
+        }),
+      });
+    });
+    await expectBillingPhase(BillingPhase.ALLOWED);
+    await typeLabels(dialog, "team=replay");
+    await click(dialog, "Create");
+    await settle();
+    expect(dialog.getByRole("alert").textContent).toContain(
+      "The sandbox may have been created.",
+    );
+    expect(dialog.getByRole("alert").textContent).not.toContain(
+      "No billing account is linked",
+    );
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.idempotencyKey).not.toBe(requests[0]!.idempotencyKey);
+
+    // A billing rejection of the replay keeps the request and shows the
+    // localized reason and billing link in the locked dialog.
+    blockedStatus = true;
+    await click(dialog, "Retry original request");
+    await settle();
+    await expectBillingPhase(BillingPhase.BLOCKED);
+    const alert = dialog.getByRole("alert");
+    expect(alert.textContent).toContain("The sandbox may have been created.");
+    expect(alert.textContent).toContain(
+      "No billing account is linked to this organization.",
+    );
+    expect(alert.textContent).not.toContain(serverMessage);
+    expect(
+      within(alert)
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href")),
+    ).toEqual([ACCOUNTS_URL]);
+    expect(dialog.getByLabelText<HTMLTextAreaElement>("Labels").disabled).toBe(
+      true,
+    );
+    expect(dialog.getByLabelText<HTMLTextAreaElement>("Labels").value).toBe(
+      "team=replay",
+    );
+    expect(
+      dialog.getByRole<HTMLButtonElement>("button", {
+        name: "Retry original request",
+      }).disabled,
+    ).toBe(false);
+    expect(requests).toHaveLength(3);
+    expect(requests[2]!.idempotencyKey).toBe(requests[1]!.idempotencyKey);
+  });
+
   test("keeps a replay that fails after another dismissal", async () => {
     const api = holdCreateReplies();
     renderConsole(SANDBOXES, { transport: api.transport });
@@ -660,3 +816,100 @@ describe("create sandbox recovery after dismissal", () => {
     }
   });
 });
+
+describe.each([
+  { lang: "ko", option: "한국어", messages: koreanMessages },
+  { lang: "de", option: "Deutsch", messages: germanMessages },
+] as const)(
+  "create sandbox earlier request notice language ($lang)",
+  ({ lang, option, messages }) => {
+    test(
+      "translates the Linux base image in the earlier request notice",
+      async () => {
+        const api = holdCreateReplies(
+          new Map([[0, new ConnectError("internal", Code.Internal)]]),
+        );
+        const initial = await loadInitialLanguage(["en"]);
+        renderConsole(SANDBOXES, {
+          transport: api.transport,
+          wrap: (console) => (
+            <I18nProvider initial={initial}>{console}</I18nProvider>
+          ),
+        });
+
+        let dialog = await openForm();
+        await typeLabels(dialog, "team=notice-language");
+        await click(dialog, "Create");
+        await settle();
+        expect(api.requests).toHaveLength(1);
+        expect(api.requests[0]!.source).toEqual({
+          source: { case: "baseImage", value: BaseImage.LINUX },
+        });
+        const requestId = api.requests[0]!.idempotencyKey;
+        await cancel(dialog);
+
+        await act(async () => {
+          fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+        });
+        await act(async () => {
+          fireEvent.click(
+            await screen.findByRole("option", { name: option }, WAIT),
+          );
+        });
+        const createButton = await screen.findByRole(
+          "button",
+          { name: messages["sandboxes.create"] },
+          WAIT,
+        );
+        expect(document.documentElement.lang).toBe(lang);
+
+        await act(async () => {
+          fireEvent.click(createButton);
+        });
+        const dialogElement = await screen.findByRole(
+          "dialog",
+          { name: messages["sandboxes.createDialog.title"] },
+          WAIT,
+        );
+        dialog = within(dialogElement);
+        const translatedSource = messages["sandboxes.source.baseImage"].replace(
+          "{image}",
+          messages["labels.baseImage.linux"],
+        );
+        const englishSource = englishMessages[
+          "sandboxes.source.baseImage"
+        ].replace("{image}", englishMessages["labels.baseImage.linux"]);
+        const notice = dialogElement.querySelector<HTMLElement>(
+          `[data-attempt="${requestId}"]`,
+        );
+        expect(notice).not.toBeNull();
+        expect(notice!.textContent).toContain(translatedSource);
+        expect(notice!.textContent).not.toContain(englishSource);
+
+        const draftSource = await dialog.findByRole(
+          "combobox",
+          { name: messages["sandboxes.createDialog.source"] },
+          WAIT,
+        );
+        expect(draftSource.textContent).toContain(translatedSource);
+
+        await act(async () => {
+          fireEvent.click(
+            dialog.getByRole("button", {
+              name: messages["sandboxes.createDialog.reviewEarlier"].replace(
+                "{requestId}",
+                requestId,
+              ),
+            }),
+          );
+        });
+        await settle();
+        const reviewSource = dialog.getByRole("combobox", {
+          name: messages["sandboxes.createDialog.source"],
+        });
+        expect(reviewSource.textContent).toContain(translatedSource);
+      },
+      4 * WAIT.timeout + TEST_SETUP_MS,
+    );
+  },
+);

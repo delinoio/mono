@@ -755,6 +755,128 @@ describe("new-session form", () => {
     ]);
   });
 
+  test("names model pickers when the agent sends empty field names", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (isMessage(response.message, ListRunnerProfilesResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListRunnerProfilesResponseSchema, {
+              profiles: [
+                create(RunnerProfileSchema, {
+                  runnerProfileId: MOCK_IDS.linuxProfile,
+                  name: "Linux 4 vCPU",
+                  guestOs: GuestOs.LINUX,
+                  vcpuCount: 4,
+                  memoryMib: 8192n,
+                  diskGib: 64n,
+                  allowed: true,
+                  selectable: true,
+                }),
+              ],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, ListVendorCredentialsResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListVendorCredentialsResponseSchema, {
+              credentials: [
+                create(VendorCredentialSchema, {
+                  vendorCredentialId: "credential-1",
+                  scope: CredentialScope.ORGANIZATION,
+                  vendor: AgentVendor.CLAUDE_CODE,
+                  kind: VendorCredentialKind.API_KEY,
+                }),
+              ],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, ListSessionSecretsResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListSessionSecretsResponseSchema, {
+              secrets: [],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, GetAgentOptionsResponseSchema)) {
+          const values = [
+            create(ConfigOptionValueSchema, {
+              valueId: "small",
+              name: "Small",
+            }),
+            create(ConfigOptionValueSchema, {
+              valueId: "large",
+              name: "Large",
+            }),
+          ];
+          return {
+            ...response,
+            message: create(GetAgentOptionsResponseSchema, {
+              availableModes: [],
+              configOptions: [
+                create(ConfigOptionSchema, {
+                  configOptionId: "main",
+                  name: "",
+                  description: "Main model",
+                  category: ConfigOptionCategory.MODEL,
+                  values,
+                }),
+                create(ConfigOptionSchema, {
+                  configOptionId: "review",
+                  name: "",
+                  description: "Review model",
+                  category: ConfigOptionCategory.MODEL,
+                  values,
+                }),
+              ],
+            }),
+          } as never;
+        }
+        return response;
+      },
+    });
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Continue",
+    );
+    const main = await screen.findByRole("combobox", { name: "Main model" });
+    const review = screen.getByRole("combobox", { name: "Review model" });
+    await choose(main, "Large");
+    await choose(review, "Small");
+    const start = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Start session",
+    });
+    await waitFor(() => expect(start.disabled).toBe(false));
+    await click(start);
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.method === "CreateSession"),
+      ).toHaveLength(1),
+    );
+    expect(
+      calls.find((call) => call.method === "CreateSession")!.input,
+    ).toEqual(
+      expect.objectContaining({
+        configOptions: [
+          expect.objectContaining({ configOptionId: "main", valueId: "large" }),
+          expect.objectContaining({
+            configOptionId: "review",
+            valueId: "small",
+          }),
+        ],
+      }),
+    );
+  });
+
   test("hides the mode and model controls for an organization without a session that advertised options", async () => {
     // Globex has a Claude credential and an allowed profile, but no session.
     const transport = renderConsole(`/orgs/${MOCK_IDS.globex}/sessions/new`);
@@ -1196,6 +1318,50 @@ describe("new-session draft", () => {
       );
     },
   );
+
+  test("keeps a pending draft detached when the displayed runner is reselected", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const held = holdResponse();
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessionSecrets") {
+          return {
+            ...(await base.unary(method, ...rest)),
+            message: create(ListSessionSecretsResponseSchema, {
+              secrets: [],
+            }),
+          } as never;
+        }
+        if (method.name === "CreateSession") await held.promise;
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(newSessionPath, { transport });
+    await type(await messageField(), "Build");
+    const profile = await screen.findByRole("combobox", {
+      name: "Runner profile",
+    });
+    expect(profile.textContent).toContain("Linux 4 vCPU");
+    await click(startButton());
+    expect(startButton().disabled).toBe(true);
+
+    await choose(profile, "Linux 4 vCPU");
+    await click(
+      await screen.findByRole("link", { name: "Add one in your settings" }),
+    );
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/settings`);
+    await back();
+    expect(window.location.pathname).toBe(newSessionPath);
+    expect(value(await messageField())).toBe("");
+
+    await click(startButton());
+    expect(
+      calls.filter((call) => call.method === "CreateSession"),
+    ).toHaveLength(1);
+    await act(async () => held.resolve());
+    await settle();
+  });
 
   test.each(["fails", "returns without a session"])(
     "restores the submitted draft in the reopened untouched form when the request %s",

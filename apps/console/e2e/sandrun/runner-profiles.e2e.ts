@@ -441,6 +441,53 @@ describe("runner profiles", () => {
     });
   });
 
+  test("rejects a line feed in a workspace path and keeps intentional spaces", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await enableProfileSaveRecorder(browser);
+    await app.open("/orgs/acme/sandrun/profiles");
+    await screen.getByRole("button", "Create runner profile").tap();
+    const create = screen.getByRole("dialog", "Create a runner profile");
+    await create.getByLabel("Name").tap();
+    await browser.keyboard.type("multiline-dev");
+    await create.getByRole("combobox", "Workload kind").tap();
+    await screen.getByRole("option", "Dev session", { exact: true }).tap();
+    await create.getByRole("combobox", "Source").tap();
+    await screen.getByRole("option", "OwnSand template", { exact: true }).tap();
+    await create.getByLabel("Template ID").tap();
+    await browser.keyboard.type("0193a000-0000-7000-8000-0000000000c9");
+    const path = create.getByLabel("Workspace path");
+    const invalid =
+      "Use valid Unicode and remove control characters from the workspace path.";
+
+    await path.fill("/home/build\noutputs");
+    await expect(create.getByText(invalid)).toBeVisible();
+    await expect(path).toHaveAttribute("aria-invalid", "true");
+    await expect(path).toHaveValue("");
+    await create.getByRole("button", "Create profile").tap();
+    await expect(create.getByText(invalid)).toBeVisible();
+    await expect(create).toBeVisible();
+    expect((await profileSaveAttempts(browser)).creates).toEqual([]);
+
+    await path.fill("/home/build outputs");
+    await expect(create.getByText(invalid)).toBeHidden();
+    await expect(path).toHaveValue("/home/build outputs");
+    await create.getByRole("button", "Create profile").tap();
+    await expect(create).toBeHidden();
+    await waitForDialogExit(browser);
+    const createdPaths = await browser.evaluate(
+      () =>
+        window.sandrunProfileSaveFixture?.creates.map(
+          (request) => request.profile?.workspacePath ?? null,
+        ) ?? null,
+    );
+    expect(createdPaths).toEqual(["/home/build outputs"]);
+    await app.screenshot("runner-profile-multiline-workspace-path");
+  });
+
   test("validates template IDs and saves a corrected template profile", async ({
     app,
     screen,

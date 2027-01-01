@@ -88,6 +88,35 @@ function recordTokens(r: Values) {
   return exactInteger(usage.Input) + exactInteger(usage.Output);
 }
 
+// A datetime-local value has no time zone offset. Date resolves a local time
+// that a forward clock change skips to a nearby existing time, so parsing the
+// value alone would send a different bound than the field shows. Compare the
+// local parts with the entered text to identify a time that does not exist.
+function parseLocalDateTime(
+  value: string,
+): { time: number; exists: boolean } | undefined {
+  const time = new Date(value).getTime();
+  if (Number.isNaN(time)) return undefined;
+  const match =
+    /^(\d{4,})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/.exec(
+      value,
+    );
+  if (!match) return { time, exists: true };
+  const date = new Date(time);
+  const [, year, month, day, hour, minute, second = "0", fraction = "0"] =
+    match;
+  const milliseconds = Number(fraction.padEnd(3, "0").slice(0, 3));
+  const exists =
+    date.getFullYear() === Number(year) &&
+    date.getMonth() + 1 === Number(month) &&
+    date.getDate() === Number(day) &&
+    date.getHours() === Number(hour) &&
+    date.getMinutes() === Number(minute) &&
+    date.getSeconds() === Number(second) &&
+    date.getMilliseconds() === milliseconds;
+  return { time, exists };
+}
+
 export function UsagePage({
   requestedTab,
   setTab,
@@ -103,7 +132,11 @@ export function UsagePage({
   const untilInput = useRef<HTMLInputElement>(null);
   const dateErrorID = useId();
   const [dateError, setDateError] = useState<
-    "usage.completeFrom" | "usage.completeUntil" | "usage.untilAfterFrom"
+    | "usage.completeFrom"
+    | "usage.completeUntil"
+    | "usage.nonexistentFrom"
+    | "usage.nonexistentUntil"
+    | "usage.untilAfterFrom"
   >();
   const [provider, setProvider] = useState("");
   const [groupBy, setGroupBy] = useState<UsageDimension>("model");
@@ -112,6 +145,13 @@ export function UsagePage({
   const hasAppliedFilters = Boolean(
     appliedQuery?.from || appliedQuery?.to || appliedQuery?.provider,
   );
+  // Both Usage dialogs refine the displayed report, so they start from its
+  // applied scope instead of an unfiltered workspace query.
+  const appliedScope = {
+    "From?": appliedQuery?.from ?? "",
+    "To?": appliedQuery?.to ?? "",
+    "Provider?": appliedQuery?.provider ?? "",
+  };
   const records = report?.records ?? asArray<Values>(data);
   const unapplied =
     from !== (appliedQuery?.from ?? "") ||
@@ -229,19 +269,29 @@ export function UsagePage({
     // Check the live inputs here so the form can show a localized error.
     const from = fromField.value;
     const to = untilField.value;
-    const fromTime = new Date(from).getTime();
-    const untilTime = new Date(to).getTime();
-    if (fromField.validity.badInput || (from && Number.isNaN(fromTime))) {
+    const fromDate = from ? parseLocalDateTime(from) : undefined;
+    const untilDate = to ? parseLocalDateTime(to) : undefined;
+    if (fromField.validity.badInput || (from && !fromDate)) {
       setDateError("usage.completeFrom");
       fromField.focus();
       return;
     }
-    if (untilField.validity.badInput || (to && Number.isNaN(untilTime))) {
+    if (untilField.validity.badInput || (to && !untilDate)) {
       setDateError("usage.completeUntil");
       untilField.focus();
       return;
     }
-    if (from && to && fromTime >= untilTime) {
+    if (fromDate && !fromDate.exists) {
+      setDateError("usage.nonexistentFrom");
+      fromField.focus();
+      return;
+    }
+    if (untilDate && !untilDate.exists) {
+      setDateError("usage.nonexistentUntil");
+      untilField.focus();
+      return;
+    }
+    if (fromDate && untilDate && fromDate.time >= untilDate.time) {
       setDateError("usage.untilAfterFrom");
       untilField.focus();
       return;
@@ -278,9 +328,12 @@ export function UsagePage({
 
   const canReconcile = canOperate("usage.reconcile", permissions);
   const canSetBilling = canOperate("billing.set", permissions);
-  const invalidFrom = dateError === "usage.completeFrom";
+  const invalidFrom =
+    dateError === "usage.completeFrom" || dateError === "usage.nonexistentFrom";
   const invalidUntil =
-    dateError === "usage.completeUntil" || dateError === "usage.untilAfterFrom";
+    dateError === "usage.completeUntil" ||
+    dateError === "usage.nonexistentUntil" ||
+    dateError === "usage.untilAfterFrom";
 
   return (
     <>
@@ -374,11 +427,7 @@ export function UsagePage({
                 onClick={() =>
                   open({
                     action: "usage.get",
-                    initial: {
-                      "From?": appliedQuery?.from ?? "",
-                      "To?": appliedQuery?.to ?? "",
-                      "Provider?": appliedQuery?.provider ?? "",
-                    },
+                    initial: { ...appliedScope, "GroupBy?": groupBy },
                   })
                 }
               >
@@ -555,7 +604,9 @@ export function UsagePage({
                   <button
                     type="button"
                     className="ghost small"
-                    onClick={() => open({ action: "usage.list" })}
+                    onClick={() =>
+                      open({ action: "usage.list", initial: appliedScope })
+                    }
                   >
                     {t("usage.filterDialog")}
                   </button>

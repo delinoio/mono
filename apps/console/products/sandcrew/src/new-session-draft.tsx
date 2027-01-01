@@ -66,11 +66,18 @@ interface StoredDraft {
  */
 class NewSessionDraftStore {
   private readonly drafts = new Map<string, StoredDraft>();
+  private readonly pending = new Set<symbol>();
   private readonly listeners = new Set<() => void>();
   private nextOrder = 0;
 
   read(key: string): NewSessionDraft | undefined {
-    return this.drafts.get(key)?.draft;
+    const stored = this.drafts.get(key);
+    // A draft that the submitting form changed while its creation runs stays
+    // detached until the reply arrives, so another form cannot submit it again.
+    if (stored === undefined || this.pending.has(stored.writer)) {
+      return undefined;
+    }
+    return stored.draft;
   }
 
   /** Subscribes to changes of the stored drafts, for open untouched forms. */
@@ -111,6 +118,7 @@ class NewSessionDraftStore {
    */
   beginCreation(key: string, submitted: NewSessionDraft, writer: symbol) {
     const submission = this.takeOrder();
+    this.pending.add(writer);
     if (this.drafts.delete(key)) this.notify();
     return {
       /**
@@ -119,6 +127,7 @@ class NewSessionDraftStore {
        * draft that another form wrote, also with the sent text.
        */
       created: (): void => {
+        this.pending.delete(writer);
         const stored = this.drafts.get(key);
         if (
           stored?.writer === writer &&
@@ -126,8 +135,8 @@ class NewSessionDraftStore {
           stored.draft.label === submitted.label
         ) {
           this.drafts.delete(key);
-          this.notify();
         }
+        this.notify();
       },
       /**
        * Puts the sent draft back unless the user stored a newer draft or a
@@ -135,10 +144,13 @@ class NewSessionDraftStore {
        * submitted draft when overlapping failures settle in either order.
        */
       failed: (): void => {
+        this.pending.delete(writer);
         const stored = this.drafts.get(key);
         if (stored === undefined || stored.order < submission) {
           this.store(key, submitted, writer, submission);
+          return;
         }
+        this.notify();
       },
     };
   }

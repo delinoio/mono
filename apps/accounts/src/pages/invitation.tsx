@@ -206,6 +206,11 @@ export function InvitationPage({ configured }: { configured: boolean }) {
             {t("invitation.signedInAs", { account: auth.userLabel })}
           </p>
         ) : null}
+        {isPending ? (
+          <p className="muted" role="status">
+            {t("invitation.pending.notice")}
+          </p>
+        ) : null}
         {acceptError ? (
           <ErrorNotice error={acceptError} onSignIn={() => signIn(token)} />
         ) : null}
@@ -222,7 +227,9 @@ export function InvitationPage({ configured }: { configured: boolean }) {
             {t("invitation.accept")}
           </Button>
           <Link to={routePath({ id: RouteId.Billing })}>
-            {t("invitation.notNow")}
+            {isPending
+              ? t("invitation.pending.returnToBillingAccounts")
+              : t("invitation.notNow")}
           </Link>
         </div>
       </section>

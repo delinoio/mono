@@ -964,7 +964,8 @@ describe("API keys", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Your new API key",
     });
-    const value = dialog.querySelector("code")!.textContent!;
+    const value = (dialog.querySelector("textarea") as HTMLTextAreaElement)
+      .value;
     expect(value).toMatch(/^osk_[0-9a-f]{32}$/);
     expect(dialog.textContent).toContain("shown only once");
     // The secret never reaches browser storage.

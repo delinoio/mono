@@ -186,11 +186,17 @@ describe("runner profiles", () => {
       "windows-dev-renamed",
     );
     // The seeded profile is a legacy Windows profile: the API rejects any save
-    // that keeps the Windows guest, so move it to Linux with a Linux path.
+    // that keeps the Windows guest, so move it to Linux with a Linux path and
+    // a source for Linux.
     await selectProfileOption(dialog, "Guest OS", "Linux");
     await type(
       within(dialog).getByRole("textbox", { name: "Workspace path" }),
       "/work",
+    );
+    await selectProfileOption(
+      dialog,
+      "Source",
+      "OwnSand base image of the guest OS",
     );
     await click(within(dialog).getByRole("button", { name: "Save changes" }));
     await screen.findByText(/^windows-dev-renamed · /);
@@ -334,11 +340,18 @@ describe("runner profiles", () => {
 
     await selectProfileOption(dialog, "Guest OS", "macOS");
     await type(form.getByRole("textbox", { name: "Workspace path" }), "/work");
+    await selectProfileOption(
+      dialog,
+      "Source",
+      "OwnSand base image of the guest OS",
+    );
     await click(form.getByRole("button", { name: "Save changes" }));
     await screen.findByText(/^windows-dev · Dev session · macOS/);
     expect(updated).toHaveLength(1);
     expect(updated[0]?.profile?.guestOs).toBe(GuestOs.MACOS);
-    expect(updated[0]?.updateMask?.paths).toContain("guest_os");
+    expect(updated[0]?.updateMask?.paths).toEqual(
+      expect.arrayContaining(["guest_os", "workspace_path", "base_image"]),
+    );
 
     const repaired = (await screen.findByText(/^windows-dev · /)).closest(
       "li",
@@ -1672,6 +1685,13 @@ describe("runner profiles", () => {
     ).toBeTruthy();
     await selectProfileOption(dialog, "Source", "OwnSand template");
     expect(form.getByLabelText<HTMLInputElement>("Template ID").value).toBe(id);
+    await click(save);
+    expect(
+      form.getByText(/The inherited Linux template does not match/),
+    ).toBeTruthy();
+    expect((await profiles.getRunnerProfile(target)).profile).toEqual(
+      saved.profile,
+    );
     await selectProfileOption(dialog, "Guest OS", "Linux");
     await click(save);
     await waitFor(() => expect(dialog.isConnected).toBe(false));
@@ -2036,6 +2056,11 @@ describe("runner profiles", () => {
       expect(screen.getByRole("dialog")).toBe(dialog);
       expect(updates).toHaveLength(0);
       await type(path, "/work");
+      await selectProfileOption(
+        dialog,
+        "Source",
+        "OwnSand base image of the guest OS",
+      );
       await click(save);
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(updates).toHaveLength(1);

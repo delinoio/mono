@@ -182,7 +182,8 @@ describe.each(FORMS)("$name creation", (form) => {
       name: form.secretDialog,
     });
     expect(
-      within(shown).getByLabelText(form.secretLabel).textContent,
+      (within(shown).getByLabelText(form.secretLabel) as HTMLTextAreaElement)
+        .value,
     ).toContain(form.shown);
     expect(held.seen[form.method]).toBe(1);
 

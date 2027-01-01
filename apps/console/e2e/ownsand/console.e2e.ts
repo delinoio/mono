@@ -1004,7 +1004,9 @@ describe("devices", () => {
     const result = screen.getByRole("dialog", "Your new enrollment token");
     await expect(result).toBeVisible();
     const prefix = await browser.evaluate(() =>
-      document.querySelector(".secret-value")!.textContent!.slice(0, 8),
+      (
+        document.querySelector(".secret-value") as HTMLTextAreaElement
+      ).value.slice(0, 8),
     );
     expect(prefix).toMatch(/^ose_/);
     await result.getByRole("button", "Done").tap();
@@ -2651,7 +2653,9 @@ describe("long names", () => {
     const result = screen.getByRole("dialog", "Your new enrollment token");
     await expect(result).toBeVisible();
     const prefix = await browser.evaluate(() =>
-      document.querySelector(".secret-value")!.textContent!.slice(0, 8),
+      (
+        document.querySelector(".secret-value") as HTMLTextAreaElement
+      ).value.slice(0, 8),
     );
     await result.getByRole("button", "Done").tap();
     await expect(result).toBeHidden();

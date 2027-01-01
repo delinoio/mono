@@ -276,3 +276,17 @@ test("refresh status requests every provider again", async () => {
   expect(row("alpha").getByText("Status check failed")).toBeTruthy();
   expect(catalog.requests).toEqual(["alpha", "beta"]);
 });
+
+test("each sync now action names its provider", async () => {
+  openSyncStatus(["alpha", "beta"]);
+  await settled("alpha");
+  await settled("beta");
+
+  expect(
+    row("alpha").getByRole("button", { name: "Sync now for alpha" }),
+  ).toBeTruthy();
+  expect(
+    row("beta").getByRole("button", { name: "Sync now for beta" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+});
