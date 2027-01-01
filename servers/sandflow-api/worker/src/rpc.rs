@@ -16,6 +16,9 @@ use tokio::{
 use crate::{Result, accounts, setting};
 
 const LIMIT: usize = 8 << 20;
+// SandCrew ends a transcript page with the item that reaches 8 MiB, and one
+// item can have 5 MiB, so a valid page can be larger than other responses.
+const TRANSCRIPT_PAGE_LIMIT: usize = 16 << 20;
 pub type Call<T> = std::result::Result<T, &'static str>;
 const FAILED: &str = "Execution service request failed.";
 const INVALID: &str = "Invalid execution service response.";
@@ -591,7 +594,12 @@ impl Service {
         let response = self
             .send(owner, method, request.encode_to_vec(), false, deadline)
             .await?;
-        T::decode(body(response, LIMIT).await?.as_slice()).map_err(|_| Error::Invalid)
+        let limit = if method == "ListSessionEvents" {
+            TRANSCRIPT_PAGE_LIMIT
+        } else {
+            LIMIT
+        };
+        T::decode(body(response, limit).await?.as_slice()).map_err(|_| Error::Invalid)
     }
 
     pub async fn before<T: Message + Default>(
