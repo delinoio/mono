@@ -446,7 +446,7 @@
   "account.connections.disconnectConfirm": "연결 해제",
   "account.connections.disconnected": "{provider} 연결이 해제되었습니다.",
   "account.connections.lastMethodGuard": "{provider} 연결을 해제하기 전에 다른 로그인 방법을 하나 이상 유지하세요.",
-  "account.connections.sandrunCalloutTitle": "SandRun의 GitHub 저장소 액세스 권한을 찾고 계신가요?",
+  "account.connections.sandrunCalloutTitle": "SandRun의 GitHub 저장소 접근 권한을 찾고 계십니까?",
   "account.connections.sandrunCalloutDescription": "저장소 설치는 SandRun에서 조직별로 관리되며 개인 로그인 계정과는 별개입니다.",
   "account.preferences.title": "환경설정",
   "account.preferences.description": "언어, 화면 스타일, 이메일 알림을 설정하세요.",
