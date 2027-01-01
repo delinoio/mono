@@ -20,6 +20,7 @@ import {
   deployJob,
   readYamlFixture,
   recordingStepName,
+  root,
   scratch,
   skip,
   workflowStep,
@@ -54,7 +55,7 @@ function workflowRunScripts(workflow) {
     if (!match) continue;
     const indent = match[1].length;
     const value = match[2].trim();
-    if (/^[|>][+-]?\d*$/.test(value)) {
+    if (/^[|>][+-]?\d*(?:[ \t]+#.*)?$/.test(value)) {
       const block = [];
       index += 1;
       for (; index < lines.length; index += 1) {
@@ -73,6 +74,13 @@ function workflowRunScripts(workflow) {
   return scripts;
 }
 
+function normalizeRepositoryPath(path) {
+  return path
+    .replace(/^\.\//, "")
+    .replace(/^\$GITHUB_WORKSPACE\//, "")
+    .replace(/^\$\{GITHUB_WORKSPACE\}\//, "");
+}
+
 function repositoryScriptReferences(workflow) {
   const references = new Set();
   for (const script of workflowRunScripts(workflow)) {
@@ -80,9 +88,9 @@ function repositoryScriptReferences(workflow) {
       const command = line.trim();
       if (command === "" || command.startsWith("#")) continue;
       for (const match of command.matchAll(
-        /(?:^|[\s"'=(])((?:\.\/)?(?:cmds|scripts\/ci)\/[A-Za-z0-9._/-]+)/g,
+        /(?:^|[\s"'=(/;&|])((?:\.\/)?(?:cmds|scripts\/ci)\/[A-Za-z0-9._/-]+)/g,
       )) {
-        const path = match[1].replace(/^\.\//, "");
+        const path = normalizeRepositoryPath(match[1]);
         if (path.endsWith("/") || path.endsWith("...") || path.includes("*")) {
           continue;
         }
@@ -93,30 +101,75 @@ function repositoryScriptReferences(workflow) {
   return [...references].sort();
 }
 
-function localReusableWorkflows(workflow) {
+function workingDirectoryReferences(workflow) {
+  const references = new Set();
+  for (const match of workflow.matchAll(
+    /^[ \t]*(?:- )?working-directory:[ \t]*["']?([^\s"'#]+)/gm,
+  )) {
+    const path = normalizeRepositoryPath(match[1]);
+    if (path.startsWith("cmds/") || path.startsWith("scripts/ci/")) {
+      references.add(path);
+    }
+  }
+  return [...references].sort();
+}
+
+function localReusableWorkflowPaths(workflow) {
   const workflows = new Set();
   for (const match of workflow.matchAll(
     /^[ \t]*(?:- )?uses:[ \t]*["']?\.\/(\.github\/workflows\/[A-Za-z0-9._/-]+)/gm,
   )) {
     workflows.add(match[1]);
   }
-  return [...workflows].sort();
+  return workflows;
 }
 
-function missingDispatchRevisionPaths(workflow) {
+function readRepositoryWorkflow(path) {
+  return existsSync(join(root, path)) ? readYamlFixture(path) : null;
+}
+
+function referencedLocalWorkflows(
+  workflow,
+  readWorkflow = readRepositoryWorkflow,
+) {
+  const workflows = new Map();
+  const pending = [...localReusableWorkflowPaths(workflow)];
+  while (pending.length > 0) {
+    const path = pending.pop();
+    if (workflows.has(path)) continue;
+    const text = readWorkflow(path);
+    workflows.set(path, text);
+    if (text === null) continue;
+    for (const nested of localReusableWorkflowPaths(text)) {
+      if (!workflows.has(nested)) pending.push(nested);
+    }
+  }
+  return workflows;
+}
+
+function entryCoversPath(entry, path) {
+  if (entry.endsWith("/")) {
+    return path === entry.slice(0, -1) || path.startsWith(entry);
+  }
+  return path === entry || path.startsWith(`${entry}/`);
+}
+
+function missingDispatchRevisionPaths(workflow, readWorkflow) {
   const entries = dispatchRevisionPaths(workflow);
+  const workflows = referencedLocalWorkflows(workflow, readWorkflow);
   const required = new Set([
     ".github/workflows/deploy.yml",
-    ...localReusableWorkflows(workflow),
+    ...workflows.keys(),
     ...repositoryScriptReferences(workflow),
+    ...workingDirectoryReferences(workflow),
   ]);
+  for (const text of workflows.values()) {
+    if (text === null) continue;
+    for (const path of repositoryScriptReferences(text)) required.add(path);
+    for (const path of workingDirectoryReferences(text)) required.add(path);
+  }
   return [...required]
-    .filter(
-      (path) =>
-        !entries.some((entry) =>
-          entry.endsWith("/") ? path.startsWith(entry) : path === entry,
-        ),
-    )
+    .filter((path) => !entries.some((entry) => entryCoversPath(entry, path)))
     .sort();
 }
 
@@ -540,10 +593,42 @@ test("deploy.yml checks every local workflow and repository script for the dispa
     ".github/workflows/extra-installers.yml",
   ]);
 
-  const addedScript = `${workflow}\n  extra-packaging:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cmds/ownsand-agent/scripts/extra.sh\n`;
-  assert.deepEqual(missingDispatchRevisionPaths(addedScript), [
-    "cmds/ownsand-agent/scripts/extra.sh",
+  for (const [line, expected] of [
+    [
+      "      - run: cmds/ownsand-agent/scripts/extra.sh",
+      "cmds/ownsand-agent/scripts/extra.sh",
+    ],
+    [
+      '      - run: "$GITHUB_WORKSPACE/cmds/ownsand-agent/scripts/workspace.sh"',
+      "cmds/ownsand-agent/scripts/workspace.sh",
+    ],
+    [
+      "      - run: set -e;cmds/ownsand-agent/scripts/semicolon.sh",
+      "cmds/ownsand-agent/scripts/semicolon.sh",
+    ],
+    [
+      "      - run: | # note\n          cmds/ownsand-agent/scripts/block.sh",
+      "cmds/ownsand-agent/scripts/block.sh",
+    ],
+  ]) {
+    const addedScript = `${workflow}\n  extra-packaging:\n    runs-on: ubuntu-latest\n    steps:\n${line}\n`;
+    assert.deepEqual(missingDispatchRevisionPaths(addedScript), [expected]);
+  }
+
+  const withWorkingDirectory = `${workflow}\n  extra-working-directory:\n    runs-on: ubuntu-latest\n    steps:\n      - working-directory: cmds/ownsand-agent/scripts\n        run: ./extra.sh\n`;
+  assert.deepEqual(missingDispatchRevisionPaths(withWorkingDirectory), [
+    "cmds/ownsand-agent/scripts",
   ]);
+
+  const nestedWorkflow = `${workflow}\n  extra-nested:\n    uses: ./.github/workflows/outer.yml\n`;
+  assert.deepEqual(
+    missingDispatchRevisionPaths(nestedWorkflow, (path) =>
+      path === ".github/workflows/outer.yml"
+        ? "jobs:\n  inner:\n    uses: ./.github/workflows/inner.yml\n"
+        : null,
+    ),
+    [".github/workflows/inner.yml", ".github/workflows/outer.yml"],
+  );
 
   for (const path of dispatchRevisionPaths(workflow)) {
     const missing = missingDispatchRevisionPaths(
