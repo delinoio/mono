@@ -215,6 +215,8 @@
   "newSession.description": "El agente se inicia en un espacio de trabajo vacío dentro de un sandbox. Indíquele qué debe hacer, por ejemplo, qué repositorio clonar.",
   "newSession.error.message": "Escriba el primer mensaje.",
   "newSession.error.label": "Introduzca como máximo {limit} caracteres y no incluya caracteres de control.",
+  "newSession.error.choice": "La opción «{choice}» no se puede enviar porque su ID debe tener como máximo {limit} caracteres y no incluir caracteres de control. Seleccione el valor predeterminado del agente u otra opción.",
+  "newSession.error.optionSetting": "Este ajuste no se puede enviar porque su ID no puede estar vacío, debe tener como máximo {limit} caracteres y no incluir caracteres de control. Seleccione el valor predeterminado del agente.",
   "newSession.firstMessage": "Primer mensaje",
   "newSession.firstMessageHelp": "La primera instrucción de la sesión.",
   "newSession.agent": "Agente",

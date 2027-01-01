@@ -215,6 +215,8 @@
   "newSession.description": "エージェントはサンドボックス内の空のワークスペースで起動します。クローンするリポジトリの指定など、作業内容を指示してください。",
   "newSession.error.message": "最初のメッセージを入力してください。",
   "newSession.error.label": "{limit} 文字以内で入力し、制御文字を含めないでください。",
+  "newSession.error.choice": "選択肢「{choice}」は送信できません。ID は {limit} 文字以内で、制御文字を含まない必要があります。エージェントのデフォルトまたは別の選択肢を選択してください。",
+  "newSession.error.optionSetting": "この設定は送信できません。ID は空にできず、{limit} 文字以内で、制御文字を含まない必要があります。エージェントのデフォルトを選択してください。",
   "newSession.firstMessage": "最初のメッセージ",
   "newSession.firstMessageHelp": "セッションの最初のプロンプトです。",
   "newSession.agent": "エージェント",

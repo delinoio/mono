@@ -755,6 +755,152 @@ describe("new-session form", () => {
     ]);
   });
 
+  test("blocks launch choices whose IDs the session service rejects", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const longId = "x".repeat(201);
+    const validText = (text: string) =>
+      [...text].length <= 200 && !/\p{Cc}/u.test(text);
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "CreateSession") {
+          const input = rest[3] as {
+            modeId: string;
+            configOptions: { configOptionId: string; valueId: string }[];
+          };
+          if (input.modeId !== "" && !validText(input.modeId)) {
+            throw new ConnectError("invalid mode_id", Code.InvalidArgument);
+          }
+          if (
+            input.configOptions.some(
+              (option) =>
+                option.configOptionId === "" ||
+                !validText(option.configOptionId) ||
+                !validText(option.valueId),
+            )
+          ) {
+            throw new ConnectError(
+              "invalid config_options",
+              Code.InvalidArgument,
+            );
+          }
+        }
+        const response = await base.unary(method, ...rest);
+        if (isMessage(response.message, ListRunnerProfilesResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListRunnerProfilesResponseSchema, {
+              profiles: [
+                create(RunnerProfileSchema, {
+                  runnerProfileId: MOCK_IDS.linuxProfile,
+                  name: "Linux 4 vCPU",
+                  guestOs: GuestOs.LINUX,
+                  vcpuCount: 4,
+                  memoryMib: 8192n,
+                  diskGib: 64n,
+                  allowed: true,
+                  selectable: true,
+                }),
+              ],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, ListVendorCredentialsResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListVendorCredentialsResponseSchema, {
+              credentials: [
+                create(VendorCredentialSchema, {
+                  vendorCredentialId: "credential-1",
+                  scope: CredentialScope.ORGANIZATION,
+                  vendor: AgentVendor.CLAUDE_CODE,
+                  kind: VendorCredentialKind.API_KEY,
+                }),
+              ],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, ListSessionSecretsResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListSessionSecretsResponseSchema, {
+              secrets: [],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, GetAgentOptionsResponseSchema)) {
+          return {
+            ...response,
+            message: create(GetAgentOptionsResponseSchema, {
+              availableModes: [
+                create(SessionModeSchema, {
+                  modeId: longId,
+                  name: "Study",
+                }),
+              ],
+              configOptions: [
+                create(ConfigOptionSchema, {
+                  configOptionId: "model",
+                  name: "Model",
+                  category: ConfigOptionCategory.MODEL,
+                  values: [
+                    create(ConfigOptionValueSchema, {
+                      valueId: longId,
+                      name: "Large",
+                    }),
+                  ],
+                }),
+              ],
+            }),
+          } as never;
+        }
+        return response;
+      },
+    });
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Run the study",
+    );
+    const start = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Start session",
+    });
+    await waitFor(() => expect(start.disabled).toBe(false));
+
+    const mode = await screen.findByRole("combobox", { name: "Mode" });
+    await choose(mode, "Study");
+    expect(
+      await screen.findByText(/The choice "Study" cannot be sent/),
+    ).toBeTruthy();
+    await click(start);
+    expect(calls.some((call) => call.method === "CreateSession")).toBe(false);
+
+    await choose(mode, "Agent default");
+    expect(screen.queryByText(/The choice "Study" cannot be sent/)).toBeNull();
+
+    const model = screen.getByRole("combobox", { name: "Model" });
+    await choose(model, "Large");
+    expect(
+      await screen.findByText(/The choice "Large" cannot be sent/),
+    ).toBeTruthy();
+    await click(start);
+    expect(calls.some((call) => call.method === "CreateSession")).toBe(false);
+
+    await choose(model, "Agent default");
+    await click(start);
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.method === "CreateSession"),
+      ).toHaveLength(1),
+    );
+    expect(
+      calls.find((call) => call.method === "CreateSession")!.input,
+    ).toEqual(expect.objectContaining({ modeId: "", configOptions: [] }));
+  });
+
   test("names model pickers when the agent sends empty field names", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const { transport, calls } = recording({
