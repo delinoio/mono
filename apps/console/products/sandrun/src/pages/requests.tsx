@@ -74,6 +74,20 @@ const ALL = "all";
 
 const KINDS = [WorkloadKind.GITHUB_JOB, WorkloadKind.DEV_SESSION];
 
+/**
+ * Finds the mounted Cancel action of a request in the current layout. The
+ * table and card layouts replace each other at the mobile breakpoint, so the
+ * action that opened the confirmation can leave the page while it is open.
+ */
+function cancelActionFor(requestId: string): HTMLButtonElement | undefined {
+  for (const action of document.querySelectorAll<HTMLButtonElement>(
+    "[data-cancel-request-id]",
+  )) {
+    if (action.dataset.cancelRequestId === requestId) return action;
+  }
+  return undefined;
+}
+
 const STATES = [
   RequestState.QUEUED,
   RequestState.STARTING,
@@ -242,6 +256,17 @@ export function RequestsPage() {
   const admin = can(role, Permission.CancelRequests);
   const now = useQueueWaitClock();
   const mobileCards = useMobileTableLayout();
+  // The confirmation stays open when the layout changes. Remember the request
+  // it was opened for so closing returns focus to that row's current action.
+  const cancelFocusRequestId = useRef<string | undefined>(undefined);
+  const openCancel = (r: Request) => {
+    cancelFocusRequestId.current = r.requestId;
+    setCancellationRejection(undefined);
+    setCanceling({
+      requestId: r.requestId,
+      startAttempts: r.startAttempts,
+    });
+  };
   const requests = requestsById(usableQueryData(list));
   const formatNumber = useMemo(
     () => new Intl.NumberFormat(lang).format,
@@ -487,13 +512,8 @@ export function RequestsPage() {
                         <Button
                           variant={ButtonVariant.Danger}
                           size={ButtonSize.Small}
-                          onClick={() => {
-                            setCancellationRejection(undefined);
-                            setCanceling({
-                              requestId: r.requestId,
-                              startAttempts: r.startAttempts,
-                            });
-                          }}
+                          data-cancel-request-id={r.requestId}
+                          onClick={() => openCancel(r)}
                         >
                           {t("common.cancel")}
                         </Button>
@@ -565,13 +585,8 @@ export function RequestsPage() {
                               <Button
                                 variant={ButtonVariant.Danger}
                                 size={ButtonSize.Small}
-                                onClick={() => {
-                                  setCancellationRejection(undefined);
-                                  setCanceling({
-                                    requestId: r.requestId,
-                                    startAttempts: r.startAttempts,
-                                  });
-                                }}
+                                data-cancel-request-id={r.requestId}
+                                onClick={() => openCancel(r)}
                               >
                                 {t("common.cancel")}
                               </Button>
@@ -608,6 +623,12 @@ export function RequestsPage() {
           )
         }
         confirmLabel={t("requests.cancelDialog.confirm")}
+        finalFocus={() => {
+          const requestId = cancelFocusRequestId.current;
+          return requestId === undefined
+            ? undefined
+            : cancelActionFor(requestId);
+        }}
         // The start-attempt count is part of the identity: a requeued request
         // is a new queue entry that can be canceled while the old call runs.
         pendingKey={

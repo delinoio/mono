@@ -1124,6 +1124,40 @@ describe("request cancellation", () => {
     };
   }
 
+  test("returns focus to the matching card action after crossing the card layout breakpoint", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1024, height: 844 });
+    await app.open("/");
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "enabled");
+      return null;
+    }, REQUEST_CANCELLATION_FIXTURE);
+    await app.open("/orgs/acme/sandrun/requests");
+    const table = screen.getByRole("table", "Requests");
+    const job = table
+      .getByRole("row")
+      .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
+    await job.getByRole("button", "Cancel", { exact: true }).tap();
+    const dialog = screen.getByRole("alertdialog", "Cancel this request?");
+    await expect(dialog).toBeVisible();
+
+    await browser.setViewport({ width: 360, height: 844 });
+    const list = screen.getByRole("list", "Requests");
+    const jobCard = list
+      .getByRole("listitem")
+      .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
+    const cardCancel = jobCard.getByRole("button", "Cancel", { exact: true });
+    await expect(cardCancel).toBeVisible();
+    await expect(dialog).toBeVisible();
+
+    await browser.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(cardCancel).toBeFocused();
+  });
+
   test("retires Cancel when the request leaves the queue during confirmation", async ({
     app,
     browser,

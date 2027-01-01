@@ -11,6 +11,7 @@ import {
   AlertDialog,
   AlertDialogActions,
   AlertDialogClose,
+  type AlertDialogContentProps,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogTitle,
@@ -621,6 +622,7 @@ export function ConfirmDialog({
   confirmLabel,
   confirmDisabled = false,
   pendingKey,
+  finalFocus,
   onConfirm,
   onOpenChange,
 }: {
@@ -636,6 +638,8 @@ export function ConfirmDialog({
    * tied to one opening of the dialog.
    */
   pendingKey?: string;
+  /** Where focus goes when the confirmation closes. */
+  finalFocus?: AlertDialogContentProps["finalFocus"];
   onConfirm: (opening: DialogOpening) => Promise<unknown>;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -739,7 +743,7 @@ export function ConfirmDialog({
         onOpenChange(next);
       }}
     >
-      <AlertDialogContent keepMounted={suspended}>
+      <AlertDialogContent keepMounted={suspended} finalFocus={finalFocus}>
         <AlertDialogTitle>{title}</AlertDialogTitle>
         <AlertDialogDescription>{description}</AlertDialogDescription>
         {error !== undefined ? <ErrorNotice error={error} /> : null}
