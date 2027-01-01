@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AccountStatus } from "../accounts";
 import {
   asArray,
@@ -91,9 +91,38 @@ export function ProviderKeysPage({
 }: PageContext) {
   const [filter, setFilter] = useState("");
   const [providerFilter, setProviderFilter] = useState(ALL_PROVIDERS);
+  const tableScroll = useRef<HTMLDivElement>(null);
   const rows = asArray<Values>(data);
+  const hasRows = rows.length > 0;
   const now = useCredentialClock(rows);
   const canManageKeys = canOperate("credential.set", permissions);
+
+  useEffect(() => {
+    const region = tableScroll.current;
+    if (!hasRows || region === null) return;
+    if (typeof ResizeObserver === "undefined") return;
+    let lastWidth = -1;
+    // A narrower scroll viewport keeps its previous horizontal offset, so the
+    // focused action can become clipped. When the viewport width changes,
+    // bring the focused control back into view.
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (entry === undefined) return;
+      const width = entry.contentRect.width;
+      if (width === lastWidth) return;
+      lastWidth = width;
+      const focused = document.activeElement;
+      if (
+        focused instanceof HTMLElement &&
+        focused !== region &&
+        region.contains(focused)
+      ) {
+        focused.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+    observer.observe(region);
+    return () => observer.disconnect();
+  }, [hasRows]);
 
   const providers = Array.from(
     new Set(rows.flatMap(supportedProviders)),
@@ -230,7 +259,8 @@ export function ProviderKeysPage({
               </Badge>
             </div>
             <div
-              className="scroll"
+              ref={tableScroll}
+              className="scroll provider-keys-scroll"
               tabIndex={0}
               role="region"
               aria-label={t("providerKeys.providerKeysTable")}

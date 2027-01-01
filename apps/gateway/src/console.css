@@ -1583,6 +1583,11 @@ strong.value {
   overflow-x: auto;
 }
 
+/* Keep a focused action and its focus outline clear of the table viewport edge. */
+.provider-keys-scroll {
+  scroll-padding-inline: 0.75rem;
+}
+
 .scroll:focus-visible {
   outline: 2px solid var(--gw-focus-ring);
   outline-offset: -2px;
