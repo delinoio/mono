@@ -17,18 +17,26 @@ import {
 } from "@testing-library/react";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import type { Transport } from "@connectrpc/connect";
+import { BaseImage } from "@delino/ownsand-protos/v1/common_pb";
 import {
   type CreateSandboxRequest,
   type CreateSandboxResponse,
   SandboxService,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
+import englishMessages from "../i18n/messages/en.json";
+import germanMessages from "../i18n/messages/de.json";
+import koreanMessages from "../i18n/messages/ko.json";
+import { I18nProvider, loadInitialLanguage } from "./i18n.ts";
 import { MOCK_IDS } from "./mock/mock-api.ts";
 import {
   holdingTransport,
   onFixtureTeardown,
   renderConsole,
   settle,
+  TEST_SETUP_MS,
 } from "./test-support.tsx";
+
+const WAIT = { timeout: 10_000 };
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -37,6 +45,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  document.documentElement.lang = "en";
 });
 
 const SANDBOXES = `/orgs/${MOCK_IDS.acme}/sandboxes`;
@@ -660,3 +669,100 @@ describe("create sandbox recovery after dismissal", () => {
     }
   });
 });
+
+describe.each([
+  { lang: "ko", option: "한국어", messages: koreanMessages },
+  { lang: "de", option: "Deutsch", messages: germanMessages },
+] as const)(
+  "create sandbox earlier request notice language ($lang)",
+  ({ lang, option, messages }) => {
+    test(
+      "translates the Linux base image in the earlier request notice",
+      async () => {
+        const api = holdCreateReplies(
+          new Map([[0, new ConnectError("internal", Code.Internal)]]),
+        );
+        const initial = await loadInitialLanguage(["en"]);
+        renderConsole(SANDBOXES, {
+          transport: api.transport,
+          wrap: (console) => (
+            <I18nProvider initial={initial}>{console}</I18nProvider>
+          ),
+        });
+
+        let dialog = await openForm();
+        await typeLabels(dialog, "team=notice-language");
+        await click(dialog, "Create");
+        await settle();
+        expect(api.requests).toHaveLength(1);
+        expect(api.requests[0]!.source).toEqual({
+          source: { case: "baseImage", value: BaseImage.LINUX },
+        });
+        const requestId = api.requests[0]!.idempotencyKey;
+        await cancel(dialog);
+
+        await act(async () => {
+          fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+        });
+        await act(async () => {
+          fireEvent.click(
+            await screen.findByRole("option", { name: option }, WAIT),
+          );
+        });
+        const createButton = await screen.findByRole(
+          "button",
+          { name: messages["sandboxes.create"] },
+          WAIT,
+        );
+        expect(document.documentElement.lang).toBe(lang);
+
+        await act(async () => {
+          fireEvent.click(createButton);
+        });
+        const dialogElement = await screen.findByRole(
+          "dialog",
+          { name: messages["sandboxes.createDialog.title"] },
+          WAIT,
+        );
+        dialog = within(dialogElement);
+        const translatedSource = messages["sandboxes.source.baseImage"].replace(
+          "{image}",
+          messages["labels.baseImage.linux"],
+        );
+        const englishSource = englishMessages[
+          "sandboxes.source.baseImage"
+        ].replace("{image}", englishMessages["labels.baseImage.linux"]);
+        const notice = dialogElement.querySelector<HTMLElement>(
+          `[data-attempt="${requestId}"]`,
+        );
+        expect(notice).not.toBeNull();
+        expect(notice!.textContent).toContain(translatedSource);
+        expect(notice!.textContent).not.toContain(englishSource);
+
+        const draftSource = await dialog.findByRole(
+          "combobox",
+          { name: messages["sandboxes.createDialog.source"] },
+          WAIT,
+        );
+        expect(draftSource.textContent).toContain(translatedSource);
+
+        await act(async () => {
+          fireEvent.click(
+            dialog.getByRole("button", {
+              name: messages["sandboxes.createDialog.reviewEarlier"].replace(
+                "{requestId}",
+                requestId,
+              ),
+            }),
+          );
+        });
+        await settle();
+        const reviewSource = dialog.getByRole("combobox", {
+          name: messages["sandboxes.createDialog.source"],
+        });
+        expect(reviewSource.textContent).toContain(translatedSource);
+      },
+      4 * WAIT.timeout + TEST_SETUP_MS,
+    );
+  },
+);
