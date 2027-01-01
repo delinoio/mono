@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, rs, test } from "@rstest/core";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -15,11 +16,15 @@ import {
   percentLeft,
 } from "./accounts";
 import { Console } from "./console";
+import { source } from "./i18n";
+import { LanguageProvider } from "./language";
 import { rememberSession, type Values } from "./operations";
 
 afterEach(() => {
   cleanup();
+  rs.useRealTimers();
   window.history.replaceState(null, "", window.location.href.split("#")[0]);
+  window.localStorage.clear();
   window.sessionStorage.clear();
   rs.restoreAllMocks();
 });
@@ -105,7 +110,7 @@ const presets = [
   { ID: "other", Name: "Other" },
 ];
 
-function openAccounts(responses: Values, permissions?: string[]) {
+function prepareAccounts(responses: Values, permissions?: string[]) {
   const calls: { action: string; input: Values }[] = [];
   const results: Values = {
     "identity.list": {
@@ -136,8 +141,17 @@ function openAccounts(responses: Values, permissions?: string[]) {
   });
   rememberSession(window, { ID: "local" });
   window.history.replaceState(null, "", "#!/accounts");
-  render(<Console />);
   return { calls, results };
+}
+
+function openAccounts(responses: Values, permissions?: string[]) {
+  const prepared = prepareAccounts(responses, permissions);
+  render(
+    <LanguageProvider initial={{ lang: "en", messages: source }}>
+      <Console />
+    </LanguageProvider>,
+  );
+  return prepared;
 }
 
 const button = (name: string) => screen.getByRole("button", { name });
@@ -366,6 +380,65 @@ test("the page shows what is left in each account", async () => {
     "Reconnect needed. Requests use the other accounts.",
   );
   expect(within(row("kimi-1")).queryByRole("meter")).toBeNull();
+});
+
+test("the next reset advances when its deadline passes", async () => {
+  const now = Date.parse("2026-12-30T00:00:00Z");
+  rs.useFakeTimers({ now, toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const { calls } = prepareAccounts({
+    "account.usage": {
+      Accounts: [
+        account("Soon", {
+          Pools: [],
+          Details: details({
+            Windows: [plan("daily", 20, new Date(now + 3300).toISOString())],
+          }),
+        }),
+        account("Later", {
+          Pools: [],
+          Details: details({
+            Windows: [
+              plan("daily", 30, new Date(now + 4 * minute).toISOString()),
+            ],
+          }),
+        }),
+      ],
+      Pools: [],
+    },
+  });
+  await act(async () => {
+    render(
+      <LanguageProvider initial={{ lang: "en", messages: source }}>
+        <Console />
+      </LanguageProvider>,
+    );
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  });
+
+  expect(card("Next reset")).toBe("Next reset1mSoon · Daily window");
+  act(() => rs.advanceTimersByTime(3300));
+  expect(card("Next reset")).toBe("Next reset4mLater · Daily window");
+  expect(within(row("Soon")).getByText("Stale")).toBeTruthy();
+  expect(within(row("Soon")).getByText("80% left · resets now")).toBeTruthy();
+  expect(within(row("Later")).getByText("70% left · resets 4m")).toBeTruthy();
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), {
+    target: { value: "de" },
+  });
+  await act(async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  });
+  expect(card("Nächste Zurücksetzung")).toBe(
+    "Nächste Zurücksetzung4 Min.Later · Zeitfenster: Täglich",
+  );
+  expect(within(row("Soon")).getByText("Veraltet")).toBeTruthy();
+  expect(
+    within(row("Soon")).getByText("80 % übrig · Zurücksetzung: jetzt"),
+  ).toBeTruthy();
+  expect(
+    within(row("Later")).getByText("70 % übrig · Zurücksetzung: 4 Min."),
+  ).toBeTruthy();
+  expect(sent(calls, "account.usage")).toHaveLength(1);
 });
 
 test("used vs. paid shows a known zero subscription fee without a ratio", async () => {
