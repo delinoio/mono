@@ -31,6 +31,7 @@ import {
   nextPageTokenUnlessRepeated,
   uniqueRows,
 } from "../../../../src/shared/pagination.ts";
+import { refetchUnlessContinuationFailed } from "../complete-list-pagination.ts";
 import { SetupEmpty } from "../components/setup.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -153,12 +154,20 @@ export function DevSessionsPage() {
         page,
       );
     },
-    refetchInterval: (query) =>
-      query.state.data?.pages.some((page) =>
+    refetchOnMount: refetchUnlessContinuationFailed,
+    refetchOnReconnect: refetchUnlessContinuationFailed,
+    refetchOnWindowFocus: refetchUnlessContinuationFailed,
+    refetchInterval: (query) => {
+      // An automatic refresh restarts at the first page and would clear a
+      // failed continuation without loading its page, so keep the retry until
+      // the user resolves it.
+      if (!refetchUnlessContinuationFailed(query)) return false;
+      return query.state.data?.pages.some((page) =>
         page.devSessions.some((s) => PAUSE_TRANSITION_STATES.has(s.state)),
       )
         ? PAUSE_REFRESH_INTERVAL_MS
-        : false,
+        : false;
+    },
   });
   const { signInError, startAction } = useActionSignInNotice();
   // The dev sessions whose pause or resume request has no answer yet. The guard
