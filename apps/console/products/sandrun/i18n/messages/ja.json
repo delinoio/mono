@@ -613,6 +613,7 @@
   "profiles.filter.allWorkloads": "すべて",
   "profiles.empty.filteredTitle": "一致するランナープロファイルがありません",
   "profiles.empty.filteredDescription": "別のワークロード種別を選ぶか、新しいランナープロファイルを作成してください。",
+  "profiles.empty.filteredMemberDescription": "別のワークロード種別を選ぶか、管理者に新しいランナープロファイルの作成を依頼してください。",
   "profiles.copyId": "ID をコピー",
   "apiKeys.filter.label": "API キーの状態",
   "apiKeys.filter.all": "すべてのキー",
