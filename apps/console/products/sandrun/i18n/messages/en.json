@@ -586,6 +586,8 @@
   "requests.kpi.queued": "Queued requests",
   "requests.kpi.running": "Running requests",
   "requests.kpi.ended": "Ended requests",
+  "requests.kpi.canceled": "Canceled requests",
+  "requests.kpi.expired": "Expired requests",
   "requests.kpi.failed": "Failed requests",
   "requests.kpi.loadedOnly": "Loaded requests only",
   "runners.kpi.busy": "Busy runners",

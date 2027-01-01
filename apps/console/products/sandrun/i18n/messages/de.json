@@ -586,6 +586,8 @@
   "requests.kpi.queued": "Eingereihte Anfragen",
   "requests.kpi.running": "Laufende Anfragen",
   "requests.kpi.ended": "Beendete Anfragen",
+  "requests.kpi.canceled": "Abgebrochene Anfragen",
+  "requests.kpi.expired": "Abgelaufene Anfragen",
   "requests.kpi.failed": "Fehlgeschlagene Anfragen",
   "requests.kpi.loadedOnly": "Nur geladene Anfragen",
   "runners.kpi.busy": "Ausgelastete Runner",

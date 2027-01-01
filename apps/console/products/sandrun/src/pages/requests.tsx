@@ -336,6 +336,8 @@ export function RequestsPage() {
     let queued = 0;
     let running = 0;
     let ended = 0;
+    let canceled = 0;
+    let expired = 0;
     let failed = 0;
     for (const r of requests.values()) {
       if (
@@ -347,11 +349,15 @@ export function RequestsPage() {
         running++;
       } else if (r.state === RequestState.ENDED) {
         ended++;
+      } else if (r.state === RequestState.CANCELED) {
+        canceled++;
+      } else if (r.state === RequestState.EXPIRED) {
+        expired++;
       } else if (r.state === RequestState.FAILED) {
         failed++;
       }
     }
-    return { queued, running, ended, failed };
+    return { queued, running, ended, canceled, expired, failed };
   }, [requests]);
   const hasActiveFilters =
     kind !== ALL || state !== ALL || effectiveProfileId !== "" || includeEnded;
@@ -458,6 +464,16 @@ export function RequestsPage() {
           <StatCard
             label={t("requests.kpi.ended")}
             value={formatNumber(summary.ended)}
+            detail={list.hasNextPage ? t("requests.kpi.loadedOnly") : undefined}
+          />
+          <StatCard
+            label={t("requests.kpi.canceled")}
+            value={formatNumber(summary.canceled)}
+            detail={list.hasNextPage ? t("requests.kpi.loadedOnly") : undefined}
+          />
+          <StatCard
+            label={t("requests.kpi.expired")}
+            value={formatNumber(summary.expired)}
             detail={list.hasNextPage ? t("requests.kpi.loadedOnly") : undefined}
           />
           <StatCard
