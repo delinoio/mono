@@ -140,7 +140,7 @@ describe("narrow account layouts", () => {
         status: "利用停止中：有効なサブスクリプションがありません",
         ending: "ありません",
         active: "有効",
-        link: "OwnSand で開く →",
+        link: "OwnSand で開く suspended-team-id",
       },
     ],
     [
@@ -151,7 +151,7 @@ describe("narrow account layouts", () => {
         status: "Suspended: No active subscription",
         ending: "No active subscription",
         active: "Active",
-        link: "Open in OwnSand →",
+        link: "Open in OwnSand suspended-team-id",
       },
     ],
   ] as const) {

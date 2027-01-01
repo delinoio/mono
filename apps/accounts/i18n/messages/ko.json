@@ -510,6 +510,8 @@
   "billing.credits.other": "{count}크레딧",
   "topUp.payment": "세전 결제 금액: {price}.",
   "products.slug": "조직 슬러그",
+  "products.slugDescription": "디렉터리 슬러그를 사용하세요. 영문 소문자, 숫자 또는 하이픈을 사용하여 3~63자로 입력하고, 첫 글자와 마지막 글자는 영문 소문자 또는 숫자여야 합니다.",
+  "products.slugInvalid": "올바른 디렉터리 슬러그를 입력하세요. 영문 소문자, 숫자 또는 하이픈을 사용하여 3~63자로 입력하고, 첫 글자와 마지막 글자는 영문 소문자 또는 숫자여야 합니다.",
   "products.help": "조직 소유자만 이 결제 계정을 조직에 연결할 수 있습니다. 한 번 연결하면 조직에서 사용하는 OwnSand, SandRun, SandFlow 및 Gateway Cloud의 이용 요금이 이 계정의 크레딧에서 차감됩니다.",
   "products.link": "서비스 연결",
   "products.unlink": "서비스 연결 해제",

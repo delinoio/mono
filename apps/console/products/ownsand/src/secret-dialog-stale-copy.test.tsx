@@ -71,7 +71,10 @@ async function createToken(label: string) {
   const result = await screen.findByRole("dialog", {
     name: "Your new enrollment token",
   });
-  expect(within(result).getByText(label)).toBeTruthy();
+  expect(
+    (within(result).getByLabelText("Enrollment token") as HTMLTextAreaElement)
+      .value,
+  ).toBe(label);
   return result;
 }
 
@@ -129,7 +132,13 @@ describe("one-time secret copy feedback", () => {
           .getByRole("button", { name: "Copy" })
           .hasAttribute("data-pending"),
       ).toBe(false);
-      expect(within(second).getByText(SECOND_LABEL)).toBeTruthy();
+      expect(
+        (
+          within(second).getByLabelText(
+            "Enrollment token",
+          ) as HTMLTextAreaElement
+        ).value,
+      ).toBe(SECOND_LABEL);
     } finally {
       if (originalClipboard) {
         Object.defineProperty(navigator, "clipboard", originalClipboard);

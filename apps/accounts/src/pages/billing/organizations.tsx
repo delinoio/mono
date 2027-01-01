@@ -136,6 +136,9 @@ export function OrganizationsSection() {
                       {org.service === ServiceId.OWNSAND ? (
                         <a
                           href={`${urls.console}/orgs/${encodeURIComponent(org.organizationId)}/ownsand/settings`}
+                          aria-label={`${t("organizations.openInService", {
+                            service: "OwnSand",
+                          })} ${org.organizationId}`}
                           target="_blank"
                           rel="noopener noreferrer"
                         >
@@ -178,12 +181,16 @@ function subscribeOnline(onChange: () => void): () => void {
   };
 }
 
+// Keep in sync with teamSlug in servers/accounts-api/internal/api/organization.go.
+const DIRECTORY_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
+
 function ProductBilling({ account }: { account: string }) {
   const i18n = useI18n();
   const currentI18n = useCurrentI18n(i18n);
   const { t } = i18n;
   const [slug, setSlug] = useState("");
   const online = useSyncExternalStore(subscribeOnline, isOnline);
+  const [slugRejected, setSlugRejected] = useState(false);
   const client = useQueryClient();
   const transport = useTransport();
   const failure = useActionFailure();
@@ -210,28 +217,41 @@ function ProductBilling({ account }: { account: string }) {
       return invalidateServices(client, BillingUsageService);
     },
   });
+  const trimmedSlug = slug.trim();
+  const slugValid = DIRECTORY_SLUG_PATTERN.test(trimmedSlug);
   function submit(action: ProductBillingAction) {
     if (!isOnline()) return;
+    if (!slugValid) {
+      if (trimmedSlug !== "") setSlugRejected(true);
+      return;
+    }
     update.mutate(
-      { billingAccountId: account, organizationSlug: slug.trim(), action },
+      { billingAccountId: account, organizationSlug: trimmedSlug, action },
       {
         onSuccess: () => {
           failure.clear();
           setSlug("");
+          setSlugRejected(false);
           toast.success(currentI18n.current.t("products.saved"));
         },
         onError: failure.report,
       },
     );
   }
-  const disabled = update.isPending || !slug.trim() || !online;
+  const disabled = update.isPending || trimmedSlug === "" || !online;
+  const error =
+    slugRejected && trimmedSlug !== "" && !slugValid
+      ? t("products.slugInvalid")
+      : undefined;
   return (
     <section className="section stack">
       <p>{t("products.help")}</p>
       <TextField
         label={t("products.slug")}
+        description={t("products.slugDescription")}
         value={slug}
         disabled={update.isPending}
+        error={error}
         onChange={(e) => setSlug(e.target.value)}
       />
       <div className="list-actions">

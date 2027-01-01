@@ -510,6 +510,8 @@
   "billing.credits.other": "{count} créditos",
   "topUp.payment": "Pagamento antes dos impostos: {price}.",
   "products.slug": "Slug da organização",
+  "products.slugDescription": "O slug do diretório deve ter de 3 a 63 caracteres, usando apenas letras minúsculas, números ou hífens, e começar e terminar com uma letra ou um número.",
+  "products.slugInvalid": "Use um slug do diretório válido: de 3 a 63 caracteres, somente letras minúsculas, números ou hífens, começando e terminando com uma letra ou um número.",
   "products.help": "Somente o proprietário da organização pode vincular esta conta de cobrança. Com um único vínculo, o uso de OwnSand, SandRun, SandFlow e Gateway Cloud pela organização é descontado dos créditos desta conta.",
   "products.link": "Vincular serviços",
   "products.unlink": "Desvincular serviços",

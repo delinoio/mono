@@ -150,7 +150,12 @@ describe("credential creation with a pending list", () => {
     await expect.poll(() => pageTokens(browser)).toEqual(["", ""]);
     await expect(result).toBeVisible();
     const shownKey = await browser.evaluate(
-      () => document.querySelector('code[aria-label="API key"]')!.textContent!,
+      () =>
+        (
+          document.querySelector(
+            'textarea[aria-label="API key"]',
+          ) as HTMLTextAreaElement
+        ).value,
     );
     expect(shownKey).toBe(FIXTURE_KEY);
     await result.getByRole("button", "Done").tap();
@@ -180,9 +185,11 @@ describe("credential creation with a pending list", () => {
     const result = screen.getByRole("dialog", invitation.result);
     await expect(result).toBeVisible();
     const joinedOrganizationId = await browser.evaluate(async () => {
-      const link = document.querySelector(
-        'code[aria-label="Invitation link"]',
-      )!.textContent!;
+      const link = (
+        document.querySelector(
+          'textarea[aria-label="Invitation link"]',
+        ) as HTMLTextAreaElement
+      ).value;
       const fragment = new URL(link).hash.slice(1);
       const secret = new URLSearchParams(fragment).get("secret")!;
       return window.sandrunCredentialFixture!.acceptInvitation!(secret);
@@ -206,19 +213,19 @@ describe("credential creation with a pending list", () => {
       await waitUntilHeld(browser, "list");
 
       const result = screen.getByRole("dialog", feature.result);
-      const value = browser.locator(`code[aria-label="${feature.label}"]`);
+      const value = browser.locator(`textarea[aria-label="${feature.label}"]`);
       const expected =
         feature.mode === "invitation"
           ? app.baseUrl + feature.value
           : feature.value;
       await expect(form).toBeHidden();
       await expect(result.getByRole("button", "Copy")).toBeVisible();
-      await expect(value).toHaveText(expected);
+      await expect(value).toHaveValue(expected);
       await app.screenshot(`${feature.mode}-result-during-refresh`);
 
       await release(browser, "list", true);
       await expect(screen.getByText(/The last refresh failed/)).toBeVisible();
-      await expect(value).toHaveText(expected);
+      await expect(value).toHaveValue(expected);
       await result.getByRole("button", "Done").tap();
       await expect(result).toBeHidden();
       await waitForDialogExit(browser);

@@ -286,6 +286,47 @@ test("each window of a filtered list keeps the provider", async () => {
   expect(row("ninety-model")).toBeNull();
 });
 
+test("the custom window starts with the selected provider and window", async () => {
+  const requests = openRetirements();
+  await (await request(requests, 0)).release([]);
+  reopenWithProvider("alpha");
+  await (await request(requests, 1)).release([]);
+
+  fireEvent.click(pill("90 days"));
+  await (await request(requests, 2)).release([]);
+
+  fireEvent.click(pill("Custom window"));
+  const days = screen.getByLabelText<HTMLInputElement>(/^Days ahead/);
+  const provider = screen.getByLabelText<HTMLInputElement>(/^Provider name/);
+  expect(days.value).toBe("90");
+  expect(provider.value).toBe("alpha");
+
+  fireEvent.submit(days.closest("form")!);
+  const custom = await request(requests, 3);
+  expect(custom.input).toEqual({ Days: 90, Provider: "alpha" });
+  await custom.release([]);
+});
+
+test("the custom window omits the provider for all providers", async () => {
+  const requests = openRetirements();
+  await (await request(requests, 0)).release([]);
+
+  fireEvent.click(pill("90 days"));
+  await (await request(requests, 1)).release([]);
+
+  fireEvent.click(pill("Custom window"));
+  const days = screen.getByLabelText<HTMLInputElement>(/^Days ahead/);
+  expect(days.value).toBe("90");
+  expect(screen.getByLabelText<HTMLInputElement>(/^Provider name/).value).toBe(
+    "",
+  );
+
+  fireEvent.submit(days.closest("form")!);
+  const custom = await request(requests, 2);
+  expect(custom.input).toEqual({ Days: 90 });
+  await custom.release([]);
+});
+
 test("a late reply for an earlier provider changes nothing", async () => {
   const requests = openRetirements();
   const all = await request(requests, 0);
