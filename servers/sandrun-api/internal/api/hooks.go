@@ -57,8 +57,9 @@ type MembershipEnd struct {
 	RevokedAPIKeyIDs []string
 }
 
-// ErrRetryMembershipEnd tells RemoveMember to roll back and retry its
-// transaction. A hook can return it when continuing would violate lock order.
+// ErrRetryMembershipEnd tells a membership end caller, such as RemoveMember or
+// the directory projection cleanup, to roll back and retry its transaction. A
+// hook returns it when continuing would violate lock order.
 var ErrRetryMembershipEnd = errors.New("membership end must retry")
 
 // MembershipEndHook lets a layer act when a membership ends. The dev session

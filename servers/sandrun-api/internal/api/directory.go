@@ -124,31 +124,44 @@ func (s *Service) RecheckDirectoryMembership(ctx context.Context, c Caller, acti
 	return nil
 }
 
+// removeProjection removes the local membership projection and runs the
+// membership end hooks. When a hook asks for a retry, it rolls back and runs
+// the transaction again with the per-attempt state reset. The after-commit
+// hooks run once for the committed attempt.
 func (s *Service) removeProjection(ctx context.Context, org, user, member string) error {
-	end := MembershipEnd{OrganizationID: org, UserID: user, MembershipID: member, Reason: MembershipRemoved}
-	removed := false
-	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
-		if err := LockOrganizationShare(ctx, tx, org); err != nil {
-			return err
+	for range membershipEndAttempts {
+		end := MembershipEnd{OrganizationID: org, UserID: user, MembershipID: member, Reason: MembershipRemoved}
+		removed := false
+		err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
+			if err := LockOrganizationShare(ctx, tx, org); err != nil {
+				return err
+			}
+			result, err := tx.Exec(ctx, `DELETE FROM memberships WHERE organization_id=$1 AND user_id=$2 AND membership_id=$3`, org, user, member)
+			if err != nil || result.RowsAffected() == 0 {
+				return err
+			}
+			removed = true
+			end.RevokedAPIKeyIDs, err = s.revokeAPIKeysTx(ctx, tx, org, user, end.Actor)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.Exec(ctx, `DELETE FROM github_install_states WHERE organization_id=$1 AND user_id=$2`, org, user); err != nil {
+				return err
+			}
+			return s.membershipEndInTx(ctx, tx, end)
+		})
+		if errors.Is(err, ErrRetryMembershipEnd) {
+			continue
 		}
-		result, err := tx.Exec(ctx, `DELETE FROM memberships WHERE organization_id=$1 AND user_id=$2 AND membership_id=$3`, org, user, member)
-		if err != nil || result.RowsAffected() == 0 {
-			return err
-		}
-		removed = true
-		end.RevokedAPIKeyIDs, err = s.revokeAPIKeysTx(ctx, tx, org, user, end.Actor)
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `DELETE FROM github_install_states WHERE organization_id=$1 AND user_id=$2`, org, user); err != nil {
-			return err
+		if removed {
+			s.membershipEndAfterCommit(ctx, end)
 		}
-		return s.membershipEndInTx(ctx, tx, end)
-	})
-	if err == nil && removed {
-		s.membershipEndAfterCommit(ctx, end)
+		return nil
 	}
-	return err
+	return ErrUnavailable("a dev session is starting; try again")
 }
 
 func (s *Service) syncGrant(ctx context.Context, p auth.Principal, grant productaccess.Grant) error {
