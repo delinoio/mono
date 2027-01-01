@@ -1067,6 +1067,7 @@
   "dialog.unavailable": "indisponível",
   "dialog.routeProvider": "Provedor",
   "dialog.routePool": "Pool",
+  "dialog.keyActionUnavailable": "O status desta chave mudou para {status}. {action} não está mais disponível.",
   "dialog.keyVersions": "Versões da chave ({count})",
   "dialog.revokeVersion": "Revogar versão",
   "dialog.viewRawJson": "Ver JSON bruto",

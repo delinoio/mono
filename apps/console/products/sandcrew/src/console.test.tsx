@@ -11624,6 +11624,7 @@ describe("web push opt-in", () => {
   function renderSettings(
     env: PushEnvironment,
     transport = createMockTransport({ agentStepMs: 5 }),
+    queryClient?: QueryClient,
   ) {
     const organization = create(OrganizationSchema, {
       organizationId: ACME,
@@ -11633,7 +11634,9 @@ describe("web push opt-in", () => {
     return render(
       <AuthContextProvider value={auth()}>
         <TransportProvider transport={transport}>
-          <QueryClientProvider client={testQueryClient()}>
+          <QueryClientProvider
+            client={queryClients.track(queryClient ?? testQueryClient())}
+          >
             <RouterProvider>
               <OrgContextProvider
                 value={{
@@ -12044,6 +12047,97 @@ describe("web push opt-in", () => {
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(within(list).queryByText(shortIdText(ids[1]!))).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(third));
+  });
+
+  test("follows the selected registration and closes the removal prompt when it disappears", async () => {
+    const id = "0193b000-0000-7000-8000-0000000000d1";
+    const createdAt = create(TimestampSchema, { seconds: 1798535700n });
+    const registration = (label: string) =>
+      create(PushSubscriptionSchema, {
+        pushSubscriptionId: id,
+        label,
+        endpointOrigin: "https://push.example.com",
+        createdAt,
+      });
+    const shortId = shortIdText(id);
+    let subscriptions = [registration("Chrome on Linux")];
+    let deleteCalls = 0;
+    const base = createMockTransport({ agentStepMs: 5 });
+    const listTransport: Transport = {
+      ...base,
+      async unary(method, ...args) {
+        if (method.name === "ListPushSubscriptions") {
+          return {
+            method,
+            header: new Headers(),
+            trailer: new Headers(),
+            stream: false,
+            service: method.parent,
+            message: create(ListPushSubscriptionsResponseSchema, {
+              subscriptions,
+            }),
+          } as never;
+        }
+        if (method.name === "DeletePushSubscription") {
+          deleteCalls++;
+          throw new ConnectError("subscription not found", Code.NotFound);
+        }
+        return base.unary(method, ...args);
+      },
+    };
+    let now = 1_700_000_000_000;
+    using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
+    renderSettings(
+      {
+        hasPushManager: false,
+        notification: undefined,
+        serviceWorker: undefined,
+      },
+      listTransport,
+      createQueryClient(),
+    );
+    const list = await screen.findByRole("list", {
+      name: "Notification subscriptions",
+    });
+    await click(
+      within(list).getByRole("button", {
+        name: `Turn off notifications for Chrome on Linux (${shortId})`,
+      }),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    expect(
+      within(dialog).getByText(
+        `Turn off notifications for Chrome on Linux (${shortId})?`,
+      ),
+    ).toBeTruthy();
+
+    // A background refresh relabels the registration; the open prompt shows
+    // the latest list entry.
+    now += QUERY_STALE_TIME_MS + 1;
+    subscriptions = [registration("Firefox on Linux")];
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("alertdialog")).getByText(
+          `Turn off notifications for Firefox on Linux (${shortId})?`,
+        ),
+      ).toBeTruthy(),
+    );
+
+    // A later refresh removes the registration; the prompt closes instead of
+    // offering a deletion for the removed registration.
+    now += QUERY_STALE_TIME_MS + 1;
+    subscriptions = [];
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(
+      await screen.findByText("No browser gets notifications"),
+    ).toBeTruthy();
+    expect(deleteCalls).toBe(0);
   });
 
   test("tells the user to retry from the page after dismissing the permission prompt", async () => {

@@ -22,7 +22,7 @@ import {
   type Memory,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
 import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "./i18n.ts";
 import {
   DateTime,
@@ -99,12 +99,38 @@ export function MemoryPanel({
     { ...pagination, enabled: searchActive },
   );
   const revisions = searchActive ? matches : current;
+  const client = useQueryClient();
+  const transport = useTransport();
   function refreshRevisions() {
     void current.refetch();
     // An active search shows its own result, so read that result again too.
     if (searchActive) void matches.refetch();
   }
-  useResume(visible, refreshRevisions);
+  const cancelRevisions = useCallback(() => {
+    const keys = [
+      createConnectQueryKey({
+        schema: methods.listMemory,
+        input: { workflowId, pageToken: "" },
+        pageParamKey: pagination.pageParamKey,
+        cardinality: "infinite",
+        transport,
+      }),
+    ];
+    if (searchActive)
+      keys.push(
+        createConnectQueryKey({
+          schema: methods.listMemory,
+          input: { workflowId, query: search, pageToken: "" },
+          pageParamKey: pagination.pageParamKey,
+          cardinality: "infinite",
+          transport,
+        }),
+      );
+    return Promise.all(
+      keys.map((queryKey) => client.cancelQueries({ queryKey, exact: true })),
+    );
+  }, [client, transport, workflowId, searchActive, search]);
+  useResume(visible, refreshRevisions, cancelRevisions);
   const [draft, edit] = useState<Pick<Memory, "markdown" | "revision">>();
   // The base revision of a save whose response omitted the saved revision.
   // Keep its submitted draft until a read verifies the new document, so the
@@ -148,8 +174,6 @@ export function MemoryPanel({
     if (draft && latest.markdown === draft.markdown) edit(undefined);
   }
   const refresh = useRefresh();
-  const client = useQueryClient();
-  const transport = useTransport();
   const save = useMutation(methods.saveMemory, {
     onSuccess: async ({ memory }, request) => {
       // Show the confirmed revision even if the following read fails.

@@ -103,24 +103,25 @@ export function BillingAccountPage({
       : section;
 
   return (
-    <BillingAccountProvider
-      value={{
-        billingAccountId: billingAccount.billingAccountId,
+    <Page
+      showSidebar
+      billingAccount={{
+        id: billingAccount.billingAccountId,
         name: billingAccount.name,
         role: billingAccount.callerRole,
-        queryKey: accountQuery.queryKey,
-        readVersion:
-          queryClient.getQueryState(accountQuery.queryKey)?.dataUpdateCount ??
-          0,
+        section: effectiveSection,
       }}
     >
-      <Page
-        showSidebar
-        billingAccount={{
-          id: billingAccount.billingAccountId,
+      {/* Keep the page shell mounted when the account details arrive. */}
+      <BillingAccountProvider
+        value={{
+          billingAccountId: billingAccount.billingAccountId,
           name: billingAccount.name,
           role: billingAccount.callerRole,
-          section: effectiveSection,
+          queryKey: accountQuery.queryKey,
+          readVersion:
+            queryClient.getQueryState(accountQuery.queryKey)?.dataUpdateCount ??
+            0,
         }}
       >
         <RefetchNotice
@@ -131,8 +132,8 @@ export function BillingAccountPage({
           requestedSection={section}
           section={effectiveSection}
         />
-      </Page>
-    </BillingAccountProvider>
+      </BillingAccountProvider>
+    </Page>
   );
 }
 
