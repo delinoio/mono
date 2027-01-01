@@ -64,7 +64,22 @@ pub async fn trigger(
     let Some((id, raw, due, owner, member)) = row else {
         return Ok(false);
     };
-    let w = flow::Workflow::decode(raw.as_slice())?;
+    let w = match flow::Workflow::decode(raw.as_slice()) {
+        Ok(w) => w,
+        Err(_) => {
+            sqlx::query(
+                "UPDATE workflows SET next_trigger=now()+interval '1 minute' WHERE workflow_id=$1 \
+                 AND next_trigger=$2 AND definition=$3",
+            )
+            .bind(id)
+            .bind(due)
+            .bind(&raw)
+            .execute(pool)
+            .await?;
+            tracing::warn!(workflow_id = %id, "sandflow_workflow_undecodable");
+            return Ok(true);
+        }
+    };
     if let Err(error) = clients
         .authorize(&owner, &w.organization_id, member, turn_deadline)
         .await

@@ -27,7 +27,10 @@ func TestWorkerEvents(t *testing.T) { //nolint:paralleltest // Not parallel: rep
 		!workerEvent([]byte(`{"fields":{"message":"sandflow_worker_started"}}`)) {
 		t.Fatal("incorrect worker readiness")
 	}
-	if strings.Contains(out.String(), "private") || strings.Contains(out.String(), "upstream") || !strings.Contains(out.String(), `"run_id":"run"`) {
+	if workerEvent([]byte(`{"level":"WARN","fields":{"message":"sandflow_workflow_undecodable","workflow_id":"workflow","error":"private"}}`)) {
+		t.Fatal("deferred definition signaled worker readiness")
+	}
+	if strings.Contains(out.String(), "private") || strings.Contains(out.String(), "upstream") || !strings.Contains(out.String(), `"run_id":"run"`) || !strings.Contains(out.String(), `"workflow_id":"workflow"`) {
 		t.Fatal("unexpected worker log fields")
 	}
 	if !strings.Contains(out.String(), `"attempt_id":"attempt","operation":"ListSessionEvents","code":"resource_exhausted"`) {

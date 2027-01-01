@@ -29,12 +29,12 @@ func workerEvent(line []byte) bool {
 	case "logto_machine_token_failed":
 		workerTokenFailure(event.Fields)
 		return false
-	case "sandflow_worker_started", "sandflow_worker_failed", "sandflow_worker_stopped", "sandflow_attempt_failed", "sandflow_attempt_pending", "sandflow_session_cleanup_failed", "sandflow_run_advanced":
+	case "sandflow_worker_started", "sandflow_worker_failed", "sandflow_worker_stopped", "sandflow_attempt_failed", "sandflow_attempt_pending", "sandflow_session_cleanup_failed", "sandflow_run_advanced", "sandflow_workflow_undecodable":
 	default:
 		return false
 	}
 	var args []any
-	for _, key := range []string{"run_id", "step_id", "attempt_id", "scheduler", "status", "kind", "operation", "code"} {
+	for _, key := range []string{"run_id", "step_id", "attempt_id", "scheduler", "status", "kind", "operation", "code", "workflow_id"} {
 		if v, ok := event.Fields[key]; ok {
 			args = append(args, key, v)
 		}

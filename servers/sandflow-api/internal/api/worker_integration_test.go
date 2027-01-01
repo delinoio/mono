@@ -3,10 +3,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -114,6 +116,168 @@ func TestWorkerRejectsRejoinedMembership(t *testing.T) {
 		select {
 		case <-deadline:
 			t.Fatal("expected a deferred timer and a fenced claim")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+type workerOutput struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (w *workerOutput) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
+
+func (w *workerOutput) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
+func startWorker(t *testing.T, databaseURL, origin string, output io.Writer) {
+	t.Helper()
+	worker := os.Getenv("SANDFLOW_TEST_WORKER")
+	if worker == "" {
+		t.Skip("set SANDFLOW_TEST_WORKER to the built worker")
+	}
+	cmd := exec.CommandContext(t.Context(), worker)
+	cmd.Env = []string{
+		"DATABASE_URL=" + databaseURL,
+		"LOGTO_M2M_CLIENT_ID=client",
+		"LOGTO_M2M_CLIENT_SECRET=fixture",
+		"LOGTO_TOKEN_ENDPOINT=" + origin + "/token",
+		"ACCOUNTS_API_URL=" + origin,
+		"SANDRUN_API_URL=" + origin,
+		"SANDCREW_API_URL=" + origin,
+	}
+	cmd.Stdout, cmd.Stderr = output, output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(sync.OnceFunc(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }))
+}
+
+// Field 12 with a length-delimited wire type survives as an unknown field in
+// protobuf-go, but the Rust worker's prost decoder rejects it.
+func withUnknownDefinitionField(t *testing.T, definition *v1.Workflow) *v1.Workflow {
+	t.Helper()
+	raw, err := proto.Marshal(definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown := new(v1.Workflow)
+	if err := proto.Unmarshal(append(raw, 0x62, 0x00), unknown); err != nil {
+		t.Fatal(err)
+	}
+	if len(unknown.ProtoReflect().GetUnknown()) == 0 {
+		t.Fatal("test definition did not retain the unknown field")
+	}
+	return unknown
+}
+
+func TestScheduledWorkflowDropsUnknownDefinitionFields(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("SANDFLOW_TEST_WORKER") == "" {
+		t.Skip("set SANDFLOW_TEST_WORKER to the built worker")
+	}
+	member := id(t)
+	f := &fixture{t: t, member: member}
+	origin := f.origin()
+	d := database(t)
+	api := client(t, &Service{DB: d, Access: testAccess{member: member}})
+	workflow := validDefinition(t)
+	workflow.OrganizationId, workflow.RunnerProfileId = actor.OrganizationID, actor.RunnerProfileID
+	saved, err := api.SaveWorkflow(t.Context(), request(&v1.SaveWorkflowRequest{Workflow: withUnknownDefinitionField(t, workflow)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflowID := saved.Msg.Workflow.WorkflowId
+	if len(saved.Msg.Workflow.ProtoReflect().GetUnknown()) != 0 {
+		t.Fatal("saved response kept unknown definition fields")
+	}
+	var definition []byte
+	if err := d.Pool.QueryRow(t.Context(), "SELECT definition FROM workflows WHERE workflow_id=$1", workflowID).Scan(&definition); err != nil {
+		t.Fatal(err)
+	}
+	stored := new(v1.Workflow)
+	if err := proto.Unmarshal(definition, stored); err != nil {
+		t.Fatal(err)
+	}
+	if len(stored.ProtoReflect().GetUnknown()) != 0 || !proto.Equal(stored, saved.Msg.Workflow) {
+		t.Fatal("stored definition kept unknown fields")
+	}
+	if _, err := d.Pool.Exec(t.Context(), "UPDATE workflows SET next_trigger=now()-interval '1 minute' WHERE workflow_id=$1", workflowID); err != nil {
+		t.Fatal(err)
+	}
+	startWorker(t, d.Pool.Config().ConnConfig.ConnString(), origin, io.Discard)
+	deadline := time.After(30 * time.Second)
+	for {
+		var runs int
+		if err := d.Pool.QueryRow(t.Context(), "SELECT count(*) FROM runs WHERE workflow_id=$1", workflowID).Scan(&runs); err != nil {
+			t.Fatal(err)
+		}
+		if runs > 0 {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatal("saved workflow schedule did not start a run")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func TestUndecodableWorkflowDefinitionDoesNotDelayOtherSchedules(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("SANDFLOW_TEST_WORKER") == "" {
+		t.Skip("set SANDFLOW_TEST_WORKER to the built worker")
+	}
+	member := id(t)
+	f := &fixture{t: t, member: member}
+	origin := f.origin()
+	d := database(t)
+	api := client(t, &Service{DB: d, Access: testAccess{member: member}})
+	workflow := validDefinition(t)
+	workflow.OrganizationId, workflow.RunnerProfileId = actor.OrganizationID, actor.RunnerProfileID
+	saved, err := api.SaveWorkflow(t.Context(), request(&v1.SaveWorkflowRequest{Workflow: workflow}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflowID := saved.Msg.Workflow.WorkflowId
+	var definition []byte
+	if err := d.Pool.QueryRow(t.Context(), "SELECT definition FROM workflows WHERE workflow_id=$1", workflowID).Scan(&definition); err != nil {
+		t.Fatal(err)
+	}
+	corrupted := append(append([]byte(nil), definition...), 0x62, 0x00)
+	badID := id(t)
+	if _, err := d.Pool.Exec(t.Context(), "INSERT INTO workflows (workflow_id,owner_id,definition,next_trigger,membership_id) VALUES($1,$2,$3,now()-interval '1 minute',$4)", badID, actor.OwnerUserID, corrupted, member); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Pool.Exec(t.Context(), "UPDATE workflows SET next_trigger=now()-interval '30 seconds' WHERE workflow_id=$1", workflowID); err != nil {
+		t.Fatal(err)
+	}
+	out := new(workerOutput)
+	startWorker(t, d.Pool.Config().ConnConfig.ConnString(), origin, out)
+	deadline := time.After(30 * time.Second)
+	for {
+		var runs, badRuns int
+		var deferred bool
+		if err := d.Pool.QueryRow(t.Context(), "SELECT (SELECT count(*) FROM runs WHERE workflow_id=$1),(SELECT count(*) FROM runs WHERE workflow_id=$2),next_trigger>now() FROM workflows WHERE workflow_id=$2", workflowID, badID).Scan(&runs, &badRuns, &deferred); err != nil {
+			t.Fatal(err)
+		}
+		logs := out.String()
+		message := strings.Contains(logs, `"message":"sandflow_workflow_undecodable"`)
+		identifier := strings.Contains(logs, `"workflow_id":"`+badID+`"`)
+		if runs > 0 && badRuns == 0 && deferred && message && identifier {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("undecodable definition was not deferred: runs=%d badRuns=%d deferred=%t message=%t workflow_id=%t", runs, badRuns, deferred, message, identifier)
 		case <-time.After(20 * time.Millisecond):
 		}
 	}

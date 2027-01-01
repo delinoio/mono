@@ -80,6 +80,9 @@ func (s *Service) SaveWorkflow(ctx context.Context, r *connect.Request[v1.SaveWo
 		return nil, rpcError(connect.CodePermissionDenied, "workflow organization mismatch")
 	}
 	w = proto.CloneOf(w)
+	// Known fields with a mismatched wire type survive as unknown fields in
+	// protobuf-go, but the Rust worker's prost decoder rejects them.
+	w.ProtoReflect().SetUnknown(nil)
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		create := w.WorkflowId == ""
 		if create {
