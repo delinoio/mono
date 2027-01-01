@@ -660,6 +660,60 @@ describe("settings", () => {
     expect(inputBytes).toEqual(validBytes);
   });
 
+  test("clears a rejected auth.json save error when another kind replaces the file", async () => {
+    const base = createMockTransport();
+    const rejection = "auth.json has no ChatGPT tokens";
+    let rejectSave = true;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "SetVendorCredential" && rejectSave) {
+          rejectSave = false;
+          throw new ConnectError(rejection, Code.InvalidArgument);
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
+    await click(
+      await screen.findByRole("button", {
+        name: "Set the OpenAI Codex credential",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const form = within(dialog);
+    const kind = form.getByRole("combobox", { name: "Kind" });
+    await choose(kind, "Codex auth.json");
+    const input = form.getByLabelText("auth.json file") as HTMLInputElement;
+    const file = new File(["{}"], "auth.json", { type: "application/json" });
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [file] } });
+    });
+    expect(await form.findByText("Selected: auth.json")).toBeTruthy();
+    await click(form.getByRole("button", { name: "Save credential" }));
+    expect((await form.findByRole("alert")).textContent).toBe(
+      `${rejection} (invalid_argument)`,
+    );
+
+    await choose(kind, "API key");
+    expect(form.queryByRole("alert")).toBeNull();
+    expect(form.queryByLabelText("auth.json file")).toBeNull();
+    const field = form.getByLabelText("API key") as HTMLInputElement;
+    await type(field, "inert-label");
+    expect(field.value).toBe("inert-label");
+    expect(form.queryByRole("alert")).toBeNull();
+
+    await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await click(
+      screen.getByRole("button", {
+        name: "Set the OpenAI Codex credential",
+      }),
+    );
+    const reopened = await screen.findByRole("dialog");
+    expect(within(reopened).queryByRole("alert")).toBeNull();
+  });
+
   test("clears an early Save prompt and submits only the current file", async () => {
     const { transport, calls } = recording(createMockTransport());
     renderConsole(`/orgs/${ACME}/settings`, { transport });
