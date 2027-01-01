@@ -18,7 +18,7 @@ import { Select, SelectOption } from "delino-ui/select";
 import { StatCard, StatGrid, StatTone } from "delino-ui/stat-card";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { DeviceState } from "@delino/ownsand-protos/v1/common_pb";
+import { DeviceState, GuestOs } from "@delino/ownsand-protos/v1/common_pb";
 import {
   type Device,
   DeviceService,
@@ -102,6 +102,12 @@ function agentText(d: Device, text: Text): string {
     state: enumText(text, labels.updateState, d.updateState),
   });
 }
+
+/**
+ * Virtualization.framework runs at most two macOS guests on one host, as in
+ * `servers/ownsand-api/internal/scheduler`.
+ */
+const MAX_MACOS_GUESTS = 2;
 
 function meterPercent(allocated: bigint, limit: bigint): number {
   if (allocated <= 0n) return 0;
@@ -720,6 +726,13 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
   const diskLimit = d.limits?.diskGib ?? 0n;
   const diskPct = meterPercent(diskAlloc, diskLimit);
   const memoryHelper = formatMibHelper(memory, lang);
+  const macosGuestCount = d.allocation?.macosGuestCount ?? 0;
+  // Eligible Macs show their two macOS guest slots even while the slots are
+  // empty; a device that allocates macOS guests shows the count as well.
+  const showMacOSGuests =
+    d.capabilities?.macosGuestsSupported === true ||
+    (d.capabilities?.guestOses.includes(GuestOs.MACOS) ?? false) ||
+    macosGuestCount > 0;
   const guestList =
     new Intl.ListFormat(lang, { type: "unit", style: "short" }).format(
       d.capabilities?.guestOses.map((g) => enumText(i18n, labels.guestOs, g)) ??
@@ -858,6 +871,12 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
             memory: formatMib(memAlloc, lang),
             disk: formatPlainNumber(diskAlloc, lang),
           })}
+          {showMacOSGuests
+            ? ` · ${t("device.macosGuestsValue", {
+                occupied: formatPlainNumber(macosGuestCount, lang),
+                limit: formatPlainNumber(MAX_MACOS_GUESTS, lang),
+              })}`
+            : null}
         </Detail>
         {/* A name is not unique, so the ID tells apart devices that share it. */}
         <Detail term={t("device.details.id")}>
