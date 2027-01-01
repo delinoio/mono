@@ -7,6 +7,7 @@
 
 :root {
   --app-background: #f2f4f6;
+  --checkbox-inset-border: var(--dui-color-text-muted);
   --app-gap: 24px;
   color-scheme: light dark;
   font-family: var(
@@ -23,6 +24,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --app-background: #101013;
+    --checkbox-inset-border: var(--dui-color-border);
   }
 }
 
@@ -763,6 +765,15 @@ h2 {
   padding: 14px 16px;
   border-radius: 14px;
   background: var(--app-background);
+}
+
+/* --dui-color-border (#8b95a1) is only 2.76:1 on the light inset background
+   (#f2f4f6), below the 3:1 control contrast target. Use --dui-color-text-muted
+   (#4e5968, 6.45:1) in light mode and keep --dui-color-border in dark mode
+   (#6b7684 on #101013, 4.12:1). The rule matches only unchecked boxes, so the
+   checked box keeps its accent fill and border. */
+.checkbox-inset .dui-checkbox[data-unchecked] {
+  border-color: var(--checkbox-inset-border);
 }
 
 .file-field {
