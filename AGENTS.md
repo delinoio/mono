@@ -1,6 +1,10 @@
 # Repository instructions
 
-Checks enforce the repository rules that a program can decide. Before you finish, run `pnpm check:changed`. It runs `scripts/ci/repository-rules.mjs` and the CI validation that your change selects (formatting, Go, Rust, workspace packages, CI scripts, workflows). Fix what it reports.
+## Task scope
+
+- When asked to identify, organize or register work, do not perform that work unless the user explicitly requests it.
+- Run `pnpm check:changed` for implementation changes. For documentation-only changes, run only documentation checks.
+- Fix failures caused by your changes. Report unrelated failures without changing unrelated code. Never expand the task just to make CI pass.
 
 ## Threads
 
