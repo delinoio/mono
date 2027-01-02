@@ -790,7 +790,7 @@ describe("runner profiles", () => {
     const submit = form.getByRole("button", { name: "Save changes" });
     const withMax = "The idle TTL must not be longer than the maximum TTL.";
     const withoutMax =
-      "Without a maximum TTL, the idle TTL cannot exceed 7 days (10080 minutes).";
+      "Without a maximum TTL, the idle TTL cannot exceed 7 days (10,080 minutes).";
 
     await type(idleTtl, "10081");
     await type(maxTtl, "");

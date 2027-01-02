@@ -2378,7 +2378,10 @@ describe("dev session profiles without a maximum TTL", () => {
     const long = { ...form, idleTtlMinutes: 10_081 };
     const errors = profileErrorDescriptors(long);
     expect(errors).toEqual({
-      idleTtlMinutes: ["profiles.form.idleTtlTooLongWithoutMaxTtl"],
+      idleTtlMinutes: [
+        "profiles.form.idleTtlTooLongWithoutMaxTtl",
+        { max: 10080 },
+      ],
     });
     // The error goes away with the idle TTL that caused it. Adding a maximum
     // TTL keeps the error and names the maximum rule instead.
@@ -2423,6 +2426,7 @@ describe("TTL errors after a workload kind change", () => {
     const errors = profileErrorDescriptors({ ...longIdle, ...devSession });
     expect(errors.idleTtlMinutes).toEqual([
       "profiles.form.idleTtlTooLongWithoutMaxTtl",
+      { max: 10080 },
     ]);
     expect(recheckedTtlErrors(errors, longIdle)).toEqual({
       idleTtlMinutes: undefined,
@@ -2434,7 +2438,7 @@ describe("TTL errors after a workload kind change", () => {
     const errors = profileErrorDescriptors(tooLong);
     expect(
       recheckedTtlErrors(errors, { ...tooLong, ...devSession }).maxTtlHours,
-    ).toEqual(["profiles.form.maxTtlTooLong"]);
+    ).toEqual(["profiles.form.maxTtlTooLong", { max: 168 }]);
     expect(recheckedTtlErrors({}, blankMaximum)).toEqual({});
   });
 });
