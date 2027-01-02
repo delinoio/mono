@@ -12,6 +12,7 @@
   "saveCopyConfirm": "L’enregistrement précédent a peut-être créé ce flux de travail. Un nouvel enregistrement peut en créer une seconde copie.",
   "saveAnyway": "Enregistrer quand même",
   "saveConflict": "Ce flux de travail a été modifié ailleurs. Copiez les modifications que vous souhaitez conserver. Si vous passez à une autre vue, ce brouillon sera abandonné et le flux de travail actuel sera chargé.",
+  "workflowConflictNotRefreshed": "Ce flux de travail a été modifié ailleurs, mais la révision actuelle n’a pas pu être chargée. Réessayez pour charger la révision actuelle avant d’enregistrer.",
   "mode": "Mode de création",
   "goal": "Objectif",
   "constraints": "Contraintes",
