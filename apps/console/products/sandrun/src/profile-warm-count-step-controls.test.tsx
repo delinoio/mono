@@ -16,6 +16,7 @@ import {
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { createMockTransport } from "./mock/mock-api.ts";
 import { renderProfiles } from "./profile-test-support.tsx";
+import { type } from "./test-support.tsx";
 
 let queryClient: QueryClient | undefined;
 
@@ -42,12 +43,6 @@ async function click(element: HTMLElement) {
     fireEvent.click(element);
   });
   await settle();
-}
-
-async function type(element: HTMLElement, value: string) {
-  await act(async () => {
-    fireEvent.input(element, { target: { value } });
-  });
 }
 
 describe("runner profile warm count above-limit draft", () => {

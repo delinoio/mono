@@ -11,7 +11,7 @@ import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
 import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
-import { click } from "./test-support.tsx";
+import { click, settle } from "./test-support.tsx";
 
 const ACME = MOCK_IDS.acme;
 const auth: Auth = {
@@ -48,12 +48,6 @@ afterEach(() => {
   toast.dismiss();
   window.localStorage.clear();
 });
-
-async function settle(ms = 40) {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
-  });
-}
 
 /** Holds the response of one RPC until the test releases it. */
 function holdMethod(base: Transport, methodName: string) {
