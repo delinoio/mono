@@ -114,13 +114,14 @@ export function OwnAccountCheck({ disabled }: { disabled?: boolean }) {
  */
 export function ConnectAccountForm({
   session,
+  accounts,
   initial,
   pending,
   blocked,
   statusFeedback,
   onCancel,
   onSubmitParams,
-}: FormProps & { session: Session }) {
+}: FormProps & { session: Session; accounts?: readonly Values[] }) {
   const reconnect = initial?.Reconnect;
   const poolList = useId();
   const [services, setServices] = useState<Preset[]>();
@@ -168,8 +169,23 @@ export function ConnectAccountForm({
     ] as const)
       if (!field)
         return setLocalError(t("accounts.checkField", { field: t(label) }));
-    if (!reconnect && names(initial?.Names).includes(Name))
-      return setLocalError(t("accounts.anAccountWithThisName"));
+    if (!reconnect) {
+      const listed = accounts
+        ? accounts.map((account) => String(account.Key ?? ""))
+        : names(initial?.Names);
+      if (listed.includes(Name)) {
+        const existing = accounts?.find(
+          (account) => String(account.Key ?? "") === Name,
+        );
+        return setLocalError(
+          t(
+            existing?.Details
+              ? "accounts.anAccountWithThisNameReconnect"
+              : "accounts.anAccountWithThisName",
+          ),
+        );
+      }
+    }
     const params: Values = {
       Service: service,
       Name,

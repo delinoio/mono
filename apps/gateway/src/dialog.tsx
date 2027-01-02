@@ -800,6 +800,9 @@ interface Props {
   // The providers that exist, when the page lists them. Delete opens from this
   // list and stays bound to the opened definition.
   providers?: readonly Values[];
+  // The accounts that exist, when the page lists them. Connect account
+  // rechecks the entered name against this list after a refresh.
+  accounts?: readonly Values[];
   permissions: string[];
   onOpen: (view: DialogView) => void;
   onClose: () => void;
@@ -824,6 +827,7 @@ export function OperationDialog({
   providerKeys,
   models,
   providers,
+  accounts,
   permissions,
   onOpen,
   onClose,
@@ -1393,6 +1397,7 @@ export function OperationDialog({
           ) : view.action === "account.connect" ? (
             <ConnectAccountForm
               session={session}
+              accounts={accounts}
               initial={view.initial}
               pending={pending}
               blocked={workspaceUnavailable}

@@ -384,6 +384,7 @@
   "accounts.fieldKey": "Schlüssel",
   "accounts.thisIsMyOwnAccount": "Dies ist mein eigenes Konto, und die Bedingungen des Anbieters erlauben diese Nutzung",
   "accounts.anAccountWithThisName": "Ein Konto mit diesem Namen ist bereits vorhanden. Wählen Sie einen neuen Namen.",
+  "accounts.anAccountWithThisNameReconnect": "Ein Konto mit diesem Namen ist bereits vorhanden. Wählen Sie einen neuen Namen oder schließen Sie dieses Formular und verwenden Sie „Neu verbinden“, um seinen Schlüssel zu ersetzen.",
   "accounts.enterANewKeyFor": "Geben Sie einen neuen {serviceName}-Schlüssel für {account} ein. Pool und Tarif bleiben gleich.",
   "accounts.chooseYourSubscription": "Wählen Sie Ihr Abonnement",
   "accounts.servicesUnavailable": "Dienste nicht verfügbar",

@@ -384,6 +384,7 @@
   "accounts.fieldKey": "キー",
   "accounts.thisIsMyOwnAccount": "これは自分自身のアカウントであり、プロバイダーの規約でこの利用が認められています",
   "accounts.anAccountWithThisName": "この名前のアカウントはすでに存在します。別の名前を指定してください。",
+  "accounts.anAccountWithThisNameReconnect": "この名前のアカウントはすでに存在します。別の名前を指定するか、このフォームを閉じて「再接続」からキーを置き換えてください。",
   "accounts.enterANewKeyFor": "{account}の新しい{serviceName}キーを入力してください。プールとプランは変わりません。",
   "accounts.chooseYourSubscription": "サブスクリプションを選択",
   "accounts.servicesUnavailable": "サービスを利用できません",
