@@ -165,4 +165,5 @@ const (
 	notifyDetailOrganizationID                    = "organization_id"
 	notifyDetailOrganizationName                  = "organization_name"
 	notifyDetailSuspendTime                       = "suspend_time"
+	notifyDetailSuspensionCause                   = "suspension_cause"
 )

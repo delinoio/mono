@@ -3,11 +3,14 @@
 package billing
 
 import (
+	"html"
+	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
 
+	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
 )
@@ -510,5 +513,103 @@ func TestReconcilePreExistingDisputeAndChargebackLinks(t *testing.T) {
 			t.Fatalf("ListStatusChanges = %+v, err=%v; want no change for metadata dispute", page, err)
 		}
 		f.wantStatus(org, StatusAllowed, ReasonNone)
+	})
+}
+
+func TestImmediateSuspensionNotificationsDescribeCause(t *testing.T) {
+	t.Parallel()
+
+	t.Run("chargeback_warning_with_positive_balance", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		acct := f.account()
+		f.activate(acct)
+		f.buyRecorded(acct, "txn_buy", 1000)
+		org := f.link(acct, "Dispute Notice Org")
+		f.wantStatus(org, StatusAllowed, ReasonNone)
+
+		f.clock.Advance(time.Hour)
+		f.wantResult(f.webhookResult(paddle.EventAdjustmentCreated, dispute("chargeback_warning")), webhookIgnored)
+		f.wantSuspendedImmediately(org, ReasonNonPositiveBalance)
+
+		if err := f.s.DeliverNotifications(ctx()); err != nil {
+			t.Fatal(err)
+		}
+		var suspended []email.Message
+		for _, m := range f.email.Messages() {
+			if m.Kind == email.KindOrganizationSuspended {
+				suspended = append(suspended, m)
+			}
+		}
+		if len(suspended) == 0 {
+			t.Fatal("no suspension notification sent for chargeback_warning")
+		}
+		for _, msg := range suspended {
+			if msg.Subject != "A linked organization was suspended for a payment dispute" {
+				t.Errorf("subject = %q", msg.Subject)
+			}
+			for _, body := range []string{msg.Text, html.UnescapeString(msg.HTML)} {
+				for _, want := range []string{
+					`OwnSand organization "Dispute Notice Org" (` + org + ") was suspended immediately because of an open payment dispute.",
+					"a recorded purchase on the billing account had an open payment dispute.",
+					"Access remains suspended until the payment dispute is resolved, the billing account has an active subscription, and its credit balance is positive.",
+				} {
+					if !strings.Contains(body, want) {
+						t.Errorf("body lacks %q:\n%s", want, body)
+					}
+				}
+				for _, forbid := range []string{"after 3 days of non-payment", "0 credits or less"} {
+					if strings.Contains(body, forbid) {
+						t.Errorf("body unexpectedly contains %q:\n%s", forbid, body)
+					}
+				}
+			}
+		}
+	})
+
+	t.Run("direct_chargeback_non_positive_balance", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		acct := f.account()
+		f.activate(acct)
+		f.buyRecorded(acct, "txn_buy", 1000)
+		org := f.link(acct, "Chargeback Notice Org")
+		f.wantStatus(org, StatusAllowed, ReasonNone)
+
+		f.clock.Advance(time.Hour)
+		f.wantResult(f.adjust("adj_cb", "chargeback", "approved", "txn_buy", 1000), webhookApplied)
+		f.wantSuspendedImmediately(org, ReasonNonPositiveBalance)
+
+		if err := f.s.DeliverNotifications(ctx()); err != nil {
+			t.Fatal(err)
+		}
+		var suspended []email.Message
+		for _, m := range f.email.Messages() {
+			if m.Kind == email.KindOrganizationSuspended {
+				suspended = append(suspended, m)
+			}
+		}
+		if len(suspended) == 0 {
+			t.Fatal("no suspension notification sent for direct chargeback")
+		}
+		for _, msg := range suspended {
+			if msg.Subject != "A linked organization was suspended for non-payment" {
+				t.Errorf("subject = %q", msg.Subject)
+			}
+			for _, body := range []string{msg.Text, html.UnescapeString(msg.HTML)} {
+				for _, want := range []string{
+					`OwnSand organization "Chargeback Notice Org" (` + org + ") was suspended immediately because of an unreversed chargeback.",
+					"the billing account's credit balance was 0 credits or less and a recorded purchase had an unreversed chargeback.",
+					"If the suspension is still active, check the subscription and credit balance to restore access.",
+				} {
+					if !strings.Contains(body, want) {
+						t.Errorf("body lacks %q:\n%s", want, body)
+					}
+				}
+				if strings.Contains(body, "after 3 days of non-payment") {
+					t.Errorf("body unexpectedly mentions 3 days of non-payment:\n%s", body)
+				}
+			}
+		}
 	})
 }

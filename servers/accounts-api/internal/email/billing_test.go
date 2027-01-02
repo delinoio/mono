@@ -40,4 +40,23 @@ func TestNoticeMessage(t *testing.T) {
 	if _, err := NoticeMessage(Notice{Kind: KindInvitation}); err == nil {
 		t.Fatal("invitation kind accepted as a notice")
 	}
+	override, err := NoticeMessage(Notice{
+		Kind:               KindOrganizationSuspended,
+		BillingAccountID:   "acct-1",
+		BillingAccountName: "Team",
+		To:                 "owner@example.com",
+		Subject:            "A linked organization was suspended for a payment dispute",
+		Link:               BillingAccountPath("https://accounts.example.test", "acct-1"),
+		Lines:              []string{"Suspended immediately."},
+		IdempotencyKey:     "org/key/owner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if override.Subject != "A linked organization was suspended for a payment dispute" {
+		t.Fatalf("override subject = %q", override.Subject)
+	}
+	if _, err := NoticeMessage(Notice{Kind: KindInvitation, Subject: "custom"}); err == nil {
+		t.Fatal("unknown kind with subject override accepted")
+	}
 }

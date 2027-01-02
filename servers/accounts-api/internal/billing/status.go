@@ -146,11 +146,22 @@ func collectStatuses(rows pgx.Rows) ([]OrganizationStatus, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (OrganizationStatus, error) { return scanStatus(row) })
 }
 
+// SuspensionCause identifies why a link transitions directly to SUSPENDED
+// without the 3-day grace period, when applicable.
+type SuspensionCause string
+
+const (
+	SuspensionCauseNone                 SuspensionCause = ""
+	SuspensionCauseOpenDispute          SuspensionCause = "open_dispute"
+	SuspensionCauseUnreversedChargeback SuspensionCause = "unreversed_chargeback"
+)
+
 // standing is the payment state of a billing account.
 type standing struct {
 	Good             bool
 	Reason           StatusReason
 	ImmediateSuspend bool
+	SuspensionCause  SuspensionCause
 }
 
 // evaluateStanding requires an active subscription with no effective
@@ -165,13 +176,17 @@ func evaluateStanding(sub Subscription, balance int64, now time.Time, openDisput
 		if inactive {
 			reason = ReasonNoActiveSubscription
 		}
-		return standing{Reason: reason, ImmediateSuspend: true}
+		return standing{Reason: reason, ImmediateSuspend: true, SuspensionCause: SuspensionCauseOpenDispute}
+	}
+	var cause SuspensionCause
+	if unreversedChargeback {
+		cause = SuspensionCauseUnreversedChargeback
 	}
 	switch {
 	case inactive:
-		return standing{Reason: ReasonNoActiveSubscription, ImmediateSuspend: unreversedChargeback}
+		return standing{Reason: ReasonNoActiveSubscription, ImmediateSuspend: unreversedChargeback, SuspensionCause: cause}
 	case balance <= 0:
-		return standing{Reason: ReasonNonPositiveBalance, ImmediateSuspend: unreversedChargeback}
+		return standing{Reason: ReasonNonPositiveBalance, ImmediateSuspend: unreversedChargeback, SuspensionCause: cause}
 	default:
 		return standing{Good: true, Reason: ReasonNone}
 	}
@@ -371,17 +386,17 @@ func (s *Service) syncStatuses(ctx context.Context, tx pgx.Tx, observations *TxO
 		next := cur
 		next.Status, next.Reason, next.BlockedSince, next.SuspendTime, next.Sequence = status, reason, blocked, suspend, seq
 		next.LastAllowedSequence = lastAllowed
-		if err := s.queueStatusNotification(ctx, tx, observations, cur.Status, next, now); err != nil {
+		if err := s.queueStatusNotification(ctx, tx, observations, cur.Status, next, st.SuspensionCause, now); err != nil {
 			return err
 		}
 		observations.pending = append(observations.pending, func() {
-			s.observeStatusChange(ctx, cur.Status, next, st.ImmediateSuspend)
+			s.observeStatusChange(ctx, cur.Status, next, st.ImmediateSuspend, st.SuspensionCause)
 		})
 	}
 	return nil
 }
 
-func (s *Service) observeStatusChange(ctx context.Context, from LinkStatus, to OrganizationStatus, immediateSuspend bool) {
+func (s *Service) observeStatusChange(ctx context.Context, from LinkStatus, to OrganizationStatus, immediateSuspend bool, cause SuspensionCause) {
 	attrs := []slog.Attr{
 		slog.String("billing_account_id", to.BillingAccountID),
 		slog.String("service", to.Service),
@@ -396,6 +411,9 @@ func (s *Service) observeStatusChange(ctx context.Context, from LinkStatus, to O
 	}
 	if immediateSuspend {
 		attrs = append(attrs, slog.Bool("immediate_suspend", true))
+	}
+	if cause != SuspensionCauseNone {
+		attrs = append(attrs, slog.String("suspension_cause", string(cause)))
 	}
 	msg := "billing_status_changed"
 	switch {
@@ -426,7 +444,7 @@ func organizationNoticeKey(kind NotificationKind, linkID string, blockStart time
 
 // queueStatusNotification deduplicates blocked and suspended emails by link
 // and block period (see organizationNoticeKey).
-func (s *Service) queueStatusNotification(ctx context.Context, tx pgx.Tx, observations *TxObservations, from LinkStatus, to OrganizationStatus, now time.Time) error {
+func (s *Service) queueStatusNotification(ctx context.Context, tx pgx.Tx, observations *TxObservations, from LinkStatus, to OrganizationStatus, cause SuspensionCause, now time.Time) error {
 	if to.Status == from || to.BlockedSince == nil {
 		return nil
 	}
@@ -434,14 +452,18 @@ func (s *Service) queueStatusNotification(ctx context.Context, tx pgx.Tx, observ
 	if to.Status == StatusSuspended {
 		kind = NotifyOrganizationSuspended
 	}
-	key := organizationNoticeKey(kind, to.LinkID, *to.BlockedSince, to.LastAllowedSequence)
-	return s.enqueue(ctx, tx, observations, to.BillingAccountID, kind, key, map[string]string{
+	details := map[string]string{
 		notifyDetailService:          to.Service,
 		notifyDetailOrganizationID:   to.OrganizationID,
 		notifyDetailOrganizationName: to.OrganizationName,
 		notifyDetailReason:           string(to.Reason),
 		notifyDetailSuspendTime:      to.SuspendTime.UTC().Format(time.RFC3339Nano),
-	}, now)
+	}
+	if to.Status == StatusSuspended && cause != SuspensionCauseNone {
+		details[notifyDetailSuspensionCause] = string(cause)
+	}
+	key := organizationNoticeKey(kind, to.LinkID, *to.BlockedSince, to.LastAllowedSequence)
+	return s.enqueue(ctx, tx, observations, to.BillingAccountID, kind, key, details, now)
 }
 
 // SyncAccount recomputes the statuses of one billing account in its own

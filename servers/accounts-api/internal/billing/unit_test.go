@@ -262,29 +262,29 @@ func TestServiceAndMeterKeys(t *testing.T) {
 func TestDesiredStatus(t *testing.T) {
 	t.Parallel()
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 1, t0, false, false); !s.Good || s.Reason != ReasonNone || s.ImmediateSuspend {
+	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 1, t0, false, false); !s.Good || s.Reason != ReasonNone || s.ImmediateSuspend || s.SuspensionCause != SuspensionCauseNone {
 		t.Fatalf("active with credit = %+v", s)
 	}
-	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 1, t0, false, true); !s.Good || s.Reason != ReasonNone || s.ImmediateSuspend {
+	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 1, t0, false, true); !s.Good || s.Reason != ReasonNone || s.ImmediateSuspend || s.SuspensionCause != SuspensionCauseNone {
 		t.Fatalf("active with credit and unreversed chargeback = %+v", s)
 	}
-	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 1, t0, true, false); s.Good || s.Reason != ReasonNonPositiveBalance || !s.ImmediateSuspend {
+	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 1, t0, true, false); s.Good || s.Reason != ReasonNonPositiveBalance || !s.ImmediateSuspend || s.SuspensionCause != SuspensionCauseOpenDispute {
 		t.Fatalf("active with credit and open dispute = %+v", s)
 	}
-	if s := evaluateStanding(Subscription{Status: SubscriptionCanceled}, 1, t0, true, false); s.Good || s.Reason != ReasonNoActiveSubscription || !s.ImmediateSuspend {
+	if s := evaluateStanding(Subscription{Status: SubscriptionCanceled}, 1, t0, true, false); s.Good || s.Reason != ReasonNoActiveSubscription || !s.ImmediateSuspend || s.SuspensionCause != SuspensionCauseOpenDispute {
 		t.Fatalf("canceled with open dispute = %+v", s)
 	}
-	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 0, t0, false, false); s.Good || s.Reason != ReasonNonPositiveBalance || s.ImmediateSuspend {
+	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 0, t0, false, false); s.Good || s.Reason != ReasonNonPositiveBalance || s.ImmediateSuspend || s.SuspensionCause != SuspensionCauseNone {
 		t.Fatalf("active without credit = %+v", s)
 	}
-	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 0, t0, false, true); s.Good || s.Reason != ReasonNonPositiveBalance || !s.ImmediateSuspend {
+	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 0, t0, false, true); s.Good || s.Reason != ReasonNonPositiveBalance || !s.ImmediateSuspend || s.SuspensionCause != SuspensionCauseUnreversedChargeback {
 		t.Fatalf("active without credit and unreversed chargeback = %+v", s)
 	}
 	for _, sub := range []SubscriptionStatus{SubscriptionNone, SubscriptionPending, SubscriptionPastDue, SubscriptionCanceled} {
-		if s := evaluateStanding(Subscription{Status: sub}, -5, t0, false, false); s.Good || s.Reason != ReasonNoActiveSubscription || s.ImmediateSuspend {
+		if s := evaluateStanding(Subscription{Status: sub}, -5, t0, false, false); s.Good || s.Reason != ReasonNoActiveSubscription || s.ImmediateSuspend || s.SuspensionCause != SuspensionCauseNone {
 			t.Fatalf("%s = %+v", sub, s)
 		}
-		if s := evaluateStanding(Subscription{Status: sub}, -5, t0, false, true); s.Good || s.Reason != ReasonNoActiveSubscription || !s.ImmediateSuspend {
+		if s := evaluateStanding(Subscription{Status: sub}, -5, t0, false, true); s.Good || s.Reason != ReasonNoActiveSubscription || !s.ImmediateSuspend || s.SuspensionCause != SuspensionCauseUnreversedChargeback {
 			t.Fatalf("%s with unreversed chargeback = %+v", sub, s)
 		}
 	}
