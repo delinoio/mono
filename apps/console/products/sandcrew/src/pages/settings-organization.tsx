@@ -7,18 +7,25 @@ import {
 } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
+  createConnectQueryKey,
   createQueryOptions,
   useMutation,
   useTransport,
 } from "@connectrpc/connect-query";
 import { CredentialScope } from "@delino/sandcrew-protos/v1/common_pb";
 import {
+  type GetOrganizationSettingsResponse,
   type OrganizationSettings,
   type OrganizationSettingsSchema,
   OrganizationService,
   type RunnerProfile,
 } from "@delino/sandcrew-protos/v1/organization_pb";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  type QueryKey,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Button } from "delino-ui/button";
 import { Checkbox } from "delino-ui/checkbox";
 import { NumberInput, type NumberInputDraft } from "delino-ui/number-input";
@@ -228,6 +235,30 @@ function isOlder(
 }
 
 /**
+ * Applies a confirmed save to the cached settings when it is at least as new
+ * as the cached read. Writes the data directly to keep a settled refresh
+ * failure, so a failed follow-up read does not reopen the form with the
+ * pre-save settings after navigation.
+ */
+function updateCachedSettings(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  confirmed: OrganizationSettings,
+): void {
+  const query = queryClient.getQueryCache().find({ queryKey, exact: true });
+  const current = query?.state.data as
+    GetOrganizationSettingsResponse | undefined;
+  if (
+    query === undefined ||
+    current?.settings === undefined ||
+    isOlder(confirmed.updateTime, current.settings.updateTime)
+  ) {
+    return;
+  }
+  query.setState({ data: { ...current, settings: confirmed } });
+}
+
+/**
  * The update of the changed fields only, so a save does not overwrite
  * newer changes of other fields. Undefined when nothing changed.
  */
@@ -328,6 +359,13 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
   const { t, lang } = useI18n();
   const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
+  const transport = useTransport();
+  const settingsKey = createConnectQueryKey({
+    schema: OrganizationService.method.getOrganizationSettings,
+    input: { organizationId },
+    transport,
+    cardinality: "finite",
+  });
   const profiles = useRunnerProfiles(organizationId);
   const pauseDelayInput = useRef<NumberInputDraft>(null);
   const retentionDaysInput = useRef<NumberInputDraft>(null);
@@ -405,6 +443,7 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
     {
       onSuccess: ({ settings: confirmed }) => {
         if (confirmed !== undefined) {
+          updateCachedSettings(queryClient, settingsKey, confirmed);
           setForm((current) => {
             // A read may already have confirmed a newer update.
             if (isOlder(confirmed.updateTime, current.updateTime)) {

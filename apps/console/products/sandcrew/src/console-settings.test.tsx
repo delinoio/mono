@@ -3355,6 +3355,79 @@ describe("settings", () => {
     expect(save).toHaveProperty("disabled", false);
   });
 
+  test("keeps a confirmed organization settings save across navigation when later reads fail", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let failRead = false;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "UpdateOrganizationSettings") failRead = true;
+        if (method.name === "GetOrganizationSettings" && failRead) {
+          throw new ConnectError("read failed", Code.Unavailable);
+        }
+        return base.unary(method, ...rest);
+      },
+    });
+    const queryClient = testQueryClient();
+    renderConsole(`/orgs/${ACME}/settings/organization`, {
+      transport,
+      queryClient,
+    });
+    const delay = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Pause delay in minutes",
+    });
+    const save = () =>
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: "Save settings",
+      });
+    expect(delay.value).toBe("10");
+    expect(save().disabled).toBe(true);
+
+    await type(delay, "24");
+    await act(async () => fireEvent.blur(delay));
+    expect(save().disabled).toBe(false);
+    await click(save());
+    expect(await screen.findByText("Settings saved")).toBeTruthy();
+    expect(await screen.findByText(/The last refresh failed/)).toBeTruthy();
+    expect(delay.value).toBe("24");
+    expect(save().disabled).toBe(true);
+
+    const nav = screen.getByRole("navigation", { name: "Organization" });
+    await click(within(nav).getByRole("link", { name: "Settings" }));
+    expect(
+      await screen.findByRole("heading", { name: "Your vendor credentials" }),
+    ).toBeTruthy();
+    const userNav = screen.getByRole("navigation", {
+      name: "Organization",
+    });
+    await click(
+      within(userNav).getByRole("link", { name: "Organization settings" }),
+    );
+    const reopened = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Pause delay in minutes",
+    });
+    expect(reopened.value).toBe("24");
+    expect(save().disabled).toBe(true);
+
+    await type(reopened, "10");
+    await act(async () => fireEvent.blur(reopened));
+    expect(save().disabled).toBe(false);
+    await click(save());
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.method === "UpdateOrganizationSettings"),
+      ).toHaveLength(2),
+    );
+    expect(
+      calls.filter((call) => call.method === "UpdateOrganizationSettings")[1]
+        ?.input,
+    ).toMatchObject({
+      settings: { pauseDelay: { seconds: 600n } },
+      updateMask: { paths: ["pause_delay"] },
+    });
+    await waitFor(() => expect(save().disabled).toBe(true));
+  });
+
   test("compares edits with the latest save, even within one second", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const saveSecond = 1_700_000_000n;
