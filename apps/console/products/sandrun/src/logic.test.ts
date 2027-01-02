@@ -921,6 +921,53 @@ describe("runner profile form", () => {
     }
   });
 
+  test("updates the idle TTL comparison message when a maximum TTL is added or removed", () => {
+    const form = {
+      ...emptyProfileForm(),
+      name: "linux-build",
+      workloadKind: WorkloadKind.DEV_SESSION,
+      workspacePath: "/work",
+      idleTtlMinutes: 10081,
+      maxTtlHours: null,
+    };
+    const withoutMax = profileErrorDescriptors(form);
+    expect(withoutMax.idleTtlMinutes?.[0]).toBe(
+      "profiles.form.idleTtlTooLongWithoutMaxTtl",
+    );
+    const added = clearedTtlComparisonError(withoutMax, {
+      ...form,
+      maxTtlHours: 1,
+    });
+    expect(added.idleTtlMinutes?.[0]).toBe("profiles.form.idleTtlTooLong");
+    const removed = clearedTtlComparisonError(added, form);
+    expect(removed.idleTtlMinutes?.[0]).toBe(
+      "profiles.form.idleTtlTooLongWithoutMaxTtl",
+    );
+    expect(
+      updatedTtlErrors(withoutMax, "maxTtlHours", {
+        ...form,
+        maxTtlHours: 1,
+      }).idleTtlMinutes?.[0],
+    ).toBe("profiles.form.idleTtlTooLong");
+    expect(
+      updatedTtlErrors(added, "maxTtlHours", form).idleTtlMinutes?.[0],
+    ).toBe("profiles.form.idleTtlTooLongWithoutMaxTtl");
+
+    // A still-applicable message keeps the existing error object.
+    const withMax = profileErrorDescriptors({
+      ...form,
+      idleTtlMinutes: 100,
+      maxTtlHours: 1,
+    });
+    expect(
+      clearedTtlComparisonError(withMax, {
+        ...form,
+        idleTtlMinutes: 100,
+        maxTtlHours: 0.5,
+      }),
+    ).toBe(withMax);
+  });
+
   test("keeps an idle TTL comparison error while an edited idle TTL still exceeds the maximum", () => {
     const form = {
       ...emptyProfileForm(),
@@ -2335,11 +2382,13 @@ describe("dev session profiles without a maximum TTL", () => {
     expect(errors).toEqual({
       idleTtlMinutes: ["profiles.form.idleTtlTooLongWithoutMaxTtl"],
     });
-    // The error goes away with the idle TTL that caused it, and stays while a
-    // maximum TTL does not help.
+    // The error goes away with the idle TTL that caused it. Adding a maximum
+    // TTL keeps the error and names the maximum rule instead.
     expect(
       clearedTtlComparisonError(errors, { ...long, maxTtlHours: 168 }),
-    ).toBe(errors);
+    ).toEqual({
+      idleTtlMinutes: ["profiles.form.idleTtlTooLong"],
+    });
     expect(
       clearedTtlComparisonError(errors, form).idleTtlMinutes,
     ).toBeUndefined();

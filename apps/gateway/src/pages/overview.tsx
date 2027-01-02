@@ -295,8 +295,11 @@ export function OverviewPage({
           done: true,
           hint:
             mocks > 0
-              ? t("overview.configuredMock", { total, mocks })
-              : t("overview.configured", { total }),
+              ? t("overview.configuredMock", {
+                  total: formatNumber(total),
+                  mocks: formatNumber(mocks),
+                })
+              : t("overview.configured", { total: formatNumber(total) }),
         };
       }
     }

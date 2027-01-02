@@ -230,6 +230,89 @@ test("the customer count caption is grammatical for one customer", async () => {
 });
 
 test.each([
+  ["en", english, "1,001"],
+  ["de", german, "1.001"],
+] as const)(
+  "the Overview and Access summaries use the %s number format",
+  async (lang, catalog, formatted) => {
+    const workspaces = Array.from({ length: 1001 }, (_, index) => ({
+      ID: `w${index}`,
+      Name: `Workspace ${index}`,
+    }));
+    const providers = Array.from({ length: 1001 }, (_, index) => ({
+      Name: `mock-${index}`,
+      Mock: true,
+    }));
+    const credentials = Array.from({ length: 1001 }, (_, index) => ({
+      ID: `c${index}`,
+      Provider: "openai",
+      Status: {
+        LastAttempt: "2026-01-02T00:00:00Z",
+        Verified: true,
+      },
+    }));
+    mockGateway([], [], [], {
+      "identity.list": {
+        Actor: "u",
+        Users: [{ ID: "u" }],
+        Workspaces: workspaces,
+        Permissions: Object.fromEntries(
+          workspaces.map((workspace) => [workspace.ID, ["view"]]),
+        ),
+      },
+      "provider.list": providers,
+      "credential.list": credentials,
+      "usage.get": { Requests: 1001, Tokens: 0, MicroUSD: 0 },
+    });
+    sessionStorage.setItem("delino.gateway.session", "s");
+    await open([lang]);
+
+    expect(
+      await screen.findByText(
+        catalog["overview.configuredMock"]
+          .replace("{total}", formatted)
+          .replace("{mocks}", formatted),
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        catalog["overview.activeCredentialsCount.other"].replace(
+          "{count}",
+          formatted,
+        ),
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        catalog["overview.recorded"].replace("{requests}", formatted),
+      ),
+    ).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: catalog["page.access"] }),
+    );
+    await screen.findByRole("heading", {
+      level: 1,
+      name: catalog["access.access"],
+    });
+    fireEvent.click(
+      screen.getByRole("tab", { name: catalog["access.orgAndWorkspaces"] }),
+    );
+    expect(
+      await screen.findByRole("heading", {
+        level: 2,
+        name: catalog["access.workspaces"].replace("{count}", formatted),
+      }),
+    ).toBeTruthy();
+    cleanup();
+    localStorage.clear();
+    window.history.replaceState(null, "", "/");
+    await open(["en"]);
+  },
+  15_000,
+);
+
+test.each([
   ["ko", korean],
   ["ja", japanese],
 ] as const)(
