@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMutation } from "@connectrpc/connect-query";
+import { useMutation, useTransport } from "@connectrpc/connect-query";
 import {
   type AgentVendor,
   CredentialScope,
@@ -15,7 +15,7 @@ import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { PasswordInput } from "delino-ui/password-input";
 import { Select, SelectOption } from "delino-ui/select";
 import { useId, useRef, useState } from "react";
-import { invalidateServices } from "../api.ts";
+import { allPagesKey, invalidateServices, updateCachedList } from "../api.ts";
 import {
   formatTime,
   allowsCredentialKind,
@@ -132,12 +132,43 @@ function serializeCredentialWrite<T>(
 export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
   const { organizationId, userId } = useOrg();
   const { t, lang } = useI18n();
+  const transport = useTransport();
   const queryClient = useQueryClient();
   const credentials = useVendorCredentials(organizationId);
+  const listKey = allPagesKey(
+    CredentialService.method.listVendorCredentials,
+    { organizationId },
+    transport,
+  );
   const refresh = () => invalidateServices(queryClient, CredentialService);
   const remove = useMutation(CredentialService.method.deleteVendorCredential, {
-    onSuccess: refresh,
+    onSuccess: (_response, { vendorCredentialId }) => {
+      updateCachedList<VendorCredential>(queryClient, listKey, (list) => {
+        const next = list.filter(
+          (credential) => credential.vendorCredentialId !== vendorCredentialId,
+        );
+        return next.length === list.length ? list : next;
+      });
+      return refresh();
+    },
   });
+  const applySaved = (credential: VendorCredential | undefined) => {
+    if (credential !== undefined) {
+      updateCachedList<VendorCredential>(queryClient, listKey, (list) => {
+        const index = list.findIndex(
+          (item) =>
+            item.scope === credential.scope &&
+            item.vendor === credential.vendor &&
+            item.ownerUserId === credential.ownerUserId,
+        );
+        if (index < 0) return [...list, credential];
+        const next = list.slice();
+        next[index] = credential;
+        return next;
+      });
+    }
+    return refresh();
+  };
   const [editing, setEditing] = useState<AgentVendor>();
   const [deleting, setDeleting] = useState<VendorCredential>();
   const organizationScope = scope === CredentialScope.ORGANIZATION;
@@ -240,7 +271,7 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
         scope={scope}
         vendor={editing}
         onClose={() => setEditing(undefined)}
-        onSaved={refresh}
+        onSaved={applySaved}
       />
       <ConfirmDialog
         open={deleting !== undefined && !listUnavailable}
@@ -283,12 +314,12 @@ function CredentialDialog({
   scope: CredentialScope;
   vendor: AgentVendor | undefined;
   onClose: () => void;
-  onSaved: () => unknown;
+  onSaved: (credential: VendorCredential | undefined) => unknown;
 }) {
   const { organizationId, userId } = useOrg();
   const { t } = useI18n();
   const set = useMutation(CredentialService.method.setVendorCredential, {
-    onSuccess: onSaved,
+    onSuccess: ({ credential }) => onSaved(credential),
   });
   const kinds =
     vendor === undefined
