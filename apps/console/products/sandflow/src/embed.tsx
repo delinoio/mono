@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useHostLanguage } from "delino-i18n/react";
-import { HostLanguageBanner } from "delino-ui/app-shell";
+import { AppShellSkeleton, HostLanguageBanner } from "delino-ui/app-shell";
 import { useEffect, useState } from "react";
+import source from "../i18n/messages/en.json";
 import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
 import { Workflows } from "./Workflows.tsx";
 import styles from "./index.css?inline";
@@ -47,10 +48,16 @@ export default function SandFlow(props: Props) {
   useEffect(() => {
     void loadInitialLanguage().then(setInitial);
   }, []);
-  return initial ? (
-    <I18nProvider initial={initial}>
+  return (
+    <>
       <style>{styles}</style>
-      <Workspace {...props} />
-    </I18nProvider>
-  ) : null;
+      {initial ? (
+        <I18nProvider initial={initial}>
+          <Workspace {...props} />
+        </I18nProvider>
+      ) : (
+        <AppShellSkeleton label={source.loading} />
+      )}
+    </>
+  );
 }
