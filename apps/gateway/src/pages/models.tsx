@@ -656,6 +656,15 @@ export function ModelsPage({
                                             row.Replacement ?? "",
                                           ),
                                         },
+                                        ...(retires
+                                          ? {
+                                              initialInstants: {
+                                                "RetiresAt?": String(
+                                                  row.RetiresAt,
+                                                ),
+                                              },
+                                            }
+                                          : {}),
                                       })
                                     }
                                   >

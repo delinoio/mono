@@ -1589,6 +1589,121 @@ test("keeps the submitted workflow for copying when an unchanged save conflicts"
   expect(field(messages.eventName)).toBe("new");
 });
 
+test("shows a save conflict while the runner profile refresh is still pending", async () => {
+  const tab = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+  let head = savedWorkflow("one", "Author A");
+  let holdProfiles = false;
+  let profileReads = 0;
+  let releaseProfiles = () => {};
+  const profileResponse = new Promise<void>((resolve) => {
+    releaseProfiles = resolve;
+  });
+  const client = mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [head] }),
+    listRunnerProfiles: async () => {
+      profileReads += 1;
+      if (holdProfiles) await profileResponse;
+      return { profiles: [{ runnerProfileId: "linux", name: "Linux dev" }] };
+    },
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      head = create(WorkflowSchema, {
+        ...head,
+        revision: 2,
+        name: "Author B",
+        source: "Newer goal",
+      });
+      holdProfiles = true;
+      throw new ConnectError("workflow changed", Code.Aborted);
+    },
+  });
+  await screen.findByRole("heading", { name: "Author A" });
+  tab(messages.edit);
+  await screen.findByText("Linux dev");
+  enter(messages.goal, "Stale draft");
+  tab(messages.save);
+  await screen.findByRole("heading", { name: "Author B" });
+  await waitFor(() => expect(profileReads).toBe(2));
+
+  // The conflict appears as soon as the rejection arrives, while the profile
+  // refresh is still pending.
+  expect(screen.getByText(/\[aborted\] workflow changed/)).toBeTruthy();
+  expect(screen.getByText(messages.saveConflict)).toBeTruthy();
+  expect(field(messages.goal)).toBe("Stale draft");
+  expect(
+    (screen.getByLabelText(messages.goal) as HTMLTextAreaElement).disabled,
+  ).toBe(false);
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+
+  await act(async () => releaseProfiles());
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(screen.getByText(messages.saveConflict)).toBeTruthy();
+  expect(field(messages.goal)).toBe("Stale draft");
+  expect(
+    (screen.getByLabelText(messages.goal) as HTMLTextAreaElement).disabled,
+  ).toBe(false);
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+});
+
+test("finishes a successful save without waiting for the workflow list refresh", async () => {
+  const tab = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+  let head = savedWorkflow("one", "Before");
+  let holdWorkflows = false;
+  let listReads = 0;
+  let releaseList = () => {};
+  const listResponse = new Promise<void>((resolve) => {
+    releaseList = resolve;
+  });
+  const client = mount(<Workflows organizationId="studio" />, {
+    listWorkflows: async () => {
+      listReads += 1;
+      if (holdWorkflows) await listResponse;
+      return { workflows: [head] };
+    },
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      head = create(WorkflowSchema, { ...workflow, revision: 2 });
+      holdWorkflows = true;
+      return { workflow: head };
+    },
+  });
+  await screen.findByRole("heading", { name: "Before" });
+  tab(messages.edit);
+  await screen.findByText("Linux dev");
+  enter(messages.name, "After");
+  tab(messages.save);
+  // The saved workflow opens while the history refresh is still pending.
+  await screen.findByRole("heading", { name: "After" });
+  expect(
+    screen
+      .getByRole("button", { name: messages.runs })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  await screen.findByText(messages.noRuns);
+  await waitFor(() => expect(listReads).toBeGreaterThanOrEqual(2));
+  await act(async () => releaseList());
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(screen.getByRole("heading", { name: "After" })).toBeTruthy();
+  expect(
+    screen
+      .getByRole("button", { name: messages.runs })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+});
+
 test("keeps the latest loaded revision when the open workflow moves off the first page", async () => {
   const workflows = Array.from({ length: 20 }, (_, index) =>
     savedWorkflow(`w${20 - index}`, `Workflow ${20 - index}`),
@@ -6737,6 +6852,211 @@ test("retries the failed workflow page and shows its entries", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("button", { name: messages.more })).toBeNull();
 });
+
+test.each(["workflows", "profiles", "runs"] as const)(
+  "finishes a pending %s page after saving a workflow refreshes the workspace",
+  async (target) => {
+    let releaseContinuation!: () => void;
+    // Workaround: the console tsconfig lib is ES2023, which lacks
+    // Promise.withResolvers.
+    const heldContinuation = new Promise<void>((resolve) => {
+      releaseContinuation = resolve;
+    });
+    let releaseSave!: () => void;
+    // Workaround: the console tsconfig lib is ES2023, which lacks
+    // Promise.withResolvers.
+    const heldSave = new Promise<void>((resolve) => {
+      releaseSave = resolve;
+    });
+    let head = savedWorkflow("w1", "Workflow 1");
+    const workflowRequests: string[] = [];
+    const profileRequests: string[] = [];
+    const runRequests: string[] = [];
+    const saves: number[] = [];
+    const firstWorkflows = () => [
+      head,
+      ...Array.from({ length: 19 }, (_, index) =>
+        savedWorkflow(`w${index + 2}`, `Workflow ${index + 2}`),
+      ),
+    ];
+    const firstProfiles = Array.from({ length: 20 }, (_, index) =>
+      index === 0
+        ? { runnerProfileId: "linux", name: "Linux dev" }
+        : {
+            runnerProfileId: `linux-${index + 1}`,
+            name: `Linux ${index + 1}`,
+          },
+    );
+    const firstRuns = Array.from({ length: 20 }, (_, index) => ({
+      runId: `run-${index + 1}`,
+      status: Status.SUCCEEDED,
+    }));
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: async ({ pageToken }) => {
+        workflowRequests.push(pageToken);
+        if (pageToken === "") {
+          return {
+            workflows: firstWorkflows(),
+            nextPageToken: "workflows-more",
+          };
+        }
+        if (pageToken === "workflows-more") {
+          await heldContinuation;
+          return { workflows: [savedWorkflow("w21", "Workflow 21")] };
+        }
+        throw new ConnectError(
+          "Unexpected workflow page token",
+          Code.InvalidArgument,
+        );
+      },
+      listRunnerProfiles: async ({ pageToken }) => {
+        profileRequests.push(pageToken);
+        if (pageToken === "") {
+          return {
+            profiles: firstProfiles,
+            nextPageToken: "profiles-more",
+          };
+        }
+        if (pageToken === "profiles-more") {
+          await heldContinuation;
+          return {
+            profiles: [{ runnerProfileId: "linux-21", name: "Linux 21" }],
+          };
+        }
+        throw new ConnectError(
+          "Unexpected profile page token",
+          Code.InvalidArgument,
+        );
+      },
+      listRuns: async ({ pageToken }) => {
+        runRequests.push(pageToken);
+        if (pageToken === "") {
+          return { runs: firstRuns, nextPageToken: "runs-more" };
+        }
+        if (pageToken === "runs-more") {
+          await heldContinuation;
+          return { runs: [{ runId: "run-21", status: Status.SUCCEEDED }] };
+        }
+        throw new ConnectError(
+          "Unexpected run page token",
+          Code.InvalidArgument,
+        );
+      },
+      getRun: ({ runId }) => ({
+        run: {
+          organizationId: "studio",
+          runId,
+          status: Status.SUCCEEDED,
+          outputJson: JSON.stringify("result of " + runId),
+        },
+      }),
+      saveWorkflow: async ({ workflow }) => {
+        if (!workflow) throw new Error("missing workflow");
+        saves.push(workflow.revision);
+        if (target === "runs") await heldSave;
+        head = create(WorkflowSchema, {
+          ...workflow,
+          revision: workflow.revision + 1,
+        });
+        return { workflow: head };
+      },
+    });
+    await screen.findByRole("heading", { name: "Workflow 1" });
+    const navigation = screen.getByRole("navigation", {
+      name: messages.workflows,
+    });
+    if (target === "workflows") {
+      fireEvent.click(
+        within(navigation).getByRole("button", { name: messages.more }),
+      );
+      await waitFor(() =>
+        expect(
+          workflowRequests.filter((token) => token === "workflows-more"),
+        ).toHaveLength(1),
+      );
+    }
+    tab(messages.edit);
+    await screen.findByText("Linux dev");
+    if (target === "profiles") {
+      const profile = screen.getByLabelText(messages.profile);
+      const group = profile.closest("div.stack.compact");
+      expect(group).not.toBeNull();
+      fireEvent.click(
+        within(group as HTMLElement).getByRole("button", {
+          name: messages.more,
+        }),
+      );
+      await waitFor(() =>
+        expect(
+          profileRequests.filter((token) => token === "profiles-more"),
+        ).toHaveLength(1),
+      );
+    }
+    enter(messages.name, "Edited");
+    fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    await waitFor(() => expect(saves).toEqual([1]));
+    const history = document.querySelector(".history aside") as HTMLElement;
+    if (target === "runs") {
+      tab(messages.runs);
+      await waitFor(() =>
+        expect(within(history).getByText("run-1")).toBeTruthy(),
+      );
+      fireEvent.click(
+        within(history).getByRole("button", { name: messages.more }),
+      );
+      await waitFor(() =>
+        expect(
+          runRequests.filter((token) => token === "runs-more"),
+        ).toHaveLength(1),
+      );
+      await act(async () => releaseSave());
+    }
+    await screen.findByRole("heading", { name: "Edited" });
+    await waitFor(() => {
+      expect(
+        workflowRequests.filter((token) => token === "").length,
+      ).toBeGreaterThanOrEqual(2);
+      expect(
+        profileRequests.filter((token) => token === "").length,
+      ).toBeGreaterThanOrEqual(2);
+      expect(
+        runRequests.filter((token) => token === "").length,
+      ).toBeGreaterThanOrEqual(2);
+    });
+    await act(async () => releaseContinuation());
+    if (target === "workflows") {
+      await within(navigation).findByRole("button", {
+        name: /Workflow 21/,
+      });
+      expect(
+        within(navigation).queryByRole("button", { name: messages.more }),
+      ).toBeNull();
+    } else if (target === "profiles") {
+      tab(messages.edit);
+      const select = screen.getByLabelText(
+        messages.profile,
+      ) as HTMLSelectElement;
+      await waitFor(() =>
+        expect(
+          Array.from(select.options).some(
+            (option) => option.textContent === "Linux 21",
+          ),
+        ).toBe(true),
+      );
+      const group = select.closest("div.stack.compact");
+      expect(
+        within(group as HTMLElement).queryByRole("button", {
+          name: messages.more,
+        }),
+      ).toBeNull();
+    } else {
+      await within(history).findByText("run-21");
+      expect(
+        within(history).queryByRole("button", { name: messages.more }),
+      ).toBeNull();
+    }
+  },
+);
 
 test("keeps the compact navigation drawer open when retrying a failed workflow list read", async () => {
   stubMatchMedia((query) => query === "(max-width: 900px)");

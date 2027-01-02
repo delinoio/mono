@@ -75,6 +75,9 @@ export type DialogView =
       initial?: Record<string, string>;
       // UTC instants displayed as local dates until the operator edits them.
       initialDates?: Record<string, string>;
+      // UTC instants of prefilled date fields that keep their original offset
+      // when an edited local time falls in a repeated hour.
+      initialInstants?: Record<string, string>;
       // The provider row that an open Delete form selected.
       provider?: Values;
       choices?: Record<string, Choice[]>;
@@ -800,6 +803,9 @@ interface Props {
   // The providers that exist, when the page lists them. Delete opens from this
   // list and stays bound to the opened definition.
   providers?: readonly Values[];
+  // The accounts that exist, when the page lists them. Connect account
+  // rechecks the entered name against this list after a refresh.
+  accounts?: readonly Values[];
   permissions: string[];
   onOpen: (view: DialogView) => void;
   onClose: () => void;
@@ -824,6 +830,7 @@ export function OperationDialog({
   providerKeys,
   models,
   providers,
+  accounts,
   permissions,
   onOpen,
   onClose,
@@ -1172,6 +1179,7 @@ export function OperationDialog({
         op,
         form,
         view.action === "model.set" ? view.initial : undefined,
+        view.initialInstants ?? view.initialDates,
       );
       if (view.action === "team.create" || view.action === "workspace.create") {
         const parent = String(params.Organization ?? params.Team ?? "");
@@ -1393,6 +1401,7 @@ export function OperationDialog({
           ) : view.action === "account.connect" ? (
             <ConnectAccountForm
               session={session}
+              accounts={accounts}
               initial={view.initial}
               pending={pending}
               blocked={workspaceUnavailable}

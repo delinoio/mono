@@ -916,7 +916,7 @@ test("connecting an account sends the key once and clears its input", async () =
   const form = secret.closest("form")!;
   fireEvent.submit(form);
   screen.getByText(
-    "An account with this name already exists. Choose a new name.",
+    "An account with this name already exists. Choose a new name, or close this form and use “Reconnect” to replace its key.",
   );
   expect(sent(calls, "account.connect")).toEqual([]);
 
@@ -948,6 +948,98 @@ test("connecting an account sends the key once and clears its input", async () =
   expect(document.body.innerHTML).not.toContain("private-key");
   expect(JSON.stringify({ ...sessionStorage })).not.toContain("private-key");
   await waitFor(() => expect(sent(calls, "account.usage")).toHaveLength(2));
+});
+
+test("connecting an account rechecks names when a refresh adds an existing account", async () => {
+  let releaseAccounts!: (value: unknown) => void;
+  // Workaround: the gateway tsconfig lib is ES2023, which lacks Promise.withResolvers.
+  const heldAccounts = new Promise<unknown>((resolve) => {
+    releaseAccounts = resolve;
+  });
+  const { calls, results } = openAccounts({
+    "account.usage": {
+      Accounts: [account("red"), account("blue")],
+      Pools: [pool],
+    },
+    "account.connect": { Replaced: false },
+  });
+  await screen.findByRole("heading", { name: "red" });
+  results["account.usage"] = heldAccounts as unknown as Values;
+  fireEvent.click(button("Refresh"));
+  await waitFor(() => expect(sent(calls, "account.usage")).toHaveLength(2));
+
+  fireEvent.click(button("+ Connect account"));
+  await screen.findByRole("option", { name: "OpenCode Go" });
+  enter("Service", "opencode-go");
+  enter("Account name", "third");
+  enter("Key", "inert-placeholder");
+  fireEvent.click(
+    screen.getByLabelText(
+      "This is my own account, and the provider's terms allow this use",
+    ),
+  );
+
+  releaseAccounts({
+    Accounts: [account("third"), account("red"), account("blue")],
+    Pools: [pool],
+  });
+  await screen.findByRole("heading", { name: "third" });
+  fireEvent.submit(screen.getByLabelText("Key").closest("form")!);
+  expect(
+    within(screen.getByRole("dialog")).getByRole("alert").textContent,
+  ).toBe(
+    "An account with this name already exists. Choose a new name, or close this form and use “Reconnect” to replace its key.",
+  );
+  expect(sent(calls, "account.connect")).toEqual([]);
+});
+
+test("Connect account limits the renewal date to years 2000 through 2200", async () => {
+  const { calls } = openAccounts({
+    "account.usage": { Accounts: [], Pools: [] },
+    "account.connect": { Replaced: false },
+  });
+  await screen.findByRole("heading", { name: "No accounts yet" });
+  fireEvent.click(button("+ Connect account"));
+  await screen.findByRole("option", { name: "OpenCode Go" });
+  enter("Service", "opencode-go");
+  enter("Account name", "renewal-1");
+  enter("Pool", "coding-pool");
+  enter("Key", "renewal-key");
+  fireEvent.click(screen.getByText("Optional plan, fee & renewal date"));
+  const renewalLabel = "Next renewal (optional)";
+  const renewal = screen.getByLabelText<HTMLInputElement>(renewalLabel);
+  expect(renewal.min).toBe("2000-01-01");
+  expect(renewal.max).toBe("2200-12-31");
+  fireEvent.click(
+    screen.getByLabelText(
+      "This is my own account, and the provider's terms allow this use",
+    ),
+  );
+
+  for (const invalid of ["1999-12-31", "2201-01-01"]) {
+    enter(renewalLabel, invalid);
+    expect(renewal.value).toBe(invalid);
+    fireEvent.click(button("Connect account"));
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Check Next renewal (optional).",
+    );
+    expect(sent(calls, "account.connect")).toEqual([]);
+  }
+
+  enter(renewalLabel, "2032-04-05");
+  fireEvent.click(button("Connect account"));
+  await waitFor(() =>
+    expect(sent(calls, "account.connect")).toEqual([
+      {
+        Service: "opencode-go",
+        Name: "renewal-1",
+        Pool: "coding-pool",
+        Secret: "renewal-key",
+        OwnAccount: true,
+        Plan: { CycleStart: "2032-04-05T00:00:00Z" },
+      },
+    ]),
+  );
 });
 
 test("changing the subscription clears billing fields and requires a new acknowledgment", async () => {
