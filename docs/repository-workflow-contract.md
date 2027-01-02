@@ -16,7 +16,7 @@ Agent instructions live only in the root `AGENTS.md` file. Scoped `AGENTS.md` fi
 
 ### Validation integrity
 
-Fix the cause of a failing check. A green build alone never justifies weakening assertions, skipping tests, suppressing diagnostics, reducing coverage or relaxing CI requirements. When the check itself is wrong, explain the mismatch with the intended behavior and show how the corrected check still catches regressions. For a bug fix, run a regression test before and after the fix when feasible. Report what could not be verified.
+Fix the cause of failures introduced by the change. Report unrelated failures without modifying unrelated code. A request to identify, organize or register tasks does not authorize their execution. A green build alone never justifies weakening assertions, skipping tests, suppressing diagnostics, reducing coverage or relaxing CI requirements. When the check itself is wrong, explain the mismatch with the intended behavior and show how the corrected check still catches regressions. For a bug fix, run a regression test before and after the fix when feasible. Report what could not be verified.
 
 ## AI commit attribution
 
