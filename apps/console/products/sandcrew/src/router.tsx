@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useAppShellNav } from "delino-ui/app-shell";
 import { isOpenChatMessage, OPEN_CHAT_PROTOCOL } from "./push-click.ts";
 
 /** Stable route IDs of the console contract. */
@@ -166,6 +167,7 @@ export function RouterProvider({
     restored: false,
   }));
   const [search, setSearch] = useState(() => window.location.search);
+  const closeNavigation = useAppShellNav()?.setOpen;
   const currentVisit = useRef(visit);
   const updateVisit = useCallback((pathname: string, restored = false) => {
     // A restored visit is a new visit even when only its query changed, such
@@ -280,6 +282,9 @@ export function RouterProvider({
         port.onmessage = (goEvent) => {
           if ((goEvent.data as { go?: unknown } | null)?.go !== true) return;
           port.onmessage = null;
+          // A committed notification navigation opens the chat while the
+          // compact navigation drawer can cover it and make the page inert.
+          closeNavigation?.(false);
           if (!showsPath()) navigate(path);
           // Confirm the navigation. The worker has already stopped looking for
           // another destination; the confirmation only lets it release the
@@ -293,7 +298,7 @@ export function RouterProvider({
     };
     container.addEventListener("message", onMessage);
     return () => container.removeEventListener("message", onMessage);
-  }, [navigate, mount]);
+  }, [navigate, mount, closeNavigation]);
   const route = useMemo(
     () => mountedRoute(visit.pathname, mount),
     [visit, mount],

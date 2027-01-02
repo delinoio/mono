@@ -16,10 +16,41 @@ export function useCompactViewport(onMediaChange?: () => void): boolean {
 export function useRefresh() {
   const client = useQueryClient();
   return async () => {
+    // Remember pending "Load more" requests before cancelling them. A refresh
+    // only reads pages that were already committed, so without this the
+    // requested continuation would be lost.
+    const continuations = client
+      .getQueryCache()
+      .findAll({
+        predicate: (query) =>
+          query.isActive() &&
+          query.state.fetchStatus !== "idle" &&
+          query.state.fetchMeta?.fetchMore?.direction === "forward",
+      })
+      .map((query) => query.queryKey);
     // Cancel even the initial read. A response begun before an action can
     // otherwise replace a newer result while React Query reuses the request.
     await client.cancelQueries();
     await client.invalidateQueries();
+    // Reissue each requested continuation from the refreshed first page in the
+    // background, so the action that started the refresh does not wait for it
+    // and the owner does not need a second click.
+    for (const queryKey of continuations) {
+      const query = client.getQueryCache().find({ queryKey, exact: true });
+      if (
+        !query ||
+        !query.isActive() ||
+        query.state.status !== "success" ||
+        query.state.fetchStatus !== "idle"
+      )
+        continue;
+      void query
+        .fetch(undefined, {
+          cancelRefetch: false,
+          meta: { fetchMore: { direction: "forward" } },
+        })
+        .catch(() => undefined);
+    }
   };
 }
 
