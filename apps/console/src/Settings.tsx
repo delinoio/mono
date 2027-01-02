@@ -146,6 +146,45 @@ enum ClipboardStatus {
   Failed = "failed",
 }
 
+// Whether the element is an active focus target. A dialog that has closed
+// removes data-open from its content, but a browser or test DOM can report
+// its closing button as active until focus moves out.
+function holdsFocus(element: Element | null): boolean {
+  if (element === null || element === document.body || !element.isConnected) {
+    return false;
+  }
+  const popup = element.closest('[role="dialog"], [role="alertdialog"]');
+  return popup === null || popup.hasAttribute("data-open");
+}
+
+// The first focusable control of a remaining member row, starting at the row
+// that takes the removed or changed row's place.
+function nextMemberControl(
+  list: HTMLUListElement | null,
+  index: number,
+): HTMLElement | null {
+  if (list === null || !list.isConnected) return null;
+  const rows = Array.from(list.children).filter(
+    (child) => child.tagName === "LI",
+  ) as HTMLElement[];
+  for (let rowIndex = Math.max(0, index); rowIndex < rows.length; rowIndex++) {
+    const controls = rows[rowIndex]!.querySelectorAll<HTMLElement>(
+      "button, a[href], input, select, textarea, [tabindex]",
+    );
+    for (const control of controls) {
+      if (
+        control.tabIndex >= 0 &&
+        !control.matches(":disabled") &&
+        control.getAttribute("aria-hidden") !== "true" &&
+        control.closest("[inert]") === null
+      ) {
+        return control;
+      }
+    }
+  }
+  return null;
+}
+
 function QueuedChangeBanner({ onCancel }: { onCancel: () => void }) {
   const { t } = useI18n();
   return (
@@ -499,7 +538,20 @@ export function Settings({
   // refresh is not an outside change to the confirmation.
   const [confirmationExecuting, setConfirmationExecuting] = useState(false);
   const membersHeading = useRef<HTMLHeadingElement>(null);
+  const rosterHeading = useRef<HTMLHeadingElement>(null);
+  const memberListRef = useRef<HTMLUListElement>(null);
   const focusMembersHeadingAfterRetry = useRef(false);
+  // The control that opened the open confirmation and its member row index,
+  // saved so a successful action can restore focus when it removes the row
+  // or the control itself.
+  const confirmationOrigin = useRef<{
+    trigger: HTMLElement;
+    index: number | null;
+  } | null>(null);
+  const pendingConfirmationFocus = useRef<{
+    trigger: HTMLElement;
+    index: number | null;
+  } | null>(null);
   const membersAccessLostKey = useMemo(
     () => [
       "directory",
@@ -718,6 +770,35 @@ export function Settings({
       setConfirmationClosed(false);
     }
   }, [confirmation, confirmationStale]);
+  // A confirmed member action can remove the control that opened its dialog
+  // with the row or role change. The dialog then has nothing to return focus
+  // to and the browser drops it to the document body. Restore it after the
+  // closed dialog has run its own focus return.
+  useLayoutEffect(() => {
+    const request = pendingConfirmationFocus.current;
+    if (!request) return;
+    if (confirmation !== null && !confirmationStale) return;
+    if (request.trigger.isConnected) {
+      pendingConfirmationFocus.current = null;
+      return;
+    }
+    if (holdsFocus(document.activeElement)) {
+      pendingConfirmationFocus.current = null;
+      return;
+    }
+    // A membership role refresh can briefly show the access banner while the
+    // directory and roster settle. Wait for the Members page controls to
+    // return before restoring focus.
+    const list = memberListRef.current;
+    const heading = rosterHeading.current ?? membersHeading.current;
+    if (list === null && heading === null) return;
+    pendingConfirmationFocus.current = null;
+    const target =
+      (request.index === null
+        ? null
+        : nextMemberControl(list, request.index)) ?? heading;
+    target?.focus({ preventScroll: true });
+  });
 
   if (page === "billing") {
     return (
@@ -807,6 +888,15 @@ export function Settings({
 
   if (!members.data && members.isPending) return <SettingsSkeleton />;
 
+  function openConfirmation(
+    next: PendingConfirmation,
+    trigger: HTMLElement,
+    index: number | null,
+  ) {
+    confirmationOrigin.current = { trigger, index };
+    setConfirmation(next);
+  }
+
   async function executeConfirmation() {
     // A click can reach the action before the effect closes a stale dialog.
     if (!confirmation || confirmationStale) return;
@@ -814,6 +904,7 @@ export function Settings({
     setConfirmationExecuting(true);
     try {
       await runConfirmation(confirmation);
+      pendingConfirmationFocus.current = confirmationOrigin.current;
       setConfirmation(null);
     } catch (error) {
       if (error instanceof QueuedChangeCancelled) {
@@ -1481,11 +1572,16 @@ export function Settings({
 
       {members.data ? (
         <Card aria-labelledby="members-list-heading">
-          <h2 id="members-list-heading" className="console-card-subheading">
+          <h2
+            id="members-list-heading"
+            ref={rosterHeading}
+            tabIndex={-1}
+            className="console-card-subheading"
+          >
             {t("organizationMembers", { count: memberCount })}
           </h2>
-          <ul className="console-member-list" role="list">
-            {memberList.map((member) => {
+          <ul className="console-member-list" role="list" ref={memberListRef}>
+            {memberList.map((member, index) => {
               const target = {
                 organizationId,
                 membershipId: member.membershipId,
@@ -1574,11 +1670,15 @@ export function Settings({
                         variant={ButtonVariant.Secondary}
                         size={ButtonSize.Small}
                         disabled={change.isPending}
-                        onClick={() =>
-                          setConfirmation({
-                            kind: ConfirmKind.Transfer,
-                            member,
-                          })
+                        onClick={(event) =>
+                          openConfirmation(
+                            {
+                              kind: ConfirmKind.Transfer,
+                              member,
+                            },
+                            event.currentTarget,
+                            index,
+                          )
                         }
                       >
                         {t("transfer")}
@@ -1594,13 +1694,17 @@ export function Settings({
                         variant={ButtonVariant.Secondary}
                         size={ButtonSize.Small}
                         disabled={change.isPending}
-                        onClick={() =>
-                          setConfirmation({
-                            kind: isSelf
-                              ? ConfirmKind.Leave
-                              : ConfirmKind.Remove,
-                            member,
-                          })
+                        onClick={(event) =>
+                          openConfirmation(
+                            {
+                              kind: isSelf
+                                ? ConfirmKind.Leave
+                                : ConfirmKind.Remove,
+                              member,
+                            },
+                            event.currentTarget,
+                            index,
+                          )
                         }
                       >
                         {isSelf ? t("leave") : t("remove")}
@@ -1724,7 +1828,13 @@ export function Settings({
               <Button
                 variant={ButtonVariant.Danger}
                 disabled={change.isPending}
-                onClick={() => setConfirmation({ kind: ConfirmKind.Delete })}
+                onClick={(event) =>
+                  openConfirmation(
+                    { kind: ConfirmKind.Delete },
+                    event.currentTarget,
+                    null,
+                  )
+                }
               >
                 {t("deleteOrganization")}
               </Button>
@@ -1740,6 +1850,7 @@ export function Settings({
             if (change.isPaused) change.cancelQueued();
             setConfirmation(null);
             setConfirmationFailed(false);
+            confirmationOrigin.current = null;
           }
         }}
       >
