@@ -843,6 +843,43 @@ describe("failed query refreshes", () => {
       expect(screen.getByRole("option", { name: defaultGroup })).toBeTruthy();
     });
 
+    test("keeps Save disabled while the post-rejection group list refreshes", async () => {
+      const fixture = runnerGroupFixture(createMockTransport());
+      const { dialog, save, form, findGroup } = await openGroupDialog(
+        fixture.transport,
+      );
+      const group = await findGroup();
+      await choose(group, selectedGroup);
+
+      // Bravo disappeared on the server, but the cached list still has it.
+      fixture.setGroups([1n]);
+      const hold = fixture.holdLists();
+      await click(save);
+
+      expect(
+        await within(dialog).findByText(/has no such runner group/),
+      ).toBeTruthy();
+      await waitFor(() => expect(hold.hasPendingRequest()).toBe(true));
+      expect((save as HTMLButtonElement).disabled).toBe(true);
+      expect((group as HTMLButtonElement).disabled).toBe(true);
+      await act(async () => {
+        fireEvent.submit(form);
+      });
+      await settle();
+      expect(fixture.updates).toHaveLength(1);
+
+      await act(async () => {
+        await hold.release();
+      });
+      await waitFor(() => expect(group.textContent).toBe(prompt));
+      expect((save as HTMLButtonElement).disabled).toBe(true);
+      expect((group as HTMLButtonElement).disabled).toBe(false);
+      await click(group);
+      expect(screen.queryByRole("option", { name: selectedGroup })).toBeNull();
+      expect(screen.getByRole("option", { name: defaultGroup })).toBeTruthy();
+      expect(fixture.updates).toHaveLength(1);
+    });
+
     test("rejects a submit that races a cached list without the selected group", async () => {
       const fixture = runnerGroupFixture(createMockTransport());
       const { client, save, form, findGroup } = await openGroupDialog(

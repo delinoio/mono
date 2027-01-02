@@ -375,25 +375,38 @@ function RunnerGroupDialog({
     groupsInput,
     { transport },
   );
+  // `undefined` means the user has not touched the picker: it then follows the
+  // installation's current group, so a refresh that reveals another
+  // administrator's change is shown instead of being overwritten by Save. An
+  // explicit choice, or `null` after the chosen group left the list, is kept.
+  const [picked, setPicked] = useState<string | null>();
+  // A rejected group must not be sent again from the stale list. Record the
+  // group list's update count at the rejection; Save stays disabled and the
+  // picker stays locked until a successful list read advances it.
+  const [rejectedListUpdateCount, setRejectedListUpdateCount] =
+    useState<number>();
+  const groupListUpdateCount =
+    queryClient.getQueryState(groupsQueryKey)?.dataUpdateCount ?? 0;
+  const awaitingFreshGroups =
+    rejectedListUpdateCount !== undefined &&
+    groupListUpdateCount <= rejectedListUpdateCount;
   const update = useMutation(GitHubService.method.updateGitHubInstallation, {
     onSuccess: () => invalidateServices(queryClient, GitHubService),
     onError: (error) => {
       // The server rejects a group that no longer exists in the GitHub
       // organization as invalid_argument. The cached group list is then stale
       // for up to its stale time and still offers the dead group, so Save
-      // would send it again. Refresh it without waiting: the render-time
-      // check below clears the selection when the new list omits the group,
-      // and the form dialog shows the rejection meanwhile.
+      // would send it again. Refresh it without waiting and require a new
+      // choice from the refreshed list.
       if (ConnectError.from(error).code === Code.InvalidArgument) {
+        setRejectedListUpdateCount(
+          queryClient.getQueryState(groupsQueryKey)?.dataUpdateCount ?? 0,
+        );
+        setPicked(null);
         void invalidateServices(queryClient, GitHubService);
       }
     },
   });
-  // `undefined` means the user has not touched the picker: it then follows the
-  // installation's current group, so a refresh that reveals another
-  // administrator's change is shown instead of being overwritten by Save. An
-  // explicit choice, or `null` after the chosen group left the list, is kept.
-  const [picked, setPicked] = useState<string | null>();
   const groupId =
     picked === undefined ? String(installation.githubRunnerGroupId) : picked;
   const hasFocusedPicker = useRef(false);
@@ -417,7 +430,10 @@ function RunnerGroupDialog({
     selectedGroup !== undefined &&
     selectedGroup.githubRunnerGroupId === installation.githubRunnerGroupId;
   const submitDisabled =
-    selectedGroup === undefined || showsFullError(groups) || unchanged;
+    awaitingFreshGroups ||
+    selectedGroup === undefined ||
+    showsFullError(groups) ||
+    unchanged;
   if (
     groupId !== null &&
     groups.data !== undefined &&
@@ -497,6 +513,7 @@ function RunnerGroupDialog({
                 label={t("integrations.github.groupDialog.label")}
                 placeholder={t("integrations.github.groupDialog.placeholder")}
                 value={selectedGroup === undefined ? null : groupId}
+                disabled={awaitingFreshGroups}
                 onValueChange={setPicked}
               >
                 {data.runnerGroups.map((g) => (

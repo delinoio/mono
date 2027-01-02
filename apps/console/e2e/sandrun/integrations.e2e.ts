@@ -927,7 +927,9 @@ describe("integrations", () => {
     await screen.getByRole("option", "sandrun-private · selected").tap();
 
     await browser.evaluate(async () => {
-      await window.sandrunRunnerGroupFixture.setGroups([1n]);
+      const fixture = window.sandrunRunnerGroupFixture;
+      await fixture.setGroups([1n]);
+      fixture.listHold = fixture.holdLists();
       return null;
     });
     await save.tap();
@@ -935,6 +937,34 @@ describe("integrations", () => {
     await expect(dialog.getByRole("alert")).toContainText(
       "has no such runner group",
     );
+    await expect(save).toBeDisabled();
+    expect(
+      await browser.evaluate(async () => {
+        const fixture = window.sandrunRunnerGroupFixture;
+        const hold = fixture.listHold!;
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          if (hold.hasPendingRequest()) break;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        if (!hold.hasPendingRequest()) {
+          throw new Error("runner group refresh is not pending");
+        }
+        const form = document.querySelector<HTMLFormElement>(
+          '[role="dialog"] form',
+        )!;
+        form.dispatchEvent(
+          new SubmitEvent("submit", { bubbles: true, cancelable: true }),
+        );
+        return fixture.updates.length;
+      }),
+    ).toBe(1);
+    await browser.evaluate(async () => {
+      const fixture = window.sandrunRunnerGroupFixture;
+      const hold = fixture.listHold!;
+      fixture.listHold = undefined;
+      await hold.release();
+      return null;
+    });
     await expect(group).toHaveText("Choose a runner group");
     await expect(save).toBeDisabled();
     await app.screenshot("runner-group-rejected-refreshed");
