@@ -29,6 +29,7 @@ import {
   OWNER,
   VIEWER,
 } from "./testing/fake-api.ts";
+import { deferNextCall } from "./testing/form-submit-deferral.ts";
 import { toast } from "delino-ui/toast";
 import { renderApp, settle } from "./testing/render.tsx";
 
@@ -225,6 +226,52 @@ describe("invoices", () => {
     expect(document.querySelector(".notice-error")).toBeNull();
     expect(screen.queryByRole("button", SIGN_IN)).toBeNull();
   });
+
+  test.each([false, true])(
+    "an older invoice failure closes its tab silently (visit Usage and go back: %s)",
+    async (visitUsage) => {
+      const stub = stubWindowOpen();
+      restoreWindowOpen = stub.restore;
+      const { api } = await renderAccount(OWNER, (fake) => {
+        const account = fake.accounts.get(ACCOUNT_ID)!;
+        addInvoices(account, 1);
+        account.usage = [];
+        account.ledger = [];
+      });
+      await openTab("Invoices");
+      const held = deferNextCall(api, "GetInvoiceUrl");
+      try {
+        await click(await screen.findByRole("button", { name: /txn_top1/ }));
+        expect(calls(api, "GetInvoiceUrl")).toHaveLength(1);
+        if (visitUsage) {
+          await openTab("Usage");
+          expect(screen.queryByRole("list", { name: "Invoices" })).toBeNull();
+          await act(async () => {
+            window.history.back();
+          });
+        }
+        const latest = "Second invoice is not ready.";
+        api.failNext.set(
+          "GetInvoiceUrl",
+          new ConnectError(latest, Code.FailedPrecondition),
+        );
+        await click(await screen.findByRole("button", { name: /txn_inv0001/ }));
+        await expectToast(latest);
+        expect(stub.tabs.map((tab) => tab.closeCalls)).toEqual([0, 1]);
+
+        const older = "First invoice is not ready.";
+        await act(async () => {
+          held.fail(new ConnectError(older, Code.FailedPrecondition));
+        });
+        await settle(60);
+        expect(stub.tabs.map((tab) => tab.closeCalls)).toEqual([1, 1]);
+        expect(stub.tabs.map((tab) => tab.replaced)).toEqual([[], []]);
+        expectNoToast(older);
+      } finally {
+        held.release();
+      }
+    },
+  );
 
   test("a slow success of an older open keeps the notice of a newer failed open", async () => {
     const stub = stubWindowOpen();
