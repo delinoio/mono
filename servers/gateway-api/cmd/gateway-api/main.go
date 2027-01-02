@@ -217,7 +217,6 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, cfg); err != nil {
-		slog.Error("gateway_server_failed", "stage", err)
 		os.Exit(1)
 	}
 }
@@ -242,17 +241,28 @@ func listenAPI(ctx context.Context, addr string) (net.Listener, error) {
 	return (&net.ListenConfig{}).Listen(ctx, network, addr)
 }
 
-func run(ctx context.Context, c config) error {
-	tel, err := telemetry.New(ctx, telemetry.Options{ServiceName: "gateway-api", Level: slog.LevelInfo})
-	if err != nil {
-		return errors.New("telemetry")
-	}
-	slog.SetDefault(tel.Logger)
+func run(ctx context.Context, c config) (runErr error) {
+	var tel *telemetry.Telemetry
+	// Log the final failure before telemetry shuts down. After telemetry
+	// setup, shutdown stops the OTLP log provider and the error reporter, so
+	// a record written later reaches only stdout.
 	defer func() {
+		if runErr != nil {
+			slog.Error("gateway_server_failed", "stage", runErr)
+		}
+		if tel == nil {
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), telemetry.ShutdownTimeout)
 		defer cancel()
 		_ = tel.Shutdown(ctx)
 	}()
+	var err error
+	tel, err = telemetry.New(ctx, telemetry.Options{ServiceName: "gateway-api", Level: slog.LevelInfo})
+	if err != nil {
+		return errors.New("telemetry")
+	}
+	slog.SetDefault(tel.Logger)
 	shutdown, err := monitor.Init(ctx)
 	if err != nil {
 		return errors.New("tracing")
