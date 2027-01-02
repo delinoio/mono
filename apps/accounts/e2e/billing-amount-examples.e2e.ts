@@ -33,12 +33,12 @@ describe("localized billing amount examples", () => {
       const example = "25,000";
       const invalid = "25,00";
       const message = messages["validation.amountInvalid"];
-      expect(message).toContain(example);
       // Every amount field also shows the accepted input syntax with an
       // example that its validator accepts, next to limits that stay in the
       // language's own display format.
       const topUpExample = example;
       const capExample = "10,000,000";
+      expect(message).toContain(capExample);
       const syntax = (typed: string) =>
         messages["amount.inputSyntax"].replace("{example}", typed);
       // The UI SDK copies each field error and toast into a hidden live region
