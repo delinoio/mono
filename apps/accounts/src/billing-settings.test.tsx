@@ -86,7 +86,9 @@ describe("settings", () => {
       [threshold, amount, cap].map(
         (field) => field.getAttribute("aria-invalid") === "true",
       );
-    await click(within(form).getByRole("button", { name: "Save" }));
+    await click(
+      within(form).getByRole("button", { name: "Save Automatic top-up" }),
+    );
     expect(invalid()).toEqual([true, true, true]);
 
     await type(threshold, "10000");
@@ -121,7 +123,9 @@ describe("settings", () => {
     });
     const cap = screen.getByRole("textbox", { name: "Monthly cap (credits)" });
     const form = threshold.closest("form")!;
-    const save = within(form).getByRole("button", { name: "Save" });
+    const save = within(form).getByRole("button", {
+      name: "Save Automatic top-up",
+    });
     await type(threshold, "9990");
     await type(amount, "24990");
     await click(save);
@@ -242,7 +246,9 @@ describe("settings", () => {
     });
     const cap = screen.getByRole("textbox", { name: "Monthly cap (credits)" });
     const form = threshold.closest("form")!;
-    const save = within(form).getByRole("button", { name: "Save" });
+    const save = within(form).getByRole("button", {
+      name: "Save Automatic top-up",
+    });
     await type(threshold, "10000");
     await type(amount, "15000000");
     await type(cap, "20000000");
@@ -283,7 +289,9 @@ describe("settings", () => {
     await type(cap, "20000000");
 
     await click(
-      within(threshold.closest("form")!).getByRole("button", { name: "Save" }),
+      within(threshold.closest("form")!).getByRole("button", {
+        name: "Save Automatic top-up",
+      }),
     );
 
     expect(amount.getAttribute("aria-invalid")).toBe("true");
@@ -306,7 +314,7 @@ describe("settings", () => {
     });
     const cap = screen.getByRole("textbox", { name: "Monthly cap (credits)" });
     const save = within(threshold.closest("form")!).getByRole("button", {
-      name: "Save",
+      name: "Save Automatic top-up",
     });
     await type(threshold, "99999999999999000");
     await type(amount, "25000");
@@ -338,7 +346,7 @@ describe("settings", () => {
       name: "Alert threshold (credits)",
     });
     const save = within(input.closest("form")!).getByRole("button", {
-      name: "Save",
+      name: "Save Low-balance alert",
     });
     await type(input, "9223372036854780");
     await click(save);
@@ -357,7 +365,7 @@ describe("settings", () => {
     });
     expect((input as HTMLInputElement).value).toBe("10000");
     const save = within(input.closest("form")!).getByRole("button", {
-      name: "Save",
+      name: "Save Low-balance alert",
     });
     await type(input, "-1");
     await click(save);
@@ -390,7 +398,7 @@ describe("settings", () => {
         }) as HTMLInputElement
       ).disabled,
     ).toBe(true);
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Save / })).toBeNull();
     expect(
       screen.getAllByText("Only owners and admins can change these settings.")
         .length,

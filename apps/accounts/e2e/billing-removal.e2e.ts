@@ -236,7 +236,7 @@ describe("billing account removal navigation", () => {
         failDetailAfterDeletion: true,
       });
       const settingsPath = `${path}/settings`;
-      const save = screen.getByRole("button", "Save", { exact: true });
+      const save = screen.getByRole("button", { name: /^Save / });
       const name = screen.getByRole("textbox", "Billing account name");
       const deleteButton = screen.getByRole("button", deletion.label);
       try {
