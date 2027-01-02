@@ -9,6 +9,7 @@ import { useMemo } from "react";
 import { ApiProviders } from "../../../src/shared/api-providers.tsx";
 import { AnswerRetryProvider } from "./answer-retry.tsx";
 import { ChatSubmissionProvider } from "./chat-submission.tsx";
+import { MessageRetryProvider } from "./message-retry.tsx";
 import { createQueryClient } from "./api.ts";
 import {
   AuthContextProvider,
@@ -90,14 +91,16 @@ export function Console({
       queryClient={client}
     >
       <AnswerRetryProvider>
-        <ChatSubmissionProvider>
-          <NewSessionDraftProvider>
-            <RouterProvider>
-              <Toasts />
-              <Routes config={config} />
-            </RouterProvider>
-          </NewSessionDraftProvider>
-        </ChatSubmissionProvider>
+        <MessageRetryProvider>
+          <ChatSubmissionProvider>
+            <NewSessionDraftProvider>
+              <RouterProvider>
+                <Toasts />
+                <Routes config={config} />
+              </RouterProvider>
+            </NewSessionDraftProvider>
+          </ChatSubmissionProvider>
+        </MessageRetryProvider>
       </AnswerRetryProvider>
     </ApiProviders>
   );

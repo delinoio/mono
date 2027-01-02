@@ -2981,6 +2981,77 @@ describe("chat view", () => {
     expect(sent[2]!.clientMessageId).not.toBe(sent[0]!.clientMessageId);
   });
 
+  test("reuses the failed message ID after leaving and reopening the chat", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const sent: { clientMessageId: string; text: string }[] = [];
+    let failing = true;
+    const transport: Transport = {
+      ...base,
+      async unary(method, signal, timeout, header, input, contextValues) {
+        if (method.name === SessionService.method.sendMessage.name) {
+          sent.push(input as { clientMessageId: string; text: string });
+          if (failing) {
+            throw new ConnectError("service unavailable", Code.Unavailable);
+          }
+        }
+        return base.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+      },
+    };
+    renderConsole(chatPath, { transport });
+    const message = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message",
+    });
+    await waitFor(() => expect(message.disabled).toBe(false));
+    const text = "Explain the fix";
+    await type(message, text);
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(message.value).toBe(text);
+    expect(
+      screen.getByText(
+        "SandCrew is not available right now. Try again in a moment. (unavailable)",
+      ),
+    ).toBeTruthy();
+
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]!.clientMessageId).toBe(sent[0]!.clientMessageId);
+
+    await click(screen.getByRole("link", { name: "Sessions" }));
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`);
+    await act(async () => {
+      window.history.back();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(window.location.pathname).toBe(chatPath);
+    const reopened = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message",
+    });
+    await waitFor(() => expect(reopened.disabled).toBe(false));
+    await type(reopened, text);
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2]!.text).toBe(text);
+    expect(sent[2]!.clientMessageId).toBe(sent[0]!.clientMessageId);
+
+    failing = false;
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sent).toHaveLength(4));
+    expect(sent[3]!.clientMessageId).toBe(sent[0]!.clientMessageId);
+    await waitFor(() => expect(reopened.value).toBe(""));
+    await type(reopened, text);
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sent).toHaveLength(5));
+    expect(sent[4]!.clientMessageId).not.toBe(sent[0]!.clientMessageId);
+  });
+
   test("reuses the ID of an earlier failed send after another send fails", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const sent: { clientMessageId: string; text: string }[] = [];
