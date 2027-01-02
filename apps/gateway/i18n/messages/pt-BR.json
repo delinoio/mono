@@ -1114,6 +1114,7 @@
   "priceReview.sourceUpdated": "{source} · atualizado: {time}",
   "priceReview.sourceProvider": "Provedor",
   "priceReview.loadFailed": "Não foi possível verificar mudanças de preço. {reason}",
+  "priceReview.checkingForPriceChanges": "Verificando mudanças de preço…",
   "priceReview.theNewPriceOfIs": "O novo preço para {model} de {provider} já está em vigor.",
   "priceReview.keepsItsCurrentPrice": "O preço atual para {model} de {provider} foi mantido.",
   "priceReview.priceChangesToReview": "Mudanças de preço a revisar",

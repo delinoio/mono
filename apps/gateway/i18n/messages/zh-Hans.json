@@ -1114,6 +1114,7 @@
   "priceReview.sourceUpdated": "{source} · 更新时间：{time}",
   "priceReview.sourceProvider": "提供商",
   "priceReview.loadFailed": "无法检查价格变更。{reason}",
+  "priceReview.checkingForPriceChanges": "正在检查价格变更…",
   "priceReview.theNewPriceOfIs": "{provider} 的 {model} 新价格已生效。",
   "priceReview.keepsItsCurrentPrice": "已保留 {provider} 的 {model} 当前价格。",
   "priceReview.priceChangesToReview": "待审核的价格变更",
