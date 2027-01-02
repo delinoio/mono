@@ -396,6 +396,34 @@ describe("settings", () => {
     expect(screen.getByRole("heading", { name: "Notifications" })).toBeTruthy();
   });
 
+  test("adds a history entry for another user settings category and restores it on Back", async () => {
+    const transport = createMockTransport({ agentStepMs: 5 });
+    renderConsole(`/orgs/${ACME}/sessions`, { transport });
+    const nav = await screen.findByRole("navigation", { name: "Organization" });
+    await click(within(nav).getByRole("link", { name: "Settings" }));
+    await screen.findByRole("heading", { level: 1, name: "Settings" });
+    const tabs = screen.getByRole("radiogroup", { name: "Settings category" });
+    const before = window.history.length;
+
+    await click(within(tabs).getByRole("radio", { name: "Notifications" }));
+    expect(window.location.search).toBe("?tab=notifications");
+    expect(window.history.length).toBe(before + 1);
+
+    await click(within(tabs).getByRole("radio", { name: "Session secrets" }));
+    expect(window.location.search).toBe("?tab=secrets");
+    expect(window.history.length).toBe(before + 2);
+
+    await act(async () => {
+      window.history.back();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(window.location.search).toBe("?tab=notifications");
+    expect(screen.getByRole("heading", { name: "Notifications" })).toBeTruthy();
+    expect(
+      screen.queryByRole("heading", { name: "Session secrets" }),
+    ).toBeNull();
+  });
+
   test("saves a vendor credential without showing or storing its value", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),
