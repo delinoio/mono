@@ -6,6 +6,7 @@ import {
   BadgeTone,
   formatCompactTokens,
   formatMicroUSD,
+  formatNumber,
   formatPerMillionUSD,
 } from "../format";
 import { attemptOrder, candidateWeight } from "../alias-route-order";
@@ -498,7 +499,9 @@ export function AliasesPage({
                           const candidate = candidateWeight(route, routes);
                           const weight =
                             candidate !== null
-                              ? t("aliases.weight", { weight: candidate })
+                              ? t("aliases.weight", {
+                                  weight: formatNumber(candidate),
+                                })
                               : idx === 0
                                 ? t("common.n1Primary")
                                 : t("aliases.fallback", { number: idx + 1 });
