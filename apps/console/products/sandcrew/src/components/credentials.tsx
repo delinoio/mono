@@ -124,6 +124,11 @@ function serializeCredentialWrite<T>(
   return result;
 }
 
+type EditingCredential = {
+  vendor: AgentVendor;
+  kind: VendorCredentialKind | undefined;
+};
+
 /**
  * The vendor credentials of one scope: the user's own credentials or the
  * organization credentials. Values are write-only: the section shows only
@@ -138,7 +143,7 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
   const remove = useMutation(CredentialService.method.deleteVendorCredential, {
     onSuccess: refresh,
   });
-  const [editing, setEditing] = useState<AgentVendor>();
+  const [editing, setEditing] = useState<EditingCredential>();
   const [deleting, setDeleting] = useState<VendorCredential>();
   const organizationScope = scope === CredentialScope.ORGANIZATION;
   // Follow the selected credential in the current list. QueryBoundary
@@ -216,7 +221,7 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
                     <Button
                       size={ButtonSize.Small}
                       variant={ButtonVariant.Secondary}
-                      onClick={() => setEditing(vendor)}
+                      onClick={() => setEditing({ vendor, kind: own?.kind })}
                       aria-label={t(
                         own === undefined
                           ? "credentials.setLabel"
@@ -249,7 +254,8 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
       </QueryBoundary>
       <CredentialDialog
         scope={scope}
-        vendor={editing}
+        vendor={editing?.vendor}
+        initialKind={editing?.kind}
         onClose={() => setEditing(undefined)}
         onSaved={refresh}
       />
@@ -291,11 +297,13 @@ type CredentialFile =
 function CredentialDialog({
   scope,
   vendor,
+  initialKind,
   onClose,
   onSaved,
 }: {
   scope: CredentialScope;
   vendor: AgentVendor | undefined;
+  initialKind: VendorCredentialKind | undefined;
   onClose: () => void;
   onSaved: () => unknown;
 }) {
@@ -318,7 +326,12 @@ function CredentialDialog({
   // Counts file selections and resets. A file read applies only when no
   // newer selection, kind change or dismissal happened while it ran.
   const fileReads = useRef(0);
-  const selected = kind !== undefined && kinds.includes(kind) ? kind : kinds[0];
+  const defaultKind =
+    initialKind !== undefined && kinds.includes(initialKind)
+      ? initialKind
+      : kinds[0];
+  const selected =
+    kind !== undefined && kinds.includes(kind) ? kind : defaultKind;
   const isFile = selected === VendorCredentialKind.CODEX_AUTH_JSON;
   const fileError = file?.status === "failed" ? file.error : error;
 
