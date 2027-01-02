@@ -698,14 +698,32 @@ export function CreateSandboxDialog({
   // explanation of the locked view instead of leaving the dialog.
   const explanation = useRef<HTMLDivElement>(null);
   const focusExplanation = useRef(false);
+  // The request whose explanation this opening already brought into view.
+  const shownExplanationKey = useRef<string | undefined>(undefined);
   // Returning to the draft removes the focused button too, so the focus moves
   // back to the notice of the reviewed request.
   const earlierNotices = useRef<HTMLDivElement>(null);
   const focusEarlierKey = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (focusExplanation.current) {
-      focusExplanation.current = false;
-      explanation.current?.focus();
+    if (!open) shownExplanationKey.current = undefined;
+    let reveal = focusExplanation.current;
+    focusExplanation.current = false;
+    if (
+      open &&
+      recovering &&
+      attempt !== undefined &&
+      shownExplanationKey.current !== attempt.key
+    ) {
+      shownExplanationKey.current = attempt.key;
+      reveal = true;
+    }
+    if (reveal) {
+      const node = explanation.current;
+      // The outcome arrives after the form locks, also when Enter submitted
+      // from the top of the form. Put the explanation at the top of the panel
+      // so the recovery action below it stays in view too.
+      node?.focus({ preventScroll: true });
+      node?.scrollIntoView({ block: "start" });
     }
     const key = focusEarlierKey.current;
     if (key === undefined) return;
@@ -715,7 +733,7 @@ export function CreateSandboxDialog({
     );
     // An expired request has no review button, so its notice takes the focus.
     (notice?.querySelector("button") ?? notice)?.focus();
-  }, [shownKey]);
+  }, [open, shownKey, recovering, attempt]);
   const review = (item: CreateAttempt) => {
     if (createReplayRemainingMs(item) <= 0) {
       store.update(organizationId, item.key, expire);
@@ -754,6 +772,7 @@ export function CreateSandboxDialog({
       errorResetKey={
         attempt?.status === CreateStatus.Pending ? undefined : shownKey
       }
+      revealError
       submitLabel={
         recovering ? t("sandboxes.createDialog.retry") : t("common.create")
       }

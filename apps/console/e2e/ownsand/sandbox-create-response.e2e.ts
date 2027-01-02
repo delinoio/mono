@@ -16,10 +16,75 @@ type CreateResponse =
   | "held"
   | "held-valid"
   | "valid"
+  | "invalid"
   | "lost"
   | "lost-twice"
   | "lost-unauthenticated"
   | "lost-invalid";
+
+// A type alias, not an interface, so the object is a JSON value that
+// `browser.evaluate` can return.
+type BoxView = {
+  visible: boolean;
+  top: number;
+  bottom: number;
+};
+
+type OutcomeView = {
+  notice: BoxView;
+  retry: BoxView & { present: boolean };
+  panel: { top: number; bottom: number; scrollTop: number };
+};
+
+/**
+ * Waits until the dialog panel stops moving and reports whether the outcome
+ * notice and the retry action sit inside the visible part of the panel.
+ * Evaluated in the page, so it cannot capture local variables.
+ */
+async function settledOutcomeView(): Promise<OutcomeView> {
+  const panel = document.querySelector<HTMLElement>(".dui-dialog-content");
+  if (panel === null) {
+    const empty = { visible: false, top: -1, bottom: -1 };
+    return {
+      notice: empty,
+      retry: { ...empty, present: false },
+      panel: { top: 0, bottom: 0, scrollTop: 0 },
+    };
+  }
+  for (let still = 0; still < 2;) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const moving = panel
+      .getAnimations({ subtree: true })
+      .some((animation) => animation.playState !== "finished");
+    still = moving ? 0 : still + 1;
+  }
+  const port = panel.getBoundingClientRect();
+  const viewOf = (element: HTMLElement | null): BoxView => {
+    if (element === null) return { visible: false, top: -1, bottom: -1 };
+    const box = element.getBoundingClientRect();
+    return {
+      visible:
+        box.width > 0 &&
+        box.height > 0 &&
+        box.top >= Math.max(port.top, 0) - 0.5 &&
+        box.bottom <= Math.min(port.bottom, window.innerHeight) + 0.5 &&
+        box.left >= Math.max(port.left, 0) - 0.5 &&
+        box.right <= Math.min(port.right, window.innerWidth) + 0.5,
+      top: box.top,
+      bottom: box.bottom,
+    };
+  };
+  const buttons = [...panel.querySelectorAll<HTMLButtonElement>("button")];
+  const retry =
+    buttons.find(
+      (button) => button.textContent?.trim() === "Retry original request",
+    ) ?? null;
+  return {
+    notice: viewOf(panel.querySelector<HTMLElement>('[role="alert"]')),
+    retry: { present: retry !== null, ...viewOf(retry) },
+    panel: { top: port.top, bottom: port.bottom, scrollTop: panel.scrollTop },
+  };
+}
 
 interface ListOptions {
   hold?: { organizationId: string; includeEnded: boolean };
@@ -511,4 +576,62 @@ describe("sandbox create replies", () => {
       await app.screenshot("sandbox-list-other-organization");
     },
   );
+
+  for (const width of [320, 390] as const) {
+    createSandbox(
+      `brings an uncertain create outcome and retry into view after Enter at ${width} by 590`,
+      async ({ app, browser, screen, fixture }) => {
+        await browser.setViewport({ width, height: 590 });
+        await fixture.open("lost");
+        const dialog = screen.getByRole("dialog", "Create a sandbox");
+        const vcpus = dialog.getByLabel("vCPUs");
+        await vcpus.focus();
+        await browser.evaluate(() => {
+          const panel = document.querySelector<HTMLElement>(
+            ".dui-dialog-content",
+          );
+          if (panel !== null) panel.scrollTop = 0;
+          return true;
+        });
+        await browser.keyboard.press("Enter");
+
+        const alert = dialog.getByRole("alert");
+        await expect(alert).toContainText("The sandbox may have been created.");
+        await expect(dialog.getByLabel("vCPUs")).toBeDisabled();
+        const view = await browser.evaluate(settledOutcomeView);
+        expect(view.notice.visible, JSON.stringify(view)).toBe(true);
+        expect(view.retry.present, JSON.stringify(view)).toBe(true);
+        expect(view.retry.visible, JSON.stringify(view)).toBe(true);
+        await app.screenshot(`sandbox-create-uncertain-view-${width}x590`);
+      },
+    );
+
+    createSandbox(
+      `brings a definitive create rejection into view after Enter at ${width} by 590`,
+      async ({ app, browser, screen, fixture }) => {
+        await browser.setViewport({ width, height: 590 });
+        await fixture.open("invalid");
+        const dialog = screen.getByRole("dialog", "Create a sandbox");
+        const vcpus = dialog.getByLabel("vCPUs");
+        await vcpus.focus();
+        await browser.evaluate(() => {
+          const panel = document.querySelector<HTMLElement>(
+            ".dui-dialog-content",
+          );
+          if (panel !== null) panel.scrollTop = 0;
+          return true;
+        });
+        await browser.keyboard.press("Enter");
+
+        const alert = dialog.getByRole("alert");
+        await expect(alert).toContainText("Change the team label.");
+        await expect(dialog.getByLabel("vCPUs")).toBeEnabled();
+        const view = await browser.evaluate(settledOutcomeView);
+        expect(view.notice.visible, JSON.stringify(view)).toBe(true);
+        expect(view.retry.present, JSON.stringify(view)).toBe(false);
+        expect(await fixture.creates()).toEqual([]);
+        await app.screenshot(`sandbox-create-rejection-view-${width}x590`);
+      },
+    );
+  }
 });

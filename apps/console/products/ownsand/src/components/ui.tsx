@@ -805,6 +805,7 @@ export function FormDialog({
   wide = false,
   submitDisabled = false,
   errorResetKey,
+  revealError = false,
 }: {
   open: boolean;
   title: string;
@@ -819,6 +820,12 @@ export function FormDialog({
    * is not shown on the new one.
    */
   errorResetKey?: string;
+  /**
+   * Brings a new submission error notice into view and moves focus to it.
+   * Use it when a long form can leave the notice below the visible part of the
+   * dialog panel.
+   */
+  revealError?: boolean;
   /** A wider panel for forms with several fields per row. */
   wide?: boolean;
   /**
@@ -840,6 +847,8 @@ export function FormDialog({
 }) {
   const { t } = useI18n();
   const [error, setError] = useState<unknown>();
+  const errorNotice = useRef<HTMLDivElement>(null);
+  const revealErrorNotice = useRef(false);
   const [shownErrorResetKey, setShownErrorResetKey] = useState(errorResetKey);
   const errorResetKeyRef = useRef(errorResetKey);
   errorResetKeyRef.current = errorResetKey;
@@ -871,6 +880,7 @@ export function FormDialog({
       // This closure holds the reset key of the submitted request. If an edit
       // changed the key while the request ran, the failure is outdated.
       if (mine.isCurrent() && errorResetKeyRef.current === errorResetKey) {
+        revealErrorNotice.current = revealError;
         setError(e);
       }
     } finally {
@@ -879,6 +889,15 @@ export function FormDialog({
       if (mine.isCurrent()) setPending(false);
     }
   };
+  useEffect(() => {
+    if (!revealErrorNotice.current) return;
+    revealErrorNotice.current = false;
+    const notice = errorNotice.current;
+    if (notice === null) return;
+    // Center the notice so its message and the actions below it are visible.
+    notice.focus({ preventScroll: true });
+    notice.scrollIntoView({ block: "center" });
+  }, [error]);
   return (
     <Dialog
       open={open}
@@ -899,7 +918,11 @@ export function FormDialog({
         ) : null}
         <form ref={formRef} className="form" onSubmit={submit} noValidate>
           {typeof children === "function" ? children({ pending }) : children}
-          {error !== undefined ? <ErrorNotice error={error} /> : null}
+          {error !== undefined ? (
+            <div ref={errorNotice} className="form-error" tabIndex={-1}>
+              <ErrorNotice error={error} />
+            </div>
+          ) : null}
           <DialogActions>
             <DialogClose>{t("common.cancel")}</DialogClose>
             <Button type="submit" disabled={pending || submitDisabled}>
