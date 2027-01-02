@@ -3541,6 +3541,125 @@ test("reports an invitation that expires while Members is open", async () => {
   }
 });
 
+test("discards invitations when the viewer is demoted and does not restore them on promotion", async () => {
+  const admin = {
+    membershipId: "admin-membership",
+    userId: "viewer",
+    role: OrganizationRole.ADMIN,
+  };
+  let currentMembership = admin;
+  let invitations: { email: string; invitationId: string }[] = [];
+  let directoryReads = 0;
+  let rosterReads = 0;
+  let invitationReads = 0;
+  let holdInvitations = false;
+  let releaseInvitations = () => {};
+  const delayedInvitations = new Promise<void>((resolve) => {
+    releaseInvitations = resolve;
+  });
+  using write = rs.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const directoryKey = ["directory", "viewer"];
+  const memberKey = [
+    "directory",
+    "viewer",
+    team.organizationId,
+    "members",
+    admin.membershipId,
+  ];
+  mount("/orgs/studio/settings/members", {
+    listOrganizations: () => {
+      directoryReads += 1;
+      return {
+        organizations: [personal, { ...team, membership: currentMembership }],
+      };
+    },
+    listOrganizationMembers: () => {
+      rosterReads += 1;
+      return { members: [currentMembership] };
+    },
+    listOrganizationInvitations: async () => {
+      invitationReads += 1;
+      if (holdInvitations) await delayedInvitations;
+      return { invitations };
+    },
+    inviteOrganizationMember: ({ email }) => {
+      const invitationId = "guest-invitation";
+      invitations = [{ email: email.toLowerCase(), invitationId }];
+      return { invitationId };
+    },
+  });
+  fireEvent.change(await screen.findByLabelText(messages.email), {
+    target: { value: "guest@example.test" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: messages.inviteMember }));
+  const region = await screen.findByRole("region", {
+    name: "guest@example.test",
+  });
+  expect(
+    within(region).getByRole<HTMLInputElement>("textbox", {
+      name: messages.inviteLink,
+    }).value,
+  ).toBe(`${window.location.origin}/invite/guest-invitation`);
+  await waitFor(() => expect(directoryReads).toBeGreaterThanOrEqual(2));
+  await waitFor(() => expect(rosterReads).toBeGreaterThanOrEqual(2));
+  const beforeDemotion = {
+    directory: directoryReads,
+    roster: rosterReads,
+  };
+
+  // Accounts deletes the demoted administrator's outstanding invitations.
+  currentMembership = { ...admin, role: OrganizationRole.MEMBER };
+  invitations = [];
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: directoryKey, exact: true });
+    await client.invalidateQueries({ queryKey: memberKey, exact: true });
+  });
+  await waitFor(() =>
+    expect(directoryReads).toBeGreaterThan(beforeDemotion.directory),
+  );
+  await waitFor(() =>
+    expect(rosterReads).toBeGreaterThan(beforeDemotion.roster),
+  );
+  expect(
+    screen.queryByRole("region", { name: "guest@example.test" }),
+  ).toBeNull();
+  expect(screen.queryByLabelText(messages.email)).toBeNull();
+  const beforePromotion = {
+    directory: directoryReads,
+    roster: rosterReads,
+    invitations: invitationReads,
+  };
+
+  holdInvitations = true;
+  currentMembership = admin;
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: directoryKey, exact: true });
+    await client.invalidateQueries({ queryKey: memberKey, exact: true });
+  });
+  await waitFor(() =>
+    expect(directoryReads).toBeGreaterThan(beforePromotion.directory),
+  );
+  await waitFor(() =>
+    expect(rosterReads).toBeGreaterThan(beforePromotion.roster),
+  );
+  await waitFor(() =>
+    expect(invitationReads).toBeGreaterThan(beforePromotion.invitations),
+  );
+  expect(screen.getByLabelText(messages.email)).toBeTruthy();
+  expect(
+    screen.queryByRole("region", { name: "guest@example.test" }),
+  ).toBeNull();
+  const copy = screen.queryByRole("button", { name: messages.copyLink });
+  if (copy) fireEvent.click(copy);
+  expect(write).not.toHaveBeenCalled();
+  releaseInvitations();
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("region", { name: "guest@example.test" }),
+    ).toBeNull(),
+  );
+});
+
 function invitationFixture(
   issue: (email: string) => string = () => "first-invitation",
   revoked: string[] = [],
