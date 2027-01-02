@@ -489,7 +489,7 @@
   "account.connections.disconnectDescription": "You will no longer be able to sign in with {provider} unless you reconnect it later.",
   "account.connections.disconnectConfirm": "Disconnect",
   "account.connections.disconnected": "{provider} disconnected.",
-  "account.connections.lastMethodGuard": "Keep at least one other sign-in method before disconnecting {provider}.",
+  "account.connections.lastMethodGuard": "Add another sign-in method before disconnecting {provider}.",
   "account.connections.sandrunCalloutTitle": "Looking for GitHub repository access for SandRun?",
   "account.connections.sandrunCalloutDescription": "Repository installations are managed per organization in SandRun and are separate from your personal sign-in identity.",
   "account.preferences.title": "Preferences",

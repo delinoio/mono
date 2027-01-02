@@ -468,7 +468,7 @@
   "account.connections.disconnectDescription": "Sie können sich nicht mehr mit {provider} anmelden, es sei denn, Sie stellen die Verknüpfung später wieder her.",
   "account.connections.disconnectConfirm": "Verknüpfung aufheben",
   "account.connections.disconnected": "Verknüpfung mit {provider} aufgehoben.",
-  "account.connections.lastMethodGuard": "Stellen Sie sicher, dass Sie mindestens eine weitere Anmeldemethode haben, bevor Sie die Verknüpfung mit {provider} aufheben.",
+  "account.connections.lastMethodGuard": "Fügen Sie eine weitere Anmeldemethode hinzu, bevor Sie die Verknüpfung mit {provider} aufheben.",
   "account.connections.sandrunCalloutTitle": "Suchen Sie nach dem Zugriff auf GitHub-Repositorys für SandRun?",
   "account.connections.sandrunCalloutDescription": "Repository-Installationen werden in SandRun für jede Organisation separat verwaltet und sind von Ihrer persönlichen Anmeldeidentität unabhängig.",
   "account.preferences.title": "Präferenzen",
