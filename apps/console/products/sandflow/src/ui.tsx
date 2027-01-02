@@ -48,13 +48,51 @@ export function Problem({ error }: { error: Error | null }) {
   return error ? <p role="alert">{error.message}</p> : null;
 }
 
+// A local clock repeats an hour when daylight saving time ends, so two
+// instants can format to the same wall time. Compare offsets one day apart to
+// detect a repeated local time and append its zone name or offset.
+function localMilliseconds(date: Date) {
+  return Date.UTC(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+    date.getHours(),
+    date.getMinutes(),
+    date.getSeconds(),
+    date.getMilliseconds(),
+  );
+}
+
+function hasRepeatedLocalTime(date: Date) {
+  const local = localMilliseconds(date);
+  const offset = local - date.getTime();
+  for (const day of [-1, 1]) {
+    const probe = new Date(date.getTime() + day * 24 * 60 * 60 * 1000);
+    const probeOffset = localMilliseconds(probe) - probe.getTime();
+    if (probeOffset === offset) continue;
+    const candidate = new Date(local - probeOffset);
+    if (localMilliseconds(candidate) === local) return true;
+  }
+  return false;
+}
+
+function timeZoneName(lang: string, date: Date) {
+  return new Intl.DateTimeFormat(lang, { timeZoneName: "short" })
+    .formatToParts(date)
+    .find((part) => part.type === "timeZoneName")?.value;
+}
+
 export function DateTime({ value }: { value?: Timestamp }) {
   const { lang } = useI18n();
   if (!value) return null;
   const date = timestampDate(value);
+  const zone = hasRepeatedLocalTime(date)
+    ? timeZoneName(lang, date)
+    : undefined;
   return (
     <time dateTime={date.toISOString()}>
       {date.toLocaleString(lang, { dateStyle: "medium", timeStyle: "medium" })}
+      {zone ? ` ${zone}` : ""}
     </time>
   );
 }

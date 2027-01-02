@@ -517,10 +517,13 @@ describe("agent version policy", () => {
     const oversizedVersion = "界".repeat(22);
     await version.fill(oversizedVersion);
     await save.tap();
-    await expect(notifications).toContainText(
-      "invalid pinned_version: a version is required for PIN",
-    );
+    await expect(
+      screen
+        .getByRole("region", "Agent version policy")
+        .getByText("An agent version can be at most 64 bytes."),
+    ).toBeVisible();
     await expect(version).toHaveValue(oversizedVersion);
+    await expect(saved).toBeHidden();
 
     await screen.getByRole("link", "Devices", { exact: true }).tap();
     await screen.getByRole("link", "Settings", { exact: true }).tap();
@@ -553,9 +556,13 @@ describe("agent version policy", () => {
 
     await version.fill("1. 4.2");
     await save.tap();
-    await expect(notifications).toContainText(
-      "invalid pinned_version: a version is required for PIN",
-    );
+    await expect(
+      screen
+        .getByRole("region", "Agent version policy")
+        .getByText(
+          "An agent version must not contain spaces, tabs or line breaks.",
+        ),
+    ).toBeVisible();
     await expect(version).toHaveValue("1. 4.2");
     await expect(saved).toBeHidden();
 

@@ -419,9 +419,17 @@ export function ProfilesPage() {
                               PRIORITY_SUMMARY[p.priority] ??
                                 PRIORITY_SUMMARY[Priority.UNSPECIFIED],
                             ),
-                            plural("profiles.item.warm", p.warmCount, {
-                              count: formatNumber(p.warmCount),
-                            }),
+                            p.workloadKind === WorkloadKind.GITHUB_JOB
+                              ? plural(
+                                  "profiles.item.warmPerInstallation",
+                                  p.warmCount,
+                                  {
+                                    count: formatNumber(p.warmCount),
+                                  },
+                                )
+                              : plural("profiles.item.warm", p.warmCount, {
+                                  count: formatNumber(p.warmCount),
+                                }),
                             t("profiles.item.idleTtl", {
                               duration: formatDuration(p.idleTtl, i18n),
                             }),
@@ -437,7 +445,9 @@ export function ProfilesPage() {
                         </span>
                         {p.guestOs === GuestOs.WINDOWS ? (
                           <span className="profile-warning" role="note">
-                            {t("profiles.item.windowsUnsupported")}
+                            {admin
+                              ? t("profiles.item.windowsUnsupported")
+                              : t("profiles.item.windowsUnsupportedMember")}
                           </span>
                         ) : null}
                         {p.workloadKind === WorkloadKind.GITHUB_JOB &&
@@ -1008,7 +1018,11 @@ function ProfileDialog({
             </Select>
             <NumberInput
               label={t("profiles.dialog.warmCount")}
-              description={t("profiles.dialog.warmCountDescription")}
+              description={
+                values.workloadKind === WorkloadKind.GITHUB_JOB
+                  ? t("profiles.dialog.warmCountDescriptionPerInstallation")
+                  : t("profiles.dialog.warmCountDescription")
+              }
               decrementLabel={t("common.decrease")}
               incrementLabel={t("common.increase")}
               value={values.warmCount}

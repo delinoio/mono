@@ -542,6 +542,8 @@
   "settings.organizationId": "Organization ID",
   "settings.yourRole": "Your role",
   "agentPolicy.versionRequired": "Enter the agent version to pin, for example {example}.",
+  "agentPolicy.versionTooLong": "An agent version can be at most 64 bytes.",
+  "agentPolicy.versionWhitespace": "An agent version must not contain spaces, tabs or line breaks.",
   "agentPolicy.saved": "Agent version policy saved.",
   "agentPolicy.title": "Agent version policy",
   "agentPolicy.description": "Controls which agent version this organization's devices install.",

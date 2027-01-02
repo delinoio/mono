@@ -243,6 +243,29 @@ interface PolicyDraft {
   version?: string;
 }
 
+// The control plane's limit for a pinned agent version, in UTF-8 bytes.
+const MAX_PINNED_VERSION_BYTES = 64;
+// The control plane rejects any of these characters in a pinned version.
+const PINNED_VERSION_WHITESPACE = /[ \t\r\n]/;
+
+enum PinnedVersionError {
+  Required = "required",
+  TooLong = "tooLong",
+  Whitespace = "whitespace",
+}
+
+/** The validation error of a trimmed pinned version, if any. */
+function pinnedVersionError(version: string): PinnedVersionError | null {
+  if (version === "") return PinnedVersionError.Required;
+  if (new TextEncoder().encode(version).byteLength > MAX_PINNED_VERSION_BYTES) {
+    return PinnedVersionError.TooLong;
+  }
+  if (PINNED_VERSION_WHITESPACE.test(version)) {
+    return PinnedVersionError.Whitespace;
+  }
+  return null;
+}
+
 /**
  * The unsaved values and the save state of the agent version policy form. They
  * live as long as the component that calls this hook: the Settings page, so
@@ -282,12 +305,14 @@ function useAgentPolicyForm() {
     },
   });
   const [draft, setDraft] = useState<PolicyDraft>({});
-  const [missingVersion, setMissingVersion] = useState(false);
+  const [versionError, setVersionError] = useState<PinnedVersionError | null>(
+    null,
+  );
   // The mutation stays pending through the readback. The fields stay disabled
   // until the submitted draft is cleared. The ref guards a second submission
   // in the same tick, before React disables the button.
   const saving = useRef(false);
-  // A save with a blank pinned version asks the form to focus its invalid
+  // A save with an invalid pinned version asks the form to focus its invalid
   // field. The ref makes the request one-shot, so a form that mounts later
   // (a switch back to this section) does not take the focus. The counter
   // renders the form again when a repeated attempt leaves the state as it is.
@@ -300,10 +325,12 @@ function useAgentPolicyForm() {
   if (
     !editable &&
     !update.isPending &&
-    (missingVersion || draft.mode !== undefined || draft.version !== undefined)
+    (versionError !== null ||
+      draft.mode !== undefined ||
+      draft.version !== undefined)
   ) {
     setDraft({});
-    setMissingVersion(false);
+    setVersionError(null);
   }
 
   const save = async (
@@ -312,8 +339,9 @@ function useAgentPolicyForm() {
   ): Promise<void> => {
     if (saving.current) return;
     const isPin = mode === AgentVersionPolicyMode.PIN;
-    if (isPin && pinnedVersion === "") {
-      setMissingVersion(true);
+    const error = isPin ? pinnedVersionError(pinnedVersion) : null;
+    if (error !== null) {
+      setVersionError(error);
       focusInvalidField.current = true;
       setFocusRequest((request) => request + 1);
       return;
@@ -328,7 +356,7 @@ function useAgentPolicyForm() {
       });
       action.reportSuccess();
       setDraft({});
-      setMissingVersion(false);
+      setVersionError(null);
       toast.success(latestT("agentPolicy.saved"));
     } catch (error) {
       // The draft stays as the user left it and the form is usable again.
@@ -345,9 +373,9 @@ function useAgentPolicyForm() {
     focusRequest,
     editDraft(change: PolicyDraft) {
       setDraft((draft) => ({ ...draft, ...change }));
-      if (change.version !== undefined) setMissingVersion(false);
+      if (change.version !== undefined) setVersionError(null);
     },
-    missingVersion,
+    versionError,
     pending: update.isPending,
     signInError,
     save,
@@ -390,15 +418,15 @@ function AgentPolicy({
     editDraft,
     focusInvalidField,
     focusRequest,
-    missingVersion,
+    versionError,
     pending,
     signInError,
   } = form;
   const narrowModes = useMediaQuery(NARROW_MODES_QUERY);
 
-  // A save with a blank pinned version moves the focus to the invalid field,
-  // so the message is announced with it. Only that save moves the focus, not
-  // a later render.
+  // A save with an invalid pinned version moves the focus to the invalid
+  // field, so the message is announced with it. Only that save moves the
+  // focus, not a later render.
   const formElement = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (!focusInvalidField.current) return;
@@ -434,6 +462,25 @@ function AgentPolicy({
           // as ones with U+00A0, reach the server unchanged.
           const pinnedVersion = version.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
           const isPin = mode === AgentVersionPolicyMode.PIN;
+          let pinError: string | undefined;
+          if (
+            versionError !== null &&
+            pinnedVersionError(pinnedVersion) === versionError
+          ) {
+            switch (versionError) {
+              case PinnedVersionError.Required:
+                pinError = t("agentPolicy.versionRequired", {
+                  example: "1.4.2",
+                });
+                break;
+              case PinnedVersionError.TooLong:
+                pinError = t("agentPolicy.versionTooLong");
+                break;
+              case PinnedVersionError.Whitespace:
+                pinError = t("agentPolicy.versionWhitespace");
+                break;
+            }
+          }
 
           return (
             <form
@@ -470,11 +517,7 @@ function AgentPolicy({
                   label={t("agentPolicy.pinnedVersion")}
                   value={version}
                   onValueChange={(version) => editDraft({ version })}
-                  error={
-                    missingVersion && pinnedVersion === ""
-                      ? t("agentPolicy.versionRequired", { example: "1.4.2" })
-                      : undefined
-                  }
+                  error={pinError}
                   disabled={!editable || pending}
                 />
               ) : null}
