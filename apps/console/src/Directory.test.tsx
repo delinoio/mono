@@ -2840,6 +2840,164 @@ test("focuses the Members heading after retrying a failed roster refresh", async
   await waitFor(() => expect(document.activeElement).toBe(heading));
 });
 
+test("moves keyboard focus to the next member control after a confirmed removal removes its trigger", async () => {
+  let roster = [
+    owner,
+    ...Array.from({ length: 20 }, (_, index) => ({
+      userId: `member-${index + 1}`,
+      membershipId: `member-${index + 1}`,
+      role: OrganizationRole.MEMBER,
+    })),
+  ];
+  mount("/orgs/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: roster }),
+    removeOrganizationMember: (request) => {
+      roster = roster.filter(
+        (member) => member.membershipId !== request.membershipId,
+      );
+      return {};
+    },
+  });
+  const remove = await screen.findByRole("button", {
+    name: "Remove member-15",
+  });
+
+  // Escape closes the confirmation and returns focus to the surviving trigger.
+  remove.focus();
+  fireEvent.keyDown(remove, { key: "Enter" });
+  fireEvent.click(remove);
+  const firstDialog = await screen.findByRole("alertdialog");
+  fireEvent.keyDown(firstDialog, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(document.activeElement).toBe(remove);
+
+  // Confirming by keyboard removes the trigger with its row.
+  remove.focus();
+  fireEvent.keyDown(remove, { key: "Enter" });
+  fireEvent.click(remove);
+  const dialog = within(await screen.findByRole("alertdialog"));
+  const confirm = dialog.getByRole("button", { name: messages.remove });
+  confirm.focus();
+  fireEvent.keyDown(confirm, { key: "Enter" });
+  fireEvent.click(confirm);
+
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("combobox", { name: "Role for member-15" }),
+    ).toBeNull(),
+  );
+  expect(roster).toHaveLength(20);
+  const next = screen.getByRole("combobox", { name: "Role for member-16" });
+  await waitFor(() => expect(document.activeElement).toBe(next));
+});
+
+test("moves keyboard focus to the next member control after a confirmed transfer removes the transfer controls", async () => {
+  let roster = [
+    owner,
+    ...Array.from({ length: 20 }, (_, index) => ({
+      userId: `member-${index + 1}`,
+      membershipId: `member-${index + 1}`,
+      role: OrganizationRole.MEMBER,
+    })),
+  ];
+  let transferredTo: string | undefined;
+  mount("/orgs/studio/settings/members", {
+    listOrganizations: () => ({
+      organizations: [
+        personal,
+        transferredTo
+          ? {
+              ...team,
+              membership: { ...owner, role: OrganizationRole.ADMIN },
+            }
+          : team,
+      ],
+    }),
+    listOrganizationMembers: () => ({ members: roster }),
+    transferOrganizationOwnership: (request) => {
+      transferredTo = request.membershipId;
+      roster = roster.map((member) =>
+        member.membershipId === request.membershipId
+          ? { ...member, role: OrganizationRole.OWNER }
+          : member.membershipId === owner.membershipId
+            ? { ...member, role: OrganizationRole.ADMIN }
+            : member,
+      );
+      return {};
+    },
+  });
+  const transfer = await screen.findByRole("button", {
+    name: "Transfer ownership to member-15",
+  });
+
+  transfer.focus();
+  fireEvent.keyDown(transfer, { key: "Enter" });
+  fireEvent.click(transfer);
+  const dialog = within(await screen.findByRole("alertdialog"));
+  const confirm = dialog.getByRole("button", { name: messages.transfer });
+  confirm.focus();
+  fireEvent.keyDown(confirm, { key: "Enter" });
+  fireEvent.click(confirm);
+
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", {
+        name: "Transfer ownership to member-15",
+      }),
+    ).toBeNull(),
+  );
+  expect(roster).toHaveLength(21);
+  expect(
+    screen.queryByRole("heading", { name: messages.organizationProfile }),
+  ).toBeNull();
+  const next = screen.getByRole("button", { name: "Remove member-16" });
+  await waitFor(() => expect(document.activeElement).toBe(next));
+});
+
+test("moves keyboard focus to the roster heading when no later member control remains", async () => {
+  let roster = [
+    owner,
+    ...Array.from({ length: 20 }, (_, index) => ({
+      userId: `member-${index + 1}`,
+      membershipId: `member-${index + 1}`,
+      role: OrganizationRole.MEMBER,
+    })),
+  ];
+  mount("/orgs/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: roster }),
+    removeOrganizationMember: (request) => {
+      roster = roster.filter(
+        (member) => member.membershipId !== request.membershipId,
+      );
+      return {};
+    },
+  });
+  const remove = await screen.findByRole("button", {
+    name: "Remove member-20",
+  });
+  remove.focus();
+  fireEvent.keyDown(remove, { key: "Enter" });
+  fireEvent.click(remove);
+  const dialog = within(await screen.findByRole("alertdialog"));
+  const confirm = dialog.getByRole("button", { name: messages.remove });
+  confirm.focus();
+  fireEvent.keyDown(confirm, { key: "Enter" });
+  fireEvent.click(confirm);
+
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Remove member-20" }),
+    ).toBeNull(),
+  );
+  const heading = screen.getByRole("heading", {
+    name: "Organization members (20)",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(heading));
+});
+
 test.each([
   ["/orgs/studio/settings/members", "members"],
   ["/orgs/studio/settings/permissions", "permissions"],
