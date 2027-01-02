@@ -174,6 +174,8 @@ export function RequestsPage({
   session,
   permissions,
   data,
+  dataFailed = false,
+  dataError = "",
   initialOptions,
   open,
   refresh,
@@ -224,10 +226,35 @@ export function RequestsPage({
 
   // Shadow comparison state
   const [shadowRange, setShadowRange] = useState({ from: "", to: "" });
-  const shadowRangeVersion = useRef(0);
-  const [shadowBusy, setShadowBusy] = useState(false);
-  const [shadowError, setShadowError] = useState("");
-  const [shadowResult, setShadowResult] = useState<unknown>(null);
+  const [shadowInput, setShadowInput] = useState<Values | null>(null);
+  const [shadowReply, setShadowReply] = useState<{
+    session: PageContext["session"];
+    data: unknown;
+    result: unknown;
+    error: string;
+  } | null>(null);
+  // A new log snapshot invalidates the report before the refresh effect runs.
+  const currentReply =
+    shadowReply?.session === session && shadowReply.data === data
+      ? shadowReply
+      : null;
+  const shadowBusy = shadowInput !== null && !currentReply;
+
+  useEffect(() => {
+    if (!shadowInput) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    execute(session, "shadow.compare", shadowInput, signal)
+      .then(({ data: result }) => {
+        if (!signal.aborted)
+          setShadowReply({ session, data, result, error: "" });
+      })
+      .catch((err) => {
+        if (!signal.aborted)
+          setShadowReply({ session, data, result: null, error: friendly(err) });
+      });
+    return () => controller.abort();
+  }, [session, data, shadowInput]);
 
   const rows = asArray<Values>(data);
   // A trace fetched after the current list snapshot can report a newer outcome
@@ -425,34 +452,23 @@ export function RequestsPage({
 
   function updateShadowRange(range: typeof shadowRange) {
     if (range.from === shadowRange.from && range.to === shadowRange.to) return;
-    shadowRangeVersion.current++;
     setShadowRange(range);
-    setShadowError("");
-    setShadowResult(null);
+    setShadowInput(null);
+    setShadowReply(null);
   }
 
-  async function runShadowCompare(event: SubmitEvent<HTMLFormElement>) {
+  function runShadowCompare(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    const submittedVersion = shadowRangeVersion.current;
-    setShadowBusy(true);
-    setShadowError("");
-    // A report of an earlier date range must not stay under a failed one.
-    setShadowResult(null);
+    setShadowReply(null);
     try {
       const input: Values = {};
       if (shadowRange.from)
         input.From = new Date(shadowRange.from).toISOString();
       if (shadowRange.to) input.To = new Date(shadowRange.to).toISOString();
-      const res = await execute(session, "shadow.compare", input);
-      if (submittedVersion === shadowRangeVersion.current) {
-        setShadowResult(res.data);
-      }
+      setShadowInput(input);
     } catch (err) {
-      if (submittedVersion === shadowRangeVersion.current) {
-        setShadowError(friendly(err));
-      }
-    } finally {
-      setShadowBusy(false);
+      setShadowInput(null);
+      setShadowReply({ session, data, result: null, error: friendly(err) });
     }
   }
 
@@ -491,15 +507,22 @@ export function RequestsPage({
       >
         {tab === "log" && (
           <div className={showInspector ? "master-detail" : undefined}>
+            {dataFailed && (
+              <p className="notice" role="alert">
+                {dataError || t("form.couldNotVerifyTheResult")}
+              </p>
+            )}
             {rows.length === 0 ? (
-              <EmptyState
-                title={t("common.noRecordsYet")}
-                description={
-                  canUse
-                    ? t("requests.sendAnInferenceRequestTo")
-                    : t("requests.sendAnInferenceRequestToV1")
-                }
-              />
+              dataFailed ? null : (
+                <EmptyState
+                  title={t("common.noRecordsYet")}
+                  description={
+                    canUse
+                      ? t("requests.sendAnInferenceRequestTo")
+                      : t("requests.sendAnInferenceRequestToV1")
+                  }
+                />
+              )
             ) : (
               <article className="table-card">
                 <div className="table-toolbar">
@@ -971,12 +994,14 @@ export function RequestsPage({
                   : t("requests.compareShadowTraffic")}
               </button>
             </form>
-            {shadowError && (
+            {currentReply?.error && (
               <p className="notice mt-md" role="alert">
-                {shadowError}
+                {currentReply.error}
               </p>
             )}
-            {shadowResult !== null && <ShadowReport result={shadowResult} />}
+            {currentReply && currentReply.result !== null && (
+              <ShadowReport result={currentReply.result} />
+            )}
           </article>
         )}
       </SubTabs>

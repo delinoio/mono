@@ -2533,6 +2533,10 @@ strong.value {
   align-items: start;
 }
 
+.master-detail > .notice {
+  grid-column: 1 / -1;
+}
+
 .split-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

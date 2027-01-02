@@ -149,6 +149,7 @@
   "credentials.kind": "Tipo",
   "credentials.authJsonFile": "Arquivo auth.json",
   "credentials.selectedFile": "Arquivo selecionado: {name}",
+  "credentials.readingFile": "Lendo {name}…",
   "credentials.value": "Valor",
   "credentials.showValue": "Mostrar valor",
   "session.endedWithReason": "Encerrada: {reason}",

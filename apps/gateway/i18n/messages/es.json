@@ -503,7 +503,7 @@
   "aliases.sampleInput": "Explica la decisión de enrutamiento.",
   "aliases.aliases": "Alias ({count})",
   "aliases.simulatorAndCostEstimator": "Simulador y estimador de costes",
-  "aliases.enterAVirtualKeyId": "Introduzca un ID de clave virtual, un alias de modelo y el texto de entrada.",
+  "aliases.enterAValueFor": "Introduzca un valor en {field}.",
   "aliases.aliasesValue": "Alias",
   "aliases.mapClientModelNamesTo": "Asigne los nombres de modelo de los clientes a rutas de proveedor ordenadas y respaldos sin cambiar el código de los clientes.",
   "aliases.aliasesViews": "Vistas de alias",

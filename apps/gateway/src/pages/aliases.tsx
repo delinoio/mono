@@ -158,6 +158,12 @@ function RouteDecision({ data }: { data: Values }) {
    Aliases Page (Redesigned)
    ========================================================================== */
 
+enum SimulatorField {
+  Key = "key",
+  Model = "model",
+  Input = "input",
+}
+
 export function AliasesPage({
   requestedTab,
   setTab,
@@ -169,6 +175,7 @@ export function AliasesPage({
 }: PageContext) {
   const aliasNamePrefix = useId();
   const previewHeadingId = useId();
+  const simErrorId = useId();
   const [filter, setFilter] = useState("");
 
   // Inline simulator & estimator state
@@ -185,6 +192,7 @@ export function AliasesPage({
     null,
   );
   const [simError, setSimError] = useState("");
+  const [simInvalid, setSimInvalid] = useState<SimulatorField[]>([]);
   const [simResult, setSimResult] = useState<{
     method: "simulate" | "estimate";
     data: unknown;
@@ -218,8 +226,14 @@ export function AliasesPage({
     simGeneration.current += 1;
     setSimResult(null);
     setSimError("");
+    setSimInvalid([]);
     change();
   }
+
+  const simulatorInvalid = (field: SimulatorField) =>
+    simInvalid.includes(field) || undefined;
+  const simulatorDescribedBy = (field: SimulatorField) =>
+    simInvalid.includes(field) ? simErrorId : undefined;
 
   const rows = asArray<Values>(data);
   const canManage = canOperate("alias.set", permissions);
@@ -254,8 +268,26 @@ export function AliasesPage({
     // An earlier decision never stays beside a request that failed or did not
     // start.
     setSimResult(null);
-    if (!simKey.trim() || !simModel.trim() || !simText.trim()) {
-      setSimError(t("aliases.enterAVirtualKeyId"));
+    const missing: { field: SimulatorField; label: string }[] = [];
+    if (!simKey.trim())
+      missing.push({
+        field: SimulatorField.Key,
+        label: t("aliases.virtualKeyId"),
+      });
+    if (!simModel.trim())
+      missing.push({
+        field: SimulatorField.Model,
+        label: t("aliases.modelAlias"),
+      });
+    if (!simText.trim())
+      missing.push({ field: SimulatorField.Input, label: t("common.input") });
+    if (missing.length > 0) {
+      setSimInvalid(missing.map(({ field }) => field));
+      setSimError(
+        missing
+          .map(({ label }) => t("aliases.enterAValueFor", { field: label }))
+          .join(" "),
+      );
       return;
     }
     const task = simTask.trim();
@@ -280,6 +312,7 @@ export function AliasesPage({
     const generation = ++simGeneration.current;
     setSimPending(method);
     setSimError("");
+    setSimInvalid([]);
     try {
       const res = await execute(session, method, input);
       if (generation === simGeneration.current)
@@ -552,6 +585,8 @@ export function AliasesPage({
                     spellCheck={false}
                     placeholder="vk_019b…"
                     value={simKey}
+                    aria-invalid={simulatorInvalid(SimulatorField.Key)}
+                    aria-describedby={simulatorDescribedBy(SimulatorField.Key)}
                     onChange={(e) =>
                       editSimulator(() => setSimKey(e.target.value))
                     }
@@ -564,6 +599,10 @@ export function AliasesPage({
                     spellCheck={false}
                     placeholder="coding-primary"
                     value={simModel}
+                    aria-invalid={simulatorInvalid(SimulatorField.Model)}
+                    aria-describedby={simulatorDescribedBy(
+                      SimulatorField.Model,
+                    )}
                     onChange={(e) =>
                       editSimulator(() => setSimModel(e.target.value))
                     }
@@ -578,6 +617,10 @@ export function AliasesPage({
                   <span>{t("common.input")}</span>
                   <textarea
                     value={simText}
+                    aria-invalid={simulatorInvalid(SimulatorField.Input)}
+                    aria-describedby={simulatorDescribedBy(
+                      SimulatorField.Input,
+                    )}
                     onChange={(e) =>
                       editSimulator(() => setSimDraft(e.target.value))
                     }
@@ -608,7 +651,7 @@ export function AliasesPage({
                   />
                 </label>
                 {simError && (
-                  <p className="notice" role="alert">
+                  <p id={simErrorId} className="notice" role="alert">
                     {simError}
                   </p>
                 )}

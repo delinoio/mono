@@ -62,9 +62,9 @@ export function PageHeader({
   );
 }
 
-/** Shows a failed action in a toast. */
-function toastError(error: unknown, t: Translate): void {
-  toast.error(errorMessageWithCode(error, t));
+/** Shows a failed action in a toast and returns its ID. */
+function toastError(error: unknown, t: Translate): string {
+  return toast.error(errorMessageWithCode(error, t));
 }
 
 /** Shows direct action feedback for the visit that started the action. */
@@ -76,10 +76,31 @@ export function useActionSignInNotice() {
   const t = useLatestTranslate();
   const nextAttempt = useRef(0);
   const latestOutcome = useRef(0);
+  const activeVisit = useRef<typeof isCurrentVisit>(undefined);
+  const toastIds = useRef<Set<string>>(new Set());
   const [failure, setFailure] = useState<{
     visit: typeof isCurrentVisit;
     error: ConnectError;
   }>();
+
+  // Failure feedback belongs only to the visit that showed it. A batched
+  // leave and return can reuse this component for a new visit, so the cleanup
+  // follows the visit identity as well as unmounting.
+  useLayoutEffect(() => {
+    activeVisit.current = isCurrentVisit;
+    const ids = new Set<string>();
+    toastIds.current = ids;
+    return () => {
+      if (activeVisit.current === isCurrentVisit) {
+        activeVisit.current = undefined;
+      }
+      for (const id of ids) toast.dismiss(id);
+      if (toastIds.current === ids) toastIds.current = new Set();
+    };
+  }, [isCurrentVisit]);
+
+  const isActiveVisit = () =>
+    activeVisit.current === isCurrentVisit && isCurrentVisit();
 
   async function runAction(action: () => Promise<void>) {
     const attempt = ++nextAttempt.current;
@@ -92,16 +113,16 @@ export function useActionSignInNotice() {
     };
     try {
       await action();
-      if (isCurrentVisit()) recordOutcome();
+      if (isActiveVisit()) recordOutcome();
     } catch (error) {
-      if (!isCurrentVisit()) return;
+      if (!isActiveVisit()) return;
       if (
         error instanceof ConnectError &&
         error.code === Code.Unauthenticated
       ) {
         recordOutcome(error);
       } else {
-        toastError(error, t);
+        toastIds.current.add(toastError(error, t));
       }
     }
   }
@@ -633,6 +654,7 @@ export function ConfirmDialog({
           <Button
             variant={ButtonVariant.Danger}
             disabled={confirmUnavailable}
+            focusableWhenDisabled={pending}
             pendingAnnouncement={t("common.loading")}
             onClick={confirm}
           >
@@ -641,6 +663,14 @@ export function ConfirmDialog({
         </AlertDialogActions>
       </AlertDialogContent>
     </AlertDialog>
+  );
+}
+
+/** Whether a control cannot currently receive focus. */
+function isControlDisabled(element: HTMLElement): boolean {
+  return (
+    element.hasAttribute("disabled") ||
+    element.closest("fieldset[disabled]") !== null
   );
 }
 
@@ -691,9 +721,17 @@ export function FormDialog({
   }
   const dialogOpening = useDialogOpening(open);
   const panelRef = useRef<HTMLDivElement>(null);
+  const submitRef = useRef<HTMLButtonElement>(null);
+  const [settledSubmissions, setSettledSubmissions] = useState(0);
+  const handledSubmission = useRef(0);
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!open || pending || submitDisabled) return;
+    // Move focus to the submit action before the pending render disables the
+    // fields, so a field that loses focus to the disabled fieldset cannot drop
+    // it to the page body. The button stays focusable while pending.
+    submitRef.current?.focus({ preventScroll: true });
     const opening = dialogOpening.begin();
     setPending(true);
     setError(undefined);
@@ -702,9 +740,63 @@ export function FormDialog({
     } catch (e) {
       if (opening.isCurrent()) setError(e);
     } finally {
-      if (opening.isCurrent()) setPending(false);
+      if (opening.isCurrent()) {
+        setPending(false);
+        setSettledSubmissions((count) => count + 1);
+      }
     }
   };
+
+  useEffect(() => {
+    if (settledSubmissions === handledSubmission.current) return;
+    handledSubmission.current = settledSubmissions;
+    if (!open) return;
+    const panel = panelRef.current;
+    if (panel === null || !panel.isConnected) return;
+    let cancelled = false;
+    const focusInvalid = () => {
+      const invalid = panel.querySelector<HTMLElement>('[aria-invalid="true"]');
+      if (invalid === null || isControlDisabled(invalid)) return false;
+      invalid.focus({ preventScroll: true });
+      return true;
+    };
+    const restoreFocus = () => {
+      if (focusInvalid()) return;
+      const active = document.activeElement;
+      if (
+        active !== null &&
+        active !== document.body &&
+        active !== document.documentElement &&
+        panel.contains(active)
+      ) {
+        return;
+      }
+      const submitButton = submitRef.current;
+      if (submitButton !== null && !isControlDisabled(submitButton)) {
+        submitButton.focus({ preventScroll: true });
+      }
+    };
+    restoreFocus();
+    // The field primitive catches up with the re-enabled fieldset after the
+    // commit, so look for the invalid field once its attributes are written.
+    const timer = setTimeout(() => {
+      if (cancelled || !panel.isConnected) return;
+      const active = document.activeElement;
+      if (
+        active === null ||
+        active === document.body ||
+        active === document.documentElement ||
+        active === submitRef.current ||
+        !panel.contains(active)
+      ) {
+        focusInvalid();
+      }
+    }, 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [open, settledSubmissions]);
   return (
     <Dialog
       open={open}
@@ -741,7 +833,14 @@ export function FormDialog({
           {error !== undefined ? <ErrorNotice error={error} /> : null}
           <DialogActions>
             <DialogClose>{t("common.cancel")}</DialogClose>
-            <Button type="submit" disabled={pending || submitDisabled}>
+            <Button
+              ref={submitRef}
+              type="submit"
+              disabled={pending || submitDisabled}
+              focusableWhenDisabled={pending}
+              aria-busy={pending ? "true" : undefined}
+              data-pending={pending ? "" : undefined}
+            >
               {submitLabel}
             </Button>
           </DialogActions>

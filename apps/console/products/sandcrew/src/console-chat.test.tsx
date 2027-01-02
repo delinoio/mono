@@ -2430,6 +2430,136 @@ describe("chat view", () => {
     );
   });
 
+  test("keeps a newer session update when a Stop retry replays the first result", async () => {
+    const base = createMockTransport();
+    const watchUpdate = holdResponse();
+    const target = {
+      organizationId: ACME,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const { session: loaded } = await createClient(
+      SessionService,
+      base,
+    ).getSession(target);
+    const running: Session = {
+      ...loaded!,
+      state: SessionState.RUNNING,
+    };
+    const waiting: Session = {
+      ...running,
+      state: SessionState.WAITING_FOR_INPUT,
+    };
+    let current = running!;
+    const cancels: string[] = [];
+    const initialEvents = [
+      create(TranscriptEventSchema, {
+        sequence: 1n,
+        event: {
+          case: "sessionState",
+          value: { state: AgentActivity.WORKING },
+        },
+      }),
+    ];
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        async getSession() {
+          return { session: current };
+        },
+        listSessionEvents({ afterSequence }) {
+          return {
+            events: initialEvents.filter(
+              (event) => event.sequence > afterSequence,
+            ),
+          };
+        },
+        async cancelTurn(request) {
+          cancels.push(request.clientMessageId);
+          // The first attempt reaches the server, but its reply is lost. The
+          // retry gets the stored first result, as the API replays it.
+          if (cancels.length === 1) {
+            throw new ConnectError("connection reset", Code.Unavailable);
+          }
+          return { session: running };
+        },
+        async *watchSession({ afterSequence }, { signal }) {
+          for (const event of initialEvents) {
+            if (event.sequence > afterSequence) {
+              yield create(WatchSessionResponseSchema, {
+                event: { case: "transcriptEvent", value: event },
+              });
+            }
+          }
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "caughtUp", value: {} },
+          });
+          await watchUpdate.promise;
+          if (signal.aborted) return;
+          current = waiting;
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "session", value: waiting },
+          });
+          if (!signal.aborted) {
+            await new Promise<void>((resolve) =>
+              signal.addEventListener("abort", () => resolve(), {
+                once: true,
+              }),
+            );
+          }
+        },
+      }),
+    );
+    const queryClient = testQueryClient();
+    const fixtureMethods = new Set([
+      "GetSession",
+      "ListSessionEvents",
+      "CancelTurn",
+    ]);
+    const transport: Transport = {
+      unary(method, ...args) {
+        return (fixtureMethods.has(method.name) ? fixture : base).unary(
+          method,
+          ...args,
+        );
+      },
+      stream(method, ...args) {
+        return (method.name === "WatchSession" ? fixture : base).stream(
+          method,
+          ...args,
+        );
+      },
+    };
+    const key = createConnectQueryKey({
+      schema: SessionService.method.getSession,
+      input: target,
+      transport,
+      cardinality: "finite",
+    });
+    const state = () =>
+      queryClient.getQueryData<GetSessionResponse>(key)?.session?.state;
+
+    try {
+      renderConsole(chatPath, { transport, queryClient });
+      const stop = await screen.findByRole("button", { name: "Stop" });
+      await click(stop);
+      await waitFor(() => expect(cancels).toHaveLength(1));
+      await waitFor(() => expect(isDisabled(stop)).toBe(false));
+
+      // A stream update marks the same active turn as waiting for input
+      // before the retry.
+      await act(async () => watchUpdate.resolve());
+      await waitFor(() => expect(state()).toBe(SessionState.WAITING_FOR_INPUT));
+
+      await click(screen.getByRole("button", { name: "Stop" }));
+      await waitFor(() => expect(cancels).toHaveLength(2));
+      expect(cancels[1]).toBe(cancels[0]);
+      await settle();
+      // The replayed first result does not revert the newer state.
+      expect(state()).toBe(SessionState.WAITING_FOR_INPUT);
+    } finally {
+      watchUpdate.resolve();
+    }
+  });
+
   test("sends a message, shows the reply and stops a running turn", async () => {
     // The held turn stays running until Stop, so the Stop button cannot
     // disappear before the test finds and clicks it on a slow machine.
@@ -5195,6 +5325,104 @@ describe("chat view", () => {
       ).value,
     ).toBe("");
   });
+
+  test.each([
+    { fails: true, edit: false },
+    { fails: true, edit: true },
+    { fails: false, edit: true },
+  ])(
+    "recovers a draft when the watch ends the session during a send (fails=$fails, edit=$edit)",
+    async ({ fails, edit }) => {
+      const base = createMockTransport();
+      const client = createClient(SessionService, base);
+      const end = holdResponse();
+      const reply = holdResponse();
+      const sent: string[] = [];
+      const fixture = createRouterTransport((router) =>
+        router.service(SessionService, {
+          async sendMessage({ text }) {
+            sent.push(text);
+            await reply.promise;
+            if (fails) {
+              throw new ConnectError("Session ended", Code.FailedPrecondition);
+            }
+            return {};
+          },
+          async *watchSession(request, { signal }) {
+            for await (const frame of client.watchSession(request, {
+              signal,
+            })) {
+              yield frame;
+              if (frame.event.case !== "caughtUp") continue;
+              await end.promise;
+              const { session } = await client.getSession({
+                organizationId: request.organizationId,
+                sessionId: request.sessionId,
+              });
+              yield create(WatchSessionResponseSchema, {
+                event: {
+                  case: "session",
+                  value: {
+                    ...session!,
+                    state: SessionState.ENDED,
+                    endReason: SessionEndReason.DEVICE_LOST,
+                  },
+                },
+              });
+            }
+          },
+        }),
+      );
+      const queryClient = testQueryClient();
+      renderConsole(chatPath, {
+        queryClient,
+        transport: {
+          unary(method, ...args) {
+            return (method.name === "SendMessage" ? fixture : base).unary(
+              method,
+              ...args,
+            );
+          },
+          stream: fixture.stream,
+        },
+      });
+      const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "Message",
+      });
+      await waitFor(() => expect(field.disabled).toBe(false));
+      const original = "Explain the fix";
+      const draft = edit ? "  Add a test\nnext  " : original;
+      await type(field, original);
+      await act(async () =>
+        fireEvent.keyDown(field, { key: "Enter", ctrlKey: true }),
+      );
+      await waitFor(() => expect(sent).toEqual([original]));
+      if (edit) await type(field, draft);
+      await act(async () => end.resolve());
+      const panel = within(
+        await screen.findByRole("region", { name: "Session ended" }),
+      );
+      const restart = panel.getByRole<HTMLTextAreaElement>("textbox", {
+        name: "First message of the new session",
+      });
+      expect(restart.value).toBe(draft);
+      await act(async () => reply.resolve());
+      await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+      if (fails) {
+        const alert = await panel.findByRole("alert");
+        expect(alert.textContent).toContain(
+          "Session ended (failed_precondition)",
+        );
+        expect(alert.textContent).toContain(original);
+        expect(
+          panel.queryByRole("button", { name: "Retry failed message" }),
+        ).toBeNull();
+      } else {
+        expect(panel.queryByRole("alert")).toBeNull();
+      }
+      expect(restart.value).toBe(draft);
+    },
+  );
 
   test("starts the restart message empty when a send finishes after the chat ended", async () => {
     const reply = holdResponse();

@@ -503,7 +503,7 @@
   "aliases.sampleInput": "Explique la décision de routage.",
   "aliases.aliases": "Alias ({count})",
   "aliases.simulatorAndCostEstimator": "Simulateur et estimation des coûts",
-  "aliases.enterAVirtualKeyId": "Saisissez un ID de clé virtuelle, un alias de modèle et un texte d’entrée.",
+  "aliases.enterAValueFor": "Saisissez une valeur pour {field}.",
   "aliases.aliasesValue": "Alias",
   "aliases.mapClientModelNamesTo": "Associez les noms de modèles des clients à des routes fournisseur ordonnées et à des replis, sans modifier le code client.",
   "aliases.aliasesViews": "Vues des alias",
