@@ -73,4 +73,4 @@ Prüfen Sie beim Verknüpfen einer Organisation in Delino Accounts die folgende 
 
 Wenn Sie die Nutzungsdaten einer Organisation nicht finden können, überprüfen Sie den Monat (UTC) und warten Sie 10 Minuten. Die Nutzung vor der Verknüpfung des Abrechnungskontos wird nicht angezeigt und Ihnen nicht in Rechnung gestellt.
 
-Wenn keine dieser Lösungen hilft, [holen Sie sich Hilfe](/de/guide/getting-started#get-help). Geben Sie bei einem Zahlungsproblem die Transaktions-ID an, aber fügen Sie keine Rechnungen oder Zahlungsdetails bei.
+Wenn keine dieser Lösungen hilft, senden Sie eine E-Mail an [support@delino.io](mailto:support@delino.io) oder lesen Sie [Hilfe erhalten](/de/guide/getting-started#get-help). Geben Sie bei einem Zahlungsproblem die Transaktions-ID an, aber fügen Sie keine Rechnungen oder Zahlungsdetails bei.

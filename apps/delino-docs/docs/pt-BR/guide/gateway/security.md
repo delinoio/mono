@@ -84,7 +84,7 @@ Se a `MASTER_KEY` e uma cópia do banco de dados forem expostas juntas, alguém 
 
 ## Relatar um problema de segurança
 
-Não abra uma issue pública. [Envie um relatório privado no GitHub](https://github.com/delinoio/mono/security/advisories/new).
+Não relate um problema de segurança em público. [Envie um relatório privado no GitHub](https://github.com/delinoio/mono/security/advisories/new).
 
 ## Próximas etapas
 

@@ -164,4 +164,4 @@ Das Gateway kann seine Datenbank nicht verwenden oder wird gerade heruntergefahr
 
 ## Hilfe erhalten
 
-[Erstellen Sie ein GitHub-Issue](https://github.com/delinoio/mono/issues/new). Geben Sie die Version, die Anfrage-IDs, das erwartete Ergebnis, das tatsächliche Ergebnis und ein kleines Beispiel mit erfundenen Daten an. Geben Sie keine Tokens, Prompts, Anbieterschlüssel oder vollständigen Konfigurationen an.
+Senden Sie eine E-Mail an [support@delino.io](mailto:support@delino.io). Geben Sie die Version, die Anfrage-IDs, das erwartete Ergebnis, das tatsächliche Ergebnis und ein kleines Beispiel mit erfundenen Daten an. Geben Sie keine Tokens, Prompts, Anbieterschlüssel oder vollständigen Konfigurationen an.

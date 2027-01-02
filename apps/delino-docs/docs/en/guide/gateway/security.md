@@ -84,7 +84,7 @@ If `MASTER_KEY` and a copy of the database are exposed together, someone can rea
 
 ## Report a security problem
 
-Do not open a public issue. [Send a private report on GitHub](https://github.com/delinoio/mono/security/advisories/new).
+Do not report a security problem in public. [Send a private report on GitHub](https://github.com/delinoio/mono/security/advisories/new).
 
 ## Next steps
 

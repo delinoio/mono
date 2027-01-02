@@ -73,4 +73,4 @@ Lorsque vous associez une organisation dans Delino Accounts, vérifiez le messag
 
 Si vous ne trouvez pas les données d’utilisation d’une organisation, vérifiez le mois (UTC) et patientez 10 minutes. Les données d’utilisation antérieures à l’association du compte de facturation ne s’affichent pas et cette utilisation ne vous est pas facturée.
 
-Si aucune de ces solutions ne résout votre problème, [obtenez de l’aide](/fr/guide/getting-started#get-help). En cas de problème de paiement, indiquez l’identifiant de la transaction, mais ne joignez aucune facture et ne communiquez aucune information de paiement.
+Si aucune de ces solutions ne résout votre problème, envoyez un e-mail à [support@delino.io](mailto:support@delino.io) ou consultez [Obtenir de l’aide](/fr/guide/getting-started#get-help). En cas de problème de paiement, indiquez l’identifiant de la transaction, mais ne joignez aucune facture et ne communiquez aucune information de paiement.

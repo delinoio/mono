@@ -20,4 +20,6 @@ const transport = createTauriTransport();
 
 `openUrl` is a function in your application that opens a page in the browser. The guides describe the [components](https://docs.delino.io/guide/byoa/react-components), the [hooks](https://docs.delino.io/guide/byoa/react-hooks) and the [styles and text](https://docs.delino.io/guide/byoa/customization).
 
+To report an issue, email [support@delino.io](mailto:support@delino.io).
+
 License: Apache-2.0.

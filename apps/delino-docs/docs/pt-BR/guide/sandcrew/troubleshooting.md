@@ -16,3 +16,7 @@ Verifique a organização e peça ao proprietário ou ao administrador do SandCr
 **Na fila** significa que a sessão está aguardando um dispositivo compatível. Peça à equipe que verifique a capacidade e os [limites da fila do perfil](/pt-BR/guide/sandrun/queue). Se o tempo de espera inicial se esgotar, inicie uma nova sessão. Se o tempo de espera para retomar a sessão se esgotar, ela permanecerá pausada. Selecione **Tentar retomar novamente** quando houver capacidade disponível no dispositivo original.
 
 O estado **Desconectada** significa que o dispositivo está temporariamente offline. Aguarde até que ele se reconecte. Se o SandCrew informar que o dispositivo foi perdido ou que houve uma falha na restauração, a sessão foi encerrada. [Inicie uma nova sessão a partir da transcrição](/pt-BR/guide/sandcrew/sessions) e recupere seus arquivos do local onde você os salvou.
+
+## Obter ajuda
+
+Se o problema persistir, envie um e-mail para [support@delino.io](mailto:support@delino.io). Inclua o ID da sessão, a mensagem de erro e as etapas que levaram ao problema. Não inclua credenciais, segredos nem prompts. Consulte [Obtenha ajuda](/pt-BR/guide/getting-started#get-help) para ver as orientações gerais.

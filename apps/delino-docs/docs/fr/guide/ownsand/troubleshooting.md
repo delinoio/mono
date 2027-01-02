@@ -172,4 +172,4 @@ Dans [Delino Accounts](https://accounts.delino.io), associez l’organisation ou
 
 ## Obtenir de l’aide
 
-Si vous ne parvenez pas à résoudre le problème, ouvrez un ticket dans [le dépôt GitHub](https://github.com/delinoio/mono/issues). Indiquez les versions de l’agent et du système d’exploitation, le message et l’ID du bac à sable ou de l’appareil. N’incluez pas de clés API ni de jetons d’inscription.
+Si vous ne parvenez pas à résoudre le problème, envoyez un e-mail à [support@delino.io](mailto:support@delino.io). Indiquez les versions de l’agent et du système d’exploitation, le message et l’ID du bac à sable ou de l’appareil. N’incluez pas de clés API ni de jetons d’inscription.

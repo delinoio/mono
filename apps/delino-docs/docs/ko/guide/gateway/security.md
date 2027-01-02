@@ -84,7 +84,7 @@ TLS, `/metrics` 접근 제한, 데이터베이스 접근, 시크릿 관리자는
 
 ## 보안 문제 신고
 
-공개 이슈를 만들지 마세요. [GitHub에서 비공개로 신고하세요](https://github.com/delinoio/mono/security/advisories/new).
+보안 문제는 공개적으로 제보하지 마세요. [GitHub에서 비공개로 신고하세요](https://github.com/delinoio/mono/security/advisories/new).
 
 ## 다음 단계
 

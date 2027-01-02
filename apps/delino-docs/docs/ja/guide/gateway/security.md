@@ -84,7 +84,7 @@ TLS の設定、`/metrics` へのアクセス制限、データベースのア�
 
 ## セキュリティ上の問題の報告
 
-公開 Issue は作成しないでください。[GitHub で非公開の報告を送信してください](https://github.com/delinoio/mono/security/advisories/new)。
+セキュリティ上の問題は公開の場で報告しないでください。[GitHub で非公開の報告を送信してください](https://github.com/delinoio/mono/security/advisories/new)。
 
 ## 次のステップ
 
