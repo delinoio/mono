@@ -141,6 +141,7 @@
   "workspace.openAccessCreateWorkspace": "접근 페이지를 열어 워크스페이스를 만드세요.",
   "workspace.openAccess": "접근 페이지 열기",
   "workspace.selectAWorkspace": "워크스페이스를 선택해 주세요",
+  "workspace.noWorkspacesAvailable": "사용 가능한 워크스페이스가 없습니다.",
   "workspace.selectedWorkspaceUnavailable": "선택한 워크스페이스를 더 이상 사용할 수 없습니다. 계속하려면 다른 워크스페이스를 선택해 주세요.",
   "signIn.signInTitle": "로그인",
   "signIn.signInHint": "대화를 수집하지 않고 로컬에서 여러 제공업체로 라우팅하고, 예산을 적용하고, 요청을 추적합니다.",

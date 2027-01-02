@@ -1026,6 +1026,13 @@ header.topbar {
   font-weight: 600;
 }
 
+.workspace-picker-empty {
+  max-width: min(18rem, 42vw);
+  color: var(--gw-text-muted);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
 .language-select {
   position: relative;
 }
@@ -2822,7 +2829,8 @@ strong.value {
     border-inline-start: 0;
   }
 
-  .workspace-picker select {
+  .workspace-picker select,
+  .workspace-picker-empty {
     min-width: 0;
     max-width: min(16rem, 52vw);
   }
@@ -2899,6 +2907,10 @@ strong.value {
 
   .gw-embedded-bar .workspace-picker select {
     width: 100%;
+    max-width: none;
+  }
+
+  .gw-embedded-bar .workspace-picker-empty {
     max-width: none;
   }
 

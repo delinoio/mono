@@ -141,6 +141,7 @@
   "workspace.openAccessCreateWorkspace": "Öffnen Sie „Zugriff“, um einen Arbeitsbereich zu erstellen.",
   "workspace.openAccess": "Zugriff öffnen",
   "workspace.selectAWorkspace": "Wählen Sie einen Arbeitsbereich aus",
+  "workspace.noWorkspacesAvailable": "Keine Arbeitsbereiche verfügbar.",
   "workspace.selectedWorkspaceUnavailable": "Der ausgewählte Arbeitsbereich ist nicht mehr verfügbar. Wählen Sie einen anderen Arbeitsbereich aus, um fortzufahren.",
   "signIn.signInTitle": "Anmelden",
   "signIn.signInHint": "Routen Sie über mehrere Anbieter, setzen Sie Budgets durch und verfolgen Sie Anfragen lokal, ohne Unterhaltungen zu erfassen.",

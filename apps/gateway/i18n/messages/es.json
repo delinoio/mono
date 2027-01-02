@@ -141,6 +141,7 @@
   "workspace.openAccessCreateWorkspace": "Abra Acceso para crear un espacio de trabajo.",
   "workspace.openAccess": "Abrir Acceso",
   "workspace.selectAWorkspace": "Seleccione un espacio de trabajo",
+  "workspace.noWorkspacesAvailable": "No hay espacios de trabajo disponibles.",
   "workspace.selectedWorkspaceUnavailable": "El espacio de trabajo que seleccionó ya no está disponible. Seleccione otro espacio de trabajo para continuar.",
   "signIn.signInTitle": "Iniciar sesión",
   "signIn.signInHint": "Enrute entre proveedores, aplique presupuestos y rastree solicitudes localmente sin recopilar conversaciones.",
