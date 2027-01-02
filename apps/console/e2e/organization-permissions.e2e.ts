@@ -99,6 +99,113 @@ describe("Organization permissions", () => {
     await expect(screen.getByRole("option", "Admin")).toBeVisible();
   });
 
+  test("scrolls the permission matrix to reveal a partially clipped focused role", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/orgs/acme/");
+    await browser.evaluate(() => {
+      sessionStorage.setItem("console.memberCount", "3");
+      return null;
+    });
+
+    async function matrixLayout() {
+      return browser.evaluate(() => {
+        const region = document.querySelector<HTMLElement>(
+          ".console-permissions-region",
+        );
+        const active = document.activeElement;
+        if (!region || !(active instanceof HTMLElement)) {
+          throw new Error("Missing permission matrix or focused control");
+        }
+        const view = region.getBoundingClientRect();
+        const item = active.getBoundingClientRect();
+        return {
+          scrollLeft: region.scrollLeft,
+          regionLeft: view.left,
+          regionRight: view.right,
+          itemLeft: item.left,
+          itemRight: item.right,
+        };
+      });
+    }
+
+    for (const width of [1088, 1100, 1115]) {
+      await browser.setViewport({ width, height: 844 });
+      await app.open(path);
+      const firstRole = screen.getByRole("combobox", {
+        name: "mock-user-member, OwnSand",
+      });
+      await firstRole.focus();
+      await expect(firstRole).toBeFocused();
+      for (let column = 0; column < 4; column++) {
+        await browser.keyboard.press("Tab");
+      }
+      const fifthRole = screen.getByRole("combobox", {
+        name: "mock-user-member, Gateway Cloud",
+      });
+      await expect(fifthRole).toBeFocused();
+
+      const focused = await matrixLayout();
+      expect(
+        focused.scrollLeft,
+        `${width}px reveals the focused role by scrolling the matrix`,
+      ).toBeGreaterThan(0);
+      expect(
+        focused.itemLeft,
+        `${width}px focused role left edge`,
+      ).toBeGreaterThanOrEqual(focused.regionLeft - 1);
+      expect(
+        focused.itemRight,
+        `${width}px focused role right edge`,
+      ).toBeLessThanOrEqual(focused.regionRight + 1);
+
+      await browser.keyboard.press("Space");
+      await expect(screen.getByRole("option", "Admin")).toBeVisible();
+      await browser.keyboard.press("Escape");
+      await expect(fifthRole).toBeFocused();
+      const closed = await matrixLayout();
+      expect(closed).toMatchObject({
+        scrollLeft: focused.scrollLeft,
+        itemLeft: focused.itemLeft,
+        itemRight: focused.itemRight,
+      });
+
+      const manual = await browser.evaluate(() => {
+        const region = document.querySelector<HTMLElement>(
+          ".console-permissions-region",
+        );
+        const active = document.activeElement;
+        if (!region || !(active instanceof HTMLElement)) {
+          throw new Error("Missing permission matrix or focused control");
+        }
+        region.scrollLeft = 0;
+        const view = region.getBoundingClientRect();
+        const item = active.getBoundingClientRect();
+        const hiddenRight = item.right - view.right;
+        region.scrollLeft = hiddenRight;
+        const manualView = region.getBoundingClientRect();
+        const manualItem = active.getBoundingClientRect();
+        return {
+          scrollLeft: region.scrollLeft,
+          itemLeft: manualItem.left,
+          itemRight: manualItem.right,
+          regionLeft: manualView.left,
+          regionRight: manualView.right,
+          hiddenRight,
+        };
+      });
+      expect(manual.hiddenRight).toBeGreaterThan(0);
+      expect(manual.itemLeft).toBeGreaterThanOrEqual(manual.regionLeft - 1);
+      expect(manual.itemRight).toBeLessThanOrEqual(manual.regionRight + 1);
+      expect(
+        Math.abs(focused.scrollLeft - manual.scrollLeft),
+        `${width}px keyboard scroll matches manual scroll`,
+      ).toBeLessThanOrEqual(1);
+    }
+  });
+
   test("keeps the focused permission control in place when the matrix becomes cards", async ({
     app,
     browser,
