@@ -5,6 +5,7 @@ package hcsrt
 import (
 	"fmt"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/guestdisk"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/netpolicy"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
@@ -151,7 +152,7 @@ func kernelCmdLine(tunnel *netpolicy.Link) string {
 	// and the Hyper-V socket transport fails, as hcsshim also notes for its
 	// Linux utility VMs. Remove it only with a kernel that lacks
 	// CONFIG_VIRTIO_VSOCKETS.
-	cmdline := "console=ttyS0 root=/dev/sda rw init=/sbin/init panic=1 initcall_blacklist=virtio_vsock_init"
+	cmdline := "console=ttyS0 root=/dev/sda rw init=/sbin/init panic=1 initcall_blacklist=virtio_vsock_init " + guestdisk.BootFlag
 	if tunnel != nil {
 		cmdline += fmt.Sprintf(" ownsand.tunnel=%d,%s/%d,%s", TunnelPort, tunnel.Guest, tunnel.Bits, tunnel.Gateway)
 	}

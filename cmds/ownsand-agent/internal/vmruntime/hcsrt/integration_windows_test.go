@@ -352,6 +352,38 @@ func newLinuxFixture(t *testing.T, rootfsEnv string, newRuntime func(hcsrt.Optio
 	})
 }
 
+// checkExplicitSnapshot changes the post-flush marker again so a stale
+// copy of the temporary snapshot cannot satisfy this test.
+func (e *env) checkExplicitSnapshot(rt vmruntime.Runtime, source string, windowsGuest bool, restore func(string) string) {
+	t := e.t
+	t.Helper()
+	path, want := "/root/late", "explicit\n"
+	command := []string{"/bin/sh", "-c", "echo explicit > /root/late"}
+	if windowsGuest {
+		path, want = `C:\late.txt`, "explicit\r\n"
+		command = []string{"cmd.exe", "/c", `echo explicit>C:\late.txt`}
+	}
+	checkWrite := hcsrt.InjectBufferedWrite(t, rt, command)
+	if _, err := e.m.Pause(t.Context(), &ownsandv1.PauseSandboxCommand{SandboxId: source}); err != nil {
+		t.Fatal(err)
+	}
+	checkWrite()
+	id, _ := uuidv7.NewString()
+	if _, err := e.m.CreateSnapshot(t.Context(), &ownsandv1.CreateSnapshotCommand{SnapshotId: id, SandboxId: source}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.Resume(t.Context(), &ownsandv1.ResumeSandboxCommand{SandboxId: source}); err != nil {
+		t.Fatal(err)
+	}
+	cold := restore(id)
+	if got := string(e.readFile(cold, path)); got != want {
+		t.Fatalf("explicit pause marker = %q, want %q", got, want)
+	}
+	if _, err := e.m.Delete(t.Context(), &ownsandv1.DeleteSandboxCommand{SandboxId: cold}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
 	setup := newLinuxFixture(t, rootfsEnv, nil)
 	kernel, rootfs := os.Getenv(envKernel), os.Getenv(rootfsEnv)
@@ -434,12 +466,14 @@ func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
 	if out, ex := e.exec(sb.GetSandboxId(), "/bin/cat", "/root/marker"); !execSucceeded(ex) || out != "state\n" {
 		t.Fatalf("after resume: marker %q, terminal event %v", out, ex)
 	}
+	checkWrite := hcsrt.InjectBufferedWrite(t, rt, []string{"/bin/sh", "-c", "echo temporary > /root/late"})
 	snapID, _ := uuidv7.NewString()
 	start = time.Now()
 	snap, err := m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: sb.GetSandboxId()})
 	if err != nil {
 		t.Fatalf("snapshot %v %v", snap, err)
 	}
+	checkWrite()
 	t.Logf("snapshot took %v (memory state: %v)", time.Since(start), snap.GetHasMemoryState())
 	if snap.GetHasMemoryState() {
 		t.Fatal("Hyper-V snapshots are disk-only in this version")
@@ -461,6 +495,12 @@ func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
 	if out, ex := e.exec(cold.GetSandboxId(), "/bin/cat", "/root/marker"); !execSucceeded(ex) || out != "state\n" {
 		t.Fatalf("sandbox from snapshot: marker %q, terminal event %v", out, ex)
 	}
+	if got := string(e.readFile(cold.GetSandboxId(), "/root/late")); got != "temporary\n" {
+		t.Fatalf("temporary pause marker = %q", got)
+	}
+	e.checkExplicitSnapshot(rt, sb.GetSandboxId(), false, func(snapshotID string) string {
+		return e.create(snapshotID, 512, ownsandv1.NetworkMode_NETWORK_MODE_NONE).GetSandboxId()
+	})
 	ids := []string{sb.GetSandboxId(), cold.GetSandboxId()}
 
 	if outboundEnabled() {

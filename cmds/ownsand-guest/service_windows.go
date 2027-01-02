@@ -50,6 +50,8 @@ func windowsMain(args []string) (int, bool) {
 // service-specific exit code, so the restart-on-failure actions of the
 // service apply.
 func runService(args []string) int {
+	stopDisk := serveWindowsDisk()
+	defer stopDisk()
 	h := &serviceHandler{args: args, reportStartupError: writeStartupEvent}
 	if err := svc.Run(serviceName, h); err != nil {
 		return 1
