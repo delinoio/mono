@@ -596,6 +596,33 @@ test.each([
   },
 );
 
+test("shows a first-operation-safe options example and explains parent on a later call", async () => {
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+  });
+  await screen.findByText("New workflow");
+  enter(messages.mode, String(Mode.TYPESCRIPT));
+  const source = (
+    screen.getByRole("textbox", { name: "TypeScript" }) as HTMLTextAreaElement
+  ).value;
+  expect(source).toContain("await command('List files', ['ls', '-la'])");
+  fireEvent.click(screen.getByText(messages.sdk));
+  const details = screen.getByText(messages.sdk).closest("details");
+  const example = details?.querySelector("pre")?.textContent ?? "";
+  const lines = example.split("\n");
+  expect(lines).toContain("options = { retries: 1, group: 'parallel' }");
+  expect(example).toContain(
+    "parent refers to the one-based ordinal of an earlier operation.",
+  );
+  const calls = lines.filter((line) => line.includes("await "));
+  expect(calls).toHaveLength(2);
+  expect(calls[0]).not.toContain("parent");
+  expect(calls[1]).toContain("{ parent: 1 }");
+});
+
 test.each([
   ["whitespace", " ".repeat(100_000)],
   ["empty block comments", "/**/".repeat(10_000)],
