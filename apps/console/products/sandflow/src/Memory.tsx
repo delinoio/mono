@@ -111,6 +111,7 @@ export function MemoryPanel({
     { ...pagination, enabled: searchActive },
   );
   const revisions = searchActive ? matches : current;
+  const historyError = revisions.isFetchNextPageError ? revisions.error : null;
   const client = useQueryClient();
   const transport = useTransport();
   function refreshRevisions() {
@@ -156,6 +157,8 @@ export function MemoryPanel({
   const errorArea = useRef<HTMLDivElement>(null);
   const revealedSaveError = useRef<Error>(null);
   const revealedDeletion = useRef<SaveMemoryResponse>(null);
+  const historyErrorArea = useRef<HTMLParagraphElement>(null);
+  const revealedHistoryError = useRef<Error>(null);
   const latest = current.data?.pages[0]?.memories[0];
   const hasEditor = current.data !== undefined;
   // The loaded editor inserts above the revision history and can move a focused
@@ -274,6 +277,21 @@ export function MemoryPanel({
     errorArea.current.focus({ preventScroll: true });
     errorArea.current.scrollIntoView({ block: "nearest" });
   }, [visible, save.error]);
+  // A failed continuation leaves the loaded history in place and the Load more
+  // control at its footer. Focus the failure beside it and scroll only as far
+  // as needed so the error and retry stay visible from the history footer.
+  useEffect(() => {
+    if (
+      !visible ||
+      !historyError ||
+      revealedHistoryError.current === historyError ||
+      !historyErrorArea.current
+    )
+      return;
+    revealedHistoryError.current = historyError;
+    historyErrorArea.current.focus({ preventScroll: true });
+    historyErrorArea.current.scrollIntoView({ block: "nearest" });
+  }, [visible, historyError]);
   // A confirmed deletion disables the editor and removes the Delete control
   // once it succeeds, so the dialog cannot restore focus to its opener. When a
   // deletion succeeds, focus the editor so the next Tab continues through the
@@ -320,7 +338,8 @@ export function MemoryPanel({
   // A failed first read leaves the editor unavailable. Keep its error and
   // retry action in the panel, including while a search shows its own result.
   const readFailed = current.isError && !current.data;
-  const notice = save.error ?? current.error;
+  const notice =
+    save.error ?? (current.isFetchNextPageError ? null : current.error);
   const unrefreshedNotice = readFailed || revisionUnavailable || unrefreshed;
   return (
     <div ref={panel} className="stack" tabIndex={-1}>
@@ -502,7 +521,9 @@ export function MemoryPanel({
         </p>
       ) : (
         <>
-          {search && <Problem error={matches.error} />}
+          {search && !matches.isFetchNextPageError && (
+            <Problem error={matches.error} />
+          )}
           {revisions.isPending ? (
             <p role="status">{t("loading")}</p>
           ) : history.length ? (
@@ -519,7 +540,23 @@ export function MemoryPanel({
             // A failed read has no result, so it is not an empty result.
             revisions.isSuccess && <small>{t("empty")}</small>
           )}
-          <More list={revisions} />
+          <div className="row">
+            <More list={revisions} />
+            {historyError && (
+              <>
+                <p ref={historyErrorArea} role="alert" tabIndex={-1}>
+                  {historyError.message}
+                </p>
+                <Button
+                  variant={ButtonVariant.Secondary}
+                  disabled={revisions.isFetching}
+                  onClick={() => void revisions.fetchNextPage()}
+                >
+                  {t("retry")}
+                </Button>
+              </>
+            )}
+          </div>
         </>
       )}
     </div>
