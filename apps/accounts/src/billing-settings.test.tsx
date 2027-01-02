@@ -439,7 +439,7 @@ describe("settings", () => {
     for (const { name, method } of cases) {
       const form = await screen.findByRole("form", { name });
       const save = within(form).getByRole("button", {
-        name: "Save",
+        name: `Save ${name}`,
       }) as HTMLButtonElement;
       await act(async () => save.focus());
       const deferred = deferrals.deferNextCall(api, method);
@@ -475,7 +475,7 @@ describe("settings", () => {
     await openTab("Settings");
     const form = await screen.findByRole("form", { name: "Name" });
     const save = within(form).getByRole("button", {
-      name: "Save",
+      name: "Save Name",
     }) as HTMLButtonElement;
     const other = screen.getByRole("switch", { name: "Automatic top-up" });
     await act(async () => save.focus());
