@@ -27,6 +27,7 @@ import {
   LogtoAccountApiError,
   type LogtoAuthorizedApp,
   type LogtoSession,
+  authorizedAppDisplayName,
   SessionDeviceKind,
   sessionDeviceLabel,
   useLogtoAccountClient,
@@ -370,7 +371,7 @@ export function SessionsSection() {
                     <li key={app.id} className="list-row">
                       <div className="list-main">
                         <span className="list-title" id={titleId}>
-                          {app.name}
+                          {authorizedAppDisplayName(app, i18n)}
                         </span>
                         <MetaLine
                           parts={[
@@ -485,7 +486,7 @@ export function SessionsSection() {
         }}
         target={revokingApp?.id}
         title={t("account.sessions.revokeAppTitle", {
-          app: revokingApp?.name ?? "",
+          app: revokingApp ? authorizedAppDisplayName(revokingApp, i18n) : "",
         })}
         description={t("account.sessions.revokeAppDescription")}
         confirmLabel={t("account.sessions.revokeAppConfirm")}
