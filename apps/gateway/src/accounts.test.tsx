@@ -640,23 +640,50 @@ test("a delayed pool list keeps reconnect guidance neutral until the reason arri
   await reconnecting.findByText(/^Confirm again that this is your account/);
 });
 
-test("a failed pool list keeps reconnect guidance neutral", async () => {
+test("a failed pool list keeps reconnect guidance neutral and shows the request ID", async () => {
   openAccounts({
     "account.usage": {
       Accounts: [account("needs-key", { Status: "reconnect_needed" })],
       Pools: [pool],
     },
-    "pool.list": new Response("", { status: 500 }),
+    "pool.list": Response.json(
+      { code: "unavailable", requestId: "test-reply" },
+      { status: 503 },
+    ),
   });
 
   await screen.findByText(
-    "Some details could not be loaded. Refresh to try again.",
+    "Some details could not be loaded. Refresh to try again. Could not verify the result. Check your connection and the current state before retrying. Request ID test-reply",
   );
   const reconnecting = within(row("needs-key"));
   reconnecting.getByText(/^Reconnect needed\./, { selector: "p" });
   expect(
     reconnecting.queryByText(/^The provider rejected this key\./),
   ).toBeNull();
+});
+
+test("a partial-load warning keeps the request ID of each failed supplementary read", async () => {
+  openAccounts({
+    "account.usage": { Accounts: [account("go-1")], Pools: [pool] },
+    "provider.list": Response.json(
+      { code: "unavailable", requestId: "provider-reply" },
+      { status: 503 },
+    ),
+    "catalog.search": Response.json(
+      { code: "unavailable", requestId: "catalog-reply" },
+      { status: 503 },
+    ),
+    "pool.list": Response.json(
+      { code: "unavailable", requestId: "pool-reply" },
+      { status: 503 },
+    ),
+  });
+
+  const warning = await screen.findByText(/^Some details could not be loaded/);
+  expect(warning.textContent).toBe(
+    "Some details could not be loaded. Refresh to try again. Could not verify the result. Check your connection and the current state before retrying. Request ID provider-reply · Could not verify the result. Check your connection and the current state before retrying. Request ID catalog-reply · Could not verify the result. Check your connection and the current state before retrying. Request ID pool-reply",
+  );
+  expect(row("go-1")).toBeTruthy();
 });
 
 test("a listed-order pool applies the pool.list order while the catalog loads", async () => {
@@ -819,18 +846,23 @@ test("denied and failed requests stay visible", async () => {
   );
   cleanup();
 
-  const failed = Response.json({ code: "unavailable" }, { status: 503 });
+  const failed = Response.json(
+    { code: "unavailable", requestId: "test-reply" },
+    { status: 503 },
+  );
   const { results } = openAccounts({
     "account.usage": { Accounts: four, Pools: [pool] },
     "catalog.search": failed,
   });
   await screen.findByText(
-    "Some details could not be loaded. Refresh to try again.",
+    "Some details could not be loaded. Refresh to try again. Could not verify the result. Check your connection and the current state before retrying. Request ID test-reply",
   );
   // A failed refresh keeps the known accounts.
   results["account.usage"] = failed;
   fireEvent.click(button("Refresh"));
-  await screen.findByText(/^Could not verify the result\./);
+  await screen.findByText(
+    "Could not verify the result. Check your connection and the current state before retrying. Request ID test-reply",
+  );
   expect(row("go-1")).toBeTruthy();
   screen.getByText("Stale data. Refresh to check for changes.");
 });
