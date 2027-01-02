@@ -241,6 +241,48 @@ const WRITES = [
       await click(screen.getByRole("button", { name: "Save limit" }));
     },
   },
+  {
+    method: "UpdateGitHubInstallation",
+    page: "integrations",
+    events: ["GitHub installation updated"],
+    submit: async () => {
+      const installation = (
+        await screen.findByText("acme-robotics · Active")
+      ).closest("li")!;
+      await click(
+        within(installation).getByRole("button", {
+          name: "Change runner group for acme-robotics",
+        }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "Change the runner group for acme-robotics",
+      });
+      await click(
+        await within(dialog).findByRole("combobox", { name: "Runner group" }),
+      );
+      await click(
+        await screen.findByRole("option", {
+          name: "sandrun-private · selected",
+        }),
+      );
+      await click(within(dialog).getByRole("button", { name: "Save" }));
+    },
+  },
+  {
+    method: "UnlinkGitHubInstallation",
+    page: "integrations",
+    events: ["GitHub installation unlinked"],
+    submit: async () => {
+      const installation = (
+        await screen.findByText("acme-robotics · Active")
+      ).closest("li")!;
+      await click(within(installation).getByRole("button", { name: "Unlink" }));
+      const dialog = await screen.findByRole("alertdialog", {
+        name: "Unlink acme-robotics?",
+      });
+      await click(within(dialog).getByRole("button", { name: "Unlink" }));
+    },
+  },
 ] as const;
 
 type Write = (typeof WRITES)[number];
