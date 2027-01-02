@@ -2343,16 +2343,44 @@ describe("new-session draft", () => {
   function renderHeldCreation() {
     const base = createMockTransport({ agentStepMs: 5 });
     const held = holdResponse();
-    const transport: Transport = {
+    const { transport, calls } = recording({
       ...base,
       async unary(method, ...rest) {
         if (method.name === "CreateSession") await held.promise;
         return base.unary(method, ...rest);
       },
-    };
+    });
     renderConsole(newSessionPath, { transport });
-    return held;
+    return { ...held, calls };
   }
+
+  test("keeps a pending draft detached after an edit and undo", async () => {
+    const held = renderHeldCreation();
+    const creations = () =>
+      held.calls.filter((call) => call.method === "CreateSession");
+    const message = await messageField();
+    await type(message, "Build");
+    await click(startButton());
+    expect(creations()).toHaveLength(1);
+    await type(message, "Build!");
+    expect(value(message)).toBe("Build!");
+    await type(message, "Build");
+    expect(value(message)).toBe("Build");
+
+    await click(screen.getByRole("link", { name: "Settings" }));
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/settings`);
+    await visit(newSessionPath);
+    const reopened = await messageField();
+    await click(startButton());
+    expect(creations()).toHaveLength(1);
+    expect(value(reopened)).toBe("");
+    expect(await screen.findByText("Enter the first message.")).toBeTruthy();
+
+    await act(async () => {
+      held.reject(new ConnectError("unavailable", Code.Unavailable));
+    });
+    await waitFor(() => expect(value(reopened)).toBe("Build"));
+  });
 
   test("keeps a newer draft with the sent text when an earlier creation succeeds", async () => {
     const held = renderHeldCreation();

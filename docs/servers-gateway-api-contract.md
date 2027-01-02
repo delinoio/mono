@@ -78,6 +78,8 @@ Use shared telemetry for structured logs, runtime metrics and error reports. Ena
 
 On failure, the server logs one error-level `gateway_server_failed` record with `stage` set to the failing stage and exits with status 1. After telemetry setup, the server writes the record to standard output and, before the OTLP flush and error-report shutdown, to the OTLP log export and GlitchTip, so both receive it. A failure during telemetry setup writes the record to standard output only.
 
+`net/http` internal errors, such as the report of a recovered handler panic with its stack trace and the report of a superfluous `WriteHeader` call, are emitted as error-level records through the shared telemetry logger by `http.Server.ErrorLog`, so each one produces a GlitchTip error report when error reports are enabled. They carry no request ID or fixed outcome. `http.ErrAbortHandler` panics stay unlogged, as `net/http` defines.
+
 When the service rejects a Logto user on `ManagementService/Execute` or `CloudService`, it generates a request ID. The error carries the ID in `X-Request-ID` and in a `Failure` detail with a common code and `retryable` set to false. An invalid token or a machine token gets `authentication_required`. A missing `gateway:manage` scope gets `permission_denied`. The `auth_rejected` record logs the same request ID, outcome and retryability, and `auth_accepted` logs a request ID.
 
 ## Build and Test

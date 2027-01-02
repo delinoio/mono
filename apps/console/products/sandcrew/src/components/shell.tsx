@@ -353,7 +353,8 @@ export function TopBar({
  * sidebar stays mounted, so the link that left that page still has the focus,
  * and Enter would leave the page again. The focus moves to the sidebar link of
  * the restored page, or to the page heading when no link opens exactly that
- * page (a chat is listed under Sessions). Without either, nothing keeps it.
+ * page (a chat is listed under Sessions, and the Settings link opens All while
+ * Back can restore a category query). Without either, nothing keeps it.
  * Any other focused element, such as an auto-focused field, keeps the focus.
  * When leaving the previous page unmounted its focused link and the browser
  * dropped the focus to the document body, the focus returns to the link in the
@@ -371,7 +372,9 @@ function focusRestoredPage(
     // The sidebar footer holds an external link, which is not a section.
     if (sidebar !== null && focused.closest("li") !== null) {
       const opensRestoredPage = (link: HTMLAnchorElement) =>
-        mountedRoute(link.pathname, mount).id === route;
+        mountedRoute(link.pathname, mount).id === route &&
+        link.search === window.location.search &&
+        link.hash === window.location.hash;
       if (opensRestoredPage(focused)) return;
       const target =
         [...sidebar.querySelectorAll<HTMLAnchorElement>("li a")].find(

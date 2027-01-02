@@ -205,6 +205,9 @@ export function MemoryPanel({
     pagination,
   );
   const revisions = searchActive ? matches : current;
+  const continuationError = revisions.isFetchNextPageError
+    ? revisions.error
+    : null;
   const client = useQueryClient();
   const transport = useTransport();
   function refreshRevisions() {
@@ -266,6 +269,8 @@ export function MemoryPanel({
   const errorArea = useRef<HTMLDivElement>(null);
   const revealedSaveError = useRef<Error>(null);
   const revealedDeletion = useRef<SaveMemoryResponse>(null);
+  const continuationErrorArea = useRef<HTMLParagraphElement>(null);
+  const revealedContinuationError = useRef<Error>(null);
   const latest = current.data?.pages[0]?.memories[0];
   const hasEditor = current.data !== undefined;
   // The loaded editor inserts above the revision history and can move a focused
@@ -392,6 +397,21 @@ export function MemoryPanel({
     errorArea.current.focus({ preventScroll: true });
     errorArea.current.scrollIntoView({ block: "nearest" });
   }, [visible, save.error]);
+  // A failed continuation leaves the loaded history in place and the Load more
+  // control at its footer. Focus the failure beside it and scroll only as far
+  // as needed so the error and retry stay visible from the history footer.
+  useEffect(() => {
+    if (
+      !visible ||
+      !continuationError ||
+      revealedContinuationError.current === continuationError ||
+      !continuationErrorArea.current
+    )
+      return;
+    revealedContinuationError.current = continuationError;
+    continuationErrorArea.current.focus({ preventScroll: true });
+    continuationErrorArea.current.scrollIntoView({ block: "nearest" });
+  }, [visible, continuationError]);
   // A confirmed deletion disables the editor and removes the Delete control
   // once it succeeds, so the dialog cannot restore focus to its opener. When a
   // deletion succeeds, focus the editor so the next Tab continues through the
@@ -623,7 +643,9 @@ export function MemoryPanel({
         </p>
       ) : (
         <>
-          <Problem error={searchActive ? matches.error : historyError} />
+          {searchActive
+            ? !matches.isFetchNextPageError && <Problem error={matches.error} />
+            : !continuationError && <Problem error={historyError} />}
           {!searchActive && historyError && !current.hasNextPage && (
             <Button
               variant={ButtonVariant.Secondary}
@@ -645,7 +667,23 @@ export function MemoryPanel({
             // A failed read has no result, so it is not an empty result.
             revisions.isSuccess && <small>{t("empty")}</small>
           )}
-          <More list={revisions} />
+          <div className="row">
+            <More list={revisions} />
+            {continuationError && (
+              <>
+                <p ref={continuationErrorArea} role="alert" tabIndex={-1}>
+                  {continuationError.message}
+                </p>
+                <Button
+                  variant={ButtonVariant.Secondary}
+                  disabled={revisions.isFetching}
+                  onClick={() => void revisions.fetchNextPage()}
+                >
+                  {t("retry")}
+                </Button>
+              </>
+            )}
+          </div>
         </>
       )}
     </div>

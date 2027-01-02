@@ -54,6 +54,11 @@ func (g *gateway) serve(ctx context.Context, listener net.Listener, handler http
 		IdleTimeout:       90 * time.Second,
 		ReadTimeout:       2 * time.Minute,
 		BaseContext:       func(net.Listener) context.Context { return base },
+		// net/http reports recovered handler panics and other internal errors
+		// through ErrorLog. Without it, net/http uses the standard log package,
+		// which after slog.SetDefault records them through the default handler
+		// at INFO instead of ERROR, so shared error reporting misses them.
+		ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelError),
 	}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(listener) }()

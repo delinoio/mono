@@ -44,6 +44,7 @@ import {
   type ListRequestsRequest,
   type ListRequestsResponseSchema,
   type ListRunnersResponse,
+  type Request,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
 import {
@@ -937,6 +938,71 @@ describe("work", () => {
       await click(confirmation.getByRole("button", { name: "Cancel request" }));
       return confirmation;
     }
+
+    test("keeps cancellation pending after Escape, Audit and Back", async () => {
+      const { transport, calls } = gatedTransport("CancelRequest");
+      renderConsole(
+        `${requestPage}?kind=${WorkloadKind.GITHUB_JOB}&state=${RequestState.QUEUED}`,
+        { transport },
+      );
+      await submitCancellation();
+      expect(calls).toHaveLength(1);
+      expect(calls[0].input).toMatchObject({
+        requestId: MOCK_IDS.queuedJob,
+        expectedStartAttempts: 0,
+      });
+
+      await act(async () =>
+        fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" }),
+      );
+      await waitFor(() => expect(dialog()).toBeNull());
+      await click(screen.getByRole("link", { name: /Audit/ }));
+      await screen.findByRole("table", { name: "Audit events" });
+      await act(async () => window.history.back());
+
+      const reopened = await openCancellation(queuedJob);
+      const confirm = reopened.getByRole("button", {
+        name: "Cancel request",
+      }) as HTMLButtonElement;
+      expect(confirm.disabled).toBe(true);
+      await click(confirm);
+      expect(calls).toHaveLength(1);
+
+      await act(async () =>
+        calls[0].settle(new ConnectError("Unavailable", Code.Unavailable)),
+      );
+      await waitFor(() => expect(confirm.disabled).toBe(false));
+      await click(confirm);
+      expect(calls).toHaveLength(2);
+      await act(async () => calls[1].settle());
+    });
+
+    test("allows a new queue attempt while the previous cancellation is pending", async () => {
+      let requests: Request[] = [];
+      const mock = createMockTransport({
+        onSeededRequests(organizationId, rows) {
+          if (organizationId === MOCK_IDS.acme) requests = rows;
+        },
+      });
+      const { transport, calls } = gatedTransport("CancelRequest", mock);
+      const client = renderConsole(requestPage, { transport });
+      await submitCancellation();
+
+      const index = requests.findIndex(
+        (r) => r.requestId === MOCK_IDS.queuedJob,
+      );
+      requests[index] = { ...requests[index], startAttempts: 1 };
+      await refetch(client);
+      await waitFor(() => expect(dialog()).toBeNull());
+      await submitCancellation();
+      expect(calls.map((call) => call.input)).toMatchObject([
+        { requestId: MOCK_IDS.queuedJob, expectedStartAttempts: 0 },
+        { requestId: MOCK_IDS.queuedJob, expectedStartAttempts: 1 },
+      ]);
+      await act(async () => calls[0].settle());
+      await act(async () => calls[1].settle());
+      await waitFor(() => expect(dialog()).toBeNull());
+    });
 
     test.each(["running", "ended", "requeued"] as const)(
       "retires the rejected queue attempt while refreshing a %s request",

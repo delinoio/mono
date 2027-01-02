@@ -28,7 +28,7 @@ import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
-import { click } from "./test-support.tsx";
+import { click, settle } from "./test-support.tsx";
 
 const ADA = "mock-user-ada";
 
@@ -55,12 +55,6 @@ afterEach(async () => {
   queryClient?.clear();
   queryClient = undefined;
 });
-
-async function settle() {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 40));
-  });
-}
 
 async function open(page: string) {
   await act(async () => {

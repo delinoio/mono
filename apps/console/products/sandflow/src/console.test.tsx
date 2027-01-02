@@ -1579,6 +1579,58 @@ test("keeps the submitted workflow for copying when an unchanged save conflicts"
   expect(field(messages.eventName)).toBe("new");
 });
 
+test("keeps the latest loaded revision when the open workflow moves off the first page", async () => {
+  const workflows = Array.from({ length: 20 }, (_, index) =>
+    savedWorkflow(`w${20 - index}`, `Workflow ${20 - index}`),
+  );
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: ({ pageToken }) => ({
+      workflows: pageToken ? workflows.slice(20) : workflows.slice(0, 20),
+      nextPageToken: !pageToken && workflows.length > 20 ? "older" : "",
+    }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    listMemory: () => ({ memories: [] }),
+  });
+  await screen.findByRole("heading", { name: "Workflow 20" });
+  fireEvent.click(screen.getByRole("button", { name: /Workflow 1\b/ }));
+  tab(messages.edit);
+
+  workflows[19] = create(WorkflowSchema, {
+    ...workflows[19],
+    revision: 2,
+    name: "Revision two",
+    source: "Updated goal",
+  });
+  fireEvent(window, new Event("visibilitychange"));
+  await screen.findByDisplayValue("Updated goal");
+  enter(messages.goal, "Unsaved draft");
+
+  workflows[19] = create(WorkflowSchema, {
+    ...workflows[19],
+    revision: 3,
+    name: "Revision three",
+    source: "Latest goal",
+  });
+  fireEvent(window, new Event("visibilitychange"));
+  await screen.findByRole("heading", { name: "Revision three" });
+  expect(screen.getByText(messages.saveConflict)).toBeTruthy();
+
+  workflows.unshift(savedWorkflow("new", "New workflow"));
+  fireEvent(window, new Event("visibilitychange"));
+  await screen.findByRole("button", { name: /New workflow/ });
+  expect(
+    screen.queryByRole("heading", { name: "Revision three" }),
+  ).toBeTruthy();
+  expect(screen.getByDisplayValue("Unsaved draft")).toBeTruthy();
+  tab(messages.memory);
+  tab(messages.edit);
+  expect(screen.queryByText(messages.saveConflict)).toBeNull();
+  expect(screen.getByDisplayValue("Latest goal")).toBeTruthy();
+});
+
 test("loads a conflicted workflow revision from the next page after a new workflow moves it there", async () => {
   let stored = Array.from({ length: 20 }, (_, index) =>
     savedWorkflow(`w${index + 1}`, `Workflow ${index + 1}`),
@@ -8062,6 +8114,97 @@ test("retries a failed memory search when the owner submits the same query again
   expect(screen.queryByRole("alert")).toBeNull();
   expect(queries).toEqual(["Prior", "Prior", "Absent"]);
 });
+
+test.each(["unfiltered", "search"])(
+  "shows a failed memory continuation beside Load more and retries that page (%s)",
+  async (scenario) => {
+    const revisions = Array.from({ length: 22 }, (_, index) => ({
+      revision: 22 - index,
+      markdown: `Revision ${22 - index} notes`,
+    }));
+    const searchQuery = scenario === "search" ? "Revision" : "";
+    const requests: { query: string; pageToken: string }[] = [];
+    let failOlder = true;
+    const scrolled: { target: Element; options?: ScrollIntoViewOptions }[] = [];
+    const originalScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (
+      this: Element,
+      options?: ScrollIntoViewOptions,
+    ) {
+      scrolled.push({ target: this, options });
+    };
+    try {
+      mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+        listMemory: ({ query, pageToken }) => {
+          requests.push({ query, pageToken });
+          const matching = query
+            ? revisions.filter((item) => item.markdown.includes(query))
+            : revisions;
+          if (pageToken === "older") {
+            if (failOlder)
+              throw new ConnectError("older memory offline", Code.Internal);
+            return { memories: matching.slice(20) };
+          }
+          return { memories: matching.slice(0, 20), nextPageToken: "older" };
+        },
+      });
+      await screen.findByDisplayValue("Revision 22 notes");
+      if (searchQuery) {
+        enter(messages.search, searchQuery);
+        fireEvent.click(screen.getByRole("button", { name: messages.search }));
+        await waitFor(() =>
+          expect(
+            requests.some(
+              (item) => item.query === searchQuery && item.pageToken === "",
+            ),
+          ).toBe(true),
+        );
+        await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+      }
+      await waitFor(() =>
+        expect(document.querySelectorAll("details")).toHaveLength(20),
+      );
+      const more = screen.getByRole("button", { name: messages.more });
+      const lastEntry = document.querySelectorAll("details")[19];
+      expect(
+        lastEntry &&
+          lastEntry.compareDocumentPosition(more) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      more.focus();
+      expect(document.activeElement).toBe(more);
+      fireEvent.keyDown(more, { key: "Enter" });
+      fireEvent.click(more);
+
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain("older memory offline");
+      await waitFor(() => expect(document.activeElement).toBe(alert));
+      expect(scrolled).toContainEqual({
+        target: alert,
+        options: { block: "nearest" },
+      });
+      expect(more.parentElement?.contains(alert)).toBe(true);
+      expect(document.querySelectorAll("details")).toHaveLength(20);
+      expect(screen.getByRole("button", { name: messages.more })).toBe(more);
+
+      failOlder = false;
+      fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+      await screen.findByText("Revision 1 notes", { selector: "pre" });
+      await waitFor(() =>
+        expect(document.querySelectorAll("details")).toHaveLength(22),
+      );
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByRole("button", { name: messages.more })).toBeNull();
+      expect(requests.filter((item) => item.query === searchQuery)).toEqual([
+        { query: searchQuery, pageToken: "" },
+        { query: searchQuery, pageToken: "older" },
+        { query: searchQuery, pageToken: "older" },
+      ]);
+    } finally {
+      Element.prototype.scrollIntoView = originalScroll;
+    }
+  },
+);
 
 test("does not start a run with input over 64 KiB of UTF-8", async () => {
   let starts = 0;

@@ -3,20 +3,13 @@ import type { Transport } from "@connectrpc/connect";
 import type { CreateRunnerProfileRequest } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { afterEach, describe, expect, test } from "@rstest/core";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
-import { click } from "./test-support.tsx";
+import { click, settle, type } from "./test-support.tsx";
 
 const queryClients: QueryClient[] = [];
 
@@ -27,18 +20,6 @@ afterEach(async () => {
     queryClient.clear();
   }
 });
-
-async function settle(ms = 40) {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
-  });
-}
-
-async function type(element: HTMLElement, value: string) {
-  await act(async () => {
-    fireEvent.input(element, { target: { value } });
-  });
-}
 
 function renderProfiles(transport: Transport) {
   window.history.replaceState(null, "", `/orgs/${MOCK_IDS.acme}/profiles`);
