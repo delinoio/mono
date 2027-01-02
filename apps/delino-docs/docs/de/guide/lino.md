@@ -20,3 +20,7 @@ Wenn Lino meldet, dass zu viele Anfragen eingegangen sind, warten Sie einen Mome
 - [Eine Bedingung überwachen](/de/guide/lino/tasks), Nachweise prüfen und Hintergrundaktivitäten begrenzen.
 
 Lino kann weder Ihren Desktop steuern noch für Sie eine Nachricht senden oder eine Zahlung vornehmen. Wenn Sie einen Programmieragenten benötigen, der Dateien in einer Sandbox ändern kann, verwenden Sie [SandCrew](/de/guide/sandcrew).
+
+## Hilfe erhalten
+
+Um ein Problem zu melden, senden Sie eine E-Mail an [support@delino.io](mailto:support@delino.io). Geben Sie die Plattform, den Vorgang und eventuelle Fehlermeldungen an. Fügen Sie keine privaten Notizen, Dateien oder Zugangsdaten bei. Allgemeine Hinweise zur Problemberichterstattung finden Sie unter [Hilfe erhalten](/de/guide/getting-started#get-help).

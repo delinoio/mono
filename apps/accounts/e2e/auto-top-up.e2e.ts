@@ -23,7 +23,7 @@ describe("automatic top-up settings", () => {
     const threshold = form.getByRole("textbox", "Threshold (credits)");
     const cap = form.getByRole("textbox", "Monthly cap (credits)");
     const toggle = form.getByRole("switch", "Automatic top-up");
-    const save = form.getByRole("button", "Save");
+    const save = form.getByRole("button", "Save Automatic top-up");
     const saves = () => browser.evaluate(() => window.autoTopUpFixture.saves());
     const disabledGuidance = form.getByText(
       "Enter 0 credits or more in multiples of 10. Blank fields save as 0 credits. Saved values are available when you turn automatic top-up on.",
@@ -115,7 +115,7 @@ describe("automatic top-up settings", () => {
     await screen.getByRole("link", "Settings").click();
     const form = screen.getByRole("form", "Automatic top-up");
     const amount = form.getByRole("textbox", "Top-up amount (credits)");
-    const save = form.getByRole("button", "Save");
+    const save = form.getByRole("button", "Save Automatic top-up");
 
     await amount.fill("60,000");
     await browser.evaluate(() => window.autoTopUpFixture.holdSaveResponse());
@@ -173,7 +173,7 @@ describe("automatic top-up settings", () => {
       await screen.getByRole("link", "Settings").click();
       const form = screen.getByRole("form", "Automatic top-up");
       const amount = form.getByRole("textbox", "Top-up amount (credits)");
-      const save = form.getByRole("button", "Save");
+      const save = form.getByRole("button", "Save Automatic top-up");
 
       await amount.fill("60,000");
       await browser.evaluate(() => window.autoTopUpFixture.holdSave());
@@ -225,7 +225,7 @@ describe("automatic top-up settings", () => {
     await screen.getByRole("link", "Settings").click();
     const form = screen.getByRole("form", "Automatic top-up");
     const amount = form.getByRole("textbox", "Top-up amount (credits)");
-    const save = form.getByRole("button", "Save");
+    const save = form.getByRole("button", "Save Automatic top-up");
 
     await amount.fill("60,000");
     await browser.evaluate(() => window.autoTopUpFixture.holdSaveResponse());
@@ -265,7 +265,7 @@ describe("automatic top-up settings", () => {
     await screen.getByRole("link", "Settings").click();
     const form = screen.getByRole("form", "Automatic top-up");
     const amount = form.getByRole("textbox", "Top-up amount (credits)");
-    const save = form.getByRole("button", "Save");
+    const save = form.getByRole("button", "Save Automatic top-up");
 
     await amount.fill("60,000");
     await browser.evaluate(() => window.autoTopUpFixture.holdSave());

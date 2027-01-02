@@ -82,7 +82,7 @@ CLI 和 SDK 使用 Apache License 2.0。设备代理程序和镜像中的客户�
 
 ## 报告安全问题
 
-请勿创建公开议题。请[在 GitHub 上提交私密报告](https://github.com/delinoio/mono/security/advisories/new)。
+请勿公开报告安全问题。请[在 GitHub 上提交私密报告](https://github.com/delinoio/mono/security/advisories/new)。
 
 ## 后续步骤
 

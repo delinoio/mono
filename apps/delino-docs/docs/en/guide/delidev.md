@@ -14,3 +14,7 @@ Signing out ends the app session, not the browser session. The desktop app keeps
 ## Set preferences
 
 The first time you open DeliDev, it asks whether it may send product analytics and error reports. You can continue without either. Open **Settings** to choose a language and an appearance, change these privacy choices and check the app version. **Settings** also works when you are signed out.
+
+## Get help
+
+To report a problem, email [support@delino.io](mailto:support@delino.io). Include the app version from **Settings**, your operating system and the error message. Do not include API keys, tokens or private data. See [Get help](/guide/getting-started#get-help) for general reporting guidance.

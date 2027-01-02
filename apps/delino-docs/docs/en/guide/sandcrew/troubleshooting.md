@@ -16,3 +16,7 @@ Check the organization and ask the owner or SandCrew admin to [allow an eligible
 **Queued** means the session is waiting for a matching device. Ask the team to check capacity and the [profile's queue limits](/guide/sandrun/queue). If the initial wait expires, start a new session. If a resume wait expires, the session stays paused. Select **Resume again** when capacity returns on the original device.
 
 **Disconnected** means the device is temporarily offline. Wait for it to reconnect. If SandCrew reports a lost device or a failed restore, the session has ended. [Start from its transcript](/guide/sandcrew/sessions) and recover your files from the place you saved them.
+
+## Get help
+
+If the problem continues, email [support@delino.io](mailto:support@delino.io). Include the session ID, the error message and the steps that led to the problem. Do not include credentials, secrets or prompts. See [Get help](/guide/getting-started#get-help) for general reporting guidance.

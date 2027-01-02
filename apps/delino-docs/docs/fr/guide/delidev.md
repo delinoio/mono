@@ -14,3 +14,7 @@ La déconnexion met fin à la session de l’application, mais pas à celle du n
 ## Définir vos préférences
 
 La première fois que vous ouvrez DeliDev, il vous demande s’il peut envoyer des données d’analyse produit et des rapports d’erreur. Vous pouvez continuer sans accepter ni l’un ni l’autre. Ouvrez **Réglages** pour choisir la langue et l’apparence, modifier ces choix de confidentialité et consulter la version de l’application. **Réglages** fonctionne aussi sans connexion.
+
+## Obtenir de l’aide
+
+Pour signaler un problème, envoyez un e-mail à [support@delino.io](mailto:support@delino.io). Indiquez la version de l’application affichée dans **Réglages**, votre système d’exploitation et le message d’erreur. N’incluez pas de clés API, de jetons ni de données privées. Consultez [Obtenir de l’aide](/fr/guide/getting-started#get-help) pour les recommandations générales.

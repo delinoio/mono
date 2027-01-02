@@ -25,6 +25,10 @@ Mit [Delino Console](https://console.delino.io) können Sie innerhalb einer Orga
 
 Delino veröffentlicht sein Monorepo unter [github.com/delinoio/mono](https://github.com/delinoio/mono). Clientanwendungen, die Delino CLI, SDKs, BYOA, Webkonsolen und das selbst gehostete Delino Gateway stehen unter der **Apache License 2.0**. Die gehosteten Dienste, der OwnSand-Geräteagent und sein Hilfsprogramm für das Gastsystem stehen unter der **Functional Source License (`FSL-1.1-ALv2`)**. Zwei Jahre nach der jeweiligen Veröffentlichung wechselt die Lizenz zu Apache 2.0.
 
+## Support
+
+Um ein Problem zu melden oder Hilfe anzufordern, senden Sie eine E-Mail an [support@delino.io](mailto:support@delino.io). Geben Sie das Produkt, den Vorgang sowie Fehlermeldungen oder Anfrage-IDs an. Fügen Sie keine API-Schlüssel, Token, Zugangsdaten oder privaten Daten bei.
+
 ## Links
 
 - **Persönlicher Assistent:** [Lino kennenlernen](/de/lino)
@@ -33,3 +37,4 @@ Delino veröffentlicht sein Monorepo unter [github.com/delinoio/mono](https://gi
 - **Dokumentation:** [Delino Docs](https://docs.delino.io)
 - **Konto und Abrechnung:** [Delino Accounts](https://accounts.delino.io)
 - **Quellcode und Releases:** [GitHub](https://github.com/delinoio)
+- **Support:** [support@delino.io](mailto:support@delino.io)

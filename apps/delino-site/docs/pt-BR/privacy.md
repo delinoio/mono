@@ -41,5 +41,6 @@ O [Delino Accounts](https://accounts.delino.io) gerencia a participação em org
 
 - O [Delino Docs](https://docs.delino.io) disponibiliza guias públicos sobre o Lino e as ferramentas da Delino para desenvolvedores.
 - O código-fonte e as somas de verificação das versões (`SHA256SUMS`) são publicados no [GitHub](https://github.com/delinoio/mono).
+- Para relatar um problema ou tirar uma dúvida, envie um e-mail para [support@delino.io](mailto:support@delino.io).
 
 Saiba mais [sobre a Delino](/pt-BR/about), explore o [Lino](/pt-BR/lino) ou conheça as [ferramentas de desenvolvimento](/pt-BR/developers).

@@ -14,3 +14,7 @@ DeliDev 是一款桌面应用，可在一处使用 [SandCrew](/zh-Hans/guide/san
 ## 设置偏好
 
 您首次打开 DeliDev 时，它会询问是否可以发送产品分析和错误报告。两项都不选也可以继续。打开**设置**即可选择语言和外观、更改这些隐私选项以及查看应用版本。退出登录后仍可使用**设置**。
+
+## 获取帮助
+
+如需报告问题，请发送电子邮件至 [support@delino.io](mailto:support@delino.io)。请提供**设置**中显示的应用版本、您的操作系统和错误消息。请勿包含 API 密钥、令牌或私密数据。有关常规报告指南，请参阅[获取帮助](/zh-Hans/guide/getting-started#get-help)。

@@ -29,6 +29,7 @@ async function intercept(
   appOrigin: string,
   personalBillingLinked = false,
   calls?: string[],
+  blockingAccounts?: { billingAccountId: string; name: string }[],
 ) {
   await seedFixtureSession(browser, appOrigin);
   const responses: Record<string, Uint8Array> = {
@@ -62,7 +63,9 @@ async function intercept(
         personalBillingLinked,
         blockingBillingAccounts: personalBillingLinked
           ? []
-          : [{ billingAccountId: ACCOUNT_ID, name: LONG_NAME }],
+          : (blockingAccounts ?? [
+              { billingAccountId: ACCOUNT_ID, name: LONG_NAME },
+            ]),
       }),
     ),
     GetPreferences: toBinary(
@@ -362,5 +365,43 @@ describe("narrow account layouts", () => {
     await expect(
       screen.getByRole("textbox", "Billing account name"),
     ).toBeVisible();
+  });
+
+  test("distinguishes same-named billing accounts in the deletion checklist at 1280px and 320px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const sharedName = "Workspace";
+    const secondAccountId = "0193a1b2-0000-7000-8000-000000000002";
+    const blockers = [
+      { billingAccountId: ACCOUNT_ID, name: sharedName },
+      { billingAccountId: secondAccountId, name: sharedName },
+    ];
+    await intercept(browser, app.baseUrl, false, undefined, blockers);
+    for (const width of [1280, 320]) {
+      await browser.setViewport({ width, height: 800 });
+      await app.open("/account/danger");
+      await expect(screen.getByText("2 blockers")).toBeVisible();
+      for (const blocker of blockers) {
+        const idLabel = `Account ID: ${blocker.billingAccountId}`;
+        await expect(
+          screen.getByText(
+            `You are the owner of ${sharedName} (${idLabel}). Transfer ownership or delete the billing account first.`,
+          ),
+        ).toBeVisible();
+        const link = screen.getByRole("link", {
+          name: `Open ${sharedName} (${idLabel}) →`,
+        });
+        await expect(link).toBeVisible();
+        await expect(link).toHaveAttribute(
+          "href",
+          `/billing/${blocker.billingAccountId}/settings`,
+        );
+      }
+      await expect.poll(() => pageOverflow(browser)).toBe(0);
+    }
+    await expect(browser).toHaveURL(app.baseUrl + "/account/danger");
+    await app.screenshot("deletion-blocker-same-named-320px");
   });
 });

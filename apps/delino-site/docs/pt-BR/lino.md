@@ -53,3 +53,5 @@ Os aplicativos do Lino ainda não têm download público. Por isso, você precis
 4. Para executar tarefas em segundo plano, escolha no [Delino Console](https://console.delino.io) uma organização com acesso ao OwnSand, ao SandRun e ao SandCrew e conecte seu provedor de IA no SandCrew. As verificações podem continuar depois que você fechar o Lino Desktop, desde que um dispositivo dessa organização permaneça online com o serviço do OwnSand.
 
 Quer saber como a Delino lida com seus arquivos, dispositivos e permissões? Leia [Privacidade e hardware](/pt-BR/privacy) ou explore as [Ferramentas para desenvolvedores](/pt-BR/developers) se estiver procurando gateways, sandboxes e executores de CI.
+
+Precisa relatar um problema ou pedir ajuda? Envie um e-mail para [support@delino.io](mailto:support@delino.io).
