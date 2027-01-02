@@ -138,6 +138,50 @@ test("a memory snapshot that matches the form shows the settings without a warni
   expect(dialog.queryByText(MISMATCH)).toBeNull();
 });
 
+test("the warning follows typed resource values that differ, including a retained zero", async () => {
+  const dialog = await openForm(createMockTransport());
+  await chooseSnapshot(dialog);
+  expect(dialog.queryByText(MISMATCH)).toBeNull();
+
+  const vcpus = dialog.getByLabelText("vCPUs");
+  await act(async () => {
+    fireEvent.change(vcpus, { target: { value: "0" } });
+    fireEvent.blur(vcpus);
+  });
+  expect((vcpus as HTMLInputElement).value).toBe("0");
+  expect(dialog.getByText(MISMATCH)).toBeTruthy();
+
+  await act(async () => {
+    fireEvent.change(vcpus, { target: { value: "3" } });
+    fireEvent.blur(vcpus);
+  });
+  expect(dialog.getByText(MISMATCH)).toBeTruthy();
+
+  await act(async () => {
+    fireEvent.change(vcpus, { target: { value: "2" } });
+    fireEvent.blur(vcpus);
+  });
+  expect(dialog.queryByText(MISMATCH)).toBeNull();
+
+  for (const [label, matching] of [
+    ["Memory (MiB)", "4096"],
+    ["Disk (GiB)", "20"],
+  ]) {
+    const field = dialog.getByLabelText(label);
+    await act(async () => {
+      fireEvent.change(field, { target: { value: "0" } });
+      fireEvent.blur(field);
+    });
+    expect((field as HTMLInputElement).value).toBe("0");
+    expect(dialog.getByText(MISMATCH)).toBeTruthy();
+    await act(async () => {
+      fireEvent.change(field, { target: { value: matching } });
+      fireEvent.blur(field);
+    });
+    expect(dialog.queryByText(MISMATCH)).toBeNull();
+  }
+});
+
 test("a memory snapshot whose device was removed always warns, even when the settings match", async () => {
   const mock = createMockTransport();
   const transport: Transport = {

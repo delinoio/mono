@@ -192,6 +192,14 @@ function checkedTtl(
   return draft?.isInvalid() ? Number.NaN : value;
 }
 
+/** Reads a resource value from its typed draft, or its committed value. */
+function displayedResourceValue(
+  draft: NumberInputDraft | null,
+  value: number | null,
+): number | null {
+  return draft === null ? value : draft.parsedValue();
+}
+
 /** Whether two reads of the form give the same checks. */
 function sameCheckedValues(a: CheckedValues, b: CheckedValues): boolean {
   // `Object.is`, because an invalid draft reads as `NaN`.
@@ -415,11 +423,12 @@ export function CreateSandboxDialog({
     field?.scrollIntoView({ block: "center" });
   }, [validation]);
   // A typed draft can change without a state change, for example `2` typed
-  // over a kept `0` while the value is still 2. So the number fields also
-  // render on the events that can change their text.
+  // over a kept `0` while the value is still 2. So the number fields render
+  // on the events that can change their text, for the validation messages and
+  // the restore warning that read the displayed draft.
   const [, setDraftRevision] = useState(0);
   const recheckDrafts = () => {
-    if (validation) setDraftRevision((revision) => revision + 1);
+    setDraftRevision((revision) => revision + 1);
   };
   const draftEvents = {
     onInput: recheckDrafts,
@@ -537,14 +546,24 @@ export function CreateSandboxDialog({
         ? NetworkMode.NONE
         : NetworkMode.OUTBOUND,
   };
+  // Compare the values that the fields show, including a typed draft that the
+  // fields have not applied to their state, such as a retained zero.
+  const displayedResources = attempt
+    ? shown
+    : {
+        ...shown,
+        vcpu: displayedResourceValue(vcpuDraft.current, shown.vcpu),
+        memory: displayedResourceValue(memoryDraft.current, shown.memory),
+        disk: displayedResourceValue(diskDraft.current, shown.disk),
+      };
   const memoryRestoreMismatch =
     memoryRestore !== undefined &&
-    (shown.vcpu !== memoryRestore.vcpus ||
-      !Number.isSafeInteger(shown.memory) ||
-      BigInt(shown.memory!) !== memoryRestore.memory ||
-      !Number.isSafeInteger(shown.disk) ||
-      BigInt(shown.disk!) !== memoryRestore.disk ||
-      Number(shown.network) !== memoryRestore.network ||
+    (displayedResources.vcpu !== memoryRestore.vcpus ||
+      !Number.isSafeInteger(displayedResources.memory) ||
+      BigInt(displayedResources.memory!) !== memoryRestore.memory ||
+      !Number.isSafeInteger(displayedResources.disk) ||
+      BigInt(displayedResources.disk!) !== memoryRestore.disk ||
+      Number(displayedResources.network) !== memoryRestore.network ||
       // The scheduler restores memory state only on the device that took the
       // snapshot, and it prefers that device when none is chosen. A snapshot
       // whose device was removed has an empty device ID and matches no device,
