@@ -27,7 +27,7 @@ const (
 // checkConfirmationDeadline runs one pause or resume call with a controlled
 // clock. The call does not look at its result and its timer until the result
 // was delivered and the timer fired, so both are ready when it does.
-func checkConfirmationDeadline(t *testing.T, env *testenv.Env, delivery confirmationDelivery, call func(context.Context) error) {
+func checkConfirmationDeadline(t *testing.T, env *testenv.Env, sandboxID string, delivery confirmationDelivery, call func(context.Context) error) {
 	t.Helper()
 	var expired atomic.Bool
 	timer := make(chan time.Time, 1)
@@ -36,7 +36,7 @@ func checkConfirmationDeadline(t *testing.T, env *testenv.Env, delivery confirma
 	releaseWaiter := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(releaseWaiter)
 	deliveries := make(chan func() bool, 1)
-	env.App.Service.SetCommandDeliveryGateForTest(func(deliver func() bool) { deliveries <- deliver })
+	env.App.Service.SetSandboxConfirmationDeliveryGateForTest(sandboxID, func(deliver func() bool) { deliveries <- deliver })
 	env.App.Service.SetNextConfirmationWaitForTest(expired.Load, timer, func() {
 		close(observing)
 		<-release
@@ -97,7 +97,7 @@ func TestPauseSandboxConfirmationDeadline(t *testing.T) {
 			env := testenv.New(t)
 			org, sandboxID, _ := runningSandboxOnAgent(t, env)
 			c := org.OwnerClient
-			checkConfirmationDeadline(t, env, delivery, func(ctx context.Context) error {
+			checkConfirmationDeadline(t, env, sandboxID, delivery, func(ctx context.Context) error {
 				_, err := c.Sandbox.PauseSandbox(ctx, connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID}))
 				return err
 			})
@@ -122,7 +122,7 @@ func TestResumeSandboxConfirmationDeadline(t *testing.T) {
 			if _, err := c.Sandbox.PauseSandbox(context.Background(), connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID})); err != nil {
 				t.Fatal(err)
 			}
-			checkConfirmationDeadline(t, env, delivery, func(ctx context.Context) error {
+			checkConfirmationDeadline(t, env, sandboxID, delivery, func(ctx context.Context) error {
 				_, err := c.Sandbox.ResumeSandbox(ctx, connect.NewRequest(&ownsandv1.ResumeSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID}))
 				return err
 			})
