@@ -20,6 +20,7 @@ var (
 	revokeClass        = ole32.NewProc("CoRevokeClassObject")
 	createInstance     = ole32.NewProc("CoCreateInstance")
 	createBackup       = windows.NewLazySystemDLL("vssapi.dll").NewProc("CreateVssBackupComponentsInternal")
+	freeString         = windows.NewLazySystemDLL("oleaut32.dll").NewProc("SysFreeString")
 	coordinator        = vssGUID("{E579AB5F-1CC4-44b4-BED9-DE0991FF0623}")
 	iidAdmin           = vssGUID("{77ED5996-2F63-11d3-8A39-00C04F72D8E3}")
 )
@@ -114,18 +115,28 @@ func runVSS(hold *volumeHold) error {
 	return backup.holdVolumes(hold, volumes)
 }
 
-// IVssBackupComponents slots follow vsbackup.h. FILE_SHARE_BACKUP omits
-// application writers. The file systems still flush and hold writes.
+// IVssBackupComponents slots follow vsbackup.h. Use a non-component copy
+// backup so writers participate without advancing incremental backup history.
 func (v *vssInterface) holdVolumes(hold *volumeHold, volumes []string) error {
 	self := uintptr(unsafe.Pointer(v))
 	hr, _, _ := syscall.SyscallN(v.method(5), self, 0)
 	if err := vssResult("InitializeForBackup", hr); err != nil {
 		return err
 	}
-	hr, _, _ = syscall.SyscallN(v.method(35), self, 0x10)
+	const backupContext = 0 // VSS_CTX_BACKUP
+	hr, _, _ = syscall.SyscallN(v.method(35), self, backupContext)
 	if err := vssResult("SetContext", hr); err != nil {
 		return err
 	}
+	const copyBackup = 5 // VSS_BT_COPY
+	hr, _, _ = syscall.SyscallN(v.method(6), self, 0, 0, copyBackup, 0)
+	if err := vssResult("SetBackupState", hr); err != nil {
+		return err
+	}
+	if err := v.runAsync(9, "GatherWriterMetadata"); err != nil {
+		return err
+	}
+	defer syscall.SyscallN(v.method(12), self) // FreeWriterMetadata
 	request := &snapshotRequest{hold: hold}
 	hr, _, _ = syscall.SyscallN(v.method(36), self, uintptr(unsafe.Pointer(&request.id)))
 	if err := vssResult("StartSnapshotSet", hr); err != nil {
@@ -145,9 +156,25 @@ func (v *vssInterface) holdVolumes(hold *volumeHold, volumes []string) error {
 			return err
 		}
 	}
+	if err := v.runAsync(14, "PrepareForBackup"); err != nil {
+		return err
+	}
+	if err := v.checkWriters(); err != nil {
+		return err
+	}
+	// VSS sends Freeze during DoSnapshotSet. A writer veto aborts the
+	// operation before CommitSnapshots can acknowledge the hold.
+	request.prepared.Store(true)
+	if err := v.runAsync(38, "DoSnapshotSet"); err != nil {
+		return err
+	}
+	return errors.New("VSS completed without the expected provider veto")
+}
+
+func (v *vssInterface) runAsync(slot int, op string) error {
 	var async *vssInterface
-	hr, _, _ = syscall.SyscallN(v.method(38), self, uintptr(unsafe.Pointer(&async)))
-	if err := vssResult("DoSnapshotSet", hr); err != nil {
+	hr, _, _ := syscall.SyscallN(v.method(slot), uintptr(unsafe.Pointer(v)), uintptr(unsafe.Pointer(&async)))
+	if err := vssResult(op, hr); err != nil {
 		return err
 	}
 	defer async.release()
@@ -160,5 +187,41 @@ func (v *vssInterface) holdVolumes(hold *volumeHold, volumes []string) error {
 	if err := vssResult("IVssAsync.QueryStatus", hr); err != nil {
 		return err
 	}
-	return fmt.Errorf("VSS snapshot set ended with HRESULT 0x%08x", status)
+	const finished = 0x4230a // VSS_S_ASYNC_FINISHED
+	if status != finished {
+		return fmt.Errorf("%s ended with HRESULT 0x%08x", op, status)
+	}
+	return nil
+}
+
+func (v *vssInterface) checkWriters() error {
+	if err := v.runAsync(16, "GatherWriterStatus"); err != nil {
+		return err
+	}
+	self := uintptr(unsafe.Pointer(v))
+	defer syscall.SyscallN(v.method(18), self) // FreeWriterStatus
+	var count uint32
+	hr, _, _ := syscall.SyscallN(v.method(17), self, uintptr(unsafe.Pointer(&count)))
+	if err := vssResult("GetWriterStatusCount", hr); err != nil {
+		return err
+	}
+	if count == 0 {
+		return errors.New("no VSS writer reported status")
+	}
+	for i := range count {
+		var instance, writer windows.GUID
+		var name uintptr
+		var state, failure uint32
+		hr, _, _ = syscall.SyscallN(v.method(19), self, uintptr(i), uintptr(unsafe.Pointer(&instance)),
+			uintptr(unsafe.Pointer(&writer)), uintptr(unsafe.Pointer(&name)), uintptr(unsafe.Pointer(&state)), uintptr(unsafe.Pointer(&failure)))
+		if err := vssResult("GetWriterStatus", hr); err != nil {
+			return err
+		}
+		freeString.Call(name)
+		// After PrepareForBackup a writer can be stable or waiting for freeze.
+		if failure != 0 || (state != 1 && state != 2) {
+			return fmt.Errorf("VSS writer %v in state %d returned HRESULT 0x%08x", writer, state, failure)
+		}
+	}
+	return nil
 }

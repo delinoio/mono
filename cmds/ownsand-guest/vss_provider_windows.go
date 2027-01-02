@@ -20,6 +20,8 @@ const (
 type snapshotRequest struct {
 	id   windows.GUID
 	hold *volumeHold
+	// AddToSnapshotSet can query volume support before writer preparation.
+	prepared atomic.Bool
 }
 
 var (
@@ -87,7 +89,7 @@ func supportsVolume(_ uintptr, _ uintptr, out *int32) uintptr {
 
 func commitSet(id windows.GUID) uintptr {
 	request := activeSet.Load()
-	if request != nil && id == request.id && activeSet.CompareAndSwap(request, nil) {
+	if request != nil && id == request.id && request.prepared.Load() && activeSet.CompareAndSwap(request, nil) {
 		request.hold.commit()
 	}
 	return vssVeto

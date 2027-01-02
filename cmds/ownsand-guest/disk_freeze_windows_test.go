@@ -43,6 +43,101 @@ func TestVSSFixedVolumes(t *testing.T) {
 	}
 }
 
+// Exercise the requester through the Windows ABI. A failed asynchronous
+// operation can return S_OK from Wait and report failure only in QueryStatus.
+func TestVSSWriterParticipation(t *testing.T) { //nolint:paralleltest // Uses the process-wide active set.
+	if runtime.GOARCH != "amd64" {
+		t.Skip("Windows guest images are x64 only")
+	}
+	for _, tc := range []struct {
+		name string
+		fail int
+		want []int
+	}{
+		{"metadata cancelled", 9, []int{9}},
+		{"prepare failed", 14, []int{9, 14}},
+		{"writer failed", 19, []int{9, 14, 16, 19}},
+		{"freeze vetoed", 38, []int{9, 14, 16, 19, 38}},
+		{"writers ready", 0, []int{9, 14, 16, 19, 38}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []int
+			var backupContext, copyBackup bool
+			ok := windows.NewCallback(func(uintptr) uintptr { return 0 })
+			var async [6]uintptr
+			async[2], async[4] = ok, ok
+			async[5] = windows.NewCallback(func(_ uintptr, status *uint32, _ uintptr) uintptr {
+				*status = 0x4230a // VSS_S_ASYNC_FINISHED
+				switch calls[len(calls)-1] {
+				case 9:
+					if tc.fail == 9 {
+						*status = 0x4230b // VSS_S_ASYNC_CANCELLED
+					}
+				case 14:
+					if tc.fail == 14 {
+						*status = vssVeto
+					}
+				case 38:
+					*status = vssVeto
+				}
+				return 0
+			})
+			var table [39]uintptr
+			table[5], table[12], table[15], table[18], table[37] = ok, ok, ok, ok, ok
+			table[35] = windows.NewCallback(func(_ uintptr, context uintptr) uintptr {
+				backupContext = context == 0
+				return 0
+			})
+			table[6] = windows.NewCallback(func(_ uintptr, components, bootable, kind, partial uintptr) uintptr {
+				copyBackup = components == 0 && bootable == 0 && kind == 5 && partial == 0
+				return 0
+			})
+			table[36] = windows.NewCallback(func(_ uintptr, id *windows.GUID) uintptr {
+				*id = providerID
+				return 0
+			})
+			for _, slot := range []int{9, 14, 16, 38} {
+				table[slot] = windows.NewCallback(func(_ uintptr, out **vssInterface) uintptr {
+					calls = append(calls, slot)
+					if slot == 38 && tc.fail == 0 {
+						commitSet(providerID)
+					}
+					*out = &vssInterface{table: &async[0]}
+					return 0
+				})
+			}
+			table[17] = windows.NewCallback(func(_ uintptr, count *uint32) uintptr {
+				*count = 1
+				return 0
+			})
+			table[19] = windows.NewCallback(func(_, _, _, _, _ uintptr, state, failure *uint32) uintptr {
+				calls = append(calls, 19)
+				*state = 1
+				if tc.fail == 19 {
+					*failure = vssVeto
+				}
+				return 0
+			})
+			h := &volumeHold{frozen: make(chan struct{}), release: make(chan struct{})}
+			h.thaw()
+			v := &vssInterface{table: &table[0]}
+			err := v.holdVolumes(h, []string{"system"})
+			if err == nil || !backupContext || !copyBackup || !slices.Equal(calls, tc.want) || activeSet.Load() != nil {
+				t.Fatalf("backup=%t copy=%t calls=%v err=%v", backupContext, copyBackup, calls, err)
+			}
+			frozen := false
+			select {
+			case <-h.frozen:
+				frozen = true
+			default:
+			}
+			if frozen != (tc.fail == 0) {
+				t.Fatalf("freeze acknowledged=%t", frozen)
+			}
+		})
+	}
+}
+
 // Exercise the COM class factory, interface selection and CommitSnapshots
 // through the Windows callback ABI without registering a host VSS provider.
 func TestVSSCommitHold(t *testing.T) { //nolint:paralleltest // Uses the process-wide COM callback tables.
@@ -65,6 +160,10 @@ func TestVSSCommitHold(t *testing.T) { //nolint:paralleltest // Uses the process
 			hr, _, _ := syscall.SyscallN(commit, uintptr(unsafe.Pointer(obj)), uintptr(unsafe.Pointer(id)))
 			return hr
 		}
+		if invoke(&request.id) != vssVeto || activeSet.Load() != request {
+			return errors.New("accepted commit before writer preparation")
+		}
+		request.prepared.Store(true)
 		if invoke(&providerClass) != vssVeto || activeSet.Load() != request {
 			return errors.New("accepted unrelated snapshot")
 		}
