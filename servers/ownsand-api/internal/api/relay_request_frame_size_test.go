@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -67,23 +68,52 @@ func TestRelayFileRequestFrameLimit(t *testing.T) {
 	salt, _ := relaybinding.NewSalt()
 	key := env.Clients(org.APIKey)
 
+	readFile := func(t *testing.T, grant string, m *ownsandv1.ReadFileRequest, matched bool) error {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		counter := &countingTransport{base: env.Server.Client().Transport}
+		client := env.ClientsWithHTTP(&http.Client{Transport: counter}, org.APIKey, grantHeader(grant)).Relay
+		before := usageOf(t, env, org.ID)
+		stream, err := client.ReadFile(ctx, connect.NewRequest(m))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stream.Close()
+		for stream.Receive() {
+		}
+		// Connect writes the final status after the handler returns, even
+		// when the relay rejects the request frame before forwarding it.
+		if err := env.App.DrainUsage(ctx); err != nil {
+			t.Fatal(err)
+		}
+		want := counter.n.Load()
+		if want == 0 {
+			t.Fatal("ReadFile returned an empty response body")
+		}
+		if !matched {
+			want = 0
+		}
+		after := usageOf(t, env, org.ID)
+		if got := after[meterRelay] - before[meterRelay]; got != want {
+			t.Errorf("ReadFile egress = %d bytes, want %d", got, want)
+		}
+		if stream.Err() != nil && after[meterClassA] != before[meterClassA] {
+			t.Error("failed ReadFile added a Class A call")
+		}
+		return stream.Err()
+	}
+
 	// call runs one relay RPC under the grant within a bound.
 	call := func(t *testing.T, grant string, request proto.Message) error {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		client := env.ClientsWith(org.APIKey, grantHeader(grant)).Relay
 		switch m := request.(type) {
 		case *ownsandv1.ReadFileRequest:
-			stream, err := client.ReadFile(ctx, connect.NewRequest(m))
-			if err != nil {
-				return err
-			}
-			defer stream.Close()
-			for stream.Receive() {
-			}
-			return stream.Err()
+			return readFile(t, grant, m, true)
 		case *ownsandv1.WriteFileRequest:
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			client := env.ClientsWith(org.APIKey, grantHeader(grant)).Relay
 			resp, err := client.WriteFile(ctx, connect.NewRequest(m))
 			if err == nil && resp.Msg.GetLength() != int64(len(m.GetData())) {
 				t.Fatalf("WriteFile acknowledged %d bytes, want %d", resp.Msg.GetLength(), len(m.GetData()))
@@ -199,6 +229,20 @@ func TestRelayFileRequestFrameLimit(t *testing.T) {
 			return
 		}
 	}
+
+	t.Run("ReadFile rejected before grant match", func(t *testing.T) {
+		m := readRequest(newID())("/tmp/x").(*ownsandv1.ReadFileRequest)
+		grant := readGrant(t, m)
+		m.Offset = -1
+		if err := readFile(t, grant, m, false); testenv.Code(err) != connect.CodeInvalidArgument {
+			t.Fatalf("invalid offset: %v, want invalid_argument", err)
+		}
+		m.Offset = 0
+		m.ReadId = newID()
+		if err := readFile(t, grant, m, false); testenv.Code(err) != connect.CodePermissionDenied {
+			t.Fatalf("mismatched grant: %v, want permission_denied", err)
+		}
+	})
 
 	t.Run("later WriteFile chunk", func(t *testing.T) {
 		writeID := newID()
