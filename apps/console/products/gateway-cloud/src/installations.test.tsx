@@ -317,6 +317,87 @@ test("registration after closing the pending form explains the conflict and keep
   );
 });
 
+test("a rejected registration keeps focus in the dialog and returns it to the name field", async () => {
+  const sent: string[] = [];
+  let reject!: (error: unknown) => void;
+  open({
+    listInstallations: () => ({
+      installations: [
+        installation({
+          installationId: "019b0000-0000-7000-8000-000000000001",
+          name: "edge-seoul-1",
+          revoked: true,
+        }),
+        installation({
+          installationId: "019b0000-0000-7000-8000-000000000002",
+          name: "edge-seoul-2",
+          revoked: true,
+        }),
+      ],
+    }),
+    registerInstallation: ({ name }) => {
+      sent.push(name);
+      return new Promise<never>((_, fail) => {
+        reject = fail;
+      });
+    },
+  });
+  await screen.findByText("edge-seoul-1");
+  click("Register installation");
+  const dialog = screen.getByRole<HTMLDialogElement>("dialog");
+  const name = within(dialog).getByLabelText<HTMLInputElement>("Name");
+  fireEvent.change(name, { target: { value: "edge-seoul" } });
+  const submit = within(dialog).getByRole<HTMLButtonElement>("button", {
+    name: "Register",
+  });
+  await act(async () => submit.focus());
+  expect(document.activeElement).toBe(submit);
+
+  await act(async () => {
+    fireEvent.keyDown(submit, { key: "Enter" });
+    fireEvent.click(submit);
+  });
+  await waitFor(() => expect(sent).toEqual(["edge-seoul"]));
+  // A browser drops focus from a natively disabled button to the body.
+  if (submit.disabled) document.body.focus();
+  expect(submit.disabled).toBe(false);
+  expect(submit.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(submit);
+  expect(dialog.contains(document.activeElement)).toBe(true);
+
+  // A second activation while pending sends no request.
+  await act(async () => {
+    fireEvent.keyDown(submit, { key: "Enter" });
+    fireEvent.click(submit);
+  });
+  expect(sent).toEqual(["edge-seoul"]);
+
+  await act(async () => {
+    reject(new ConnectError("rejected", Code.AlreadyExists));
+  });
+  const alert = await within(dialog).findByRole("alert");
+  expect(alert.textContent).toContain("already uses this name");
+  await waitFor(() => expect(document.activeElement).toBe(name));
+  expect(submit.getAttribute("aria-disabled")).not.toBe("true");
+
+  // Tab continues with the next control in the dialog, not the page body.
+  const stops = Array.from(
+    dialog.querySelectorAll<HTMLElement>(
+      "a[href], button, input, select, textarea, [tabindex]",
+    ),
+  ).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.hasAttribute("disabled") &&
+      !element.closest("[hidden], [inert], [aria-hidden='true']"),
+  );
+  const next = stops[stops.indexOf(document.activeElement as HTMLElement) + 1];
+  expect(next).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
+  await act(async () => next?.focus());
+  expect(document.activeElement).toBe(next);
+  expect(dialog.contains(document.activeElement)).toBe(true);
+});
+
 test("registration sends only a name of at most 128 UTF-8 bytes", async () => {
   const names: string[] = [];
   open({
@@ -440,7 +521,8 @@ test("publication locks the draft until the reply and a failed draft can be edit
   await waitFor(() => expect(published).toHaveLength(1));
   expect(editor.disabled).toBe(true);
   expect(confirmation.disabled).toBe(true);
-  expect(submit.disabled).toBe(true);
+  expect(submit.disabled).toBe(false);
+  expect(submit.getAttribute("aria-disabled")).toBe("true");
   fireEvent.submit(editor.form!);
   expect(published).toEqual([
     { installationId: ID, expectedVersion: 5n, configurationJson: draft },
@@ -452,6 +534,7 @@ test("publication locks the draft until the reply and a failed draft can be edit
   expect(editor.disabled).toBe(false);
   expect(confirmation.disabled).toBe(false);
   expect(submit.disabled).toBe(false);
+  expect(submit.getAttribute("aria-disabled")).not.toBe("true");
   const revised = '{"w":{"Aliases":{}},"retry":{}}';
   fireEvent.change(editor, { target: { value: revised } });
   expect(published).toHaveLength(1);
@@ -760,7 +843,8 @@ test("a pending revocation stays pending across a dialog close and reopen", asyn
     name: "Revoke installation",
   });
   expect(confirmation.disabled).toBe(true);
-  expect(submit.disabled).toBe(true);
+  expect(submit.disabled).toBe(false);
+  expect(submit.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(confirmation);
   click("Revoke installation");
   expect(revocations).toHaveLength(1);
@@ -771,7 +855,9 @@ test("a pending revocation stays pending across a dialog close and reopen", asyn
   expect((await screen.findByRole("alert")).textContent).toContain(
     "Could not verify",
   );
-  await waitFor(() => expect(submit.disabled).toBe(false));
+  await waitFor(() =>
+    expect(submit.getAttribute("aria-disabled")).not.toBe("true"),
+  );
   expect(revocations).toHaveLength(1);
   expect(screen.getByText("Revoked")).toBeTruthy();
   expect(screen.queryByText("Serving")).toBeNull();
