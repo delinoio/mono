@@ -2200,6 +2200,76 @@ describe("settings", () => {
     );
   });
 
+  test("keeps a server duplicate-name error after a visibility refresh during the save", async () => {
+    const base = createMockTransport();
+    const otherTab = createClient(CredentialService, base);
+    const saveHeld = holdResponse();
+    let failList = false;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "SetSessionSecret") await saveHeld.promise;
+        if (method.name === "ListSessionSecrets" && failList) {
+          throw new ConnectError("list unavailable", Code.Unavailable);
+        }
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(`/orgs/${ACME}/settings?tab=secrets`, { transport });
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    await within(list).findByText("GITHUB_TOKEN");
+    await click(screen.getByRole("button", { name: "Add secret" }));
+    const dialog = await screen.findByRole("dialog");
+    const name = within(dialog).getByRole("textbox", { name: "Name" });
+    await type(name, "NPM_TOKEN");
+    await type(within(dialog).getByLabelText("Value"), "inert-value");
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    await waitFor(() =>
+      expect(calls.some((call) => call.method === "SetSessionSecret")).toBe(
+        true,
+      ),
+    );
+
+    // The refreshed list reaches the page before the other tab claims the name.
+    await otherTab.setSessionSecret({
+      organizationId: ACME,
+      name: "OTHER_TOKEN",
+      value: "other",
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await within(list).findByText("OTHER_TOKEN");
+    const { secret } = await otherTab.setSessionSecret({
+      organizationId: ACME,
+      name: "NPM_TOKEN",
+      value: "kept",
+    });
+    failList = true;
+    await act(async () => saveHeld.resolve());
+    await screen.findByText(/The last refresh failed/);
+    await settle();
+    const duplicateError =
+      "This name is already in use. Use Replace on that secret to change its value.";
+    expect(within(dialog).getByText(duplicateError)).toBeTruthy();
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+
+    await otherTab.deleteSessionSecret({
+      organizationId: ACME,
+      sessionSecretId: secret!.sessionSecretId,
+    });
+    failList = false;
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() =>
+      expect(screen.queryByText(/The last refresh failed/)).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(within(dialog).queryByText(duplicateError)).toBeNull(),
+    );
+  });
+
   test("keeps a secret that another view created after the list was read", async () => {
     const mock = createMockTransport();
     const { transport, calls } = recording(mock);

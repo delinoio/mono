@@ -655,7 +655,8 @@ function SessionSecretsSection() {
             }
             // Another view created the name. Show that secret in the list so
             // that the user can replace it there.
-            const conflictRevision = currentListRevision;
+            // A visibility refresh may have completed while the save was pending.
+            const conflictRevision = listRevision();
             void refresh();
             if (opening.isCurrent()) {
               duplicateNameConflict.current = conflictRevision;
