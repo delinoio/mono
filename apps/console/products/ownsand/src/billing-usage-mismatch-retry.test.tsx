@@ -33,30 +33,39 @@ afterEach(() => {
 const billing = () => screen.findByRole("region", { name: "Billing" }, WAIT);
 
 describe("Try again after the billing account changes between reads", () => {
-  test(
-    "reads the status again and then the usage of the account it reports",
-    async () => {
+  test.each([MOCK_IDS.labBillingAccount, MOCK_IDS.acmeBillingAccount])(
+    "waits for status and reads usage once for the reported account %s",
+    async (refreshedAccount) => {
       const mock = createMockTransport();
       const accountA = MOCK_IDS.acmeBillingAccount;
       const accountB = MOCK_IDS.labBillingAccount;
       const reads = { status: 0, usage: 0 };
+      let releaseStatus!: () => void;
+      const statusGate = new Promise<void>((resolve) => {
+        releaseStatus = resolve;
+      });
       const transport: Transport = {
         ...mock,
         async unary(method, ...rest) {
-          const response = await mock.unary(method, ...rest);
           if (method.name === "GetBillingStatus") {
             reads.status += 1;
-            // The first read still reports account A. The account was
-            // relinked afterwards, so every later read reports account B.
-            (
-              response.message as unknown as GetBillingStatusResponse
-            ).billingAccountId = reads.status === 1 ? accountA : accountB;
+            if (reads.status === 2) await statusGate;
           } else if (method.name === "GetBillingUsage") {
             reads.usage += 1;
+          }
+          const response = await mock.unary(method, ...rest);
+          if (method.name === "GetBillingStatus") {
+            (
+              response.message as unknown as GetBillingStatusResponse
+            ).billingAccountId =
+              reads.status === 1 ? accountA : refreshedAccount;
+          } else if (method.name === "GetBillingUsage") {
             const usage =
               response.message as unknown as GetBillingUsageResponse;
-            usage.billingAccountId = accountB;
-            usage.billingAccountName = "Research lab credits";
+            usage.billingAccountId =
+              reads.usage === 1 ? accountB : refreshedAccount;
+            usage.billingAccountName =
+              reads.usage === 1 ? "Research lab credits" : "Current credits";
           }
           return response;
         },
@@ -78,13 +87,23 @@ describe("Try again after the billing account changes between reads", () => {
         fireEvent.click(retry);
       });
 
-      await within(section).findByText("Research lab credits", undefined, WAIT);
+      await waitFor(() => expect(reads.status).toBe(2), WAIT);
+      expect(reads.usage).toBe(1);
+      await within(section).findByRole(
+        "status",
+        { name: "Loading the billing usage" },
+        WAIT,
+      );
+      expect(
+        within(section).queryByRole("button", { name: "Try again" }),
+      ).toBeNull();
+      releaseStatus();
+
+      await within(section).findByText("Current credits", undefined, WAIT);
       expect(within(section).queryByRole("button", { name: "Try again" })).toBe(
         null,
       );
-      // One more status read selected account B. Before the fix, Try again
-      // read only the usage and the status count stayed at 1.
-      expect(reads.status).toBeGreaterThanOrEqual(2);
+      expect(reads).toEqual({ status: 2, usage: 2 });
     },
     TEST_SETUP_MS + 10_000,
   );
