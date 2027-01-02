@@ -503,7 +503,7 @@
   "aliases.sampleInput": "Explique a decisão de roteamento.",
   "aliases.aliases": "Aliases ({count})",
   "aliases.simulatorAndCostEstimator": "Simulador e estimador de custos",
-  "aliases.enterAVirtualKeyId": "Informe o ID da chave virtual, o alias do modelo e o texto de entrada.",
+  "aliases.enterAValueFor": "Informe um valor em {field}.",
   "aliases.aliasesValue": "Aliases",
   "aliases.mapClientModelNamesTo": "Mapeie os nomes de modelo dos clientes para rotas de provedores e fallbacks ordenados sem alterar o código dos clientes.",
   "aliases.aliasesViews": "Visualizações de aliases",

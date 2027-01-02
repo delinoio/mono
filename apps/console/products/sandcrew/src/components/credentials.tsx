@@ -321,7 +321,7 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
 }
 
 type CredentialFile =
-  | { status: "pending" }
+  | { status: "pending"; name: string }
   | { status: "failed"; error: MessageKey }
   | { status: "ready"; name: string; bytes: Uint8Array };
 
@@ -364,6 +364,7 @@ function CredentialDialog({
   const selected =
     kind !== undefined && kinds.includes(kind) ? kind : defaultKind;
   const isFile = selected === VendorCredentialKind.CODEX_AUTH_JSON;
+  const readingFile = isFile && file?.status === "pending";
   const fileError = file?.status === "failed" ? file.error : error;
 
   const reset = () => {
@@ -391,12 +392,13 @@ function CredentialDialog({
       )}
       description={t("credentials.dialogDescription")}
       submitLabel={t("credentials.save")}
+      submitDisabled={readingFile}
       errorResetKey={selected === undefined ? undefined : String(selected)}
       onSubmit={async (opening) => {
         if (vendor === undefined || selected === undefined) return;
         let bytes: Uint8Array;
         if (isFile) {
-          if (file?.status === "failed") return;
+          if (file?.status === "pending" || file?.status === "failed") return;
           if (file?.status !== "ready") {
             setError("credentials.error.chooseFile");
             return;
@@ -491,7 +493,7 @@ function CredentialDialog({
                 });
                 return;
               }
-              setFile({ status: "pending" });
+              setFile({ status: "pending", name: chosen.name });
               try {
                 const buffer = await chosen.arrayBuffer();
                 if (fileReads.current !== read) return;
@@ -510,6 +512,11 @@ function CredentialDialog({
               }
             }}
           />
+          {file?.status === "pending" ? (
+            <p className="muted" role="status">
+              {t("credentials.readingFile", { name: file.name })}
+            </p>
+          ) : null}
           {file?.status === "ready" ? (
             <p className="muted">
               {t("credentials.selectedFile", { name: file.name })}
