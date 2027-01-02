@@ -73,6 +73,7 @@ const team = {
   kind: OrganizationKind.TEAM,
 };
 const invitationId = "018f0c1a-2b3c-7d4e-8f90-123456789abc";
+const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 });
@@ -1533,6 +1534,28 @@ test("renders standalone invitation acceptance without leaking organization name
   await waitFor(() => expect(accepted).toHaveLength(1));
   expect(accepted[0]).toMatchObject({ invitationId });
   expect(replace).toHaveBeenCalledWith("/orgs/studio/");
+});
+
+test("wraps the full signed-in account identifier on an invitation", async () => {
+  const userId = "id".padEnd(48, "x");
+  const longPersonal = { ...personal, membership: { ...owner, userId } };
+  mount(`/invite/${invitationId}`, {
+    ensurePersonalOrganization: () => ({ organization: longPersonal }),
+    listOrganizations: () => ({ organizations: [longPersonal] }),
+  });
+
+  await screen.findByRole("heading", { name: messages.inviteTitle, level: 1 });
+  expect(screen.getByText(messages.signedInAs)).toBeTruthy();
+  expect(
+    document.querySelector(".console-invite-account-value")?.textContent,
+  ).toBe(userId);
+  expect(css).toMatch(/\.console-invite-account\s*\{[^}]*flex-wrap:\s*wrap;/);
+  expect(css).toMatch(
+    /\.console-invite-account-value\s*\{[^}]*overflow-wrap:\s*anywhere;/,
+  );
+  expect(css).not.toMatch(
+    /\.console-invite-account-value\s*\{[^}]*text-overflow:\s*ellipsis;/,
+  );
 });
 
 test("rejects a malformed invitation ID before showing acceptance", async () => {
