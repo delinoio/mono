@@ -137,7 +137,7 @@ func (s *Service) handleCommandResult(ctx context.Context, conn *hub.Conn, res *
 	}
 	deliver := func() bool { return s.Hub.Commands.Deliver(res.GetCommandId(), res) }
 	if gate := s.commandDeliveryGate.Load(); gate != nil {
-		(*gate)(deliver)
+		(*gate)(info, deliver)
 		return
 	}
 	deliver()

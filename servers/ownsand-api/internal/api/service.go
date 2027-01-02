@@ -193,10 +193,9 @@ type Service struct {
 	// It is nil in production.
 	nextConfirmationWait atomic.Pointer[commandConfirmationWait]
 
-	// commandDeliveryGate is a test hook that receives the delivery of each
-	// command result to its waiting call, so a test can decide when it runs.
-	// It is nil in production.
-	commandDeliveryGate atomic.Pointer[func(deliver func() bool)]
+	// commandDeliveryGate lets a test defer delivery of selected command
+	// results to their waiters. It is nil in production.
+	commandDeliveryGate atomic.Pointer[func(commandInfo, func() bool)]
 
 	// afterSandboxWaitRead is a test hook for the nonterminal read before a
 	// sandbox waiter blocks. It is nil in production.

@@ -12,9 +12,16 @@ func (s *Service) SetNextConfirmationWaitForTest(expired func() bool, timer <-ch
 	s.nextConfirmationWait.Store(&commandConfirmationWait{expired: expired, timer: timer, observe: observe})
 }
 
-// SetCommandDeliveryGateForTest makes gate receive the delivery of each later
-// command result instead of running it. deliver reports whether the waiting
-// call accepted the result.
-func (s *Service) SetCommandDeliveryGateForTest(gate func(deliver func() bool)) {
-	s.commandDeliveryGate.Store(&gate)
+// SetSandboxConfirmationDeliveryGateForTest defers pause and resume result
+// delivery for sandboxID. The create can still be delivering its result after
+// its RUNNING state becomes visible. Other results keep their normal delivery.
+func (s *Service) SetSandboxConfirmationDeliveryGateForTest(sandboxID string, gate func(deliver func() bool)) {
+	handle := func(info commandInfo, deliver func() bool) {
+		if info.sandboxID == sandboxID && (info.kind == cmdPauseSandbox || info.kind == cmdResumeSandbox) {
+			gate(deliver)
+			return
+		}
+		deliver()
+	}
+	s.commandDeliveryGate.Store(&handle)
 }
