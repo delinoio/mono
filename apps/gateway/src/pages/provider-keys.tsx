@@ -91,8 +91,20 @@ export function ProviderKeysPage({
 }: PageContext) {
   const [filter, setFilter] = useState("");
   const [providerFilter, setProviderFilter] = useState(ALL_PROVIDERS);
+  // A revoke acknowledged by the server removes the key from the table before
+  // the workspace refresh completes. Keep that removal while a failed refresh
+  // leaves the earlier list in place, and clear it when a successful refresh
+  // delivers a new list.
+  const [removedNames, setRemovedNames] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  useEffect(() => {
+    setRemovedNames((current) => (current.size === 0 ? current : new Set()));
+  }, [data]);
   const tableScroll = useRef<HTMLDivElement>(null);
-  const rows = asArray<Values>(data);
+  const rows = asArray<Values>(data).filter(
+    (row) => !removedNames.has(String(row.Name ?? "")),
+  );
   const hasRows = rows.length > 0;
   const now = useCredentialClock(rows);
   const canManageKeys = canOperate("credential.set", permissions);
@@ -154,6 +166,18 @@ export function ProviderKeysPage({
       .toLowerCase()
       .includes(query);
   });
+
+  function revokeKey(name: string) {
+    open({
+      action: "credential.revoke",
+      initial: { Name: name },
+      onSuccess: ({ Name }) => {
+        const revoked = String(Name ?? "");
+        if (!revoked) return;
+        setRemovedNames((current) => new Set(current).add(revoked));
+      },
+    });
+  }
 
   return (
     <>
@@ -464,12 +488,7 @@ export function ProviderKeysPage({
                                 type="button"
                                 className="danger-subtle small"
                                 aria-label={t("providerKeys.revoke", { name })}
-                                onClick={() =>
-                                  open({
-                                    action: "credential.revoke",
-                                    initial: { Name: name },
-                                  })
-                                }
+                                onClick={() => revokeKey(name)}
                               >
                                 {t("common.revoke")}
                               </button>
