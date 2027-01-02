@@ -74,6 +74,8 @@
   "form.provideExactlyOneCredentialSource": "Indiquez une seule source d’identifiants.",
   "form.enterFallbacksAsAJson": "Saisissez les replis sous forme de tableau JSON.",
   "form.check": "Vérifiez le champ « {label} ».",
+  "form.nonexistentLocalTime": "L’heure de « {label} » n’existe pas à cette date dans votre fuseau horaire local. Choisissez une autre heure.",
+  "form.ambiguousLocalTime": "L’heure de « {label} » se produit deux fois à cette date dans votre fuseau horaire local. Choisissez une autre heure.",
   "form.enterAWholeNumberFor": "Saisissez un nombre entier pour « {label} ».",
   "form.enterAWholeNumberInRange": "Saisissez un nombre entier de 0 à {max} pour « {label} ».",
   "form.removeEmptyEntriesIn": "Supprimez les entrées vides dans « {label} ».",

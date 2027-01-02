@@ -74,6 +74,8 @@
   "form.provideExactlyOneCredentialSource": "Informe exatamente uma origem de credencial.",
   "form.enterFallbacksAsAJson": "Informe os fallbacks como um array JSON.",
   "form.check": "Verifique {label}.",
+  "form.nonexistentLocalTime": "O horário em {label} não existe nesta data no seu fuso horário local. Escolha outro horário.",
+  "form.ambiguousLocalTime": "O horário em {label} ocorre duas vezes nesta data no seu fuso horário local. Escolha outro horário.",
   "form.enterAWholeNumberFor": "Informe um número inteiro em {label}.",
   "form.enterAWholeNumberInRange": "Informe um número inteiro de 0 a {max} em {label}.",
   "form.removeEmptyEntriesIn": "Remova as entradas vazias em {label}.",
