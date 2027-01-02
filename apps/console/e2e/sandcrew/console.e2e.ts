@@ -3420,6 +3420,9 @@ describe("chat view", () => {
       "1 queued message is waiting. Stopping the active turn discards it.",
     );
     await confirm.getByRole("button", { name: "Stop and discard" }).tap();
+    await expect(confirm).toBeHidden();
+    // The closing confirmation keeps the page inert until its exit ends.
+    await waitForDialogExit(browser);
     await expect(screen.getByText("Turn stopped", { exact: true })).toHaveCount(
       1,
     );
