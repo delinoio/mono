@@ -12,7 +12,11 @@ import {
   useMutation,
   useTransport,
 } from "@connectrpc/connect-query";
-import { onlineManager, useQueryClient } from "@tanstack/react-query";
+import {
+  onlineManager,
+  useMutationState,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { TextField } from "delino-ui/text-field";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { toast } from "delino-ui/toast";
@@ -184,6 +188,13 @@ function subscribeOnline(onChange: () => void): () => void {
 // Keep in sync with teamSlug in servers/accounts-api/internal/api/organization.go.
 const DIRECTORY_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 
+const productBillingMutationKey = ["accounts", "setProductBilling"] as const;
+
+function productBillingSlug(variables: unknown): string | undefined {
+  return (variables as { organizationSlug?: string } | undefined)
+    ?.organizationSlug;
+}
+
 function ProductBilling({ account }: { account: string }) {
   const i18n = useI18n();
   const currentI18n = useCurrentI18n(i18n);
@@ -194,7 +205,9 @@ function ProductBilling({ account }: { account: string }) {
   const client = useQueryClient();
   const transport = useTransport();
   const failure = useActionFailure();
+  const mutationKey = [...productBillingMutationKey, account];
   const update = useMutation(BillingUsageService.method.setProductBilling, {
+    mutationKey,
     // Never pause this billing change for a later replay: React Query would
     // send it on reconnection after the user left this page. The form blocks
     // offline submission, and this mode makes a request that starts as
@@ -217,14 +230,35 @@ function ProductBilling({ account }: { account: string }) {
       return invalidateServices(client, BillingUsageService);
     },
   });
+  const pendingFilters = {
+    mutationKey,
+    exact: true,
+    status: "pending",
+  } as const;
+  // The mutation outlives this section when the user changes tabs, so its
+  // pending state is kept for its billing account and slug outside component
+  // state.
+  const pendingSlugs = useMutationState({
+    filters: pendingFilters,
+    select: (mutation) => productBillingSlug(mutation.state.variables),
+  });
+  const pendingForSlug = (organizationSlug: string) =>
+    pendingSlugs.includes(organizationSlug) ||
+    client.isMutating({
+      ...pendingFilters,
+      predicate: (mutation) =>
+        productBillingSlug(mutation.state.variables) === organizationSlug,
+    }) > 0;
   const trimmedSlug = slug.trim();
   const slugValid = DIRECTORY_SLUG_PATTERN.test(trimmedSlug);
+  const pending = pendingForSlug(trimmedSlug);
   function submit(action: ProductBillingAction) {
     if (!isOnline()) return;
     if (!slugValid) {
       if (trimmedSlug !== "") setSlugRejected(true);
       return;
     }
+    if (update.isPending || pending) return;
     update.mutate(
       { billingAccountId: account, organizationSlug: trimmedSlug, action },
       {
@@ -238,7 +272,7 @@ function ProductBilling({ account }: { account: string }) {
       },
     );
   }
-  const disabled = update.isPending || trimmedSlug === "" || !online;
+  const disabled = update.isPending || pending || trimmedSlug === "" || !online;
   const error =
     slugRejected && trimmedSlug !== "" && !slugValid
       ? t("products.slugInvalid")
