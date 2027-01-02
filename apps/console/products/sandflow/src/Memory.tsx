@@ -189,11 +189,16 @@ export function MemoryPanel({
   const [confirmDelete, setConfirmDelete] = useState<number>();
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
+  // The editor must not take focus from a revision search that the owner has
+  // already started while the initial read was pending, or the next keystrokes
+  // would change the loaded document draft instead of the query.
+  const [searchStarted, setSearchStarted] = useState(false);
   const editorErrorId = useId();
   const searchErrorId = useId();
   // The field reports the query that it shows, not the last submitted search.
   const tooLong = new TextEncoder().encode(query).length > queryByteLimit;
   const searchActive = !!search;
+  const keepSearchFocus = searchStarted || query !== "" || searchActive;
   const current = useCurrentMemory(workflowId);
   const historyError =
     current.error && historyErrors.has(current.error) ? current.error : null;
@@ -480,7 +485,7 @@ export function MemoryPanel({
             Markdown
             <textarea
               ref={editor}
-              autoFocus={autoFocus}
+              autoFocus={autoFocus && !keepSearchFocus}
               rows={9}
               aria-invalid={tooLarge}
               aria-describedby={tooLarge ? editorErrorId : undefined}
@@ -577,6 +582,7 @@ export function MemoryPanel({
       <form
         ref={searchForm}
         className="row"
+        onFocus={() => setSearchStarted(true)}
         onSubmit={(e) => {
           e.preventDefault();
           // An over-limit query is reported without sending it.
