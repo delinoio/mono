@@ -45,10 +45,22 @@ import { StateBadge } from "./ui.tsx";
  */
 const chatRow = { "data-chat-row": "", tabIndex: -1 } as const;
 
+/** The visible names of a permission answer, for failure feedback. */
+export interface PermissionAnswerLabels {
+  /** The request subject: the tool title or the localized tool-call fallback. */
+  readonly subject: string;
+  /** The rendered label of the chosen option. */
+  readonly option: string;
+}
+
 /** What a permission request can do in the current view. */
 interface PermissionActions {
   /** Answers a pending request; unset when the user cannot answer. */
-  answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
+  answer?: (
+    permissionRequestId: string,
+    optionId: string,
+    labels: PermissionAnswerLabels,
+  ) => Promise<unknown>;
   /**
    * The option whose answer the API accepted for a request that still waits
    * for the agent to continue. The request then offers no further choice.
@@ -598,7 +610,15 @@ function PermissionView({
               label: optionLabel(option),
               kind: optionKind(option.kind),
             }))}
-            onAnswer={(id) => answer(item.permissionRequestId, id)}
+            onAnswer={(id) => {
+              const option = options.find((entry) => entry.optionId === id);
+              return answer(item.permissionRequestId, id, {
+                subject,
+                option: option
+                  ? optionLabel(option)
+                  : t("chat.permission.option.unknown"),
+              });
+            }}
             pendingOptionId={pendingOption?.(item.permissionRequestId)}
             renderButton={(option) => (
               <Button
