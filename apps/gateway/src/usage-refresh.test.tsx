@@ -714,3 +714,35 @@ test.each([
     expect(failures).toEqual([first, second]);
   },
 );
+
+test.each(["From", "Until"])(
+  "clearing %s while the first bounded query is pending survives its reply",
+  async (label) => {
+    const fixture = openUsage([record("r1", "openai")]);
+    await screen.findByRole("region", { name: "Usage records table" });
+    const pending = deferred();
+    fixture.beforeRead(async () => {
+      await pending.promise;
+    });
+    const field = screen.getByLabelText<HTMLInputElement>(label);
+    const value = "2026-11-20T12:00";
+    fireEvent.change(field, { target: { value } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(fixture.reads).toHaveLength(3));
+    expect(fixture.reads.at(-1)?.input).toEqual({
+      [label === "From" ? "From" : "To"]: new Date(value).toISOString(),
+    });
+    fireEvent.change(field, { target: { value: "" } });
+    await act(async () => pending.resolve());
+
+    expect(field.value).toBe("");
+    expect(screen.getByText(unapplied)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(fixture.reads).toHaveLength(5));
+    expect(fixture.reads.slice(3)).toEqual([
+      { action: "usage.get", input: { GroupBy: "model" } },
+      { action: "usage.list", input: {} },
+    ]);
+    expect(screen.queryByText(unapplied)).toBeNull();
+  },
+);

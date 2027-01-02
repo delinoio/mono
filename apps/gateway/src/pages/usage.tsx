@@ -3,6 +3,7 @@ import { useId, useRef, useState, type SubmitEvent } from "react";
 import {
   asArray,
   asRecord,
+  dateTimeInputValue,
   formatDateTime,
   formatDecimal,
   formatMicroUSD,
@@ -117,6 +118,29 @@ function parseLocalDateTime(
   return { time, exists };
 }
 
+// A draft is local text until Apply. Keep a submitted instant separately from
+// its display text because the same local hour can occur twice.
+type UsageBound = string | { instant: string };
+
+function boundInput(bound: UsageBound) {
+  return typeof bound === "string"
+    ? bound
+    : dateTimeInputValue(bound.instant, { seconds: true });
+}
+
+function parseBound(bound: UsageBound) {
+  return typeof bound === "string"
+    ? parseLocalDateTime(bound)
+    : { time: Date.parse(bound.instant), exists: true };
+}
+
+function matchesAppliedBound(bound: UsageBound, applied: string | undefined) {
+  if (!bound) return !applied;
+  if (!applied) return false;
+  const parsed = parseBound(bound);
+  return parsed?.exists === true && parsed.time === Date.parse(applied);
+}
+
 export function UsagePage({
   requestedTab,
   setTab,
@@ -126,8 +150,8 @@ export function UsagePage({
   usage,
   open,
 }: PageContext) {
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [from, setFrom] = useState<UsageBound>("");
+  const [to, setTo] = useState<UsageBound>("");
   const fromInput = useRef<HTMLInputElement>(null);
   const untilInput = useRef<HTMLInputElement>(null);
   const dateErrorID = useId();
@@ -145,18 +169,17 @@ export function UsagePage({
   const hasAppliedFilters = Boolean(
     appliedQuery?.from || appliedQuery?.to || appliedQuery?.provider,
   );
-  // Both Usage dialogs refine the displayed report, so they start from its
-  // applied scope instead of an unfiltered workspace query.
-  const appliedScope = {
+  // Dialogs refine the displayed report independently of unsubmitted edits.
+  const initialDates = {
     "From?": appliedQuery?.from ?? "",
     "To?": appliedQuery?.to ?? "",
-    "Provider?": appliedQuery?.provider ?? "",
   };
+  const appliedProvider = appliedQuery?.provider ?? "";
   const records = report?.records ?? asArray<Values>(data);
   const unapplied =
-    from !== (appliedQuery?.from ?? "") ||
-    to !== (appliedQuery?.to ?? "") ||
-    provider.trim() !== (appliedQuery?.provider ?? "");
+    !matchesAppliedBound(from, appliedQuery?.from) ||
+    !matchesAppliedBound(to, appliedQuery?.to) ||
+    provider.trim() !== appliedProvider;
 
   // Billing reconciliation state
   const [stmtAccount, setStmtAccount] = useState("");
@@ -267,10 +290,8 @@ export function UsagePage({
 
     // An incomplete native date can have the same empty value as a cleared field.
     // Check the live inputs here so the form can show a localized error.
-    const from = fromField.value;
-    const to = untilField.value;
-    const fromDate = from ? parseLocalDateTime(from) : undefined;
-    const untilDate = to ? parseLocalDateTime(to) : undefined;
+    const fromDate = parseBound(from);
+    const untilDate = parseBound(to);
     if (fromField.validity.badInput || (from && !fromDate)) {
       setDateError("usage.completeFrom");
       fromField.focus();
@@ -298,7 +319,17 @@ export function UsagePage({
     }
 
     setDateError(undefined);
-    usage?.submit({ from, to, provider: provider.trim(), groupBy });
+    const submittedFrom = fromDate ? new Date(fromDate.time).toISOString() : "";
+    const submittedTo = untilDate ? new Date(untilDate.time).toISOString() : "";
+    // Commit the fields now so a delayed reply cannot overwrite later edits.
+    setFrom(submittedFrom ? { instant: submittedFrom } : "");
+    setTo(submittedTo ? { instant: submittedTo } : "");
+    usage?.submit({
+      from: submittedFrom,
+      to: submittedTo,
+      provider: provider.trim(),
+      groupBy,
+    });
   }
 
   async function compareStatement(event: SubmitEvent<HTMLFormElement>) {
@@ -376,7 +407,7 @@ export function UsagePage({
               <input
                 type="datetime-local"
                 ref={fromInput}
-                value={from}
+                value={boundInput(from)}
                 onChange={(e) => setFrom(e.target.value)}
                 aria-invalid={invalidFrom || undefined}
                 aria-describedby={invalidFrom ? dateErrorID : undefined}
@@ -387,7 +418,7 @@ export function UsagePage({
               <input
                 type="datetime-local"
                 ref={untilInput}
-                value={to}
+                value={boundInput(to)}
                 onChange={(e) => setTo(e.target.value)}
                 aria-invalid={invalidUntil || undefined}
                 aria-describedby={invalidUntil ? dateErrorID : undefined}
@@ -427,7 +458,11 @@ export function UsagePage({
                 onClick={() =>
                   open({
                     action: "usage.get",
-                    initial: { ...appliedScope, "GroupBy?": groupBy },
+                    initialDates,
+                    initial: {
+                      "Provider?": appliedProvider,
+                      "GroupBy?": groupBy,
+                    },
                   })
                 }
               >
@@ -605,7 +640,11 @@ export function UsagePage({
                     type="button"
                     className="ghost small"
                     onClick={() =>
-                      open({ action: "usage.list", initial: appliedScope })
+                      open({
+                        action: "usage.list",
+                        initialDates,
+                        initial: { "Provider?": appliedProvider },
+                      })
                     }
                   >
                     {t("usage.filterDialog")}
