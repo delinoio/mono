@@ -168,6 +168,103 @@ describe("account management pages", () => {
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
   });
 
+  test("Profile: clears a rejected replacement's error after saving the earlier photo", async () => {
+    rs.spyOn(HTMLImageElement.prototype, "decode").mockResolvedValue();
+    using successToast = rs.spyOn(toast, "success");
+    const api = createFakeApi();
+    renderApp("/account", { api });
+
+    await screen.findByRole("button", { name: "Upload photo" });
+    const fileInput = document.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+
+    const small = new File([new Uint8Array([137, 80, 78, 71])], "small.png", {
+      type: "image/png",
+    });
+    fireEvent.change(fileInput, { target: { files: [small] } });
+    expect(await screen.findByRole("button", { name: "Remove" })).toBeTruthy();
+    const preview = screen
+      .getByAltText("Profile photo of Alex Kim")
+      .getAttribute("src");
+    expect(preview).toMatch(/^data:image\/png;base64,/);
+
+    fireEvent.change(fileInput, {
+      target: {
+        files: [new File(["plain text"], "note.txt", { type: "text/plain" })],
+      },
+    });
+    expect(
+      await screen.findByText("Choose a PNG, JPG, or WebP image."),
+    ).toBeTruthy();
+    expect(
+      screen.getByAltText("Profile photo of Alex Kim").getAttribute("src"),
+    ).toBe(preview);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => {
+      expect(api.accountProfile.avatarUrl).toBe(preview);
+    });
+    await waitFor(() => {
+      expect(successToast).toHaveBeenCalledWith("Profile saved.");
+    });
+    expect(screen.queryByText("Choose a PNG, JPG, or WebP image.")).toBeNull();
+    const updates = api.calls.filter(
+      ({ method }) => method === "UpdateProfile",
+    );
+    expect(updates).toHaveLength(1);
+    expect(updates[0]!.request.avatarUrl).toBe(preview);
+  });
+
+  test("Profile: keeps a photo error from a selection made while a save is pending", async () => {
+    rs.spyOn(HTMLImageElement.prototype, "decode").mockResolvedValue();
+    const api = createFakeApi();
+    let release: () => void = () => {};
+    api.gates.set(
+      "UpdateProfile",
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    renderApp("/account", { api });
+
+    await screen.findByRole("button", { name: "Upload photo" });
+    const fileInput = document.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+
+    fireEvent.change(fileInput, {
+      target: {
+        files: [new File(["first"], "first.txt", { type: "text/plain" })],
+      },
+    });
+    expect(
+      await screen.findByText("Choose a PNG, JPG, or WebP image."),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => {
+      expect(api.calls.some(({ method }) => method === "UpdateProfile")).toBe(
+        true,
+      );
+    });
+    fireEvent.change(fileInput, {
+      target: {
+        files: [new File(["second"], "second.gif", { type: "image/gif" })],
+      },
+    });
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => {
+      expect(
+        api.calls.filter(({ method }) => method === "GetProfile"),
+      ).toHaveLength(2);
+    });
+    await settle();
+    expect(screen.getByText("Choose a PNG, JPG, or WebP image.")).toBeTruthy();
+  });
+
   describe("Profile: overlapping photo reads", () => {
     const firstPhoto = new File(["first"], "first.png", { type: "image/png" });
     const secondPhoto = new File(["second"], "second.png", {
