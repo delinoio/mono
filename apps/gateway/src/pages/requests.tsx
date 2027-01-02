@@ -55,21 +55,25 @@ function aliasSet(value: string): string {
   return [...new Set(playgroundAliases(value))].sort().join(",");
 }
 
+/** Whether one Shadow comparison group has recorded observations. */
+function shadowHasObservations(stats: Values): boolean {
+  return (
+    typeof stats.Requests === "number" &&
+    Number.isFinite(stats.Requests) &&
+    stats.Requests > 0
+  );
+}
+
 /** The error rate of one Shadow comparison group. */
 function shadowErrorRate(stats: Values): number | undefined {
-  if (stats.Requests === 0) return undefined;
+  if (!shadowHasObservations(stats)) return undefined;
   if (
     typeof stats.SuccessRate === "number" &&
     Number.isFinite(stats.SuccessRate)
   )
     return 1 - stats.SuccessRate;
-  if (
-    typeof stats.Requests === "number" &&
-    stats.Requests > 0 &&
-    typeof stats.Successes === "number" &&
-    Number.isFinite(stats.Successes)
-  )
-    return (stats.Requests - stats.Successes) / stats.Requests;
+  if (typeof stats.Successes === "number" && Number.isFinite(stats.Successes))
+    return (Number(stats.Requests) - stats.Successes) / Number(stats.Requests);
   return undefined;
 }
 
@@ -87,11 +91,17 @@ function ShadowReport({ result }: { result: unknown }) {
     },
     {
       label: t("requests.errorRate"),
-      value: (stats) => formatPercent(shadowErrorRate(stats)),
+      value: (stats) =>
+        shadowHasObservations(stats)
+          ? formatPercent(shadowErrorRate(stats))
+          : t("requests.unavailable"),
     },
     {
       label: t("requests.latency"),
-      value: (stats) => formatDuration(stats.MeanDurationMS),
+      value: (stats) =>
+        shadowHasObservations(stats)
+          ? formatDuration(stats.MeanDurationMS)
+          : t("requests.unavailable"),
     },
     {
       label: t("common.tokens"),
@@ -111,37 +121,48 @@ function ShadowReport({ result }: { result: unknown }) {
       value: (stats) => formatNumber(stats.Unsettled),
     },
   ];
+  const empty =
+    !shadowHasObservations(primary) && !shadowHasObservations(shadow);
   return (
     <div className="mt-md">
-      <div
-        className="scroll"
-        tabIndex={0}
-        role="region"
-        aria-label={t("requests.shadowComparison")}
-      >
-        <table>
-          <thead>
-            <tr>
-              <th scope="col" />
-              <th scope="col" className="cell-numeric">
-                {t("requests.primary")}
-              </th>
-              <th scope="col" className="cell-numeric">
-                {t("requests.shadow")}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.label}>
-                <th scope="row">{row.label}</th>
-                <td className="cell-numeric">{row.value(primary)}</td>
-                <td className="cell-numeric">{row.value(shadow)}</td>
+      {empty ? (
+        <div role="status">
+          <EmptyState
+            title={t("requests.noComparableTraffic")}
+            description={t("requests.noComparableTrafficHint")}
+          />
+        </div>
+      ) : (
+        <div
+          className="scroll"
+          tabIndex={0}
+          role="region"
+          aria-label={t("requests.shadowComparison")}
+        >
+          <table>
+            <thead>
+              <tr>
+                <th scope="col" />
+                <th scope="col" className="cell-numeric">
+                  {t("requests.primary")}
+                </th>
+                <th scope="col" className="cell-numeric">
+                  {t("requests.shadow")}
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.label}>
+                  <th scope="row">{row.label}</th>
+                  <td className="cell-numeric">{row.value(primary)}</td>
+                  <td className="cell-numeric">{row.value(shadow)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       <RawJsonDetails value={redactValue(result)} />
     </div>
   );
