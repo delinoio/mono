@@ -29,6 +29,14 @@ const (
 	// automatic top-up amount has the same minimum.
 	MinTopUpUSDMicros = 25 * MicrosPerUSD
 	MaxTopUpUSDMicros = 10_000 * MicrosPerUSD
+	// NewAccountMaturityAge is how long after a billing account's first
+	// recorded paid credit grant it stays on new-account top-up limits.
+	NewAccountMaturityAge = 14 * 24 * time.Hour
+	// NewAccountMaxTopUpUSDMicros and NewAccountMonthlyTopUpCapUSDMicros
+	// bound single and combined UTC monthly top-ups (manual and automatic)
+	// for new billing accounts until maturity.
+	NewAccountMaxTopUpUSDMicros        = 100 * MicrosPerUSD
+	NewAccountMonthlyTopUpCapUSDMicros = 200 * MicrosPerUSD
 	// MinAutoTopUpThresholdUSDMicros is the lowest automatic top-up
 	// threshold.
 	MinAutoTopUpThresholdUSDMicros = 10 * MicrosPerUSD

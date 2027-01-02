@@ -48,7 +48,7 @@ var autoTopUpChange = settingsChange{
 		res, err := env.Credit(userID).UpdateAutoTopUpSettings(ctx(), connect.NewRequest(&accountsv1.UpdateAutoTopUpSettingsRequest{
 			BillingAccountId: accountID,
 			Settings: &accountsv1.AutoTopUpSettings{
-				Enabled: true, ThresholdUsdMicros: 10 * usd, AmountUsdMicros: value, MonthlyCapUsdMicros: 1000 * usd,
+				Enabled: true, ThresholdUsdMicros: 10 * usd, AmountUsdMicros: value, MonthlyCapUsdMicros: 200 * usd,
 			},
 		}))
 		if err != nil {
