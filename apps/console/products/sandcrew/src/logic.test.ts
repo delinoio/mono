@@ -2175,6 +2175,24 @@ describe("web push", () => {
   ])("labels the subscription $label", ({ label, userAgent }) => {
     expect(browserLabel(userAgent)).toBe(label);
   });
+
+  test("recognizes mobile browser markers on iPhone and iPad", () => {
+    for (const [device, cpu] of [
+      ["iPhone", "CPU iPhone OS 17_0 like Mac OS X"],
+      ["iPhone", "CPU iPhone OS 18_0 like Mac OS X"],
+      ["iPad", "CPU OS 17_5 like Mac OS X"],
+      ["iPad", "CPU OS 18_0 like Mac OS X"],
+    ]) {
+      const ios = (tokens: string) =>
+        `Mozilla/5.0 (${device}; ${cpu}) AppleWebKit/605.1.15 (KHTML, like Gecko) ${tokens}Mobile/15E148 Safari/604.1`;
+
+      expect(browserLabel(ios("OPT/4.0.0 "))).toBe("Opera on iOS");
+      expect(browserLabel(ios("OPR/85.0.0.0 "))).toBe("Opera on iOS");
+      expect(browserLabel(ios("FxiOS/131.0 "))).toBe("Firefox on iOS");
+      expect(browserLabel(ios("CriOS/131.0.0.0 "))).toBe("Chrome on iOS");
+      expect(browserLabel(ios("Version/17.0 "))).toBe("Safari on iOS");
+    }
+  });
 });
 
 describe("error codes", () => {

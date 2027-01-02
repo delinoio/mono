@@ -39,6 +39,10 @@ function fitsNameBytes(text: string): boolean {
   return new TextEncoder().encode(text).length <= maxNameBytes;
 }
 
+// The gateway accepts a billing cycle start only in these years.
+const minRenewalDate = "2000-01-01";
+const maxRenewalDate = "2200-12-31";
+
 /**
  * Reads a tier as an exact whole number from 0 to 100 without rounding.
  * `Number` turns a tiny fraction such as `1e-400` into zero, which would move
@@ -184,6 +188,11 @@ export function ConnectAccountForm({
         return setLocalError(t("accounts.nameTooLong", { field: t(label) }));
     if (!reconnect && names(initial?.Names).includes(Name))
       return setLocalError(t("accounts.anAccountWithThisName"));
+    const renewal = value("Renewal");
+    if (renewal && (renewal < minRenewalDate || renewal > maxRenewalDate))
+      return setLocalError(
+        t("accounts.checkField", { field: t("accounts.nextRenewalOptional") }),
+      );
     const params: Values = {
       Service: service,
       Name,
@@ -197,7 +206,7 @@ export function ConnectAccountForm({
     if (fee)
       plan.FeeUSD = feeSeparator === "." ? fee : fee.replace(feeSeparator, ".");
     // The gateway counts the cycles in UTC, so keep the selected calendar day.
-    if (value("Renewal")) plan.CycleStart = `${value("Renewal")}T00:00:00Z`;
+    if (renewal) plan.CycleStart = `${renewal}T00:00:00Z`;
     if (Object.keys(plan).length) params.Plan = plan;
     form.querySelector<HTMLInputElement>("[name=Secret]")!.value = "";
     onSubmitParams(params);
@@ -363,7 +372,13 @@ export function ConnectAccountForm({
               </label>
               <label>
                 <span>{t("accounts.nextRenewalOptional")}</span>
-                <input name="Renewal" type="date" readOnly={pending} />
+                <input
+                  name="Renewal"
+                  type="date"
+                  min={minRenewalDate}
+                  max={maxRenewalDate}
+                  readOnly={pending}
+                />
               </label>
             </div>
           </div>
