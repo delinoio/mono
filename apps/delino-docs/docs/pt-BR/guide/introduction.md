@@ -100,3 +100,4 @@ Cada versão sob a Functional Source License passa a ser licenciada sob a Apache
 ## Próximas etapas
 
 - Acesse [Primeiros passos](/pt-BR/guide/getting-started) para selecionar um produto e preparar sua conta.
+- Para relatar um problema ou pedir ajuda, envie um e-mail para [support@delino.io](mailto:support@delino.io) ou consulte [Obtenha ajuda](/pt-BR/guide/getting-started#get-help).

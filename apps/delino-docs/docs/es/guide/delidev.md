@@ -14,3 +14,7 @@ Al cerrar sesión, finaliza la sesión de la aplicación, no la del navegador. L
 ## Configurar preferencias
 
 La primera vez que abra DeliDev, le preguntará si puede enviar análisis del producto e informes de errores. Puede continuar sin activar ninguno. Abra **Ajustes** para elegir el idioma y la apariencia, cambiar estas preferencias de privacidad y consultar la versión de la aplicación. **Ajustes** también funciona sin iniciar sesión.
+
+## Obtener ayuda
+
+Para informar de un problema, envíe un correo electrónico a [support@delino.io](mailto:support@delino.io). Incluya la versión de la aplicación que aparece en **Ajustes**, su sistema operativo y el mensaje de error. No incluya claves de API, tokens ni datos privados. Consulte [Obtener ayuda](/es/guide/getting-started#get-help) para ver las indicaciones generales.

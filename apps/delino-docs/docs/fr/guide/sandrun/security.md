@@ -72,4 +72,4 @@ SandRun ne se connecte jamais directement à votre réseau. Il utilise la connex
 
 ## Signaler un problème de sécurité
 
-N’ouvrez pas de ticket public. [Envoyez un signalement privé sur GitHub](https://github.com/delinoio/mono/security/advisories/new).
+Ne signalez pas un problème de sécurité en public. [Envoyez un signalement privé sur GitHub](https://github.com/delinoio/mono/security/advisories/new).

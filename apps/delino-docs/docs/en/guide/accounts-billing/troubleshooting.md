@@ -73,4 +73,4 @@ When you link an organization in Delino Accounts, check the following message.
 
 If you cannot find the usage of an organization, check the month (UTC) and wait 10 minutes. Usage from before you linked the billing account does not appear, and you do not pay for it.
 
-If none of these solutions helps, [get help](/guide/getting-started#get-help). For a payment problem, include the transaction ID, but do not include invoices or payment details.
+If none of these solutions helps, email [support@delino.io](mailto:support@delino.io) or see [Get help](/guide/getting-started#get-help). For a payment problem, include the transaction ID, but do not include invoices or payment details.

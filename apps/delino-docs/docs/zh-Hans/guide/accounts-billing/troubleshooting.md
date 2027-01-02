@@ -73,4 +73,4 @@
 
 如果找不到某个组织的用量，请检查所选月份（UTC），并等待 10 分钟。关联结算账户之前产生的用量不会显示，您也无需为这些用量付费。
 
-如果上述方法均无法解决问题，请[获取帮助](/zh-Hans/guide/getting-started#get-help)。付款问题请提供交易 ID，但不要提供发票或付款详情。
+如果上述方法均无法解决问题，请发送电子邮件至 [support@delino.io](mailto:support@delino.io)，或参阅[获取帮助](/zh-Hans/guide/getting-started#get-help)。付款问题请提供交易 ID，但不要提供发票或付款详情。

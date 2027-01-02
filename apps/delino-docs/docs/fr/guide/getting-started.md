@@ -79,7 +79,7 @@ La page [Téléchargements](/fr/guide/getting-started/downloads) répertorie les
 
 ## Obtenir de l’aide {#get-help}
 
-Pour signaler un problème, [ouvrez un ticket sur GitHub](https://github.com/delinoio/mono/issues/new). Les tickets GitHub sont publics. Fournissez les informations suivantes :
+Pour signaler un problème ou demander de l’aide, envoyez un e-mail à [support@delino.io](mailto:support@delino.io). Fournissez les informations suivantes :
 
 - Le produit et sa version, ou le nom de la console.
 - Le système d’exploitation et l’architecture du processeur, si vous utilisez un outil en ligne de commande ou un agent.
@@ -88,4 +88,4 @@ Pour signaler un problème, [ouvrez un ticket sur GitHub](https://github.com/del
 
 N’incluez pas de clés API, de jetons, de liens d’invitation, de factures ni d’autres données privées.
 
-N’ouvrez pas de ticket public pour un problème de sécurité. [Envoyez plutôt un signalement privé sur GitHub](https://github.com/delinoio/mono/security/advisories/new).
+Ne signalez pas un problème de sécurité en public ni par e-mail d’assistance ordinaire. [Envoyez plutôt un signalement privé sur GitHub](https://github.com/delinoio/mono/security/advisories/new).

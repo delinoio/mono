@@ -92,4 +92,4 @@ SandRun 已尝试三次。控制台不显示具体原因。请在 OwnSand 中使
 
 ## 获取帮助
 
-如果问题仍然存在，请在 [GitHub 上的 Delino 仓库](https://github.com/delinoio/mono/issues)中提交议题。请提供 CLI 版本、请求或运行器的 ID 以及问题发生的时间。您可以在**运行器**页面和 `delino sandrun session get` 的输出中查看这些 ID。请勿包含密钥或含有机密信息的输出。
+如果问题仍然存在，请发送电子邮件至 [support@delino.io](mailto:support@delino.io)。请提供 CLI 版本、请求或运行器的 ID 以及问题发生的时间。您可以在**运行器**页面和 `delino sandrun session get` 的输出中查看这些 ID。请勿包含密钥或含有机密信息的输出。

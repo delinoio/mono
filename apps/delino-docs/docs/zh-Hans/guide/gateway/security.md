@@ -84,7 +84,7 @@
 
 ## 报告安全问题
 
-请勿创建公开 issue。[在 GitHub 上提交私密报告](https://github.com/delinoio/mono/security/advisories/new)。
+请勿公开报告安全问题。[在 GitHub 上提交私密报告](https://github.com/delinoio/mono/security/advisories/new)。
 
 ## 后续步骤
 

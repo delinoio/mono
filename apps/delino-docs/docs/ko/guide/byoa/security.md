@@ -85,4 +85,4 @@ npm 패키지에는 출처 증명 정보가 있으며, `npm audit signatures`로
 
 ## 보안 문제 신고
 
-공개 이슈를 등록하지 마세요. [GitHub에서 비공개로 신고하세요](https://github.com/delinoio/mono/security/advisories/new).
+보안 문제는 공개적으로 제보하지 마세요. [GitHub에서 비공개로 신고하세요](https://github.com/delinoio/mono/security/advisories/new).
