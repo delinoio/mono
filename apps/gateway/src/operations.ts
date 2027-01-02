@@ -183,6 +183,8 @@ const model: Field[] = [
   ["Key", "field.virtualKeyId"],
   ["Model", "field.modelAlias"],
   ["Text", "common.input", "area"],
+  ["Task?", "field.task"],
+  ["MaxTokens?", "field.outputTokenCap", "number"],
 ];
 const limits: Field[] = [
   ["Requests?", "field.requestCap", "number"],
@@ -1339,6 +1341,10 @@ export class ManagementError extends Error {
 
   localizedMessage() {
     return formatManagementError(this.reason, this.requestId);
+  }
+
+  get resultUnverified() {
+    return this.reason === "form.couldNotVerifyTheResult";
   }
 }
 

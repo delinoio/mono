@@ -1266,6 +1266,8 @@
   "field.modelAlias": "モデルエイリアス",
   "field.requestCap": "リクエスト上限",
   "field.tokenCap": "トークン上限",
+  "field.outputTokenCap": "出力トークン上限",
+  "field.task": "タスク",
   "field.budgetInMicroUsd": "予算 (micro-USD)",
   "field.modelsCommaSeparated": "モデル (カンマ区切り、何も付与しない場合は [])",
   "field.providersCommaSeparated": "プロバイダー (カンマ区切り、何も付与しない場合は [])",

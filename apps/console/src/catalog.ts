@@ -93,16 +93,24 @@ export function callbackTarget() {
 export function productTarget(org: Organization | undefined, parts: string[]) {
   const [path, ...resource] = parts;
   const entry = products.find((item) => item.path === path);
-  if (
-    !entry ||
-    !org?.membership ||
-    !access(org.membership, entry.product) ||
-    resource.some((segment) => !/^[a-z0-9_-]+$/i.test(segment))
-  )
+  if (!entry || !org?.membership || !access(org.membership, entry.product))
     return;
+  const decoded: string[] = [];
+  for (const segment of resource) {
+    let value: string;
+    try {
+      value = decodeURIComponent(segment);
+    } catch {
+      return;
+    }
+    // Percent-encoded path separators and dot segments decode before this
+    // check, so they cannot escape the resource or select another route.
+    if (!/^[a-z0-9_-]+$/i.test(value)) return;
+    decoded.push(value);
+  }
   return (
     organizationPath(org.slug) +
     "/" +
-    [entry.path, ...resource].map(encodeURIComponent).join("/")
+    [entry.path, ...decoded].map(encodeURIComponent).join("/")
   );
 }

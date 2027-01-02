@@ -12,6 +12,7 @@ import {
   useTransport,
 } from "@connectrpc/connect-query";
 import {
+  type QueryClient,
   type QueryKey,
   useQuery,
   type UseQueryResult,
@@ -51,6 +52,24 @@ export function allPagesKey<I extends DescMessage, O extends DescMessage>(
     }),
     "all-pages",
   ] as unknown as QueryKey;
+}
+
+/**
+ * Applies a confirmed list change to the cached rows without waiting for the
+ * list refresh. `setQueryData` marks the query as a successful fetch and
+ * clears a settled refresh failure, so write the rows directly and keep the
+ * query's error and refresh state.
+ */
+export function updateCachedList<T>(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  update: (items: T[]) => T[],
+): void {
+  const query = queryClient.getQueryCache().find({ queryKey, exact: true });
+  const current = query?.state.data as T[] | undefined;
+  if (query === undefined || current === undefined) return;
+  const next = update(current);
+  if (next !== current) query.setState({ data: next });
 }
 
 /**
