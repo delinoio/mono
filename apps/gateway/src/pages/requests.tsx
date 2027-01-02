@@ -11,7 +11,7 @@ import {
   redactValue,
   statusTone,
 } from "../format";
-import { t } from "../i18n";
+import { language, t } from "../i18n";
 import { canOperate, execute, friendly, type Values } from "../operations";
 import { ResultContent } from "../result";
 import {
@@ -75,6 +75,123 @@ function shadowErrorRate(stats: Values): number | undefined {
   if (typeof stats.Successes === "number" && Number.isFinite(stats.Successes))
     return (Number(stats.Requests) - stats.Successes) / Number(stats.Requests);
   return undefined;
+}
+
+// A datetime-local value has no time zone offset. Date resolves a local time
+// that a forward clock change skips to a nearby existing time, so serializing
+// the value alone would send a different bound than the field shows. Compare
+// the local parts with the entered text to reject a time that does not exist
+// and to name the clock gap that skipped it.
+const LOCAL_DATE_TIME =
+  /^(\d{4,})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/;
+
+interface LocalClockGap {
+  start: Date;
+  end: Date;
+}
+
+interface ParsedLocalDateTime {
+  time: number;
+  wall: Date;
+  exists: boolean;
+  gap?: LocalClockGap;
+}
+
+/** The local wall-clock interval that a forward clock change skips. */
+function localClockGap(normalized: Date): LocalClockGap | undefined {
+  const afterOffset = normalized.getTimezoneOffset();
+  const endTime = normalized.getTime();
+  let high = endTime;
+  let low: number | undefined;
+  for (let back = 1; back <= 48; back++) {
+    const candidate = endTime - back * 3_600_000;
+    if (new Date(candidate).getTimezoneOffset() !== afterOffset) {
+      low = candidate;
+      break;
+    }
+    high = candidate;
+  }
+  if (low === undefined) return undefined;
+  while (high - low > 1) {
+    const mid = Math.floor((low + high) / 2);
+    if (new Date(mid).getTimezoneOffset() === afterOffset) high = mid;
+    else low = mid;
+  }
+  const offsetBefore = new Date(high - 1).getTimezoneOffset();
+  const offsetAfter = new Date(high).getTimezoneOffset();
+  if (offsetAfter >= offsetBefore) return undefined;
+  return {
+    start: new Date(high - offsetBefore * 60_000),
+    end: new Date(high - offsetAfter * 60_000),
+  };
+}
+
+function parseLocalDateTime(value: string): ParsedLocalDateTime | undefined {
+  const time = new Date(value).getTime();
+  if (Number.isNaN(time)) return undefined;
+  const match = LOCAL_DATE_TIME.exec(value);
+  if (!match) return { time, wall: new Date(time), exists: true };
+  const [, year, month, day, hour, minute, second = "0", fraction = "0"] =
+    match;
+  const milliseconds = Number(fraction.padEnd(3, "0").slice(0, 3));
+  const wall = new Date(0);
+  wall.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+  wall.setUTCHours(Number(hour), Number(minute), Number(second), milliseconds);
+  const date = new Date(time);
+  const exists =
+    date.getFullYear() === Number(year) &&
+    date.getMonth() + 1 === Number(month) &&
+    date.getDate() === Number(day) &&
+    date.getHours() === Number(hour) &&
+    date.getMinutes() === Number(minute) &&
+    date.getSeconds() === Number(second) &&
+    date.getMilliseconds() === milliseconds;
+  if (exists) return { time, wall, exists };
+  const gap = localClockGap(date);
+  if (
+    !gap ||
+    wall.getTime() < gap.start.getTime() ||
+    wall.getTime() >= gap.end.getTime()
+  )
+    return { time, wall, exists: false };
+  return { time, wall, exists: false, gap };
+}
+
+type ShadowRangeError =
+  | {
+      key: "requests.nonexistentFrom" | "requests.nonexistentUntil";
+      field: "from" | "until";
+      time: Date;
+      gapStart: Date;
+      gapEnd: Date;
+    }
+  | {
+      key: "requests.untilAfterFrom";
+      field: "until";
+    }
+  | {
+      key: "form.checkYourInputAndTry";
+      field: "from" | "until";
+    };
+
+function shadowRangeErrorMessage(error: ShadowRangeError): string {
+  if ("gapStart" in error) {
+    const time = new Intl.DateTimeFormat(language(), {
+      timeStyle: "short",
+      timeZone: "UTC",
+    });
+    const boundary = new Intl.DateTimeFormat(language(), {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: "UTC",
+    });
+    return t(error.key, {
+      time: time.format(error.time),
+      gapStart: boundary.format(error.gapStart),
+      gapEnd: boundary.format(error.gapEnd),
+    });
+  }
+  return t(error.key);
 }
 
 function ShadowReport({ result }: { result: unknown }) {
@@ -227,6 +344,11 @@ export function RequestsPage({
   // Shadow comparison state
   const [shadowRange, setShadowRange] = useState({ from: "", to: "" });
   const [shadowInput, setShadowInput] = useState<Values | null>(null);
+  const [shadowRangeError, setShadowRangeError] =
+    useState<ShadowRangeError | null>(null);
+  const shadowFromRef = useRef<HTMLInputElement>(null);
+  const shadowToRef = useRef<HTMLInputElement>(null);
+  const shadowErrorId = useId();
   const [shadowReply, setShadowReply] = useState<{
     session: PageContext["session"];
     data: unknown;
@@ -457,22 +579,90 @@ export function RequestsPage({
     setShadowRange(range);
     setShadowInput(null);
     setShadowReply(null);
+    setShadowRangeError(null);
   }
 
   function runShadowCompare(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     setShadowReply(null);
-    try {
-      const input: Values = {};
-      if (shadowRange.from)
-        input.From = new Date(shadowRange.from).toISOString();
-      if (shadowRange.to) input.To = new Date(shadowRange.to).toISOString();
-      setShadowInput(input);
-    } catch (err) {
-      setShadowInput(null);
-      setShadowReply({ session, data, result: null, error: friendly(err) });
+    setShadowInput(null);
+    setShadowRangeError(null);
+    const from = shadowRange.from
+      ? parseLocalDateTime(shadowRange.from)
+      : undefined;
+    if (shadowRange.from && !from) {
+      setShadowRangeError({
+        key: "form.checkYourInputAndTry",
+        field: "from",
+      });
+      shadowFromRef.current?.focus();
+      return;
     }
+    if (from && !from.exists) {
+      if (!from.gap) {
+        setShadowRangeError({
+          key: "form.checkYourInputAndTry",
+          field: "from",
+        });
+        shadowFromRef.current?.focus();
+        return;
+      }
+      setShadowRangeError({
+        key: "requests.nonexistentFrom",
+        field: "from",
+        time: from.wall,
+        gapStart: from.gap.start,
+        gapEnd: from.gap.end,
+      });
+      shadowFromRef.current?.focus();
+      return;
+    }
+    const to = shadowRange.to ? parseLocalDateTime(shadowRange.to) : undefined;
+    if (shadowRange.to && !to) {
+      setShadowRangeError({
+        key: "form.checkYourInputAndTry",
+        field: "until",
+      });
+      shadowToRef.current?.focus();
+      return;
+    }
+    if (to && !to.exists) {
+      if (!to.gap) {
+        setShadowRangeError({
+          key: "form.checkYourInputAndTry",
+          field: "until",
+        });
+        shadowToRef.current?.focus();
+        return;
+      }
+      setShadowRangeError({
+        key: "requests.nonexistentUntil",
+        field: "until",
+        time: to.wall,
+        gapStart: to.gap.start,
+        gapEnd: to.gap.end,
+      });
+      shadowToRef.current?.focus();
+      return;
+    }
+    if (from && to && from.time >= to.time) {
+      setShadowRangeError({
+        key: "requests.untilAfterFrom",
+        field: "until",
+      });
+      shadowToRef.current?.focus();
+      return;
+    }
+    const input: Values = {};
+    if (from) input.From = new Date(from.time).toISOString();
+    if (to) input.To = new Date(to.time).toISOString();
+    setShadowInput(input);
   }
+
+  const shadowErrorMessage = shadowRangeError
+    ? shadowRangeErrorMessage(shadowRangeError)
+    : currentReply?.error;
+  const invalidShadowBound = shadowRangeError?.field;
 
   return (
     <>
@@ -970,7 +1160,14 @@ export function RequestsPage({
                 <span>{t("requests.fromOptional")}</span>
                 <input
                   type="datetime-local"
+                  ref={shadowFromRef}
                   value={shadowRange.from}
+                  aria-invalid={invalidShadowBound === "from" || undefined}
+                  aria-describedby={
+                    shadowRangeError && invalidShadowBound === "from"
+                      ? shadowErrorId
+                      : undefined
+                  }
                   onChange={(e) =>
                     updateShadowRange({ ...shadowRange, from: e.target.value })
                   }
@@ -980,7 +1177,14 @@ export function RequestsPage({
                 <span>{t("requests.untilOptional")}</span>
                 <input
                   type="datetime-local"
+                  ref={shadowToRef}
                   value={shadowRange.to}
+                  aria-invalid={invalidShadowBound === "until" || undefined}
+                  aria-describedby={
+                    shadowRangeError && invalidShadowBound === "until"
+                      ? shadowErrorId
+                      : undefined
+                  }
                   onChange={(e) =>
                     updateShadowRange({ ...shadowRange, to: e.target.value })
                   }
@@ -996,9 +1200,13 @@ export function RequestsPage({
                   : t("requests.compareShadowTraffic")}
               </button>
             </form>
-            {currentReply?.error && (
-              <p className="notice mt-md" role="alert">
-                {currentReply.error}
+            {shadowErrorMessage && (
+              <p
+                className="notice mt-md"
+                role="alert"
+                id={shadowRangeError ? shadowErrorId : undefined}
+              >
+                {shadowErrorMessage}
               </p>
             )}
             {currentReply && currentReply.result !== null && (
