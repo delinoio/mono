@@ -1879,6 +1879,74 @@ test.each([
   },
 );
 
+test("blocks a stale save while conflict recovery is still pending", async () => {
+  let head = create(WorkflowSchema, {
+    workflowId: "one",
+    revision: 1,
+    name: "First",
+    source: "First goal",
+    mode: Mode.GOAL,
+    organizationId: "studio",
+    runnerProfileId: "linux",
+  });
+  let offline = false;
+  let failRefresh: (() => void) | undefined;
+  const saves: number[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => {
+      if (offline)
+        return new Promise((_, reject) => {
+          failRefresh = () =>
+            reject(new ConnectError("list unavailable", Code.Unavailable));
+        });
+      return { workflows: [head] };
+    },
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      saves.push(workflow.revision);
+      head = create(WorkflowSchema, {
+        ...head,
+        revision: 2,
+        name: "Author B",
+        source: "Updated goal",
+      });
+      offline = true;
+      throw new ConnectError("workflow changed", Code.Aborted);
+    },
+  });
+  await screen.findByRole("heading", { name: "First" });
+  fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+  enter(messages.goal, "Stale change");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() => expect(failRefresh).toBeDefined());
+
+  // Leave Edit for Runs and return while the recovery read is pending.
+  fireEvent.click(screen.getByRole("button", { name: messages.runs }));
+  await screen.findByText(messages.noRuns);
+  fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  fireEvent.submit(save.closest("form") as HTMLFormElement);
+  await act(async () => {});
+  expect(saves).toEqual([1]);
+
+  failRefresh?.();
+  await screen.findByText(messages.workflowConflictNotRefreshed);
+  expect(
+    (
+      screen.getByRole("button", {
+        name: messages.save,
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+});
+
 test("flags a draft that a newer revision made stale before another save", async () => {
   let head = create(WorkflowSchema, {
     workflowId: "one",

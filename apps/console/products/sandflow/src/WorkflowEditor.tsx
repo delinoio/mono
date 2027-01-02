@@ -291,14 +291,14 @@ export function Editor({
     onError: (error, request) => {
       setCreatePending?.(false);
       // A conflict means that the cached revision is stale. Read the newer one,
-      // so that the next editor starts from it.
-      if (error.code === Code.Aborted) {
-        void reload({
+      // so that the next editor starts from it. Keep the mutation pending until
+      // the recovery read finishes, so Save stays disabled and the rejected
+      // draft survives a view change while the read is in flight.
+      if (error.code === Code.Aborted)
+        return reload({
           workflowId: request.workflow?.workflowId,
           revision: request.workflow?.revision,
         });
-        return;
-      }
       if (request.workflow?.workflowId || storedNothing.has(error.code)) return;
       setUncertain(true);
       // Show the workflow if it was stored. Do not delay the warning for this.
