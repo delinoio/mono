@@ -102,7 +102,16 @@ export function useActionSignInNotice() {
   const isActiveVisit = () =>
     activeVisit.current === isCurrentVisit && isCurrentVisit();
 
-  async function runAction(action: () => Promise<void>) {
+  /**
+   * Runs an action and reports its outcome. `confirmed` reports whether the
+   * transcript already records the action's outcome, such as a permission
+   * answer or a stopped turn. A failure that follows then counts as success
+   * and asks the user to repeat nothing.
+   */
+  async function runAction(
+    action: () => Promise<void>,
+    confirmed?: () => boolean,
+  ) {
     const attempt = ++nextAttempt.current;
     const recordOutcome = (error?: ConnectError) => {
       if (attempt < latestOutcome.current) return;
@@ -116,6 +125,10 @@ export function useActionSignInNotice() {
       if (isActiveVisit()) recordOutcome();
     } catch (error) {
       if (!isActiveVisit()) return;
+      if (confirmed?.()) {
+        recordOutcome();
+        return;
+      }
       if (
         error instanceof ConnectError &&
         error.code === Code.Unauthenticated
