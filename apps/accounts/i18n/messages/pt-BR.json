@@ -197,6 +197,7 @@
   "ledger.empty": "Nenhum lançamento no extrato",
   "ledger.list": "Lançamentos do extrato",
   "ledger.balance": "Saldo: {amount}",
+  "ledger.usageWindow": "Janela de uso {window}",
   "ledger.showOlder": "Mostrar lançamentos anteriores",
   "members.title": "Membros",
   "members.leave": "Sair da conta de faturamento",

@@ -197,6 +197,7 @@
   "ledger.empty": "아직 원장 내역이 없습니다",
   "ledger.list": "원장 내역",
   "ledger.balance": "잔액 {amount}",
+  "ledger.usageWindow": "사용 구간 {window}",
   "ledger.showOlder": "이전 내역 더 보기",
   "members.title": "멤버",
   "members.leave": "결제 계정 나가기",

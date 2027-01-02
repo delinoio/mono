@@ -197,6 +197,7 @@
   "ledger.empty": "Aucune écriture pour le moment",
   "ledger.list": "Écritures du registre",
   "ledger.balance": "Solde : {amount}",
+  "ledger.usageWindow": "Fenêtre de consommation {window}",
   "ledger.showOlder": "Afficher les écritures plus anciennes",
   "members.title": "Membres",
   "members.leave": "Quitter le compte de facturation",

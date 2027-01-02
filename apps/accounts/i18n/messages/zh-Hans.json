@@ -197,6 +197,7 @@
   "ledger.empty": "暂无账目记录",
   "ledger.list": "账目记录",
   "ledger.balance": "余额 {amount}",
+  "ledger.usageWindow": "用量窗口 {window}",
   "ledger.showOlder": "显示更早的记录",
   "members.title": "成员",
   "members.leave": "退出结算账户",

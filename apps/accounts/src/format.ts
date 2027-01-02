@@ -222,6 +222,38 @@ function timestampToDate(ts: Timestamp): Date {
 }
 
 /**
+ * Formats a protobuf Timestamp as a date and time with the given time zone,
+ * or the browser time zone when none is given.
+ *
+ * The short zone name or offset suffixes the time, so repeated local times
+ * during a daylight saving change stay distinguishable.
+ */
+function formatTimeInZone(
+  ts: Timestamp | undefined,
+  lang: string,
+  timeZone?: string,
+): string {
+  if (ts === undefined) return "—";
+  const date = timestampToDate(ts);
+  const zoneOptions: Intl.DateTimeFormatOptions =
+    timeZone === undefined ? {} : { timeZone };
+  const time = date.toLocaleString(lang, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    ...zoneOptions,
+  });
+  // `dateStyle` and `timeStyle` cannot be combined with `timeZoneName`, so the
+  // zone name or offset comes from a separate formatter.
+  const zone = new Intl.DateTimeFormat(lang, {
+    ...zoneOptions,
+    timeZoneName: "short",
+  })
+    .formatToParts(date)
+    .find((part) => part.type === "timeZoneName")?.value;
+  return zone === undefined ? time : `${time} ${zone}`;
+}
+
+/**
  * Formats a protobuf Timestamp as a date and time with the browser time zone.
  *
  * The short zone name or offset suffixes the time, so repeated local times
@@ -231,18 +263,18 @@ export function formatTime(
   ts: Timestamp | undefined,
   lang = englishText.lang,
 ): string {
-  if (ts === undefined) return "—";
-  const date = timestampToDate(ts);
-  const time = date.toLocaleString(lang, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-  // `dateStyle` and `timeStyle` cannot be combined with `timeZoneName`, so the
-  // zone name or offset comes from a separate formatter.
-  const zone = new Intl.DateTimeFormat(lang, { timeZoneName: "short" })
-    .formatToParts(date)
-    .find((part) => part.type === "timeZoneName")?.value;
-  return zone === undefined ? time : `${time} ${zone}`;
+  return formatTimeInZone(ts, lang);
+}
+
+/**
+ * Formats a protobuf Timestamp as a date and time in UTC with the short zone
+ * name, for times that the API defines in UTC regardless of the browser zone.
+ */
+export function formatUtcTime(
+  ts: Timestamp | undefined,
+  lang = englishText.lang,
+): string {
+  return formatTimeInZone(ts, lang, "UTC");
 }
 
 /** Formats a protobuf Timestamp as a date in the language. */
