@@ -163,6 +163,19 @@ const row = (name: string) =>
   screen.getByRole("heading", { name }).closest("li")!;
 const sent = (calls: { action: string; input: Values }[], action: string) =>
   calls.filter((call) => call.action === action).map((call) => call.input);
+/** Moves focus to the next tab stop, as a browser handles the Tab key. */
+function pressTab() {
+  const focusable = Array.from(
+    document.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ),
+  ).filter((element) => element.tabIndex >= 0);
+  const index = focusable.indexOf(document.activeElement as HTMLElement);
+  expect(index).toBeGreaterThan(-1);
+  const next = focusable[index + 1];
+  expect(next).toBeTruthy();
+  next.focus();
+}
 
 // The plan cycle dates of these accounts must stay in the future. The console
 // shows "now" for a past reset and a weekday for one in the next six days, so
@@ -1135,6 +1148,7 @@ test("an empty service catalog explains that no supported service is available",
   results["catalog.search"] = presets;
   fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
   await screen.findByRole("option", { name: "OpenCode Go" });
+  expect(document.activeElement).toBe(service);
   expect(service.disabled).toBe(false);
   expect(submit.disabled).toBe(false);
   expect(
@@ -1143,6 +1157,25 @@ test("an empty service catalog explains that no supported service is available",
       .map((item) => item.textContent),
   ).toEqual(["Choose your subscription", "Kimi Code", "OpenCode Go"]);
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a successful service retry returns focus to the Service selector", async () => {
+  const { results } = openAccounts({
+    "account.usage": { Accounts: [], Pools: [] },
+    "catalog.search": Response.json({ code: "unavailable" }, { status: 503 }),
+  });
+  await screen.findByRole("heading", { name: "No accounts yet" });
+  fireEvent.click(button("+ Connect account"));
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  retry.focus();
+  results["catalog.search"] = [presets[0]];
+  fireEvent.click(retry);
+  const service = await screen.findByLabelText("Service");
+  await screen.findByRole("option", { name: "OpenCode Go" });
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(document.activeElement).toBe(service);
+  pressTab();
+  expect(document.activeElement).toBe(screen.getByLabelText("Account name"));
 });
 
 test("Reconnect asks only for the new key", async () => {

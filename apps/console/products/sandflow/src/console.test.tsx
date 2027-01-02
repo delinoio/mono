@@ -8553,6 +8553,56 @@ test("retries a failed memory search when the owner submits the same query again
   expect(queries).toEqual(["Prior", "Prior", "Absent"]);
 });
 
+test("announces an empty revision search and a match count without moving focus", async () => {
+  const held: { query: string; release: () => void }[] = [];
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: async ({ query }) => {
+      if (!query) return { memories: [{ revision: 1, markdown: "Notes" }] };
+      await new Promise<void>((resolve) => {
+        held.push({ query, release: resolve });
+      });
+      return {
+        memories: query === "notes" ? [{ revision: 1, markdown: "Notes" }] : [],
+      };
+    },
+  });
+  await screen.findByDisplayValue("Notes");
+  const input = screen.getByLabelText(messages.search) as HTMLInputElement;
+  input.focus();
+  const submit = (value: string) => {
+    fireEvent.change(input, { target: { value } });
+    fireEvent.submit(input.closest("form")!);
+  };
+
+  submit("absent");
+  await waitFor(() => expect(held).toHaveLength(1));
+  expect(held[0]?.query).toBe("absent");
+  expect(document.activeElement).toBe(input);
+  expect(screen.getByRole("status").textContent).toBe(messages.loading);
+  await act(async () => held[0]?.release());
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toBe(messages.empty),
+  );
+  expect(screen.queryByText("Notes", { selector: "pre" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(document.activeElement).toBe(input);
+
+  submit("notes");
+  await waitFor(() => expect(held).toHaveLength(2));
+  expect(held[1]?.query).toBe("notes");
+  expect(document.activeElement).toBe(input);
+  expect(screen.getByRole("status").textContent).toBe(messages.loading);
+  await act(async () => held[1]?.release());
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toBe(
+      messages["revisionsFound.one"].replace("{count}", "1"),
+    ),
+  );
+  expect(screen.getByText("Notes", { selector: "pre" })).toBeTruthy();
+  expect(screen.queryByText(messages.empty)).toBeNull();
+  expect(document.activeElement).toBe(input);
+});
+
 test.each(["unfiltered", "search"])(
   "shows a failed memory continuation beside Load more and retries that page (%s)",
   async (scenario) => {
@@ -8597,7 +8647,11 @@ test.each(["unfiltered", "search"])(
             ),
           ).toBe(true),
         );
-        await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+        await waitFor(() =>
+          expect(screen.getByRole("status").textContent).toBe(
+            messages["revisionsFound.other"].replace("{count}", "20"),
+          ),
+        );
       }
       await waitFor(() =>
         expect(document.querySelectorAll("details")).toHaveLength(20),
