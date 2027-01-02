@@ -267,6 +267,8 @@ test("other Go inputs and deleted packages select the whole module", () => {
     "go.mod",
     "go/ownsand/relaybinding/testdata/request-digest-vectors.json",
     "servers/sandrun-api/internal/db/migrations/0001_init.sql",
+    "docs/protos-ownsand-api-contract.md",
+    "docs/cmds-ownsand-cli-foundation.md",
   ]) {
     assert.deepEqual(
       changedGoPackages(["cmds/a/main.go", path], () => true),

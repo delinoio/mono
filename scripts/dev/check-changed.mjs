@@ -27,6 +27,7 @@ import * as nodeUtil from "node:util";
 import { splitBatches } from "../ci/format-changed.mjs";
 import {
   isE2eInput,
+  isGoDocumentInput,
   isGoInput,
   isWorkspaceInput,
   plan,
@@ -244,7 +245,7 @@ export function spawnArguments(command, platform = process.platform) {
 export function changedGoPackages(paths, hasGoFiles) {
   const directories = new Set();
   for (const path of paths) {
-    if (!isGoInput(path)) continue;
+    if (!isGoInput(path) && !isGoDocumentInput(path)) continue;
     if (!path.endsWith(".go")) return ["./..."];
     const directory = posix.dirname(path);
     if (!hasGoFiles(directory)) return ["./..."];
