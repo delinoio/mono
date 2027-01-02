@@ -322,6 +322,8 @@
   "routing.replacement": "Sustituto recomendado: {model}",
   "routing.noReplacement": "No se ha especificado un sustituto",
   "routing.affectedAliases": "Alias afectados: {aliases}",
+  "routing.recentKeys": "Claves usadas recientemente: {keys}",
+  "routing.potentialKeys": "Claves con posible impacto: {keys}",
   "routing.quotaRequests": "{requests} sol.",
   "routing.quotaTokens": "{tokens} tok",
   "accounts.strategyResetSoonest": "Primero el restablecimiento más próximo",

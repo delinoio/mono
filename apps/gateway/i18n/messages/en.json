@@ -323,6 +323,8 @@
   "routing.replacement": "Recommended replacement: {model}",
   "routing.noReplacement": "No replacement specified",
   "routing.affectedAliases": "Affected aliases: {aliases}",
+  "routing.recentKeys": "Recent keys: {keys}",
+  "routing.potentialKeys": "Potential keys: {keys}",
   "routing.quotaRequests": "{requests} req",
   "routing.quotaTokens": "{tokens} tok",
   "accounts.strategyResetSoonest": "Reset soonest first",

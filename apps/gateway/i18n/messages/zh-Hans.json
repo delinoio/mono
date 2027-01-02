@@ -322,6 +322,8 @@
   "routing.replacement": "推荐替代模型：{model}",
   "routing.noReplacement": "未指定替代模型",
   "routing.affectedAliases": "受影响的别名：{aliases}",
+  "routing.recentKeys": "最近使用的密钥：{keys}",
+  "routing.potentialKeys": "可能受影响的密钥：{keys}",
   "routing.quotaRequests": "{requests} 次请求",
   "routing.quotaTokens": "{tokens} Token",
   "accounts.strategyResetSoonest": "最快重置者优先",

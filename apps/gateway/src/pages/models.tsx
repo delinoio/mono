@@ -688,6 +688,8 @@ export function ModelsPage({
               <div className="inset-list">
                 {upcomingRetirements.map((model, idx) => {
                   const aliases = asArray<string>(model.Aliases);
+                  const recentKeys = asArray<string>(model.RecentKeys);
+                  const potentialKeys = asArray<string>(model.PotentialKeys);
                   return (
                     <div className="inset-row" key={idx}>
                       <div className="cell-stack">
@@ -714,6 +716,14 @@ export function ModelsPage({
                             aliases.length > 0 &&
                               t("routing.affectedAliases", {
                                 aliases: aliases.join(", "),
+                              }),
+                            recentKeys.length > 0 &&
+                              t("routing.recentKeys", {
+                                keys: recentKeys.join(", "),
+                              }),
+                            potentialKeys.length > 0 &&
+                              t("routing.potentialKeys", {
+                                keys: potentialKeys.join(", "),
                               }),
                           ]
                             .filter(Boolean)
