@@ -174,6 +174,8 @@
   "chat.permission.option.rejectOnce": "拒否",
   "chat.permission.option.rejectAlways": "常に拒否",
   "chat.permission.option.unknown": "権限の選択肢",
+  "chat.permission.scope.once": "1回",
+  "chat.permission.scope.always": "常に",
   "chat.permission.cancelled": "リクエストがキャンセルされました。",
   "chat.permission.autoApprovedBadge": "自動承認済み",
   "chat.permission.answer": "回答：{option}",

@@ -4068,6 +4068,73 @@ test("explains at the email field that the inviter is already a member", async (
   await waitFor(() => expect(link()).toBeTruthy());
 });
 
+test("lets the inviter correct a self-invitation before directory reads finish", async () => {
+  let holdOrganizations = false;
+  const heldOrganizations: (() => void)[] = [];
+  let memberReads = 0;
+  mount("/orgs/studio/settings/members", {
+    listOrganizations: async ({ pageToken }) => {
+      if (holdOrganizations) {
+        // Workaround: the console tsconfig lib lacks Promise.withResolvers.
+        // Remove this wrapper when the lib target includes ES2024.
+        await new Promise<void>((resolve) => {
+          heldOrganizations.push(resolve);
+        });
+      }
+      return pageToken
+        ? { organizations: [team] }
+        : { organizations: [personal], nextPageToken: "next" };
+    },
+    listOrganizationMembers: () => {
+      memberReads += 1;
+      return { members: [owner] };
+    },
+    inviteOrganizationMember: () => {
+      throw new ConnectError("already a member", Code.AlreadyExists);
+    },
+  });
+  const email = await screen.findByLabelText<HTMLInputElement>(messages.email);
+  expect(memberReads).toBe(1);
+
+  holdOrganizations = true;
+  fireEvent.change(email, { target: { value: "me@example.test" } });
+  fireEvent.click(screen.getByRole("button", { name: messages.inviteMember }));
+  expect(await screen.findByText(messages.inviteAlreadyMember)).toBeTruthy();
+  // Let a roster refresh complete while the next organization read is held.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+  const beforeRelease = screen.getByLabelText<HTMLInputElement>(messages.email);
+  expect(beforeRelease.disabled).toBe(false);
+  expect(beforeRelease.value).toBe("me@example.test");
+  expect(beforeRelease.getAttribute("aria-invalid")).toBe("true");
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: messages.inviteMember,
+    }).disabled,
+  ).toBe(false);
+  expect(
+    screen.queryByRole("textbox", { name: messages.inviteLink }),
+  ).toBeNull();
+
+  await act(async () => {
+    for (const release of heldOrganizations) release();
+  });
+  await waitFor(() =>
+    expect(
+      screen.getByLabelText<HTMLInputElement>(messages.email).disabled,
+    ).toBe(false),
+  );
+  const afterRelease = screen.getByLabelText<HTMLInputElement>(messages.email);
+  expect(afterRelease.value).toBe("me@example.test");
+  expect(afterRelease.getAttribute("aria-invalid")).toBe("true");
+  expect(screen.getByText(messages.inviteAlreadyMember)).toBeTruthy();
+  expect(
+    screen.queryByRole("textbox", { name: messages.inviteLink }),
+  ).toBeNull();
+});
+
 test("keeps the already-member explanation when an unchanged retry fails", async () => {
   const attempted: string[] = [];
   mount(

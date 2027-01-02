@@ -203,6 +203,143 @@ describe("chat view", () => {
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
   });
 
+  test("retires Stop when the agent exits before session metadata catches up", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const target = {
+      organizationId: ACME,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const { session: initial } = await createClient(
+      SessionService,
+      base,
+    ).getSession(target);
+    const running: Session = { ...initial!, state: SessionState.RUNNING };
+    const ended: Session = {
+      ...running,
+      state: SessionState.ENDED,
+      endReason: SessionEndReason.AGENT_EXITED,
+    };
+    const deliver = holdResponse();
+    const reconnect = holdResponse();
+    let watches = 0;
+    let endedMetadata = false;
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        getSession() {
+          return { session: endedMetadata ? ended : running };
+        },
+        listSessionEvents() {
+          return {
+            events: [
+              create(TranscriptEventSchema, {
+                sequence: 1n,
+                event: {
+                  case: "sessionState",
+                  value: { state: AgentActivity.WORKING },
+                },
+              }),
+            ],
+          };
+        },
+        async *watchSession(_request, { signal }) {
+          watches++;
+          if (watches === 1) {
+            await deliver.promise;
+            if (signal.aborted) return;
+            yield create(WatchSessionResponseSchema, {
+              event: {
+                case: "transcriptEvent",
+                value: create(TranscriptEventSchema, {
+                  sequence: 2n,
+                  event: {
+                    case: "turnEnded",
+                    value: { stopReason: StopReason.END_TURN },
+                  },
+                }),
+              },
+            });
+            yield create(WatchSessionResponseSchema, {
+              event: {
+                case: "transcriptEvent",
+                value: create(TranscriptEventSchema, {
+                  sequence: 3n,
+                  event: {
+                    case: "agentExited",
+                    value: { exitCodeUnsigned: 7 },
+                  },
+                }),
+              },
+            });
+            throw new ConnectError("connection reset", Code.Unavailable);
+          }
+          await reconnect.promise;
+          if (signal.aborted) return;
+          endedMetadata = true;
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "caughtUp", value: {} },
+          });
+          if (!signal.aborted) {
+            await new Promise<void>((resolve) =>
+              signal.addEventListener("abort", () => resolve(), {
+                once: true,
+              }),
+            );
+          }
+        },
+      }),
+    );
+    const fixtureMethods = ["GetSession", "ListSessionEvents"];
+    const transport: Transport = {
+      unary(method, ...args) {
+        return fixtureMethods.includes(method.name)
+          ? fixture.unary(method, ...args)
+          : base.unary(method, ...args);
+      },
+      stream(method, ...args) {
+        return method.name === "WatchSession"
+          ? fixture.stream(method, ...args)
+          : base.stream(method, ...args);
+      },
+    };
+    const advance = (ms: number) =>
+      act(async () => {
+        await rs.advanceTimersByTimeAsync(ms);
+      });
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        renderConsole(chatPath, { transport });
+      });
+      await advance(100);
+      // Before the exit the running metadata and working activity show Stop.
+      expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+      expect(watches).toBe(1);
+
+      await act(async () => deliver.resolve());
+      await advance(100);
+      expect(screen.getByText("The agent exited with code 7.")).toBeTruthy();
+      expect(screen.getByText("Reconnecting to the session…")).toBeTruthy();
+      // The stale metadata still reports a running session, but the
+      // transcript confirmed that the agent exited, so there is no turn to
+      // stop. Do not activate Stop.
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+
+      await advance(1_000);
+      expect(watches).toBe(2);
+      await act(async () => reconnect.resolve());
+      await advance(100);
+      expect(
+        screen.getByRole("region", { name: "Session ended" }),
+      ).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    } finally {
+      deliver.resolve();
+      reconnect.resolve();
+      cleanup();
+      rs.useRealTimers();
+    }
+  });
+
   test("resumes after the final transcript event when a chat stream closes cleanly", async () => {
     const requested: bigint[] = [];
     const message = (sequence: bigint) =>
@@ -1288,6 +1425,179 @@ describe("chat view", () => {
       />,
     );
     expect(screen.getByText("Answer: Always reject")).toBeTruthy();
+  });
+
+  test("distinguishes colliding permission option names by scope in buttons and answers", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const gate = holdResponse();
+    const events: TranscriptEvent[] = [];
+    let sequence = 0n;
+    const push = (
+      event: NonNullable<
+        MessageInitShape<typeof TranscriptEventSchema>["event"]
+      >,
+    ) => {
+      sequence += 1n;
+      events.push(create(TranscriptEventSchema, { sequence, event }));
+    };
+    const request = (
+      permissionRequestId: string,
+      toolCallId: string,
+      title: string,
+      options: {
+        optionId: string;
+        name: string;
+        kind: PermissionOptionKind;
+      }[],
+      selected?: string,
+    ) => {
+      push({
+        case: "toolCall",
+        value: {
+          toolCallId,
+          title,
+          kind: ToolKind.EXECUTE,
+          status: ToolCallStatus.PENDING,
+        },
+      });
+      push({
+        case: "permissionRequest",
+        value: { permissionRequestId, toolCallId, options },
+      });
+      if (selected !== undefined) {
+        push({
+          case: "permissionResponse",
+          value: {
+            permissionRequestId,
+            outcome: PermissionOutcome.SELECTED,
+            optionId: selected,
+          },
+        });
+      }
+    };
+    const colliding = [
+      {
+        optionId: "allow-once",
+        name: "Allow",
+        kind: PermissionOptionKind.ALLOW_ONCE,
+      },
+      {
+        optionId: "allow-always",
+        name: "Allow",
+        kind: PermissionOptionKind.ALLOW_ALWAYS,
+      },
+    ];
+    request(
+      "perm-history-once",
+      "tool-history-once",
+      "Replay once",
+      colliding,
+      "allow-once",
+    );
+    request(
+      "perm-history-always",
+      "tool-history-always",
+      "Replay always",
+      colliding,
+      "allow-always",
+    );
+    request("perm-control", "tool-control", "Control", [
+      {
+        optionId: "control-once",
+        name: "Allow",
+        kind: PermissionOptionKind.ALLOW_ONCE,
+      },
+      {
+        optionId: "control-always",
+        name: "Allow always",
+        kind: PermissionOptionKind.ALLOW_ALWAYS,
+      },
+    ]);
+    request("perm-pending", "tool-pending", "Pending", colliding);
+    sequence += 1n;
+    const streamedResponse = create(TranscriptEventSchema, {
+      sequence,
+      event: {
+        case: "permissionResponse",
+        value: {
+          permissionRequestId: "perm-pending",
+          outcome: PermissionOutcome.SELECTED,
+          optionId: "allow-always",
+        },
+      },
+    });
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        listSessionEvents() {
+          return { events, nextSequence: 0n };
+        },
+        async *watchSession({ afterSequence }) {
+          for (const event of events) {
+            if (event.sequence > afterSequence) {
+              yield {
+                event: { case: "transcriptEvent", value: event },
+              } as const;
+            }
+          }
+          yield { event: { case: "caughtUp", value: {} } } as const;
+          await gate.promise;
+          yield {
+            event: { case: "transcriptEvent", value: streamedResponse },
+          } as const;
+        },
+      }),
+    );
+    const transport: Transport = {
+      ...base,
+      unary(method, ...args) {
+        return (method.name === "ListSessionEvents" ? fixture : base).unary(
+          method,
+          ...args,
+        );
+      },
+      stream(method, ...args) {
+        return (method.name === "WatchSession" ? fixture : base).stream(
+          method,
+          ...args,
+        );
+      },
+    };
+    renderConsole(chatPath, { transport });
+    const historyOnce = await screen.findByRole("article", {
+      name: "Permission request for Replay once",
+    });
+    expect(
+      within(historyOnce).getByText("Answer: Allow (one time)"),
+    ).toBeTruthy();
+    const historyAlways = await screen.findByRole("article", {
+      name: "Permission request for Replay always",
+    });
+    expect(
+      within(historyAlways).getByText("Answer: Allow (always)"),
+    ).toBeTruthy();
+    const control = await screen.findByRole("article", {
+      name: "Permission request for Control",
+    });
+    expect(
+      within(control)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["Allow", "Allow always"]);
+    const pending = await screen.findByRole("article", {
+      name: "Permission request for Pending",
+    });
+    expect(
+      within(pending)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["Allow (one time)", "Allow (always)"]);
+    await act(async () => {
+      gate.resolve();
+    });
+    await waitFor(() =>
+      expect(within(pending).getByText("Answer: Allow (always)")).toBeTruthy(),
+    );
+    expect(within(pending).queryByRole("button")).toBeNull();
   });
 
   test("answers a permission request with one button per option", async () => {

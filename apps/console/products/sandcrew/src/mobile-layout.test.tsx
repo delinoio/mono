@@ -408,6 +408,106 @@ describe("mobile navigation drawer navigation focus", () => {
   });
 });
 
+describe("mobile navigation drawer notification navigation", () => {
+  let container: EventTarget;
+  let original: PropertyDescriptor | undefined;
+
+  beforeEach(() => {
+    original = Object.getOwnPropertyDescriptor(navigator, "serviceWorker");
+    container = new EventTarget();
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: container,
+    });
+  });
+
+  afterEach(() => {
+    if (original) {
+      Object.defineProperty(navigator, "serviceWorker", original);
+    } else {
+      Reflect.deleteProperty(navigator, "serviceWorker");
+    }
+  });
+
+  test("closes the drawer when a committed notification opens a chat", async () => {
+    stubMatchMedia(
+      (query) =>
+        query === "(max-width: 900px)" ||
+        query === COMPACT_VIEWPORT_QUERY ||
+        query === COARSE_OR_COMPACT_QUERY,
+    );
+    renderConsoleAt(
+      `/orgs/${MOCK_IDS.acme}/settings?tab=notifications`,
+      AppShellNavProvider,
+      createMockTransport({
+        agentStepMs: 5,
+        pausedEmptySession: () => true,
+      }),
+    );
+    await screen.findByRole("heading", { name: "Settings" });
+    await screen.findByRole("heading", { name: "Notifications" });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open navigation menu" }),
+      );
+    });
+    const drawer = await screen.findByRole("dialog", { name: "Organization" });
+    const focusedLink = within(drawer).getByRole("link", {
+      name: "Settings",
+    });
+    act(() => focusedLink.focus());
+
+    const chatPath = `/orgs/${MOCK_IDS.acme}/sessions/${MOCK_IDS.pausedEmptySession}`;
+    const channel = new MessageChannel();
+    const answers: unknown[] = [];
+    channel.port1.onmessage = (event) => answers.push(event.data);
+    act(() => {
+      container.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "open-chat", url: chatPath },
+          ports: [channel.port2],
+        }),
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    channel.port1.postMessage({ commit: true, protocol: 2 });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    channel.port1.postMessage({ go: true });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+    });
+
+    expect(answers).toEqual([
+      { ready: true, protocol: 2 },
+      { claimed: true },
+      { committed: true },
+    ]);
+    expect(window.location.pathname).toBe(chatPath);
+    expect(screen.queryByRole("dialog", { name: "Organization" })).toBeNull();
+    const heading = await screen.findByRole("heading", {
+      level: 1,
+      name: "Resume the build tools",
+    });
+    expect(heading.closest("main")).not.toBeNull();
+    expect(heading.closest("[inert], [aria-hidden='true']")).toBeNull();
+    expect(document.querySelector("main")?.closest("[inert]")).toBeNull();
+    expect(document.activeElement?.closest("[role='dialog']")).toBeNull();
+    expect(
+      document.activeElement?.closest("[inert], [aria-hidden='true']"),
+    ).toBeNull();
+
+    await act(async () => {
+      fireEvent.keyDown(document, { key: "Escape" });
+    });
+    expect(screen.queryByRole("dialog", { name: "Organization" })).toBeNull();
+    expect(window.location.pathname).toBe(chatPath);
+  });
+});
+
 describe("mobile autoFocus suppression", () => {
   test("does not auto-focus the chat composer on mobile or coarse pointers", async () => {
     stubMatchMedia((query) => query === COARSE_OR_COMPACT_QUERY);
