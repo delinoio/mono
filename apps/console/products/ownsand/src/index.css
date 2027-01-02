@@ -818,6 +818,18 @@ h2[tabindex="-1"]:focus {
   gap: 16px;
 }
 
+/* Native fieldset resets keep the dialog form layout while a pending
+   submission disables every field in it. */
+.form-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 /* An invalid label error can echo an unbroken line. Wrap it inside the field
    so the message and the input stay inside the dialog at narrow widths. */
 .dui-text-field-error {

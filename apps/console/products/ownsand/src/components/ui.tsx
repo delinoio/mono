@@ -935,7 +935,9 @@ export function FormDialog({
           <DialogDescription>{description}</DialogDescription>
         ) : null}
         <form ref={formRef} className="form" onSubmit={submit} noValidate>
-          {typeof children === "function" ? children({ pending }) : children}
+          <fieldset className="form-fields" disabled={pending}>
+            {typeof children === "function" ? children({ pending }) : children}
+          </fieldset>
           {error !== undefined ? (
             <div ref={errorNotice} className="form-error" tabIndex={-1}>
               <ErrorNotice error={error} />
