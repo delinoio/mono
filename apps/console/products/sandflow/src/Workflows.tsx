@@ -657,9 +657,10 @@ function Editor({
     new TextEncoder().encode(draft.constraints).length > constraintsByteLimit;
   const nameTooLong =
     new TextEncoder().encode(draft.name).length > nameByteLimit;
-  // The required attribute accepts a blank name, but SaveWorkflow does not.
-  // JavaScript trim() keeps U+0085 NEXT LINE, which SaveWorkflow strips as
-  // Unicode whitespace, so match White_Space and U+FEFF (which trim removes).
+  // SaveWorkflow treats a blank name as invalid, so the form reports it before
+  // sending. JavaScript trim() keeps U+0085 NEXT LINE, which SaveWorkflow
+  // strips as Unicode whitespace, so match White_Space and U+FEFF (which trim
+  // removes).
   const nameBlank = /^[\p{White_Space}\uFEFF]*$/u.test(draft.name);
   // Counts the submissions that the name stopped.
   const [nameRejections, rejectName] = useState(0);
@@ -855,7 +856,9 @@ function Editor({
                 ref={nameInput}
                 autoFocus={autoFocus}
                 value={draft.name}
-                required
+                // Not `required`: the browser would report an empty name in
+                // its own language and skip the localized error.
+                aria-required="true"
                 aria-invalid={nameError ? true : undefined}
                 aria-describedby={nameError ? nameErrorId : undefined}
                 onChange={(e) => update({ name: e.target.value })}
