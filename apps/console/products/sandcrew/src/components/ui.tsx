@@ -39,7 +39,12 @@ import {
 import { isTerminalError } from "../../../../src/shared/errors.ts";
 import { useAuth } from "../auth.tsx";
 import { errorMessageWithCode } from "../format.ts";
-import { type Translate, useI18n, useLatestTranslate } from "../i18n.ts";
+import {
+  type MessageKey,
+  type Translate,
+  useI18n,
+  useLatestTranslate,
+} from "../i18n.ts";
 import { useRouter } from "../router.tsx";
 import { shouldAutoFocus } from "../viewport.ts";
 
@@ -62,9 +67,26 @@ export function PageHeader({
   );
 }
 
+/** The failure text template of one direct action. */
+export interface ActionFailureContext {
+  /** Catalog key with an `{error}` placeholder for the error text. */
+  key: MessageKey;
+  /** Values for the other placeholders in that text. */
+  values?: Readonly<Record<string, string | number>>;
+}
+
 /** Shows a failed action in a toast and returns its ID. */
-function toastError(error: unknown, t: Translate): string {
-  return toast.error(errorMessageWithCode(error, t));
+function toastError(
+  error: unknown,
+  t: Translate,
+  context?: ActionFailureContext,
+): string {
+  const message = errorMessageWithCode(error, t);
+  return toast.error(
+    context === undefined
+      ? message
+      : t(context.key, { ...context.values, error: message }),
+  );
 }
 
 /** Shows direct action feedback for the visit that started the action. */
@@ -102,7 +124,10 @@ export function useActionSignInNotice() {
   const isActiveVisit = () =>
     activeVisit.current === isCurrentVisit && isCurrentVisit();
 
-  async function runAction(action: () => Promise<void>) {
+  async function runAction(
+    action: () => Promise<void>,
+    failure?: ActionFailureContext,
+  ) {
     const attempt = ++nextAttempt.current;
     const recordOutcome = (error?: ConnectError) => {
       if (attempt < latestOutcome.current) return;
@@ -122,7 +147,7 @@ export function useActionSignInNotice() {
       ) {
         recordOutcome(error);
       } else {
-        toastIds.current.add(toastError(error, t));
+        toastIds.current.add(toastError(error, t, failure));
       }
     }
   }

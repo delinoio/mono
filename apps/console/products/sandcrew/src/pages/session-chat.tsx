@@ -57,7 +57,10 @@ import { validChoiceId } from "../agent-choice-id.ts";
 import { agentChoiceLabels } from "../agent-choice-labels.ts";
 import { invalidateServices, uuidV7 } from "../api.ts";
 import { useChatSubmissions, useSubmission } from "../chat-submission.tsx";
-import { ChatItemView } from "../components/chat-items.tsx";
+import {
+  ChatItemView,
+  type PermissionAnswerLabels,
+} from "../components/chat-items.tsx";
 import { useRemovedControlFocus } from "../components/focus.ts";
 import {
   scheduledDeletionText,
@@ -65,6 +68,7 @@ import {
 } from "../components/session-state.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
+  type ActionFailureContext,
   ConfirmDialog,
   Detail,
   ErrorNotice,
@@ -290,8 +294,11 @@ function OwnerChat({ session }: { session: Session }) {
   // open: show a lasting sign-in notice instead of a toast.
   const { signInError, runAction } = useActionSignInNotice();
   const { runSessionAction } = transcriptState;
-  const runDirectAction = (action: SessionAction, since?: SessionSnapshot) =>
-    runAction(() => runSessionAction(action, since));
+  const runDirectAction = (
+    action: SessionAction,
+    since?: SessionSnapshot,
+    failure?: ActionFailureContext,
+  ) => runAction(() => runSessionAction(action, since), failure);
 
   const answer = useMutation(SessionService.method.answerPermission);
   // The retry identity of the answers that no reply confirmed yet, keyed by
@@ -531,7 +538,7 @@ function OwnerChat({ session }: { session: Session }) {
         answer={
           !canConfigure
             ? undefined
-            : (permissionRequestId, optionId) => {
+            : (permissionRequestId, optionId, labels) => {
                 if (
                   !answerRetry.beginAnswer(
                     organizationId,
@@ -549,30 +556,40 @@ function OwnerChat({ session }: { session: Session }) {
                   optionId,
                   transcriptState.snapshotSession,
                 );
-                return runDirectAction(async () => {
-                  try {
-                    const reply = await answer.mutateAsync({
-                      organizationId,
-                      sessionId,
-                      permissionRequestId,
-                      optionId,
-                      clientMessageId,
-                    });
-                    answerRetry.confirm(
-                      organizationId,
-                      sessionId,
-                      permissionRequestId,
-                      optionId,
-                    );
-                    return reply;
-                  } finally {
-                    answerRetry.endAnswer(
-                      organizationId,
-                      sessionId,
-                      permissionRequestId,
-                    );
-                  }
-                }, since);
+                return runDirectAction(
+                  async () => {
+                    try {
+                      const reply = await answer.mutateAsync({
+                        organizationId,
+                        sessionId,
+                        permissionRequestId,
+                        optionId,
+                        clientMessageId,
+                      });
+                      answerRetry.confirm(
+                        organizationId,
+                        sessionId,
+                        permissionRequestId,
+                        optionId,
+                      );
+                      return reply;
+                    } finally {
+                      answerRetry.endAnswer(
+                        organizationId,
+                        sessionId,
+                        permissionRequestId,
+                      );
+                    }
+                  },
+                  since,
+                  {
+                    key: "chat.permission.failed",
+                    values: {
+                      subject: labels.subject,
+                      option: labels.option,
+                    },
+                  },
+                );
               }
         }
       />
@@ -792,7 +809,11 @@ export function TranscriptView({
    * ended session can keep the position of a reader who scrolled back.
    */
   followingRef?: RefObject<boolean>;
-  answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
+  answer?: (
+    permissionRequestId: string,
+    optionId: string,
+    labels: PermissionAnswerLabels,
+  ) => Promise<unknown>;
   acceptedOption?: (permissionRequestId: string) => string | undefined;
   pendingOption?: (permissionRequestId: string) => string | undefined;
   /** Whether the session ended, so an unanswered permission request is interrupted. */
