@@ -56,7 +56,7 @@ The console follows the [localization contract](repository-localization-contract
 
 Model retirement dates include the calendar year wherever they appear so deadlines in different years remain distinguishable.
 
-In `src/embed.tsx`, a translation that fails to load keeps the workspace, the unsent input and the current language. A notice above the workspace names the language that could not be loaded and offers **Retry**. While **Retry** runs, the notice shows a busy loading status instead of the failure alert and ignores further retry presses. The failure never ends the session.
+In `src/embed.tsx`, a translation that fails to load keeps the workspace, the unsent input and the current language. A notice above the workspace names the language that could not be loaded and offers **Retry**. While **Retry** runs, the notice shows a busy loading status instead of the failure alert and ignores further retry presses. The failure never ends the session. The workspace and the notice declare the language of their visible text so assistive technology does not read retained English content in the language selected by the Console shell.
 
 ## Storage
 

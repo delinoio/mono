@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMutation } from "@connectrpc/connect-query";
+import { useMutation, useTransport } from "@connectrpc/connect-query";
 import {
   type AgentVendor,
   CredentialScope,
@@ -15,7 +15,7 @@ import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { PasswordInput } from "delino-ui/password-input";
 import { Select, SelectOption } from "delino-ui/select";
 import { useId, useRef, useState } from "react";
-import { invalidateServices } from "../api.ts";
+import { allPagesKey, invalidateServices, updateCachedList } from "../api.ts";
 import {
   formatTime,
   allowsCredentialKind,
@@ -137,12 +137,43 @@ type EditingCredential = {
 export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
   const { organizationId, userId } = useOrg();
   const { t, lang } = useI18n();
+  const transport = useTransport();
   const queryClient = useQueryClient();
   const credentials = useVendorCredentials(organizationId);
+  const listKey = allPagesKey(
+    CredentialService.method.listVendorCredentials,
+    { organizationId },
+    transport,
+  );
   const refresh = () => invalidateServices(queryClient, CredentialService);
   const remove = useMutation(CredentialService.method.deleteVendorCredential, {
-    onSuccess: refresh,
+    onSuccess: (_response, { vendorCredentialId }) => {
+      updateCachedList<VendorCredential>(queryClient, listKey, (list) => {
+        const next = list.filter(
+          (credential) => credential.vendorCredentialId !== vendorCredentialId,
+        );
+        return next.length === list.length ? list : next;
+      });
+      return refresh();
+    },
   });
+  const applySaved = (credential: VendorCredential | undefined) => {
+    if (credential !== undefined) {
+      updateCachedList<VendorCredential>(queryClient, listKey, (list) => {
+        const index = list.findIndex(
+          (item) =>
+            item.scope === credential.scope &&
+            item.vendor === credential.vendor &&
+            item.ownerUserId === credential.ownerUserId,
+        );
+        if (index < 0) return [...list, credential];
+        const next = list.slice();
+        next[index] = credential;
+        return next;
+      });
+    }
+    return refresh();
+  };
   const [editing, setEditing] = useState<EditingCredential>();
   const [deleting, setDeleting] = useState<VendorCredential>();
   const organizationScope = scope === CredentialScope.ORGANIZATION;
@@ -257,7 +288,7 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
         vendor={editing?.vendor}
         initialKind={editing?.kind}
         onClose={() => setEditing(undefined)}
-        onSaved={refresh}
+        onSaved={applySaved}
       />
       <ConfirmDialog
         open={deletingEntry !== undefined}
@@ -290,7 +321,7 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
 }
 
 type CredentialFile =
-  | { status: "pending" }
+  | { status: "pending"; name: string }
   | { status: "failed"; error: MessageKey }
   | { status: "ready"; name: string; bytes: Uint8Array };
 
@@ -305,12 +336,12 @@ function CredentialDialog({
   vendor: AgentVendor | undefined;
   initialKind: VendorCredentialKind | undefined;
   onClose: () => void;
-  onSaved: () => unknown;
+  onSaved: (credential: VendorCredential | undefined) => unknown;
 }) {
   const { organizationId, userId } = useOrg();
   const { t } = useI18n();
   const set = useMutation(CredentialService.method.setVendorCredential, {
-    onSuccess: onSaved,
+    onSuccess: ({ credential }) => onSaved(credential),
   });
   const kinds =
     vendor === undefined
@@ -322,6 +353,7 @@ function CredentialDialog({
   const [value, setValue] = useState("");
   const [file, setFile] = useState<CredentialFile>();
   const [error, setError] = useState<MessageKey>();
+  const selectedFileId = useId();
   const fileErrorId = useId();
   // Counts file selections and resets. A file read applies only when no
   // newer selection, kind change or dismissal happened while it ran.
@@ -333,7 +365,12 @@ function CredentialDialog({
   const selected =
     kind !== undefined && kinds.includes(kind) ? kind : defaultKind;
   const isFile = selected === VendorCredentialKind.CODEX_AUTH_JSON;
+  const readingFile = isFile && file?.status === "pending";
   const fileError = file?.status === "failed" ? file.error : error;
+  const fileDescriptionIds = [
+    ...(file?.status === "ready" ? [selectedFileId] : []),
+    ...(fileError === undefined ? [] : [fileErrorId]),
+  ];
 
   const reset = () => {
     fileReads.current++;
@@ -360,12 +397,13 @@ function CredentialDialog({
       )}
       description={t("credentials.dialogDescription")}
       submitLabel={t("credentials.save")}
+      submitDisabled={readingFile}
       errorResetKey={selected === undefined ? undefined : String(selected)}
       onSubmit={async (opening) => {
         if (vendor === undefined || selected === undefined) return;
         let bytes: Uint8Array;
         if (isFile) {
-          if (file?.status === "failed") return;
+          if (file?.status === "pending" || file?.status === "failed") return;
           if (file?.status !== "ready") {
             setError("credentials.error.chooseFile");
             return;
@@ -438,7 +476,11 @@ function CredentialDialog({
             type="file"
             accept="application/json,.json"
             aria-invalid={fileError === undefined ? undefined : true}
-            aria-describedby={fileError === undefined ? undefined : fileErrorId}
+            aria-describedby={
+              fileDescriptionIds.length === 0
+                ? undefined
+                : fileDescriptionIds.join(" ")
+            }
             // Takes focus when this field replaces the kind select's focus
             // after a kind change. Focusing a file input never opens the
             // native picker.
@@ -460,7 +502,7 @@ function CredentialDialog({
                 });
                 return;
               }
-              setFile({ status: "pending" });
+              setFile({ status: "pending", name: chosen.name });
               try {
                 const buffer = await chosen.arrayBuffer();
                 if (fileReads.current !== read) return;
@@ -479,8 +521,13 @@ function CredentialDialog({
               }
             }}
           />
+          {file?.status === "pending" ? (
+            <p className="muted" role="status">
+              {t("credentials.readingFile", { name: file.name })}
+            </p>
+          ) : null}
           {file?.status === "ready" ? (
-            <p className="muted">
+            <p id={selectedFileId} className="muted" role="status">
               {t("credentials.selectedFile", { name: file.name })}
             </p>
           ) : null}

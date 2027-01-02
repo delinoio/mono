@@ -70,6 +70,17 @@ import {
 beforeEach(beforeEachConsoleTest);
 afterEach(afterEachConsoleTest);
 
+// A browser moves focus to the page body when the focused button becomes
+// disabled. happy-dom keeps focus, so mirror the browser for the pending state.
+async function dropFocusToBody() {
+  await act(async () => {
+    const other = document.createElement("button");
+    document.body.append(other);
+    other.focus();
+    other.remove();
+  });
+}
+
 describe("settings: credential deletion while the list fails", () => {
   const surfaces = [
     {
@@ -419,6 +430,85 @@ describe("settings", () => {
     expect(new TextDecoder().decode(set.value)).toBe("sk-ant-oat-secret-value");
     expect(document.body.textContent).not.toContain("sk-ant-oat-secret-value");
     expect(storedText()).not.toContain("sk-ant-oat-secret-value");
+  });
+
+  test("keeps a confirmed organization credential save and delete when the list refresh fails", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let failList = false;
+    const listTransport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListVendorCredentials" && failList) {
+          throw new ConnectError("deadline exceeded", Code.DeadlineExceeded);
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport, calls } = recording(listTransport);
+    renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+    await screen.findByRole("list", {
+      name: "Organization vendor credentials",
+    });
+    const setLabel = "Set the OpenAI Codex credential";
+    const replaceLabel = "Replace the OpenAI Codex credential";
+    const deleteLabel = "Delete the OpenAI Codex credential";
+    await click(screen.getByRole("button", { name: setLabel }));
+
+    failList = true;
+    const dialog = await screen.findByRole("dialog");
+    await type(within(dialog).getByLabelText("API key"), "inert-value");
+    await click(
+      within(dialog).getByRole("button", { name: "Save credential" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const warning = await screen.findByText(/The last refresh failed/);
+    expect(warning.textContent).toContain("deadline_exceeded");
+    expect(screen.getByRole("button", { name: replaceLabel })).toBeTruthy();
+    expect(screen.getByRole("button", { name: deleteLabel })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: setLabel })).toBeNull();
+
+    const writes = () =>
+      calls.filter(
+        (call) =>
+          call.method === "SetVendorCredential" ||
+          call.method === "DeleteVendorCredential",
+      );
+    const writesBeforeRetry = writes().length;
+    failList = false;
+    await click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/The last refresh failed/)).toBeNull(),
+    );
+    expect(writes().length).toBe(writesBeforeRetry);
+    expect(screen.getByRole("button", { name: replaceLabel })).toBeTruthy();
+    expect(screen.getByRole("button", { name: deleteLabel })).toBeTruthy();
+
+    await click(screen.getByRole("button", { name: deleteLabel }));
+    const confirm = await screen.findByRole("alertdialog");
+    failList = true;
+    await click(
+      within(confirm).getByRole("button", { name: "Delete credential" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(
+      (await screen.findByText(/The last refresh failed/)).textContent,
+    ).toContain("deadline_exceeded");
+    expect(screen.getByRole("button", { name: setLabel })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: replaceLabel })).toBeNull();
+    expect(screen.queryByRole("button", { name: deleteLabel })).toBeNull();
+
+    failList = false;
+    await click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/The last refresh failed/)).toBeNull(),
+    );
+    expect(screen.getByRole("button", { name: setLabel })).toBeTruthy();
+    expect(
+      calls.filter((call) => call.method === "SetVendorCredential"),
+    ).toHaveLength(1);
+    expect(
+      calls.filter((call) => call.method === "DeleteVendorCredential"),
+    ).toHaveLength(1);
   });
 
   test("keeps a new credential draft when an earlier dismissed save finishes", async () => {
@@ -874,9 +964,91 @@ describe("settings", () => {
     await act(async () =>
       fireEvent.change(input, { target: { files: [file] } }),
     );
-    expect(await form.findByText("Selected: auth.json")).toBeTruthy();
+    const selectedFile = await form.findByRole("status");
+    expect(selectedFile.textContent).toBe("Selected: auth.json");
     expect(input.getAttribute("aria-invalid")).toBeNull();
-    expect(input.getAttribute("aria-describedby")).toBeNull();
+    expect(input.getAttribute("aria-describedby")).toBe(selectedFile.id);
+
+    const malformed = new File(["[1]"], "invalid.json", {
+      type: "application/json",
+    });
+    await act(async () =>
+      fireEvent.change(input, { target: { files: [malformed] } }),
+    );
+    await waitFor(() =>
+      expect(form.getByRole("status").textContent).toBe(
+        "Selected: invalid.json",
+      ),
+    );
+    const invalidSelectedFile = form.getByRole("status");
+    await click(form.getByRole("button", { name: "Save credential" }));
+    const invalidFileError = await form.findByRole("alert");
+    expect(invalidFileError.textContent).toBe("The file is not a JSON object.");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(input.getAttribute("aria-describedby")).toBe(
+      `${invalidSelectedFile.id} ${invalidFileError.id}`,
+    );
+  });
+
+  test("describes the selected auth.json after resetting the native file input", async () => {
+    const { transport, calls } = recording(createMockTransport());
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
+    await click(
+      await screen.findByRole("button", {
+        name: "Set the OpenAI Codex credential",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const form = within(dialog);
+    await choose(
+      form.getByRole("combobox", { name: "Kind" }),
+      "Codex auth.json",
+    );
+    const input = form.getByLabelText("auth.json file") as HTMLInputElement;
+
+    await click(form.getByRole("button", { name: "Save credential" }));
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(form.queryByRole("status")).toBeNull();
+    const missingFileError = document.getElementById(
+      input.getAttribute("aria-describedby") ?? "",
+    );
+    expect(missingFileError?.textContent).toBe("Choose the auth.json file.");
+
+    const file = new File(["{}"], "read.json", {
+      type: "application/json",
+    });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const read = file.arrayBuffer.bind(file);
+    file.arrayBuffer = async () => {
+      await held;
+      return read();
+    };
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [file] } });
+    });
+    await act(async () => release());
+
+    const status = await form.findByRole("status");
+    expect(status.textContent).toBe("Selected: read.json");
+    expect(form.getByText("Selected: read.json")).toBe(status);
+    expect(input.value).toBe("");
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    const describedBy = input.getAttribute("aria-describedby");
+    expect(describedBy).toBe(status.id);
+    expect(document.getElementById(describedBy ?? "")).toBe(status);
+
+    await click(form.getByRole("button", { name: "Save credential" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const writes = calls.filter((c) => c.method === "SetVendorCredential");
+    expect(writes).toHaveLength(1);
+    expect(
+      new TextDecoder().decode(
+        (writes[0]!.input as { value: Uint8Array }).value,
+      ),
+    ).toBe("{}");
   });
 
   test("drops a credential file read that ends after the dialog closes", async () => {
@@ -1063,7 +1235,7 @@ describe("settings", () => {
     expect(within(reopened).queryByRole("alert")).toBeNull();
   });
 
-  test("clears an early Save prompt and submits only the current file", async () => {
+  test("waits for a pending file read and submits only the current file", async () => {
     const { transport, calls } = recording(createMockTransport());
     renderConsole(`/orgs/${ACME}/settings`, { transport });
     await click(
@@ -1097,22 +1269,88 @@ describe("settings", () => {
     await act(async () =>
       fireEvent.change(input, { target: { files: [second] } }),
     );
-    await click(form.getByRole("button", { name: "Save credential" }));
+    const save = form.getByRole("button", { name: "Save credential" });
+    expect(form.getByText("Reading current.json…")).toBeTruthy();
+    expect(isDisabled(save)).toBe(true);
+    await click(save);
     expect(form.queryByText("Selected: previous.json")).toBeNull();
-    expect(form.getByRole("alert").textContent).toBe(
-      "Choose the auth.json file.",
-    );
+    expect(form.getByText("Reading current.json…")).toBeTruthy();
+    expect(form.queryByRole("alert")).toBeNull();
     expect(calls.some((c) => c.method === "SetVendorCredential")).toBe(false);
 
     await act(async () => release());
     expect(await form.findByText("Selected: current.json")).toBeTruthy();
+    expect(form.queryByText("Reading current.json…")).toBeNull();
     expect(form.queryByRole("alert")).toBeNull();
-    await click(form.getByRole("button", { name: "Save credential" }));
+    expect(isDisabled(save)).toBe(false);
+    await click(save);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     const writes = calls.filter((c) => c.method === "SetVendorCredential");
     expect(writes).toHaveLength(1);
     const inputBytes = (writes[0]!.input as { value: Uint8Array }).value;
     expect(new TextDecoder().decode(inputBytes)).toBe('{"account":"current"}');
+  });
+
+  test("disables Save while an empty auth.json object is still being read", async () => {
+    const base = createMockTransport();
+    const writeHeld = holdResponse();
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "SetVendorCredential") await writeHeld.promise;
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    renderConsole(`/orgs/${ACME}/settings`, { transport: recorded });
+    await click(
+      await screen.findByRole("button", {
+        name: "Set the OpenAI Codex credential",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const form = within(dialog);
+    await choose(
+      form.getByRole("combobox", { name: "Kind" }),
+      "Codex auth.json",
+    );
+    const input = form.getByLabelText("auth.json file") as HTMLInputElement;
+    const file = new File(["{}"], "auth.json", { type: "application/json" });
+    const readHeld = holdResponse();
+    const read = file.arrayBuffer.bind(file);
+    file.arrayBuffer = async () => {
+      await readHeld.promise;
+      return read();
+    };
+    await act(async () =>
+      fireEvent.change(input, { target: { files: [file] } }),
+    );
+    const save = form.getByRole("button", { name: "Save credential" });
+    expect(form.getByText("Reading auth.json…")).toBeTruthy();
+    expect(isDisabled(save)).toBe(true);
+    expect(form.queryByRole("alert")).toBeNull();
+    const credentialWrites = () =>
+      calls.filter((c) => c.method === "SetVendorCredential");
+    expect(credentialWrites()).toHaveLength(0);
+
+    await click(save);
+    expect(form.queryByRole("alert")).toBeNull();
+    expect(credentialWrites()).toHaveLength(0);
+
+    await act(async () => readHeld.resolve());
+    expect(await form.findByText("Selected: auth.json")).toBeTruthy();
+    expect(form.queryByText("Reading auth.json…")).toBeNull();
+    expect(form.queryByRole("alert")).toBeNull();
+    expect(isDisabled(save)).toBe(false);
+
+    await click(save);
+    await waitFor(() => expect(credentialWrites()).toHaveLength(1));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    const inputBytes = (credentialWrites()[0]!.input as { value: Uint8Array })
+      .value;
+    expect(new TextDecoder().decode(inputBytes)).toBe("{}");
+    await act(async () => writeHeld.resolve());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   test.each(["replacement", "kind change", "dismissal"] as const)(
@@ -1209,6 +1447,100 @@ describe("settings", () => {
     ).toHaveLength(1);
     expect(document.body.textContent).not.toContain("super-secret");
     expect(storedText()).not.toContain("super-secret");
+  });
+
+  test("keeps a confirmed session secret addition and deletion when the list refresh fails", async () => {
+    const base = createMockTransport({
+      agentStepMs: 5,
+      removedSessionSecret: () => "GITHUB_TOKEN",
+    });
+    let failList = false;
+    const listTransport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessionSecrets" && failList) {
+          throw new ConnectError("deadline exceeded", Code.DeadlineExceeded);
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport, calls } = recording(listTransport);
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
+    expect(await screen.findByText("No session secrets")).toBeTruthy();
+    const add = screen.getByRole("button", { name: "Add secret" });
+    await waitFor(() => expect(isDisabled(add)).toBe(false));
+    await click(add);
+    let dialog = await screen.findByRole("dialog");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      "NPM_TOKEN",
+    );
+    await type(within(dialog).getByLabelText("Value"), "inert-value");
+
+    failList = true;
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const warning = await screen.findByText(/The last refresh failed/);
+    expect(warning.textContent).toContain("deadline_exceeded");
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    expect(within(list).getByText("NPM_TOKEN")).toBeTruthy();
+    expect(
+      within(list).getByRole("button", {
+        name: "Replace the value of NPM_TOKEN",
+      }),
+    ).toBeTruthy();
+    expect(
+      within(list).getByRole("button", { name: "Delete NPM_TOKEN" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("No session secrets")).toBeNull();
+
+    failList = false;
+    await click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/The last refresh failed/)).toBeNull(),
+    );
+    expect(
+      within(screen.getByRole("list", { name: "Session secrets" })).getByText(
+        "NPM_TOKEN",
+      ),
+    ).toBeTruthy();
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(1);
+    expect(
+      calls.filter((call) => call.method === "DeleteSessionSecret"),
+    ).toHaveLength(0);
+
+    await click(screen.getByRole("button", { name: "Delete NPM_TOKEN" }));
+    dialog = await screen.findByRole("alertdialog");
+    failList = true;
+    await click(within(dialog).getByRole("button", { name: "Delete secret" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(
+      (await screen.findByText(/The last refresh failed/)).textContent,
+    ).toContain("deadline_exceeded");
+    expect(screen.getByText("No session secrets")).toBeTruthy();
+    expect(
+      screen.queryByRole("button", {
+        name: "Replace the value of NPM_TOKEN",
+      }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Delete NPM_TOKEN" }),
+    ).toBeNull();
+
+    failList = false;
+    await click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/The last refresh failed/)).toBeNull(),
+    );
+    expect(screen.getByText("No session secrets")).toBeTruthy();
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(1);
+    expect(
+      calls.filter((call) => call.method === "DeleteSessionSecret"),
+    ).toHaveLength(1);
   });
 
   test("keeps line breaks in a session secret value and counts them in the size limit", async () => {
@@ -1428,25 +1760,32 @@ describe("settings", () => {
     await within(list).findByText("GITHUB_TOKEN");
     await click(screen.getByRole("button", { name: "Add secret" }));
     let dialog = await screen.findByRole("dialog");
-    await type(
-      within(dialog).getByRole("textbox", { name: "Name" }),
-      " GITHUB_TOKEN ",
-    );
+    const nameInput = within(dialog).getByRole<HTMLInputElement>("textbox", {
+      name: "Name",
+    });
+    await type(nameInput, " GITHUB_TOKEN ");
     await type(within(dialog).getByLabelText("Value"), "new-value");
-    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    const save = within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: "Save secret",
+    });
+    act(() => save.focus());
+    await act(async () => {
+      fireEvent.keyDown(save, { key: "Enter" });
+      // A native button turns Enter into a click; happy-dom does not.
+      fireEvent.click(save);
+    });
     expect(
       await within(dialog).findByText(
         "This name is already in use. Use Replace on that secret to change its value.",
       ),
     ).toBeTruthy();
+    expect(nameInput.getAttribute("aria-invalid")).toBe("true");
+    await waitFor(() => expect(document.activeElement).toBe(nameInput));
     expect(
       calls.filter((call) => call.method === "SetSessionSecret"),
     ).toHaveLength(0);
     // The match is exact and case-sensitive, like the service.
-    await type(
-      within(dialog).getByRole("textbox", { name: "Name" }),
-      "github_token",
-    );
+    await type(nameInput, "github_token");
     await click(within(dialog).getByRole("button", { name: "Save secret" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(
@@ -1465,6 +1804,202 @@ describe("settings", () => {
     expect(
       calls.filter((call) => call.method === "SetSessionSecret"),
     ).toHaveLength(2);
+  });
+
+  test("focuses the secret name when the service rejects a duplicate after a delay", async () => {
+    const base = createMockTransport();
+    const otherTab = createClient(CredentialService, base);
+    let setCalls = 0;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "SetSessionSecret") {
+          setCalls++;
+          await new Promise((resolve) => setTimeout(resolve, 230));
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    renderConsole(`/orgs/${ACME}/settings`, { transport: recorded });
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    await within(list).findByText("GITHUB_TOKEN");
+    // Another tab created the name after this page read the list.
+    await otherTab.setSessionSecret({
+      organizationId: ACME,
+      name: "NPM_TOKEN",
+      value: "kept",
+    });
+    await click(screen.getByRole("button", { name: "Add secret" }));
+    const dialog = await screen.findByRole("dialog");
+    const name = within(dialog).getByRole<HTMLInputElement>("textbox", {
+      name: "Name",
+    });
+    await type(name, "NPM_TOKEN");
+    await type(within(dialog).getByLabelText("Value"), "inert-value");
+    const save = within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: "Save secret",
+    });
+    act(() => save.focus());
+    await act(async () => {
+      fireEvent.keyDown(save, { key: "Enter" });
+      // A native button turns Enter into a click; happy-dom does not.
+      fireEvent.click(save);
+    });
+    await waitFor(() => expect(setCalls).toBe(1));
+    expect(save.disabled).toBe(false);
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    if (save.disabled) await dropFocusToBody();
+    expect(
+      await within(dialog).findByText(
+        "This name is already in use. Use Replace on that secret to change its value.",
+      ),
+    ).toBeTruthy();
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+    await waitFor(() => expect(document.activeElement).toBe(name));
+    await waitFor(() =>
+      expect(within(list).getByText("NPM_TOKEN")).toBeTruthy(),
+    );
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(1);
+  });
+
+  test("keeps focus on the secret save button when the service rejects the save", async () => {
+    const base = createMockTransport();
+    const held = holdResponse();
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "SetSessionSecret") await held.promise;
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    renderConsole(`/orgs/${ACME}/settings`, { transport: recorded });
+    const add = await screen.findByRole("button", { name: "Add secret" });
+    await waitFor(() => expect(isDisabled(add)).toBe(false));
+    await click(add);
+    const dialog = await screen.findByRole("dialog");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      "NPM_TOKEN",
+    );
+    await type(within(dialog).getByLabelText("Value"), "inert-value");
+    const save = within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: "Save secret",
+    });
+    act(() => save.focus());
+    await act(async () => {
+      fireEvent.keyDown(save, { key: "Enter" });
+      // A native button turns Enter into a click; happy-dom does not.
+      fireEvent.click(save);
+    });
+    expect(save.disabled).toBe(false);
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    if (save.disabled) await dropFocusToBody();
+    await act(async () => {
+      held.reject(new ConnectError("save failed", Code.Unavailable));
+    });
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toContain("(unavailable)");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(document.activeElement).toBe(save);
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(1);
+  });
+
+  test("keeps focus on the organization credential save when the service rejects it", async () => {
+    const base = createMockTransport();
+    const held = holdResponse();
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "SetVendorCredential") await held.promise;
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    renderConsole(`/orgs/${ACME}/settings/organization`, {
+      transport: recorded,
+    });
+    await click(
+      await screen.findByRole("button", {
+        name: "Replace the Claude Code credential",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Organization Claude Code credential",
+    });
+    await type(within(dialog).getByLabelText("API key"), "inert-label");
+    const save = within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: "Save credential",
+    });
+    act(() => save.focus());
+    await act(async () => {
+      fireEvent.keyDown(save, { key: "Enter" });
+      // A native button turns Enter into a click; happy-dom does not.
+      fireEvent.click(save);
+    });
+    expect(save.disabled).toBe(false);
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    if (save.disabled) await dropFocusToBody();
+    await act(async () => {
+      held.reject(new ConnectError("save failed", Code.Unavailable));
+    });
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toContain("(unavailable)");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(document.activeElement).toBe(save);
+    expect(
+      calls.filter((call) => call.method === "SetVendorCredential"),
+    ).toHaveLength(1);
+  });
+
+  test("keeps focus on the credential deletion confirmation when the service rejects it", async () => {
+    const base = createMockTransport();
+    const held = holdResponse();
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "DeleteVendorCredential") await held.promise;
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    renderConsole(`/orgs/${ACME}/settings/organization`, {
+      transport: recorded,
+    });
+    await click(
+      await screen.findByRole("button", {
+        name: "Delete the Claude Code credential",
+      }),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    const confirm = within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: "Delete credential",
+    });
+    act(() => confirm.focus());
+    await act(async () => {
+      fireEvent.keyDown(confirm, { key: "Enter" });
+      // A native button turns Enter into a click; happy-dom does not.
+      fireEvent.click(confirm);
+    });
+    expect(confirm.disabled).toBe(false);
+    expect(confirm.getAttribute("aria-disabled")).toBe("true");
+    if (confirm.disabled) await dropFocusToBody();
+    await act(async () => {
+      held.reject(new ConnectError("delete failed", Code.Unavailable));
+    });
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toContain("(unavailable)");
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    expect(document.activeElement).toBe(confirm);
+    expect(confirm.disabled).toBe(false);
+    expect(
+      calls.filter((call) => call.method === "DeleteVendorCredential"),
+    ).toHaveLength(1);
   });
 
   test("keeps a secret that another view created after the list was read", async () => {

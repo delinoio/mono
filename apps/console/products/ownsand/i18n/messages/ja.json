@@ -109,6 +109,7 @@
   "errors.notFound": "対象が見つからないか、アクセス権がなくなりました。",
   "errors.alreadyExists": "すでに存在します。",
   "errors.unavailable": "現在、OwnSand を利用できません。しばらくしてからもう一度お試しください。",
+  "errors.snapshotExportHolderOffline": "エクスポートするには、このスナップショットのコピーを持つデバイスが再接続する必要があります。デバイスを再接続してからもう一度お試しください。",
   "errors.noDeviceAvailable": "現在サンドボックスを実行できるデバイスがないため、サンドボックスは作成されませんでした。サーバーのメッセージ: {message}",
   "errors.billing": "請求に関する問題のため、この操作は実行できません。{url} で請求状況を確認してください。",
   "errors.billingAccountRequired": "この組織には請求先アカウントがリンクされていません。組織のオーナーが Delino Accounts で請求先アカウントをリンクする必要があります。請求の管理は {url} で行えます。",

@@ -40,6 +40,7 @@ import ja from "../i18n/messages/ja.json";
 import ko from "../i18n/messages/ko.json";
 import ptBR from "../i18n/messages/pt-BR.json";
 import zhHans from "../i18n/messages/zh-Hans.json";
+import GatewayCloud from "../products/gateway-cloud/src/embed.tsx";
 import { App } from "./App.tsx";
 import {
   callbackTarget,
@@ -111,6 +112,56 @@ function mount(
       </TransportProvider>
     </I18nProvider>,
   );
+}
+
+function mountGateway(path: string) {
+  mount(
+    path,
+    {},
+    {
+      gateway: (organization) => (
+        <GatewayCloud
+          organizationId={organization.organizationId}
+          organizationName={organization.name}
+          organizationPath={organizationPath(organization.slug)}
+          origin="https://gateway.api.delino.io"
+          token={async () => "fixture"}
+          lang="en"
+          onSignOut={() => {}}
+          onReset={() => {}}
+        />
+      ),
+    },
+  );
+}
+
+function mockGatewayReads() {
+  return rs.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
+    const { action } = JSON.parse(String(init?.body ?? "{}"));
+    return Response.json({
+      resultJson: JSON.stringify(
+        action === "identity.list"
+          ? {
+              Actor: "viewer",
+              Users: [{ ID: "viewer" }],
+              Workspaces: [{ ID: "workspace", Name: "Default" }],
+              Permissions: {
+                workspace: ["view", "use", "manage", "manage_keys"],
+              },
+            }
+          : [],
+      ),
+    });
+  });
+}
+
+async function chooseGatewayCloudWithEnter() {
+  fireEvent.click(
+    screen.getByRole("button", { name: "Switch product: Gateway Cloud" }),
+  );
+  const item = await screen.findByRole("menuitem", { name: "Gateway Cloud" });
+  item.focus();
+  fireEvent.keyDown(item, { key: "Enter" });
 }
 
 test("an enrollment link survives login and lists only OwnSand administrators", async () => {
@@ -1467,6 +1518,103 @@ test.each([
   expect(acceptInvitation).toHaveBeenCalledTimes(2);
 });
 
+test("announces an offline queued acceptance through reconnect", async () => {
+  const accepted: unknown[] = [];
+  let rejectAcceptance!: (error: Error) => void;
+  mount(`/invite/${invitationId}`, {
+    acceptOrganizationInvitation: (request) => {
+      accepted.push(request);
+      return new Promise((_resolve, reject) => {
+        rejectAcceptance = reject;
+      });
+    },
+  });
+
+  const accept = await screen.findByRole<HTMLButtonElement>("button", {
+    name: messages.accept,
+  });
+  await act(async () => onlineManager.setOnline(false));
+  await act(async () => {
+    accept.focus();
+    expect(document.activeElement).toBe(accept);
+    // A click event is what Enter produces on a native button.
+    fireEvent.keyDown(accept, { key: "Enter" });
+    fireEvent.click(accept);
+  });
+
+  const queued = await screen.findByRole<HTMLButtonElement>("button", {
+    name: messages.accept,
+  });
+  expect(queued.getAttribute("aria-busy")).toBe("true");
+  expect(queued.getAttribute("aria-disabled")).toBe("true");
+  expect(queued.hasAttribute("disabled")).toBe(false);
+  expect(document.activeElement).toBe(queued);
+  expect(accepted).toStrictEqual([]);
+  expect(
+    screen.getByText(messages.changeQueuedOffline).closest('[role="status"]'),
+  ).toBeTruthy();
+
+  await act(async () => onlineManager.setOnline(true));
+  await waitFor(() => expect(accepted).toHaveLength(1));
+  const sending = await screen.findByRole<HTMLButtonElement>("button", {
+    name: messages.accept,
+  });
+  expect(sending.getAttribute("aria-busy")).toBe("true");
+  expect(sending.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(sending);
+  expect(screen.queryByText(messages.changeQueuedOffline)).toBeNull();
+  expect(
+    screen.getByText(messages.inviteAccepting).closest('[role="status"]'),
+  ).toBeTruthy();
+
+  await act(async () =>
+    rejectAcceptance(new ConnectError("internal failure", Code.Internal)),
+  );
+  expect(
+    (await screen.findByText(messages.failed)).closest('[role="alert"]'),
+  ).toBeTruthy();
+  const restored = screen.getByRole<HTMLButtonElement>("button", {
+    name: messages.accept,
+  });
+  expect(restored.getAttribute("aria-busy")).toBeNull();
+  expect(restored.getAttribute("aria-disabled")).toBeNull();
+  expect(restored.disabled).toBe(false);
+  expect(document.activeElement).toBe(restored);
+  expect(screen.queryByText(messages.inviteAccepting)).toBeNull();
+});
+
+test("discards a queued offline invitation acceptance when cancelled", async () => {
+  const accepted: unknown[] = [];
+  mount(`/invite/${invitationId}`, {
+    acceptOrganizationInvitation: (request) => {
+      accepted.push(request);
+      return { organization: team };
+    },
+  });
+
+  const accept = await screen.findByRole("button", { name: messages.accept });
+  await act(async () => onlineManager.setOnline(false));
+  await act(async () => {
+    fireEvent.click(accept);
+  });
+  expect(await screen.findByText(messages.changeQueuedOffline)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: messages.cancel }));
+
+  await waitFor(() =>
+    expect(screen.queryByText(messages.changeQueuedOffline)).toBeNull(),
+  );
+  const restored = screen.getByRole<HTMLButtonElement>("button", {
+    name: messages.accept,
+  });
+  expect(restored.getAttribute("aria-busy")).toBeNull();
+  expect(restored.getAttribute("aria-disabled")).toBeNull();
+  expect(screen.queryByText(messages.failed)).toBeNull();
+
+  await act(async () => onlineManager.setOnline(true));
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(accepted).toStrictEqual([]);
+});
+
 test("shows a general invitation error while account deletion is in progress", async () => {
   mount(`/invite/${invitationId}`, {
     acceptOrganizationInvitation: () => {
@@ -2143,6 +2291,59 @@ test.each([
     expect(assign).not.toHaveBeenCalled();
   },
 );
+
+test.each([
+  ["#!/requests", "Requests"],
+  ["#!/provider-keys", "Provider keys"],
+] as const)(
+  "reselecting Gateway Cloud from %s returns to its overview",
+  async (hash, heading) => {
+    using fetchMock = mockGatewayReads();
+    using assign = rs
+      .spyOn(window.location, "assign")
+      .mockImplementation(() => {});
+    mountGateway(`/orgs/studio/gateway${hash}`);
+    await screen.findByRole("heading", { name: heading, level: 1 });
+    expect(window.location.hash).toBe(hash);
+
+    await chooseGatewayCloudWithEnter();
+    await screen.findByRole("heading", { name: "Overview", level: 1 });
+    expect(
+      window.location.pathname + window.location.search + window.location.hash,
+    ).toBe("/orgs/studio/gateway");
+    expect(assign).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalled();
+  },
+);
+
+test("reselecting Gateway Cloud on its overview is a no-op", async () => {
+  using fetchMock = mockGatewayReads();
+  using assign = rs
+    .spyOn(window.location, "assign")
+    .mockImplementation(() => {});
+  mountGateway("/orgs/studio/gateway");
+  await screen.findByRole("heading", { name: "Overview", level: 1 });
+
+  using push = rs.spyOn(window.history, "pushState");
+  await chooseGatewayCloudWithEnter();
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("menuitem", { name: "Gateway Cloud" }),
+    ).toBeNull(),
+  );
+  for (const root of ["/orgs/studio/gateway", "/orgs/studio/gateway/"]) {
+    window.history.replaceState(null, "", root);
+    await chooseGatewayCloudWithEnter();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("menuitem", { name: "Gateway Cloud" }),
+      ).toBeNull(),
+    );
+  }
+  expect(push).not.toHaveBeenCalled();
+  expect(assign).not.toHaveBeenCalled();
+  expect(fetchMock).toHaveBeenCalled();
+});
 
 test("hides the product switcher on a missing page of an inaccessible product", async () => {
   mount("/orgs/studio/sandflow/unknown", {
