@@ -118,6 +118,10 @@ function parseLocalDateTime(
   return { time, exists };
 }
 
+function usageBoundInput(value: unknown) {
+  return dateTimeInputValue(value, { seconds: true });
+}
+
 function matchesAppliedBound(value: string, applied: string | undefined) {
   if (!value) return !applied;
   if (!applied) return false;
@@ -133,7 +137,7 @@ function appliedBoundInput(
   applied: string | undefined,
   previousApplied: string,
 ) {
-  const formatted = dateTimeInputValue(applied);
+  const formatted = usageBoundInput(applied);
   return applied && value === previousApplied && value !== formatted
     ? formatted
     : value;
@@ -164,8 +168,8 @@ export function UsagePage({
   const [groupBy, setGroupBy] = useState<UsageDimension>("model");
   const report = usage?.report;
   const appliedQuery = report?.query;
-  const appliedFromInput = dateTimeInputValue(appliedQuery?.from);
-  const appliedToInput = dateTimeInputValue(appliedQuery?.to);
+  const appliedFromInput = usageBoundInput(appliedQuery?.from);
+  const appliedToInput = usageBoundInput(appliedQuery?.to);
   const previousAppliedFrom = useRef(appliedFromInput);
   const previousAppliedTo = useRef(appliedToInput);
   useEffect(() => {
@@ -188,8 +192,8 @@ export function UsagePage({
   // when the dialog opens so a time zone change since the last render is kept.
   function appliedScope() {
     return {
-      "From?": dateTimeInputValue(appliedQuery?.from),
-      "To?": dateTimeInputValue(appliedQuery?.to),
+      "From?": usageBoundInput(appliedQuery?.from),
+      "To?": usageBoundInput(appliedQuery?.to),
       "Provider?": appliedQuery?.provider ?? "",
     };
   }

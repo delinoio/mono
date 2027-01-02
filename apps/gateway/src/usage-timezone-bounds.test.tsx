@@ -41,7 +41,40 @@ const records: Values[] = [
   },
 ];
 
-function openUsage() {
+const timedRecords: Values[] = [
+  {
+    ID: "before-1",
+    At: "2026-11-20T12:00:15Z",
+    Provider: "before",
+    Account: "main",
+    Model: "before-model",
+    Basis: "provider",
+    Usage: { Input: 10, Output: 0 },
+    MicroUSD: 100_000,
+  },
+  {
+    ID: "inside-1",
+    At: "2026-11-20T12:00:45Z",
+    Provider: "inside",
+    Account: "main",
+    Model: "inside-model",
+    Basis: "provider",
+    Usage: { Input: 10, Output: 0 },
+    MicroUSD: 200_000,
+  },
+  {
+    ID: "late-1",
+    At: "2026-11-20T13:00:15Z",
+    Provider: "late",
+    Account: "main",
+    Model: "late-model",
+    Basis: "provider",
+    Usage: { Input: 10, Output: 0 },
+    MicroUSD: 300_000,
+  },
+];
+
+function openUsage(sourceRecords: Values[] = records) {
   const reads: { action: string; input: Values }[] = [];
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action, inputJson } = JSON.parse(String(options?.body));
@@ -71,7 +104,7 @@ function openUsage() {
           : undefined;
       const toTime =
         typeof input.To === "string" ? new Date(input.To).getTime() : undefined;
-      const matching = records.filter((record) => {
+      const matching = sourceRecords.filter((record) => {
         const at = new Date(String(record.At)).getTime();
         return (
           (fromTime === undefined || at >= fromTime) &&
@@ -120,6 +153,21 @@ function breakdownRows() {
     .getAllByRole("row")
     .slice(1)
     .map((row) => within(row).getAllByRole("cell")[0].textContent);
+}
+
+function setPeriod(from: string, until: string) {
+  fireEvent.change(screen.getByLabelText("From"), {
+    target: { value: from },
+  });
+  fireEvent.change(screen.getByLabelText("Until"), {
+    target: { value: until },
+  });
+}
+
+function closeDialog() {
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }),
+  );
 }
 
 test("Usage keeps submitted time bounds when the browser time zone changes", async () => {
@@ -248,6 +296,171 @@ test("Apply keeps submitted time bounds when the browser time zone changes", asy
       "2026-11-20T08:00",
     );
     expect(breakdownRows()).toEqual(["base-model"]);
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
+
+test("Usage dialogs keep seconds in the submitted time bounds", async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "UTC";
+  try {
+    const reads = openUsage(timedRecords);
+    await screen.findByRole("region", { name: "Usage breakdown table" });
+    reads.length = 0;
+
+    setPeriod("2026-11-20T12:00:30", "2026-11-20T13:00:30");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() =>
+      expect(breakdownRows()).toEqual(["late-model", "inside-model"]),
+    );
+    expect(reads.map(({ action, input }) => ({ action, input }))).toEqual([
+      {
+        action: "usage.get",
+        input: {
+          From: "2026-11-20T12:00:30.000Z",
+          To: "2026-11-20T13:00:30.000Z",
+          GroupBy: "model",
+        },
+      },
+      {
+        action: "usage.list",
+        input: {
+          From: "2026-11-20T12:00:30.000Z",
+          To: "2026-11-20T13:00:30.000Z",
+        },
+      },
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    const advanced = within(
+      screen.getByRole("dialog", { name: "Group usage" }),
+    );
+    expect(
+      advanced.getByLabelText<HTMLInputElement>("From (optional)").value,
+    ).toBe("2026-11-20T12:00:30");
+    expect(
+      advanced.getByLabelText<HTMLInputElement>("Until (exclusive) (optional)")
+        .value,
+    ).toBe("2026-11-20T13:00:30");
+    fireEvent.click(advanced.getByRole("button", { name: "Group usage" }));
+    await advanced.findByText(/^Request ID/);
+    expect(reads.at(-1)).toEqual({
+      action: "usage.get",
+      input: {
+        From: "2026-11-20T12:00:30.000Z",
+        To: "2026-11-20T13:00:30.000Z",
+        GroupBy: "model",
+      },
+    });
+    closeDialog();
+
+    fireEvent.click(screen.getByRole("tab", { name: /^Usage records/ }));
+    await screen.findByRole("region", { name: "Usage records table" });
+    fireEvent.click(screen.getByRole("button", { name: "Filter dialog" }));
+    const ledger = within(screen.getByRole("dialog", { name: "Filter usage" }));
+    expect(
+      ledger.getByLabelText<HTMLInputElement>("From (optional)").value,
+    ).toBe("2026-11-20T12:00:30");
+    expect(
+      ledger.getByLabelText<HTMLInputElement>("Until (exclusive) (optional)")
+        .value,
+    ).toBe("2026-11-20T13:00:30");
+    fireEvent.click(ledger.getByRole("button", { name: "Filter usage" }));
+    await ledger.findByText(/^Request ID/);
+    expect(reads.at(-1)).toEqual({
+      action: "usage.list",
+      input: {
+        From: "2026-11-20T12:00:30.000Z",
+        To: "2026-11-20T13:00:30.000Z",
+      },
+    });
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
+
+test("Usage dialogs keep seconds and instants after the browser time zone changes", async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "UTC";
+  try {
+    const reads = openUsage(timedRecords);
+    await screen.findByRole("region", { name: "Usage breakdown table" });
+
+    setPeriod("2026-11-20T12:00:30", "2026-11-20T13:00:30");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() =>
+      expect(breakdownRows()).toEqual(["late-model", "inside-model"]),
+    );
+
+    process.env.TZ = "America/New_York";
+    fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    const advanced = within(
+      screen.getByRole("dialog", { name: "Group usage" }),
+    );
+    expect(
+      advanced.getByLabelText<HTMLInputElement>("From (optional)").value,
+    ).toBe("2026-11-20T07:00:30");
+    expect(
+      advanced.getByLabelText<HTMLInputElement>("Until (exclusive) (optional)")
+        .value,
+    ).toBe("2026-11-20T08:00:30");
+    fireEvent.click(advanced.getByRole("button", { name: "Group usage" }));
+    await advanced.findByText(/^Request ID/);
+    expect(reads.at(-1)).toEqual({
+      action: "usage.get",
+      input: {
+        From: "2026-11-20T12:00:30.000Z",
+        To: "2026-11-20T13:00:30.000Z",
+        GroupBy: "model",
+      },
+    });
+    closeDialog();
+
+    fireEvent.click(screen.getByRole("tab", { name: /^Usage records/ }));
+    await screen.findByRole("region", { name: "Usage records table" });
+    fireEvent.click(screen.getByRole("button", { name: "Filter dialog" }));
+    const ledger = within(screen.getByRole("dialog", { name: "Filter usage" }));
+    expect(
+      ledger.getByLabelText<HTMLInputElement>("From (optional)").value,
+    ).toBe("2026-11-20T07:00:30");
+    expect(
+      ledger.getByLabelText<HTMLInputElement>("Until (exclusive) (optional)")
+        .value,
+    ).toBe("2026-11-20T08:00:30");
+    fireEvent.click(ledger.getByRole("button", { name: "Filter usage" }));
+    await ledger.findByText(/^Request ID/);
+    expect(reads.at(-1)).toEqual({
+      action: "usage.list",
+      input: {
+        From: "2026-11-20T12:00:30.000Z",
+        To: "2026-11-20T13:00:30.000Z",
+      },
+    });
+    closeDialog();
+
+    const beforeRefresh = reads.length;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(reads.length).toBe(beforeRefresh + 2));
+    expect(reads.slice(beforeRefresh)).toEqual([
+      {
+        action: "usage.get",
+        input: {
+          From: "2026-11-20T12:00:30.000Z",
+          To: "2026-11-20T13:00:30.000Z",
+          GroupBy: "model",
+        },
+      },
+      {
+        action: "usage.list",
+        input: {
+          From: "2026-11-20T12:00:30.000Z",
+          To: "2026-11-20T13:00:30.000Z",
+        },
+      },
+    ]);
   } finally {
     if (zone === undefined) delete process.env.TZ;
     else process.env.TZ = zone;

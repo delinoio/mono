@@ -205,15 +205,24 @@ export function formatDateShortWithYear(value: unknown): string {
 
 /**
  * The value of a `datetime-local` input for a time, in the local time zone and
- * to the minute. Empty for a missing time.
+ * to the minute. With `seconds`, keep nonzero seconds and milliseconds so an
+ * unchanged form does not change the instant. Empty for a missing time.
  */
-export function dateTimeInputValue(value: unknown): string {
+export function dateTimeInputValue(
+  value: unknown,
+  { seconds = false }: { seconds?: boolean } = {},
+): string {
   if (isZeroTime(value)) return "";
   const date = new Date(String(value));
   if (Number.isNaN(date.getTime())) return "";
   const pad = (part: number, width = 2) => String(part).padStart(width, "0");
   const day = `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-  return `${day}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const minute = `${day}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  if (!seconds) return minute;
+  const second = date.getSeconds();
+  const milliseconds = date.getMilliseconds();
+  if (second === 0 && milliseconds === 0) return minute;
+  return `${minute}:${pad(second)}${milliseconds ? `.${pad(milliseconds, 3)}` : ""}`;
 }
 
 /** `inline` gives the form for the middle of a sentence. */
