@@ -211,18 +211,16 @@ function BalanceCard() {
   return (
     <section className="section" aria-labelledby="balance-title">
       <h2 id="balance-title">{t("balance.title")}</h2>
-      <RefetchNotice
-        error={balance.isRefetchError ? balance.error : undefined}
-        onRetry={() => void balance.refetch()}
-      />
-      {balance.isPending ? (
-        <Loading label={t("balance.loading")} />
-      ) : balance.isLoadingError ? (
+      {balance.isError && (
         <ErrorNotice
           error={balance.error}
-          onRetry={() => void balance.refetch()}
+          retryPending={balance.fetchStatus !== "idle"}
+          onRetry={() => balance.refetch({ cancelRefetch: false })}
         />
-      ) : (
+      )}
+      {balance.isPending ? (
+        <Loading label={t("balance.loading")} />
+      ) : balance.isLoadingError ? null : (
         <>
           <p
             className={
@@ -731,28 +729,28 @@ function CreditGrants() {
   const balance = useQuery(CreditService.method.getBalance, {
     billingAccountId,
   });
+  const grants = balance.data?.creditGrants;
   const i18n = useI18n();
   const { lang, t, rich } = i18n;
   return (
     <section className="section" aria-labelledby="grants-title">
       <h2 id="grants-title">{t("credit.title")}</h2>
       <p className="muted">{t("credit.description")}</p>
-      <RefetchNotice
-        error={balance.isRefetchError ? balance.error : undefined}
-        onRetry={() => void balance.refetch()}
-      />
-      {balance.isPending ? (
-        <Loading label={t("credit.loading")} />
-      ) : balance.isLoadingError ? (
+      {balance.isError && (
         <ErrorNotice
           error={balance.error}
-          onRetry={() => void balance.refetch()}
+          announce={false}
+          retryPending={balance.fetchStatus !== "idle"}
+          onRetry={() => balance.refetch({ cancelRefetch: false })}
         />
-      ) : balance.data.creditGrants.length === 0 ? (
+      )}
+      {balance.isPending ? (
+        <Loading label={t("credit.loading")} />
+      ) : grants === undefined ? null : grants.length === 0 ? (
         <Empty title={t("credit.empty")} />
       ) : (
         <ul className="list" role="list" aria-label={t("credit.list")}>
-          {balance.data.creditGrants.map((grant) => {
+          {grants.map((grant) => {
             const pct = grantPercent(
               grant.remainingUsdMicros,
               grant.originalUsdMicros,
