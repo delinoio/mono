@@ -573,6 +573,95 @@ test.each([
   },
 );
 
+const routeWeights = [12340, 12341, 12342, 12343];
+
+test.each(registry.locales.map(({ lang }) => [lang] as const))(
+  "the Policies queue deadline and Aliases route weights use the %s number format",
+  async (lang) => {
+    const localize = (value: number) =>
+      new Intl.NumberFormat(lang).format(value);
+    const routes = routeWeights.map((Weight, index) => ({
+      Provider: "p",
+      Key: "",
+      Model: `m${index}`,
+      Priority: 0,
+      KeyPriority: 0,
+      Weight,
+    }));
+    mockGateway([], [], [], {
+      "identity.list": {
+        Actor: "u",
+        Users: [{ ID: "u" }],
+        Workspaces: [{ ID: "w", Name: "Main" }],
+        Permissions: { w: ["view", "manage", "manage_keys", "use"] },
+      },
+      "policy.get": {
+        Limits: { Requests: 12345 },
+        Queue: { Enabled: true, Depth: 12345, MaxWaitSeconds: 12345 },
+      },
+      "alias.list": [{ Name: "coding", Routes: routes }],
+    });
+    sessionStorage.setItem("delino.gateway.session", "s");
+    window.history.replaceState(null, "", "#!/policies");
+    await open([lang]);
+
+    await screen.findByRole("heading", {
+      level: 1,
+      name: t("policies.policies"),
+    });
+    const queueRow = (label: string) =>
+      screen.getByText(label).nextElementSibling as HTMLElement;
+    const depth = queueRow(t("policies.maxQueueDepth")).textContent;
+    const deadline = queueRow(t("policies.queueDeadline")).textContent;
+    const cap = screen
+      .getByText(t("field.requestCap"))
+      .closest(".stat-tile")!
+      .querySelector(".stat-tile-value")?.textContent;
+    expect(depth).toBe(plural("policies.requests", 12345));
+    expect(depth).toContain(localize(12345));
+    expect(cap).toBe(depth);
+    expect(deadline).toBe(t("policies.s", { maxWaitSeconds: localize(12345) }));
+
+    fireEvent.click(screen.getByRole("button", { name: t("page.aliases") }));
+    const list = await screen.findByRole("list", {
+      name: t("aliases.routesFor", { name: "coding" }),
+    });
+    const weights = within(list)
+      .getAllByRole("listitem")
+      .map((step) => step.querySelector(".badge")!.textContent);
+    const expectedWeights = routeWeights.map((weight) =>
+      t("aliases.weight", { weight: localize(weight) }),
+    );
+    expect(weights).toEqual(expectedWeights);
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("aliases.editAlias", { name: "coding" }),
+      }),
+    );
+    const dialog = within(screen.getByRole("dialog"));
+    expect(
+      dialog
+        .getAllByRole("group")
+        .map((card) => card.querySelector(".badge")!.textContent),
+    ).toEqual(expectedWeights);
+    expect(
+      dialog.getByRole("group", {
+        name: t("aliasForm.weightedCandidate", {
+          tier: localize(1),
+          candidate: localize(1),
+          weight: localize(routeWeights[0]),
+        }),
+      }),
+    ).toBeTruthy();
+    cleanup();
+    localStorage.clear();
+    window.history.replaceState(null, "", "/");
+    await open(["en"]);
+  },
+  30_000,
+);
+
 test("a page without a language provider is in English and has no menu", () => {
   mockGateway();
   render(

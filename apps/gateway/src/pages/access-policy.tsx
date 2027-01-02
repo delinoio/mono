@@ -657,10 +657,7 @@ export function PoliciesPage({
                   <dd className="tabular">
                     {queueWait !== undefined && positiveLimit(queueWait)
                       ? t("policies.s", {
-                          maxWaitSeconds:
-                            typeof queueWait === "number"
-                              ? queueWait
-                              : formatNumber(queueWait),
+                          maxWaitSeconds: formatNumber(queueWait),
                         })
                       : t("policies.default")}
                   </dd>

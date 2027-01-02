@@ -9,7 +9,11 @@ use std::{
     io::{self, BufRead, Write},
     path::PathBuf,
     process,
-    sync::mpsc::{self, Receiver, Sender},
+    sync::{
+        Arc, Barrier,
+        mpsc::{self, Receiver, Sender},
+    },
+    thread,
     time::Duration,
 };
 
@@ -32,10 +36,14 @@ fn main() {
     passes_lines_in_order_and_closes();
     reports_an_unexpected_exit();
     separates_owners();
+    closes_all_without_passing_more_lines();
+    closes_from_the_line_callback();
+    close_does_not_wait_for_a_streaming_callback();
+    callbacks_can_close_each_other();
     does_not_start_for_an_ended_webview();
     reports_a_missing_command();
     forwards_the_log_past_invalid_utf8();
-    println!("test result: ok. 6 passed");
+    println!("test result: ok. 10 passed");
 }
 
 fn fake_byoa(arguments: &[String]) -> ! {
@@ -44,7 +52,14 @@ fn fake_byoa(arguments: &[String]) -> ! {
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();
         if line == "exit" {
+            writeln!(stdout, "before exit").unwrap();
             process::exit(3);
+        }
+        if line == "stream" {
+            for _ in 0..256 {
+                writeln!(stdout, "stream").unwrap();
+            }
+            continue;
         }
         if line == "log" {
             // The middle line is not valid UTF-8. A closed pipe ends this
@@ -53,6 +68,8 @@ fn fake_byoa(arguments: &[String]) -> ! {
         }
         writeln!(stdout, "{line}").unwrap();
     }
+    // The plugin has already closed stdin when this line is written.
+    writeln!(stdout, "after EOF").unwrap();
     process::exit(0);
 }
 
@@ -117,6 +134,7 @@ fn reports_an_unexpected_exit() {
     let connections = Connections::default();
     let (id, events) = connect(&connections, "main");
     connections.send("main", id, "exit".into()).unwrap();
+    assert_eq!(next(&events), line("before exit"));
     assert_eq!(next(&events), closed(CloseReason::UnexpectedExit));
     assert_eq!(
         connections.send("main", id, "late".into()),
@@ -133,6 +151,8 @@ fn separates_owners() {
         Err(NotConnected)
     );
     connections.close("second", first);
+    connections.send("first", first, "echo".into()).unwrap();
+    assert_eq!(next(&first_events), line("echo"));
     connections.close_webview("first");
     assert_eq!(next(&first_events), closed(CloseReason::Closed));
     connections
@@ -144,6 +164,97 @@ fn separates_owners() {
     assert_eq!(next(&second_events), line("open"));
     connections.close_window("window");
     assert_eq!(next(&second_events), closed(CloseReason::Closed));
+}
+
+fn closes_all_without_passing_more_lines() {
+    let connections = Connections::default();
+    let (_, events) = connect(&connections, "main");
+    connections.close_all();
+    assert_eq!(next(&events), closed(CloseReason::Closed));
+}
+
+fn closes_from_the_line_callback() {
+    let connections = Connections::default();
+    let callback = connections.clone();
+    let (sender, events) = mpsc::channel();
+    connections
+        .connect(owner("main"), policy, move |event| {
+            if matches!(event, Event::Line { .. }) {
+                callback.close_webview("main");
+            }
+            sender.send(event).unwrap();
+        })
+        .unwrap();
+    assert_eq!(next(&events), line("serve --stdio"));
+    assert_eq!(next(&events), closed(CloseReason::Closed));
+}
+
+fn close_does_not_wait_for_a_streaming_callback() {
+    for close in [
+        (|c, _| c.close_webview("main")) as fn(&Connections, u32),
+        |c, _| c.close_window("window"),
+        |c, _| c.close_all(),
+        |c, id| c.close("main", id),
+    ] {
+        let connections = Connections::default();
+        let (sender, events) = mpsc::channel();
+        let (resume, wait) = mpsc::channel();
+        let id = connections
+            .connect(owner("main"), policy, move |event| {
+                let streaming = event == line("stream");
+                sender.send(event).unwrap();
+                if streaming {
+                    // A webview send may need the main thread to resume.
+                    wait.recv_timeout(Duration::from_secs(30)).unwrap();
+                }
+            })
+            .unwrap();
+        assert_eq!(next(&events), line("serve --stdio"));
+        connections.send("main", id, "stream".into()).unwrap();
+        assert_eq!(next(&events), line("stream"));
+
+        let (done, close_returned) = mpsc::channel();
+        let other = connections.clone();
+        thread::spawn(move || {
+            close(&other, id);
+            done.send(()).unwrap();
+        });
+        close_returned
+            .recv_timeout(Duration::from_secs(5))
+            .expect("close waited for the line callback");
+        assert_eq!(
+            connections.send("main", id, "late".into()),
+            Err(NotConnected)
+        );
+        resume.send(()).unwrap();
+        assert_eq!(next(&events), closed(CloseReason::Closed));
+    }
+}
+
+fn callbacks_can_close_each_other() {
+    let connections = Connections::default();
+    let ready = Arc::new(Barrier::new(2));
+    let start = |webview, other: &'static str| {
+        let callback = connections.clone();
+        let ready = Arc::clone(&ready);
+        let (sender, events) = mpsc::channel();
+        connections
+            .connect(owner(webview), policy, move |event| {
+                if matches!(event, Event::Line { .. }) {
+                    ready.wait();
+                    callback.close_webview(other);
+                }
+                sender.send(event).unwrap();
+            })
+            .unwrap();
+        events
+    };
+    let first = start("first", "second");
+    let second = start("second", "first");
+    for events in [first, second] {
+        assert_eq!(next(&events), line("serve --stdio"));
+        assert_eq!(next(&events), closed(CloseReason::Closed));
+    }
 }
 
 /// The page can reload while the application still finds its policy.
