@@ -128,6 +128,51 @@ function isMemorySearch(key: readonly unknown[]): boolean {
   return !!input?.query;
 }
 
+function RevisionHistory({
+  history,
+  hasNextPage,
+}: {
+  history: Memory[];
+  hasNextPage: boolean;
+}) {
+  const { lang } = useI18n();
+  const [open, setOpen] = useState<Memory[]>([]);
+  // A refresh can push open revisions past the last loaded page. Keep their
+  // keyed rows mounted so the browser retains focus and the text selection.
+  const boundary = hasNextPage ? history.at(-1)?.revision : undefined;
+  const rows = boundary
+    ? history.concat(open.filter((m) => m.revision < boundary))
+    : history;
+  // A complete read can show a replacement document after a deletion. Forget
+  // missing rows before the new history grows to more than one page.
+  if (open.length) {
+    const visible = new Set(rows.map((m) => m.revision));
+    const remaining = open.filter((m) => visible.has(m.revision));
+    if (remaining.length !== open.length) setOpen(remaining);
+  }
+  return rows.map((m) => (
+    <details
+      key={m.revision}
+      onToggle={(event) => {
+        const expanded = event.currentTarget.open;
+        setOpen((previous) => {
+          const others = previous.filter(
+            (item) => item.revision !== m.revision,
+          );
+          return expanded
+            ? [...others, m].sort((a, b) => b.revision - a.revision)
+            : others;
+        });
+      }}
+    >
+      <summary>
+        #{m.revision.toLocaleString(lang)} · <DateTime value={m.createdAt} />
+      </summary>
+      <pre>{m.markdown}</pre>
+    </details>
+  ));
+}
+
 export function MemoryPanel({
   workflowId,
   mode,
@@ -137,7 +182,7 @@ export function MemoryPanel({
   mode: Mode;
   visible?: boolean;
 }) {
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   const [autoFocus] = useState(shouldAutoFocus);
   // The revision that the owner reviewed when the deletion prompt opened. The
   // confirmation deletes only that revision.
@@ -561,15 +606,11 @@ export function MemoryPanel({
           {revisions.isPending ? (
             <p role="status">{t("loading")}</p>
           ) : history.length ? (
-            history.map((m) => (
-              <details key={m.revision}>
-                <summary>
-                  #{m.revision.toLocaleString(lang)} ·{" "}
-                  <DateTime value={m.createdAt} />
-                </summary>
-                <pre>{m.markdown}</pre>
-              </details>
-            ))
+            <RevisionHistory
+              key={search}
+              history={history}
+              hasNextPage={revisions.hasNextPage}
+            />
           ) : (
             // A failed read has no result, so it is not an empty result.
             revisions.isSuccess && <small>{t("empty")}</small>
