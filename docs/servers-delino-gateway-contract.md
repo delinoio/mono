@@ -280,6 +280,8 @@ The optional `OPENAI_BILLING` setting maps one OpenAI project to a workspace and
 
 Use slog, metrics and traces with request IDs and outcome codes. Exclude bodies, tokens, secret references and upstream diagnostics.
 
+`net/http` internal errors, such as the report of a recovered handler panic with its stack trace and the report of a superfluous `WriteHeader` call, are emitted at error level through the default `slog` logger by `http.Server.ErrorLog`. `http.ErrAbortHandler` panics stay unlogged, as `net/http` defines.
+
 Hybrid policy rejection warnings include the local installation ID and a fixed reason. Use the Connect code for an RPC failure. Identify a rejected revision by the envelope or document check that failed. Use a workspace ID from the local registry when a check fails for that workspace. Use a short fingerprint for an unknown workspace ID because the document can supply arbitrary text in that field.
 
 Hybrid delivery warnings include the local installation ID, the local event ID and the failure reason. For a rejected Cloud RPC, use its Connect code. For a webhook that returns a non-success response, record the HTTP status class. Exclude peer error messages, response data, configuration content and signing keys.
