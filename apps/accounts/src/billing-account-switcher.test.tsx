@@ -605,6 +605,63 @@ describe("billing account switcher", () => {
     ).toBeTruthy();
   });
 
+  test("keeps a newer account name when a later switcher page loads", async () => {
+    rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    const api = createFakeApi();
+    addBillingAccounts(api, 200);
+    const current = api.accounts.get(ACCOUNT_ID)!;
+    current.name = "Alpha";
+    api.failContinuation.set(
+      "ListBillingAccounts",
+      new ConnectError("page 2 unavailable", Code.Unavailable),
+    );
+
+    renderApp(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { name: "Alpha", level: 1 });
+    const trigger = () =>
+      screen.getByRole("button", { name: /, Switch billing account$/ });
+    await click(trigger());
+    expect(
+      await screen.findByText("Alpha", { selector: '[role="menuitem"]' }),
+    ).toBeTruthy();
+    await screen.findByText(
+      "Try again",
+      { selector: '[role="menuitem"]' },
+      { timeout: HEAVY_LIST_WAIT_MS },
+    );
+
+    current.name = "Alpha Renamed";
+    rs.setSystemTime(Date.now() + 32_000);
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await settle();
+    await waitFor(() =>
+      expect(trigger().textContent).toContain("Alpha Renamed"),
+    );
+    expect(
+      screen.getByRole("heading", { name: "Alpha Renamed", level: 1 }),
+    ).toBeTruthy();
+
+    rs.setSystemTime(Date.now() + 1_000);
+    api.failContinuation.delete("ListBillingAccounts");
+    await click(
+      screen.getByText("Try again", { selector: '[role="menuitem"]' }),
+    );
+    expect(
+      await screen.findByText(
+        "Account 0200",
+        { selector: '[role="menuitem"]' },
+        { timeout: HEAVY_LIST_WAIT_MS },
+      ),
+    ).toBeTruthy();
+    await settle();
+    expect(trigger().textContent).toContain("Alpha Renamed");
+    expect(
+      screen.getByRole("heading", { name: "Alpha Renamed", level: 1 }),
+    ).toBeTruthy();
+  });
+
   test("offers sign-in when an open switcher refresh fails with Unauthenticated", async () => {
     rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
     const api = createFakeApi();

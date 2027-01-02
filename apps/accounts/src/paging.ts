@@ -17,7 +17,7 @@ import {
   useInfiniteQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { LIST_PAGE_SIZE } from "./api.ts";
 
 /** The page of a list RPC that this app reads completely. */
@@ -67,6 +67,12 @@ export interface AllPages<Item> {
    * 0 before the first page.
    */
   updatedAt: number;
+  /**
+   * When the loaded page that supplied each item key last loaded, in
+   * milliseconds since the epoch. An unloaded item key is absent. Loading a
+   * later page does not advance the time of items from earlier pages.
+   */
+  itemUpdatedAt: ReadonlyMap<string, number>;
   /**
    * The first request failed, so no item has loaded. Retrying it reads the
    * list again from the first page.
@@ -258,6 +264,7 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     options?.stopAfterFirstNonEmptyPage ?? false;
   const cache = useQueryClient().getQueryCache();
   const transport = useTransport();
+  const pageUpdatedAt = useRef(new WeakMap<object, number>());
   const endsRepeated = (cachedData: unknown) => {
     const chain = cachedData as InfiniteData<MessageShape<O>> | undefined;
     return hasRepeatedToken(
@@ -366,17 +373,27 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   const shown = recovery ?? data;
   const seen = new Set<string>();
   const items: Item[] = [];
+  const itemTimes = new Map<string, number>();
   for (const page of shown?.pages ?? []) {
+    // Page objects survive continuation appends, so keep each page's own read
+    // time instead of the infinite query's latest data update time.
+    let pageTime = pageUpdatedAt.current.get(page);
+    if (pageTime === undefined) {
+      pageTime = dataUpdatedAt;
+      pageUpdatedAt.current.set(page, pageTime);
+    }
     for (const item of read(page).items) {
       const id = itemKey(item);
       if (!seen.has(id)) {
         seen.add(id);
         items.push(item);
+        itemTimes.set(id, pageTime);
       }
     }
   }
   return {
     items,
+    itemUpdatedAt: itemTimes,
     // A recovery still shows the rows of the failed chain, whose end the
     // server has not reported.
     isExhausted:

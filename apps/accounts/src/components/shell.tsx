@@ -211,6 +211,10 @@ function BillingAccountSwitcher({
   const currentItem = items.find((item) =>
     sameBillingAccountId(item.billingAccountId, currentId),
   );
+  const currentItemUpdatedAt =
+    currentItem === undefined
+      ? 0
+      : (accounts.itemUpdatedAt.get(currentItem.billingAccountId) ?? 0);
   useLayoutEffect(() => {
     if (
       currentItem === undefined ||
@@ -238,7 +242,7 @@ function BillingAccountSwitcher({
       // A cached switcher list can be older than a rename already applied to
       // the account read. Only a list read newer than that account read
       // updates the name shown by the trigger and the page header.
-      if (accounts.updatedAt <= detailQuery.state.dataUpdatedAt) continue;
+      if (currentItemUpdatedAt <= detailQuery.state.dataUpdatedAt) continue;
       queryClient.setQueryData<GetBillingAccountResponse | { gone: unknown }>(
         detailQuery.queryKey,
         (data) => {
@@ -256,7 +260,7 @@ function BillingAccountSwitcher({
         },
       );
     }
-  }, [accounts.updatedAt, currentId, currentItem, currentName, queryClient]);
+  }, [currentId, currentItem, currentItemUpdatedAt, currentName, queryClient]);
   const name = currentName ?? currentItem?.name;
   if (name === undefined) {
     return null;
