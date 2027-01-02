@@ -40,7 +40,11 @@ import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { access, organizationPath, products } from "./catalog.ts";
-import { QueuedChangeCancelled, useDirectoryMutation } from "./changes.ts";
+import {
+  QueuedChangeCancelled,
+  UnchangedDirectory,
+  useDirectoryMutation,
+} from "./changes.ts";
 import { useI18n, useLatestTranslate } from "./i18n.ts";
 import {
   ACCOUNTS_BILLING_URL,
@@ -631,8 +635,7 @@ export function Settings({
   ];
   const change = useDirectoryMutation(async (action: SettingsChange) => {
     if (action.kind !== SettingsChangeKind.RevokeInvitation) {
-      await action.run();
-      return;
+      return action.run();
     }
 
     const invitationId = action.revokeInvitationId;
@@ -1455,7 +1458,7 @@ export function Settings({
                       value: email,
                       reason: "alreadyMember",
                     });
-                    return;
+                    return UnchangedDirectory;
                   }
                   setInviteEmailFailure(null);
                   await cache.cancelQueries({ queryKey: invitationsKey });

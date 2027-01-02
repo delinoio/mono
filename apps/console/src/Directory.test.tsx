@@ -3907,6 +3907,53 @@ test("explains at the email field that the inviter is already a member", async (
   await waitFor(() => expect(link()).toBeTruthy());
 });
 
+test.each([
+  ["failing directory read", Code.Internal],
+  ["successful directory read", null],
+] as const)(
+  "keeps the already-member explanation without refreshing the directory (%s)",
+  async (_case, readErrorCode) => {
+    let directoryReads = 0;
+    mount("/orgs/studio/settings/members", {
+      listOrganizations: () => {
+        directoryReads += 1;
+        if (directoryReads > 1 && readErrorCode !== null) {
+          throw new ConnectError("directory failed", readErrorCode);
+        }
+        return { organizations: [personal, team] };
+      },
+      listOrganizationMembers: () => ({ members: [owner] }),
+      listOrganizationInvitations: () => ({ invitations: [] }),
+      inviteOrganizationMember: () => {
+        throw new ConnectError("already a member", Code.AlreadyExists);
+      },
+    });
+    const email = (await screen.findByLabelText(
+      messages.email,
+    )) as HTMLInputElement;
+    expect(directoryReads).toBe(1);
+
+    fireEvent.change(email, { target: { value: "me@example.test" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: messages.inviteMember }),
+    );
+    expect(await screen.findByText(messages.inviteAlreadyMember)).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", {
+          name: messages.inviteMember,
+        }).disabled,
+      ).toBe(false),
+    );
+    expect(screen.getByLabelText(messages.email)).toBe(email);
+    expect(email.value).toBe("me@example.test");
+    expect(email.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.queryByText(messages.failed)).toBeNull();
+    expect(screen.queryByRole("button", { name: messages.retry })).toBeNull();
+    expect(directoryReads).toBe(1);
+  },
+);
+
 test("keeps the already-member explanation when an unchanged retry fails", async () => {
   const attempted: string[] = [];
   mount(
