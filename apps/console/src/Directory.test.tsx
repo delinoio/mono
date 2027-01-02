@@ -73,7 +73,6 @@ const team = {
   kind: OrganizationKind.TEAM,
 };
 const invitationId = "018f0c1a-2b3c-7d4e-8f90-123456789abc";
-const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 });
