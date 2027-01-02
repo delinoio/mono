@@ -7,7 +7,7 @@ import {
   BillingAccountService,
   type GetBillingAccountResponse,
 } from "@delino/accounts-protos/v1/billing_account_pb";
-import { useEffect } from "react";
+import { type Ref, useEffect, useLayoutEffect, useRef } from "react";
 import { billingAccountLabel } from "../account-names.ts";
 import {
   BillingAccountProvider,
@@ -82,6 +82,32 @@ export function BillingAccountPage({
     notifyOnChangeProps: "all",
   });
   const retryAccount = () => account.refetch({ cancelRefetch: false });
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const retryActionRef = useRef<HTMLButtonElement>(null);
+  const retryActionFocused = useRef(false);
+  const recovery =
+    account.isLoadingError ||
+    (account.data !== undefined && "gone" in account.data);
+
+  // The router stops waiting for the delayed billing account heading when the
+  // user focuses the recovery action. Track whether the user's focus is still
+  // on that action so that a successful retry can restore it to the heading.
+  useEffect(() => {
+    if (!recovery) return;
+    const onFocusIn = (event: FocusEvent) => {
+      retryActionFocused.current = event.target === retryActionRef.current;
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, [recovery]);
+  useLayoutEffect(() => {
+    if (recovery || account.isPending) return;
+    const focusHeading = retryActionFocused.current;
+    retryActionFocused.current = false;
+    if (focusHeading && document.activeElement === document.body) {
+      headingRef.current?.focus({ preventScroll: true });
+    }
+  }, [account.isPending, recovery]);
 
   if (account.isPending) {
     return (
@@ -109,6 +135,7 @@ export function BillingAccountPage({
         <ErrorNotice
           error={account.error ?? goneError}
           onRetry={retryAccount}
+          retryRef={retryActionRef}
         />
         <Link to={routePath({ id: RouteId.Billing })}>
           {t("common.goToBillingAccounts")}
@@ -151,6 +178,7 @@ export function BillingAccountPage({
         />
         <TopUpQueueProvider key={billingAccount.billingAccountId}>
           <BillingAccountBody
+            headingRef={headingRef}
             requestedSection={section}
             section={effectiveSection}
           />
@@ -178,9 +206,11 @@ function accountGone(error: unknown): error is ConnectError {
 }
 
 function BillingAccountBody({
+  headingRef,
   requestedSection,
   section,
 }: {
+  headingRef: Ref<HTMLHeadingElement>;
   requestedSection: BillingSection;
   section: BillingSection;
 }) {
@@ -253,7 +283,11 @@ function BillingAccountBody({
           </span>
         </p>
       ) : null}
-      <PageHeader title={headerTitle} description={headerDescription} />
+      <PageHeader
+        title={headerTitle}
+        description={headerDescription}
+        headingRef={headingRef}
+      />
       {section === BillingSection.Overview ? (
         <OverviewSection />
       ) : section === BillingSection.Usage ? (
