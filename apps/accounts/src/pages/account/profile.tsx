@@ -2,22 +2,31 @@
 import {
   createConnectQueryKey,
   useMutation,
-  useQuery,
   useTransport,
 } from "@connectrpc/connect-query";
 import {
   AccountService,
   type GetProfileResponse,
 } from "@delino/accounts-protos/v1/account_pb";
-import { useMutationState, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Avatar, AvatarSize } from "delino-ui/avatar";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { CopyButton } from "delino-ui/copy-value";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { type ChangeEvent, type FormEvent, useRef, useState } from "react";
-import { invalidateServices } from "../../api.ts";
+import {
+  type ChangeEvent,
+  type FormEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { accountProfileQueryOptions, invalidateServices } from "../../api.ts";
 import { useAuth } from "../../auth.tsx";
 import {
   Detail,
@@ -86,8 +95,8 @@ export function ProfileSection() {
   const currentI18n = useCurrentI18n(i18n);
   const { lang, t } = i18n;
 
-  const query = useQuery(AccountService.method.getProfile, {});
   const transport = useTransport();
+  const query = useQuery(accountProfileQueryOptions(transport));
   const update = useMutation(AccountService.method.updateProfile, {
     mutationKey: updateProfileMutationKey,
     // The response holds the confirmed profile. Store it before the page drops
@@ -120,9 +129,14 @@ export function ProfileSection() {
   const [rejectedName, setRejectedName] = useState<string>();
   const [usernameRejected, setUsernameRejected] = useState(false);
   const [photoError, setPhotoError] = useState<PhotoError>();
+  // A pending save must not clear an error from a photo selected after it
+  // started, so every photo selection and removal advances this version.
+  const photoChangeVersion = useRef(0);
   const [submitError, setSubmitError] = useState<unknown>();
   const [saving, setSaving] = useState(false);
   const [readingPhoto, setReadingPhoto] = useState(false);
+  const [invalidSubmitCount, setInvalidSubmitCount] = useState(0);
+  const formRef = useRef<HTMLFormElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadPhotoRef = useRef<HTMLButtonElement>(null);
   const pendingPhotoRead = useRef<Promise<string> | undefined>(undefined);
@@ -170,6 +184,16 @@ export function ProfileSection() {
     },
   );
 
+  useEffect(() => {
+    if (invalidSubmitCount === 0) return;
+    const invalidField = formRef.current?.querySelector<HTMLElement>(
+      '[aria-invalid="true"]',
+    );
+    if (!invalidField) return;
+    invalidField.scrollIntoView?.({ block: "center" });
+    invalidField.focus({ preventScroll: true });
+  }, [invalidSubmitCount]);
+
   const clearPhotoRead = () => {
     pendingPhotoRead.current = undefined;
     setReadingPhoto(false);
@@ -179,6 +203,7 @@ export function ProfileSection() {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    photoChangeVersion.current += 1;
     setPhotoError(undefined);
     if (!ALLOWED_AVATAR_TYPES.has(file.type)) {
       clearPhotoRead();
@@ -221,6 +246,8 @@ export function ProfileSection() {
     // A submit can arrive before React renders the disabled button or the new preview.
     if (savePending || readingPhoto || pendingPhotoRead.current !== undefined)
       return;
+    // Never send a replacement update without the stored profile record.
+    if (profile === undefined) return;
     setSubmitError(undefined);
     const checkedName = checkAccountName(displayName, i18n);
     const trimmedUsername = trimGoSpace(username);
@@ -228,15 +255,22 @@ export function ProfileSection() {
       trimmedUsername !== "" && !USERNAME_PATTERN.test(trimmedUsername);
     setRejectedName(checkedName.ok ? undefined : displayName);
     setUsernameRejected(invalidUsername);
-    if (!checkedName.ok || invalidUsername) return;
+    if (!checkedName.ok || invalidUsername) {
+      setInvalidSubmitCount((count) => count + 1);
+      return;
+    }
 
     setSaving(true);
+    const savedPhotoVersion = photoChangeVersion.current;
     try {
       await update.mutateAsync({
         displayName: checkedName.value,
         username: trimmedUsername,
         avatarUrl,
       });
+      if (photoChangeVersion.current === savedPhotoVersion) {
+        setPhotoError(undefined);
+      }
       // Keep what the user changed after the request started. Only a field
       // that still holds the submitted value goes back to the saved value.
       setDraft((current) => ({
@@ -268,7 +302,7 @@ export function ProfileSection() {
       />
       {query.isPending ? (
         <Loading label={t("account.profile.loading")} />
-      ) : query.error && profile === undefined ? (
+      ) : profile === undefined ? (
         <ErrorNotice error={query.error} onRetry={() => query.refetch()} />
       ) : (
         <div className="stack">
@@ -277,6 +311,7 @@ export function ProfileSection() {
               {t("account.profile.publicTitle")}
             </h2>
             <form
+              ref={formRef}
               className="form"
               onSubmit={onSubmit}
               noValidate
@@ -317,6 +352,7 @@ export function ProfileSection() {
                         variant={ButtonVariant.Secondary}
                         size={ButtonSize.Small}
                         onClick={() => {
+                          photoChangeVersion.current += 1;
                           clearPhotoRead();
                           setPhotoError(undefined);
                           setDraft((prev) => ({ ...prev, avatarUrl: "" }));

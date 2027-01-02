@@ -41,6 +41,11 @@ if (isWorkspaceCli(import.meta)) {
   mkdirSync("dist", { recursive: true });
   copyFileSync(binary, join("dist", basename(binary)));
   if (deploy) {
+    copyFileSync(
+      new URL("../../../LICENSE-APACHE", import.meta.url),
+      "dist/LICENSE-APACHE",
+    );
+    copyFileSync(new URL("../../../NOTICE", import.meta.url), "dist/NOTICE");
     const directory = mkdtempSync(join(tmpdir(), "sandflow-notices-"));
     try {
       buildThirdPartyLicenses("linux", linuxTarget, {

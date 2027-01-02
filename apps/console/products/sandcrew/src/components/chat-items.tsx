@@ -42,7 +42,7 @@ import { StateBadge } from "./ui.tsx";
 const chatRow = { "data-chat-row": "", tabIndex: -1 } as const;
 
 /** What a permission request can do in the current view. */
-export interface PermissionActions {
+interface PermissionActions {
   /** Answers a pending request; unset when the user cannot answer. */
   answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
   /**
@@ -90,7 +90,7 @@ function Disclosure({
   );
 }
 
-export function ContentBlockView({ block }: { block: ContentBlock }) {
+function ContentBlockView({ block }: { block: ContentBlock }) {
   const { t } = useI18n();
   switch (block.block.case) {
     case "text":
@@ -125,6 +125,20 @@ export function ContentBlockView({ block }: { block: ContentBlock }) {
     case undefined:
       return null;
   }
+}
+
+function MessageBlocks({ blocks }: { blocks: ContentBlock[] }) {
+  return (
+    <Markdown
+      text={blocks.map((block) =>
+        block.block.case === "text" ? (
+          block.block.value
+        ) : (
+          <ContentBlockView block={block} />
+        ),
+      )}
+    />
+  );
 }
 
 function DiffView({ diff }: { diff: Diff }) {
@@ -269,6 +283,7 @@ function toolStatusTone(status: ToolCallStatus): BadgeVariant {
 
 function ToolCallView({ item }: { item: ToolCallItem }) {
   const { t } = useI18n();
+  const title = item.title.trim() !== "" ? item.title : undefined;
   const keyed = keyedContent(item.content);
   const diffs = keyed.filter((entry) => entry.content.content.case === "diff");
   const others = keyed.filter((entry) => entry.content.content.case !== "diff");
@@ -282,13 +297,11 @@ function ToolCallView({ item }: { item: ToolCallItem }) {
       {...chatRow}
       className="chat-tool"
       aria-label={t("chat.tool.label", {
-        title: item.title || t("chat.tool.untitled"),
+        title: title ?? t("chat.tool.untitled"),
       })}
     >
       <header className="chat-tool-header">
-        <span className="chat-tool-title">
-          {item.title || t("chat.tool.title")}
-        </span>
+        <span className="chat-tool-title">{title ?? t("chat.tool.title")}</span>
         <span className="muted">
           {t(labels.toolKind[item.toolKind] ?? "enum.unknown")}
         </span>
@@ -340,7 +353,7 @@ const utf8 = new TextEncoder();
  * not empty and has at most 500 UTF-8 bytes, in the order that the agent
  * offered them. The chat shows no other option, because the API rejects it.
  */
-export function answerableOptions<T extends { optionId: string }>(
+function answerableOptions<T extends { optionId: string }>(
   options: readonly T[],
 ): T[] {
   const answerable: T[] = [];
@@ -397,7 +410,10 @@ function PermissionView({
   const { t } = useI18n();
   const { answer, acceptedOption, pendingOption, ended } = actions;
   const accepted = acceptedOption?.(item.permissionRequestId);
-  const subject = item.toolTitle || t("chat.permission.aToolCall");
+  const subject =
+    item.toolTitle.trim() !== ""
+      ? item.toolTitle
+      : t("chat.permission.aToolCall");
   const response = item.response;
   // Only a selection is an answer. A response with an unspecified or unknown
   // outcome closes the request without saying what was decided, so it shows
@@ -514,9 +530,7 @@ export function ChatItemView({
           className="chat-message chat-user"
           aria-label={t("chat.userMessage")}
         >
-          {item.blocks.map((b, i) => (
-            <ContentBlockView key={i} block={b} />
-          ))}
+          <MessageBlocks blocks={item.blocks} />
         </article>
       );
     case ChatItemKind.AgentMessage:
@@ -526,18 +540,14 @@ export function ChatItemView({
           className="chat-message chat-agent"
           aria-label={t("chat.agentMessage")}
         >
-          {item.blocks.map((b, i) => (
-            <ContentBlockView key={i} block={b} />
-          ))}
+          <MessageBlocks blocks={item.blocks} />
         </article>
       );
     case ChatItemKind.AgentThought:
       return (
         <div {...chatRow} className="chat-thought">
           <Disclosure label={t("chat.thought")}>
-            {item.blocks.map((b, i) => (
-              <ContentBlockView key={i} block={b} />
-            ))}
+            <MessageBlocks blocks={item.blocks} />
           </Disclosure>
         </div>
       );

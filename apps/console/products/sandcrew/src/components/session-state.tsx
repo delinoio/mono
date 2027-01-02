@@ -13,7 +13,7 @@ const ACTIVE: ReadonlySet<SessionState> = new Set([
 ]);
 
 /** The badge color of a session state; the text always says the state. */
-export function sessionStateTone(state: SessionState): BadgeVariant {
+function sessionStateTone(state: SessionState): BadgeVariant {
   if (state === SessionState.RUNNING) return BadgeVariant.Success;
   if (state === SessionState.WAITING_FOR_INPUT) return BadgeVariant.Warning;
   if (state === SessionState.DISCONNECTED) return BadgeVariant.DangerSubtle;
@@ -22,7 +22,7 @@ export function sessionStateTone(state: SessionState): BadgeVariant {
 }
 
 /** The state of a session, with the end reason of an ended session. */
-export function sessionStateText(session: Session, t: Translate): string {
+function sessionStateText(session: Session, t: Translate): string {
   if (session.state === SessionState.ENDED) {
     return t("session.endedWithReason", {
       reason: t(labels.endReason[session.endReason] ?? "enum.unknown"),

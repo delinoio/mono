@@ -13,7 +13,9 @@
 // compares the merge base with `origin/main` against a snapshot commit of the
 // working tree that no ref points to.
 //
-// Differences from CI, by design: Go vet, lint and tests run only for the
+// For documentation-only changes, keep the CI selection in the plan but run
+// only repository rules and formatting locally.
+// Other differences from CI: Go vet, lint and tests run only for the
 // changed Go packages when every changed Go input is a `.go` file of a package
 // that still exists, and the e2e suites run only with `--e2e`. CI still runs
 // the whole Go module and the selected e2e suites. A changed Go package that
@@ -356,6 +358,27 @@ function selectsProtos(paths) {
   );
 }
 
+// Markdown also carries release metadata, skill instructions and test data.
+// Only recognized documentation paths can take the local shortcut.
+function documentationOnly(paths, selection) {
+  return (
+    !selection.changesets &&
+    paths.length > 0 &&
+    paths.every(
+      (path) =>
+        path.endsWith(".md") &&
+        (path.startsWith("docs/") ||
+          path.startsWith("apps/delino-docs/docs/") ||
+          path === "AGENTS.md" ||
+          path === "oss-servers/gateway/CLOUD.md" ||
+          path === "oss-servers/gateway/OPERATIONS.md" ||
+          (!path.startsWith(".") &&
+            !/(^|\/)(testdata|fixtures|skills)\//.test(path) &&
+            ["README.md", "CHANGELOG.md"].includes(posix.basename(path)))),
+    )
+  );
+}
+
 // The steps for a planner selection. `goPackages` are the changed Go
 // packages; `paths` are the changed paths.
 export function selectSteps(
@@ -370,12 +393,15 @@ export function selectSteps(
     platform = process.platform,
   },
 ) {
+  const docsOnly = documentationOnly(paths, selection);
   const steps = [
     {
       step: Step.RepositoryRules,
       command: ["node", "scripts/ci/repository-rules.mjs", "--untracked"],
     },
-    {
+  ];
+  if (!docsOnly) {
+    steps.push({
       // A deployed package's source change needs a changeset and a test.
       step: Step.ChangeCoverage,
       command: [
@@ -387,8 +413,8 @@ export function selectSteps(
         head,
         ...(allowUntested ? ["--allow-untested"] : []),
       ],
-    },
-  ];
+    });
+  }
   // Pass the comparison explicitly: without it the formatter resolves its own
   // base from `origin/main`, which a clone without that remote lacks.
   if (selection.format) {
@@ -406,6 +432,7 @@ export function selectSteps(
       ],
     });
   }
+  if (docsOnly) return steps;
   if (selection.fixtures) {
     steps.push({
       step: Step.Tooling,
@@ -556,7 +583,10 @@ export function main(
     git(root, ["ls-tree", "--name-only", head, `${directory}/`])
       .split("\n")
       .some((name) => name.endsWith(".go"));
-  const goPackages = hostGoPackages(root, changedGoPackages(paths, hasGoFiles));
+  const docsOnly = documentationOnly(paths, selection);
+  const goPackages = docsOnly
+    ? { packages: [], skipped: [] }
+    : hostGoPackages(root, changedGoPackages(paths, hasGoFiles));
   const steps = selectSteps(selection, {
     base,
     head,
@@ -574,17 +604,22 @@ export function main(
       `check_changed_note reason=no-go-files-for-host skipped=${goPackages.skipped.join(",")}; CI checks them on the hosts that build them\n`,
     );
   }
-  if (selection.go && selectsProtos(paths) && platform === "win32") {
+  if (
+    !docsOnly &&
+    selection.go &&
+    selectsProtos(paths) &&
+    platform === "win32"
+  ) {
     stdout.write(
       "check_changed_note native Windows skips scripts/protos.sh check because the script needs Bash; CI runs it\n",
     );
   }
-  if (selection.e2e && !values.e2e) {
+  if (!docsOnly && selection.e2e && !values.e2e) {
     stdout.write(
       "check_changed_note the change selects the e2e suites; CI runs them, or rerun with --e2e\n",
     );
   }
-  if (selection.e2eApi) {
+  if (!docsOnly && selection.e2eApi) {
     stdout.write(
       "check_changed_note the change selects the real API browser suites; CI runs them, or run pnpm test:e2e:api (docs/repository-e2e-contract.md#real-api-suites)\n",
     );

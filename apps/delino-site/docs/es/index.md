@@ -35,7 +35,7 @@ features:
     details: Retome las sesiones de agentes, consulte la cola y gestione los sandboxes desde una sola aplicación de escritorio. Las versiones para dispositivos móviles están en pruebas internas.
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
-    details: Gestione sandboxes de OwnSand, sesiones de SandCrew, flujos de trabajo de SandFlow y el servidor MCP compartido desde su terminal mediante claves de API por servicio.
+    details: Gestione sandboxes de OwnSand y ejecute el servidor MCP compartido desde su terminal mediante claves de API, además de sesiones de SandCrew y flujos de trabajo de SandFlow cuando esté configurado el inicio de sesión de la CLI.
     link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
     details: Incorpore agentes de programación a sus aplicaciones de escritorio para que cada usuario ejecute el agente con su propio inicio de sesión y plan.

@@ -323,9 +323,7 @@ describe("failed background refetches", () => {
       screen.getByRole("heading", { name: "Settings", level: 1 }),
     ).toBeTruthy();
     expect(
-      within(
-        screen.getByRole("navigation", { name: "Billing account sections" }),
-      )
+      within(screen.getByRole("navigation", { name: "Accounts navigation" }))
         .getByRole("link", { name: "Settings" })
         .getAttribute("aria-current"),
     ).toBe("page");
@@ -392,7 +390,7 @@ describe("failed background refetches", () => {
       ).toBe("/billing");
       expect(
         within(
-          screen.getByRole("navigation", { name: "Account sections" }),
+          screen.getByRole("navigation", { name: "Accounts navigation" }),
         ).queryByRole("link", { name: "Settings" }),
       ).toBeNull();
     });
@@ -490,9 +488,7 @@ describe("failed background refetches", () => {
       screen.getByRole("heading", { name: "Members", level: 1 }),
     ).toBeTruthy();
     expect(
-      within(
-        screen.getByRole("navigation", { name: "Billing account sections" }),
-      )
+      within(screen.getByRole("navigation", { name: "Accounts navigation" }))
         .getByRole("link", { name: "Members" })
         .getAttribute("aria-current"),
     ).toBe("page");

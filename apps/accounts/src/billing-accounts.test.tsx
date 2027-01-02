@@ -483,7 +483,7 @@ describe("billing accounts", () => {
 
       await click(trigger());
       const nav = screen.getByRole("navigation", {
-        name: "Billing account sections",
+        name: "Accounts navigation",
       });
       await click(within(nav).getByRole("link", { name: "Billing accounts" }));
       expect(

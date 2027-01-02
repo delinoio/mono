@@ -87,6 +87,7 @@ export function ErrorNotice({
   message,
   onRetry,
   retryLabel,
+  retryRef,
   onSignIn,
 }: {
   error: unknown;
@@ -97,6 +98,8 @@ export function ErrorNotice({
   onRetry?: () => Promise<unknown> | void;
   /** Accessible name of the retry control. */
   retryLabel?: string;
+  /** Ref to the retry control when it replaces the focused control. */
+  retryRef?: Ref<HTMLButtonElement>;
   onSignIn?: () => Promise<void> | void;
 }) {
   const i18n = useI18n();
@@ -113,6 +116,7 @@ export function ErrorNotice({
         <SignInAgainButton onSignIn={onSignIn} />
       ) : onRetry ? (
         <Button
+          ref={retryRef}
           variant={ButtonVariant.Secondary}
           aria-label={retryLabel}
           pendingAnnouncement={i18n.t("common.loading")}

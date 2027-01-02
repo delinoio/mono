@@ -84,7 +84,7 @@ const organizationKey = (organizationId: string) =>
  * request, its idempotency key and its deadlines for a replay. It is kept in
  * memory only: a reload drops it.
  */
-export class CreateAttemptStore {
+class CreateAttemptStore {
   readonly #attempts = new Map<string, readonly CreateAttempt[]>();
   readonly #listeners = new Set<() => void>();
 

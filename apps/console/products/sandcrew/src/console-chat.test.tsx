@@ -865,6 +865,138 @@ describe("chat view", () => {
     }
   });
 
+  test("uses the localized fallback for blank tool titles and permission subjects", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const session = create(SessionSchema, {
+      sessionId: MOCK_IDS.activeSession,
+      organizationId: ACME,
+      ownerUserId: MOCK_USER,
+      label: "Blank tool titles",
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      state: SessionState.WAITING_FOR_INPUT,
+      permissionMode: PermissionMode.ASK,
+    });
+    const events = [
+      create(TranscriptEventSchema, {
+        sequence: 1n,
+        event: {
+          case: "toolCall",
+          value: {
+            toolCallId: "tool-blank-title",
+            title: "   ",
+            kind: ToolKind.EXECUTE,
+            status: ToolCallStatus.IN_PROGRESS,
+          },
+        },
+      }),
+      create(TranscriptEventSchema, {
+        sequence: 2n,
+        event: {
+          case: "toolCall",
+          value: {
+            toolCallId: "tool-empty-title",
+            title: "",
+            kind: ToolKind.READ,
+            status: ToolCallStatus.COMPLETED,
+          },
+        },
+      }),
+      create(TranscriptEventSchema, {
+        sequence: 3n,
+        event: {
+          case: "toolCall",
+          value: {
+            toolCallId: "tool-normal-title",
+            title: "Run tests",
+            kind: ToolKind.EXECUTE,
+            status: ToolCallStatus.COMPLETED,
+          },
+        },
+      }),
+      create(TranscriptEventSchema, {
+        sequence: 4n,
+        event: {
+          case: "permissionRequest",
+          value: {
+            permissionRequestId: "perm-blank-title",
+            toolCallId: "tool-blank-title",
+            options: [
+              {
+                optionId: "allow",
+                name: "Allow once",
+                kind: PermissionOptionKind.ALLOW_ONCE,
+              },
+            ],
+          },
+        },
+      }),
+    ];
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "GetSession") {
+          return {
+            ...response,
+            message: { ...(response.message as object), session },
+          } as never;
+        }
+        if (method.name === "ListSessionEvents") {
+          return {
+            ...response,
+            message: create(ListSessionEventsResponseSchema, {
+              events,
+              nextSequence: 0n,
+            }),
+          } as never;
+        }
+        return response;
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        // A silent watch stream that caught up and sends no further events.
+        return {
+          ...response,
+          message: (async function* () {
+            yield create(WatchSessionResponseSchema, {
+              event: { case: "caughtUp", value: {} },
+            });
+          })(),
+        } as never;
+      },
+    };
+    renderConsole(chatPath, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() =>
+      expect(
+        within(transcript).getAllByRole("article", {
+          name: "Tool call: Untitled",
+        }),
+      ).toHaveLength(2),
+    );
+    for (const card of within(transcript).getAllByRole("article", {
+      name: "Tool call: Untitled",
+    })) {
+      expect(within(card).getByText("Tool call")).toBeTruthy();
+    }
+    const normalCard = within(transcript).getByRole("article", {
+      name: "Tool call: Run tests",
+    });
+    expect(within(normalCard).getByText("Run tests")).toBeTruthy();
+    const request = within(transcript).getByRole("article", {
+      name: "Permission request for a tool call",
+    });
+    expect(
+      within(request).getByText(
+        "The agent is requesting permission for a tool call",
+      ),
+    ).toBeTruthy();
+  });
+
   test("uses the task checkbox as the marker in tight and loose task lists", async () => {
     const taskLists = [
       "- [x] tight done",
@@ -4600,6 +4732,173 @@ describe("chat view", () => {
       expect(isDisabled(reopenedModel)).toBe(false);
     } finally {
       held.resolve();
+    }
+  });
+
+  test("keeps mode and model changes disabled while a session pauses and resumes", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const target = {
+      organizationId: ACME,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const { session } = await createClient(SessionService, base).getSession(
+      target,
+    );
+    // The owner session advertises two modes and two models.
+    const running: Session = { ...session!, state: SessionState.RUNNING };
+    const resumeSteps = [
+      {
+        state: SessionState.PAUSING,
+        banner:
+          "The session is pausing. If you send a message now, the session resumes after the pause completes.",
+      },
+      {
+        state: SessionState.PAUSED,
+        banner:
+          "The session is paused. Send a message or answer a permission request to resume it.",
+      },
+      {
+        state: SessionState.RESUME_QUEUED,
+        banner:
+          "The session is waiting in the SandRun queue to resume once its device has capacity.",
+      },
+      {
+        state: SessionState.RESUMING,
+        banner: "The session is resuming.",
+      },
+    ].map((step) => ({ ...step, gate: holdResponse() }));
+    const runningGate = holdResponse();
+    let modeEdits = 0;
+    let optionEdits = 0;
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        getSession: () => ({ session: running }),
+        async setSessionMode() {
+          modeEdits += 1;
+          throw new ConnectError(
+            "mode change rejected",
+            Code.FailedPrecondition,
+          );
+        },
+        async setSessionConfigOption() {
+          optionEdits += 1;
+          throw new ConnectError("model change rejected", Code.InvalidArgument);
+        },
+        async *watchSession(_request, { signal }) {
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "caughtUp", value: {} },
+          });
+          for (const step of resumeSteps) {
+            await step.gate.promise;
+            if (signal.aborted) return;
+            yield create(WatchSessionResponseSchema, {
+              event: {
+                case: "session",
+                value: { ...running, state: step.state },
+              },
+            });
+          }
+          await runningGate.promise;
+          if (signal.aborted) return;
+          yield create(WatchSessionResponseSchema, {
+            event: {
+              case: "session",
+              value: { ...running, state: SessionState.RUNNING },
+            },
+          });
+          if (!signal.aborted) {
+            await new Promise<void>((resolve) =>
+              signal.addEventListener("abort", () => resolve(), {
+                once: true,
+              }),
+            );
+          }
+        },
+      }),
+    );
+    const transport: Transport = {
+      unary(method, ...args) {
+        return [
+          "GetSession",
+          "SetSessionMode",
+          "SetSessionConfigOption",
+        ].includes(method.name)
+          ? fixture.unary(method, ...args)
+          : base.unary(method, ...args);
+      },
+      stream(method, ...args) {
+        return method.name === "WatchSession"
+          ? fixture.stream(method, ...args)
+          : base.stream(method, ...args);
+      },
+    };
+    renderConsole(`/orgs/${ACME}/sessions/${target.sessionId}`, { transport });
+    await screen.findByRole("article", {
+      name: "Permission request for go test ./...",
+    });
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    const pausedDescription =
+      "Resume the session to change these settings. Changes take effect from the agent’s next step.";
+    const runningDescription =
+      "Changes take effect from the running agent's next step.";
+    expect(within(dialog).getByText(runningDescription)).toBeTruthy();
+
+    try {
+      for (const step of resumeSteps) {
+        await act(async () => step.gate.resolve());
+        await waitFor(() =>
+          expect(
+            screen.getByRole("status", { name: "Session state" }).textContent,
+          ).toBe(step.banner),
+        );
+        expect(within(dialog).getByText(pausedDescription)).toBeTruthy();
+        expect(within(dialog).queryByText(runningDescription)).toBeNull();
+        const permissions = within(dialog).getByRole("combobox", {
+          name: "Permissions",
+        });
+        const mode = within(dialog).getByRole("combobox", { name: "Mode" });
+        const model = within(dialog).getByRole("combobox", { name: "Model" });
+        expect(isDisabled(permissions)).toBe(true);
+        expect(isDisabled(mode)).toBe(true);
+        expect(isDisabled(model)).toBe(true);
+        // Attempts to choose different settings do not open their menus or
+        // send a request.
+        await click(permissions);
+        expect(screen.queryByRole("option")).toBeNull();
+        await click(mode);
+        expect(screen.queryByRole("option", { name: "Plan" })).toBeNull();
+        expect(screen.queryByRole("option")).toBeNull();
+        await click(model);
+        expect(screen.queryByRole("option", { name: "Opus" })).toBeNull();
+        expect(screen.queryByRole("option")).toBeNull();
+        expect(modeEdits).toBe(0);
+        expect(optionEdits).toBe(0);
+      }
+      await act(async () => runningGate.resolve());
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("status", { name: "Session state" }),
+        ).toBeNull(),
+      );
+      expect(within(dialog).getByText(runningDescription)).toBeTruthy();
+      expect(within(dialog).queryByText(pausedDescription)).toBeNull();
+      expect(
+        isDisabled(
+          within(dialog).getByRole("combobox", { name: "Permissions" }),
+        ),
+      ).toBe(false);
+      expect(
+        isDisabled(within(dialog).getByRole("combobox", { name: "Mode" })),
+      ).toBe(false);
+      expect(
+        isDisabled(within(dialog).getByRole("combobox", { name: "Model" })),
+      ).toBe(false);
+    } finally {
+      for (const step of resumeSteps) step.gate.resolve();
+      runningGate.resolve();
     }
   });
 

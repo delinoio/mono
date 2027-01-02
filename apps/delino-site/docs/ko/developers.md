@@ -15,7 +15,7 @@ outline: false
 
 ### Delino Gateway
 
-애플리케이션에서 하나의 엔드포인트로 여러 모델 제공업체에 연결하세요. 애플리케이션 코드를 수정하지 않고도 모델 별칭, 워크스페이스 키, 자격 증명 교체, 예산을 관리하고 요청 내역을 확인할 수 있습니다. Apache 2.0 라이선스가 적용되는 자체 호스팅 개발 프리뷰와 호스팅형 프리뷰(Gateway Cloud)로 제공됩니다.
+애플리케이션에서 하나의 엔드포인트로 여러 모델 제공업체에 연결하세요. 애플리케이션 코드를 수정하지 않고도 모델 별칭, 가상 키, 자격 증명 교체, 예산, 요청 로그를 관리할 수 있습니다. Apache 2.0 라이선스가 적용되는 자체 호스팅 개발 프리뷰와 호스팅 프리뷰(Gateway Cloud)로 제공됩니다.
 
 [Delino Gateway 가이드 읽기](https://docs.delino.io/guide/gateway) · [Gateway Cloud 열기](https://console.delino.io/products/gateway)
 
@@ -51,23 +51,23 @@ Linux, macOS, Windows 컴퓨터를 프라이빗 샌드박스 클라우드로 활
 
 ### Delino CLI
 
-다운로드할 수 있는 CLI는 아직 `delino login`을 지원하지 않습니다. 서비스마다 별도의 API 키를 사용하세요.
+배포된 CLI 바이너리에는 기본 Logto 설정이 포함되어 있지 않으므로 `delino login`을 사용하려면 직접 Logto CLI 설정을 구성해야 합니다. 서비스마다 별도의 API 키를 사용하세요.
 
-- `delino ownsand`에서 개인 또는 조직 OwnSand API 키(`OWNSAND_API_KEY`)를 사용해 기기 목록을 확인하고 샌드박스를 관리하세요.
-- `delino sandcrew`(`SANDCREW_API_KEY`)로 코딩 에이전트 세션을 관리하고, `delino sandflow`(`SANDFLOW_API_KEY`)로 워크플로를 관리하세요.
+- Delino Console에서 개인 또는 조직 OwnSand API 키(`OWNSAND_API_KEY`)를 만들어 `delino ownsand`로 기기 목록을 확인하고 샌드박스를 관리하세요(SandRun 개발 세션용 개인 `SANDRUN_API_KEY`도 Console에서 만들 수 있습니다).
+- 구성된 `delino login` 세션에서 만든 키로 `delino sandcrew`(`SANDCREW_API_KEY`)에서 코딩 에이전트 세션을 관리하고, `delino sandflow`(`SANDFLOW_API_KEY`)에서 워크플로를 관리하세요. CLI 로그인이 구성되어 있지 않다면 [Delino Console](https://console.delino.io)에서 SandCrew와 SandFlow를 사용하세요.
 - `delino mcp`를 사용해 설정된 여러 서비스에 걸친 공용 MCP 서버를 실행하세요. SandRun GitHub Actions 작업은 [Delino Console](https://console.delino.io/products/sandrun)에서 확인하세요.
 
 [Delino CLI 설치](https://docs.delino.io/guide/getting-started/downloads) · [API 키 설정](https://docs.delino.io/guide/getting-started/downloads#access)
 
 ### BYOA by Delino
 
-OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI, OpenCode 등의 코딩 에이전트를 Tauri 데스크톱 애플리케이션에 통합하세요. 각 사용자는 `byoa` 명령, Tauri 플러그인, React 컴포넌트를 통해 자신의 로그인 정보와 요금제로 에이전트를 실행합니다.
+OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI, OpenCode 등의 코딩 에이전트를 Tauri 데스크톱 애플리케이션에 통합하세요. 각 사용자는 `byoa` 명령, Tauri 플러그인, React 컴포넌트를 통해 본인의 로그인과 요금제로 에이전트를 실행합니다.
 
 [BYOA 가이드 읽기](https://docs.delino.io/guide/byoa)
 
 ## 제품 간 연동 방식
 
-[Delino Console](https://console.delino.io)에서 조직을 선택하면 같은 조직 내에서 제품을 전환할 수 있습니다. 이 페이지의 제품 링크를 열면 개인 조직으로 연결됩니다. 팀에서 사용하려면 먼저 Console에서 팀을 선택한 다음 해당 조직에서 제품을 여세요. 소유자는 제품별로 액세스 권한을 부여합니다.
+[Delino Console](https://console.delino.io)에서 조직을 선택하면 같은 조직 내에서 제품을 전환할 수 있습니다. 이 페이지의 제품 링크를 열면 개인 조직으로 연결됩니다. 팀에서 사용하려면 먼저 Console에서 팀을 선택한 다음 해당 조직에서 제품을 여세요. 소유자는 제품별로 접근 권한을 부여합니다.
 
 - **Delino Gateway**는 독립적으로 작동합니다. 자체 호스팅 게이트웨이에는 Delino 계정이 필요하지 않습니다.
 - **OwnSand**는 Delino 계정, 조직, 결제 계정, 등록된 기기 한 대 이상이 있으면 독립적으로 사용할 수 있습니다.

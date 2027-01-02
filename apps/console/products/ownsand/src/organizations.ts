@@ -32,7 +32,7 @@ export async function refreshOrganizations(queryClient: QueryClient) {
 }
 
 /** The organizations of the caller, as the organization list and the switcher show them. */
-export interface OrganizationsResult extends FollowedPages {
+interface OrganizationsResult extends FollowedPages {
   /** Every organization that the loaded pages hold, in the server's order. */
   organizations: Organization[];
   /** The loaded organizations, or undefined until the first page loads. */

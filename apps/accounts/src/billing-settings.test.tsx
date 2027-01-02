@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, rs, test } from "@rstest/core";
 import { act, screen, within } from "@testing-library/react";
+import { Code, ConnectError } from "@connectrpc/connect";
+import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
   calls,
+  changeRoleAndRefetch,
   click,
   openTab,
   renderAccount,
@@ -13,6 +16,7 @@ import {
   ACCOUNT_ID,
   ADMIN,
   createFakeApi,
+  OWNER,
   VIEWER,
 } from "./testing/fake-api.ts";
 import { settle } from "./testing/render.tsx";
@@ -382,6 +386,79 @@ describe("settings", () => {
         }),
       }),
     ]);
+  });
+
+  test("a viewer does not see submission errors from drafts they cannot edit", async () => {
+    const api = createFakeApi();
+    api.userId = OWNER;
+    await renderAccount(OWNER, { api });
+    await openTab("Settings");
+
+    const name = screen.getByRole("textbox", {
+      name: "Billing account name",
+    }) as HTMLInputElement;
+    const topUp = screen.getByRole("switch", { name: "Automatic top-up" });
+    const threshold = screen.getByRole("textbox", {
+      name: "Threshold (credits)",
+    }) as HTMLInputElement;
+    const amount = screen.getByRole("textbox", {
+      name: "Top-up amount (credits)",
+    }) as HTMLInputElement;
+    const cap = screen.getByRole("textbox", {
+      name: "Monthly cap (credits)",
+    }) as HTMLInputElement;
+    const alert = screen.getByRole("textbox", {
+      name: "Alert threshold (credits)",
+    }) as HTMLInputElement;
+
+    await type(name, "Acme Labs");
+    await click(topUp);
+    await type(threshold, "20000");
+    await type(amount, "50000");
+    await type(cap, "200000");
+    await type(alert, "42000");
+
+    const failure = new ConnectError("internal", Code.Internal);
+    api.failNext.set("UpdateBillingAccount", failure);
+    api.failNext.set("UpdateAutoTopUpSettings", failure);
+    api.failNext.set("UpdateAlertSettings", failure);
+    for (const field of [name, threshold, alert]) {
+      await click(
+        within(field.closest("form")!).getByRole("button", { name: "Save" }),
+      );
+      await settle(60);
+    }
+    expect(
+      screen.getAllByText("Something went wrong. Try again."),
+    ).toHaveLength(3);
+    expect(name.value).toBe("Acme Labs");
+    expect(alert.value).toBe("42000");
+
+    await changeRoleAndRefetch(api, OWNER, BillingAccountRole.VIEWER);
+
+    expect(screen.getByText("Your role: Viewer")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByText("Something went wrong. Try again.")).toBeNull();
+    expect(name.disabled).toBe(true);
+    expect(name.value).toBe("Acme Robotics");
+    expect(topUp.getAttribute("aria-checked")).toBe("false");
+    expect(threshold.value).toBe("");
+    expect(amount.value).toBe("");
+    expect(cap.value).toBe("");
+    expect(alert.value).toBe("10000");
+    expect(
+      screen.getAllByText("Only owners and admins can change these settings.")
+        .length,
+    ).toBe(3);
+
+    await changeRoleAndRefetch(api, OWNER, BillingAccountRole.OWNER);
+
+    expect(name.value).toBe("Acme Labs");
+    expect(topUp.getAttribute("aria-checked")).toBe("true");
+    expect(threshold.value).toBe("20000");
+    expect(amount.value).toBe("50000");
+    expect(cap.value).toBe("200000");
+    expect(alert.value).toBe("42000");
   });
 
   test("a viewer sees the settings read-only", async () => {

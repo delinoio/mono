@@ -8,6 +8,8 @@ Los importes se expresan en micro-USD: 1 USD equivale a 1000000. La puerta de en
 
 En la consola, abra **Consumo**. La pestaña **Desglose** muestra el coste total, los tokens y las solicitudes de un periodo, así como la proporción de cada grupo. La pestaña **Registros de consumo** muestra una fila por solicitud. Las horas se muestran en su zona horaria local.
 
+En **Desglose**, un grupo cuyas solicitudes tienen todas la base `unknown` muestra **Sin precio** en lugar de `$0.00`. Un grupo que combina solicitudes sin precio y solicitudes con precio, así como **Gasto total** cuando existe alguna solicitud sin precio, se marcan como parciales. En **Solicitudes**, la traza de la solicitud muestra **Sin liquidar** en lugar de un coste hasta que se liquida la solicitud.
+
 En la CLI, `usage.get` devuelve los totales y `usage.list` devuelve los registros:
 
 ```bash
@@ -45,7 +47,7 @@ Para la entrada, la estimación utiliza el valor `BytesPerToken` de la ruta (4 b
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
-En las versiones posteriores a la 0.6.4, la puerta de enlace no estima una transmisión completada que no comunica el recuento de tokens. A menos que la ruta sea gratuita, la solicitud queda [pendiente de liquidación](#settle) y su base es `unknown` hasta que usted la liquide.
+En las versiones posteriores a la 0.6.4, la puerta de enlace no estima una transmisión completada que no comunica el recuento de tokens. A menos que la ruta sea gratuita, la solicitud queda [pendiente de liquidación](#settle) y su base es `unknown` hasta que usted la liquide. En las transmisiones en matriz JSON de `:streamGenerateContent` de Gemini, la puerta de enlace liquida el uso a partir del resumen acumulado final de `usageMetadata` cuando la matriz termina con un motivo de finalización o de bloqueo y no contiene ningún elemento de error.
 
 Los recuentos de entrada y salida incluyen los tokens en caché y los de razonamiento. `CacheWrite` indica los tokens que el proveedor escribió en su caché. Si ni la ruta ni el [catálogo de modelos](/es/guide/gateway/providers#models) tienen `CachedUSD` o `CacheWriteUSD`, la puerta de enlace aplica a esos tokens el precio de entrada normal. Las [escrituras en caché de Anthropic](/es/guide/gateway/routing#price-tiers) son una excepción: cuestan más, según su duración. Sin `ReasoningUSD`, aplica el precio de salida.
 

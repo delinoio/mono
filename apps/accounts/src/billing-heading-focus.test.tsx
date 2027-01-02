@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   act,
   cleanup,
@@ -41,6 +42,42 @@ async function openAccount() {
 
 function accountHeading() {
   return screen.findByRole("heading", { name: ACCOUNT_NAME, level: 1 });
+}
+
+const TABBABLE_SELECTOR = [
+  "a[href]",
+  "button",
+  "input:not([type='hidden'])",
+  "select",
+  "textarea",
+  "summary",
+  "[tabindex]",
+].join(",");
+
+async function pressTab() {
+  const active = document.activeElement;
+  const stops = Array.from(
+    document.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR),
+  ).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.hasAttribute("disabled") &&
+      !element.closest("[hidden], [inert], [aria-hidden='true']"),
+  );
+  const next =
+    stops.find(
+      (element) =>
+        active instanceof Node &&
+        (active.compareDocumentPosition(element) &
+          Node.DOCUMENT_POSITION_FOLLOWING) !==
+          0,
+    ) ??
+    stops[0] ??
+    document.body;
+  await act(async () => {
+    next.focus();
+  });
+  return next;
 }
 
 describe("billing account heading focus", () => {
@@ -230,5 +267,87 @@ describe("billing account heading focus", () => {
       level: 1,
     });
     await waitFor(() => expect(document.activeElement).toBe(previousHeading));
+  });
+
+  test("moves focus to the loaded heading when a successful retry replaces the focused Try again action", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 39);
+    const last = [...api.accounts.values()].at(-1)!;
+    last.balance = 0n;
+    last.grants = [];
+    last.ledger = [];
+    last.linked = [];
+    last.invoices = [];
+    last.usage = [];
+    api.failNext.set(
+      "GetBillingAccount",
+      new ConnectError("invalid account request", Code.InvalidArgument),
+    );
+    renderApp("/billing", { api });
+
+    const link = await screen.findByRole("link", {
+      name: new RegExp(last.name),
+    });
+    link.focus();
+    await act(async () => {
+      fireEvent.click(link);
+    });
+    const retry = await screen.findByRole<HTMLButtonElement>("button", {
+      name: "Try again",
+    });
+    await act(async () => retry.focus());
+    expect(document.activeElement).toBe(retry);
+
+    // A browser activates a focused button with Enter by dispatching click.
+    await act(async () => {
+      fireEvent.keyDown(retry, { key: "Enter" });
+      fireEvent.click(retry);
+    });
+    const heading = await screen.findByRole("heading", {
+      name: last.name,
+      level: 1,
+    });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+
+    const next = await pressTab();
+    expect(screen.getByRole("main").contains(next)).toBe(true);
+  });
+
+  test("keeps focus on another control while a recovery retry succeeds", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 39);
+    const last = [...api.accounts.values()].at(-1)!;
+    api.failNext.set(
+      "GetBillingAccount",
+      new ConnectError("invalid account request", Code.InvalidArgument),
+    );
+    renderApp("/billing", { api });
+
+    const link = await screen.findByRole("link", {
+      name: new RegExp(last.name),
+    });
+    link.focus();
+    await act(async () => {
+      fireEvent.click(link);
+    });
+    const retry = await screen.findByRole<HTMLButtonElement>("button", {
+      name: "Try again",
+    });
+    const held = deferNextCall(api, "GetBillingAccount");
+    await act(async () => retry.focus());
+    await act(async () => {
+      fireEvent.keyDown(retry, { key: "Enter" });
+      fireEvent.click(retry);
+    });
+    const language = screen.getByRole("combobox", { name: "Language" });
+    await act(async () => language.focus());
+    try {
+      await act(async () => held.release());
+    } finally {
+      held.release();
+    }
+    await screen.findByRole("heading", { name: last.name, level: 1 });
+    await settle();
+    expect(document.activeElement).toBe(language);
   });
 });

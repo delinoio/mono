@@ -12,13 +12,13 @@ Para alterar provedores e chaves de provedor, você precisa da permissão `manag
 2. Pesquise o provedor. Se o provedor tiver valores de configuração padrão, serão exibidos a URL base e o botão **Usar predefinição**. Para as outras entradas, selecione **Configurar manualmente**.
 3. Confira os valores e altere-os se necessário:
 
-   | Campo                                                 | Significado                                                                                                                                  |
-   | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-   | **Nome**                                              | O nome que as rotas usam. Não pode conter `/`.                                                                                               |
-   | **URL base**                                          | A origem da API, sem o caminho da operação. Por exemplo, `https://api.openai.com`.                                                           |
-   | **Provedor auto-hospedado**                           | Marca o provedor como local. Apenas [aliases exclusivamente locais](/pt-BR/guide/gateway/routing#local-only) e políticas usam essa marcação. |
-   | **Exigir uma chave de provedor**                      | Recusa rotas que não tenham uma chave de provedor.                                                                                           |
-   | **Caminhos de API permitidos, separados por vírgula** | As operações que o gateway pode enviar a esse provedor.                                                                                      |
+   | Campo                                                 | Significado                                                                                                                                           |
+   | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | **Nome**                                              | O nome que as rotas usam. Não pode conter `/`.                                                                                                        |
+   | **URL base**                                          | A origem da API, sem o caminho da operação. Por exemplo, `https://api.openai.com`.                                                                    |
+   | **Provedor auto-hospedado**                           | Marca o provedor como local. Apenas [aliases exclusivamente locais](/pt-BR/guide/gateway/routing#local-only) e políticas verificam essa configuração. |
+   | **Exigir uma chave de provedor**                      | Recusa rotas que não tenham uma chave de provedor.                                                                                                    |
+   | **Caminhos de API permitidos, separados por vírgula** | As operações que o gateway pode enviar a esse provedor.                                                                                               |
 
 4. Selecione **Adicionar provedor**.
 
@@ -216,7 +216,7 @@ O gateway nunca marca uma rota como gratuita só porque o preço no catálogo é
 
 Um modelo pode ter uma data de desativação e um substituto. A partir dessa data, o gateway recusa o modelo com o motivo `retired_model`.
 
-Abra a aba **Próximas descontinuações** ou use `model.retirements` com `{"Days":90}`. O resultado mostra os aliases que usam cada modelo, as chaves que podem chamá-lo e as solicitações dos últimos 30 dias. Uma [regra de alerta](/pt-BR/guide/gateway/monitoring#alerts) pode enviar um webhook antes da data.
+Abra a aba **Próximas descontinuações** ou use `model.retirements` com `{"Days":90}`. O resultado mostra os aliases que usam cada modelo, as solicitações dos últimos 30 dias e duas listas separadas de chaves: `RecentKeys` para chaves que chamaram o modelo nos últimos 30 dias (incluindo chaves revogadas) e `PotentialKeys` para chaves ativas cujas concessões estáticas atuais permitem uma rota configurada. Uma [regra de alerta](/pt-BR/guide/gateway/monitoring#alerts) pode enviar um webhook antes da data.
 
 ## Usar um provedor simulado {#mock}
 

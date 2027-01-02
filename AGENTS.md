@@ -1,6 +1,10 @@
 # Repository instructions
 
-Checks enforce the repository rules that a program can decide. Before you finish, run `pnpm check:changed`. It runs `scripts/ci/repository-rules.mjs` and the CI validation that your change selects (formatting, Go, Rust, workspace packages, CI scripts, workflows). Fix what it reports.
+## Task scope
+
+- When asked to identify, organize or register work, do not perform that work unless the user explicitly requests it.
+- Run `pnpm check:changed` for implementation changes. For documentation-only changes, run only documentation checks.
+- Fix failures caused by your changes. Report unrelated failures without changing unrelated code. Never expand the task just to make CI pass.
 
 ## Threads
 
@@ -43,4 +47,5 @@ Checks enforce the repository rules that a program can decide. Before you finish
 
 ## Issues
 
-- Track development work in <https://linear.app/delinoio/team/ENG>. File issues created by automated processes in <https://linear.app/delinoio/team/AI>. Use GitHub Issues for customer support only. Write issues in English and follow [the issue tracker contract](docs/repository-issue-tracker-contract.md) for titles and sections.
+- Keep pending work out of repository documentation. File each task, follow-up or outstanding verification in <https://linear.app/delinoio/team/PLAN>. Keep requirements and repeatable procedures in the owning contracts.
+- Track other development work in <https://linear.app/delinoio/team/ENG>. File issues created by automated processes in <https://linear.app/delinoio/team/AI>. Use GitHub Issues for customer support only. Write issues in English and follow [the issue tracker contract](docs/repository-issue-tracker-contract.md) for titles and sections.

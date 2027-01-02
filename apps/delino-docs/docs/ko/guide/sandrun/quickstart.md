@@ -6,7 +6,7 @@
 
 다음 항목이 필요합니다.
 
-- 온라인 상태인 Linux 기기가 있는 OwnSand 조직. 기기에 Linux 기본 이미지가 있어야 하고, 기기의 한도가 vCPU 2개, 메모리 2048MiB, 디스크 10GiB를 허용해야 합니다. [OwnSand 빠른 시작](/ko/guide/ownsand/quickstart)에서 기기를 추가하고 결제 계정을 연결하는 방법을 설명합니다.
+- 온라인 상태인 Linux 기기가 있는 OwnSand 조직. 기기에 Linux 기본 이미지가 있어야 하고, 기기의 한도가 vCPU 2개, 메모리 2048 MiB, 디스크 10 GiB를 허용해야 합니다. [OwnSand 빠른 시작](/ko/guide/ownsand/quickstart)에서 기기를 추가하고 결제 계정을 연결하는 방법을 설명합니다.
 - 해당 조직의 SandRun 관리자 권한.
 - 컴퓨터에 설치된 `git`.
 
@@ -24,8 +24,8 @@ SandRun은 같은 조직의 OwnSand 기기를 사용합니다. SandRun에 OwnSan
 
 ## 3. 러너 프로필 생성
 
-1. **러너 프로필**을 열고 **러너 프로필 만들기**를 선택합니다.
-2. 다음 값을 입력하고 나머지 항목은 기본값으로 유지합니다.
+1. **러너 프로필**을 열고 **러너 프로필 만들기**를 선택하세요.
+2. 다음 값을 입력하고 나머지 항목은 기본값으로 유지하세요.
 
    | 필드                  | 값                                  |
    | --------------------- | ----------------------------------- |
@@ -38,15 +38,15 @@ SandRun은 같은 조직의 OwnSand 기기를 사용합니다. SandRun에 OwnSan
    | **메모리(MiB)**       | `2048`                              |
    | **디스크(GiB)**       | `10`                                |
 
-3. **프로필 만들기**를 선택합니다.
+3. **프로필 만들기**를 선택하세요.
 
 OwnSand의 Linux 기본 이미지에는 BusyBox의 기본 명령만 있습니다. 이 가이드를 따라 하기에는 충분하지만, 실제 작업에는 [더 큰 이미지를 빌드하세요](/ko/guide/sandrun/images).
 
 ## 4. 개인 API 키 생성
 
-1. **API 키**를 열고 **API 키 만들기**를 선택합니다.
-2. 이름을 입력하고 **만료 기간**에서 기간을 선택한 다음 **키 만들기**를 선택합니다.
-3. 키를 복사합니다. 콘솔은 키를 한 번만 보여 줍니다. 키는 `sandrun_`으로 시작합니다.
+1. **API 키**를 열고 **API 키 만들기**를 선택하세요.
+2. 이름을 입력하고 **만료 기간**에서 기간을 선택한 다음 **키 만들기**를 선택하세요.
+3. 키를 복사하세요. 콘솔은 키를 한 번만 보여 줍니다. 키는 `sandrun_`으로 시작합니다.
 
 ## 5. CLI 설치
 
@@ -94,21 +94,21 @@ delino sandrun org use <organization-id>
 
 ## 7. 명령 실행
 
-1. 개발 세션용 프로필 목록을 조회합니다. 출력에 `linux-dev`가 있습니다.
+1. 개발 세션용 프로필 목록을 조회하세요. 출력에 `linux-dev`가 있습니다.
 
    ```sh
    delino sandrun session profiles
    ```
 
-2. 개발 세션을 생성하고 실행될 때까지 기다립니다.
+2. 개발 세션을 생성하고 실행될 때까지 기다리세요.
 
    ```sh
    delino sandrun session create --wait 10m linux-dev
    ```
 
-   명령은 세션 정보를 출력합니다. 상태는 `REQUEST_STATE_RUNNING`입니다. `dev_session_id` 값을 복사합니다.
+   명령은 세션 정보를 출력합니다. 상태는 `REQUEST_STATE_RUNNING`입니다. `dev_session_id` 값을 복사하세요.
 
-3. Git 저장소의 디렉터리를 열고 그 안의 파일을 세션으로 복사합니다.
+3. Git 저장소의 디렉터리를 열고 그 안의 파일을 세션으로 복사하세요.
 
    ```sh
    delino sandrun session sync <session-id>
@@ -116,13 +116,13 @@ delino sandrun org use <organization-id>
 
    출력의 마지막 줄에 파일 수가 표시됩니다. 예: `Uploaded 12, deleted 0 and skipped 0 files; sent 40960 bytes.`
 
-4. 명령을 실행합니다. 명령은 워크스페이스에서 시작하므로 내 파일 목록이 나옵니다.
+4. 명령을 실행하세요. 명령은 워크스페이스에서 시작하므로 내 파일 목록이 나옵니다.
 
    ```sh
    delino sandrun session exec <session-id> -- ls -l
    ```
 
-5. 세션을 삭제합니다.
+5. 세션을 삭제하세요.
 
    ```sh
    delino sandrun session delete <session-id>

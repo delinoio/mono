@@ -212,6 +212,103 @@ describe("account management pages", () => {
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
   });
 
+  test("Profile: clears a rejected replacement's error after saving the earlier photo", async () => {
+    rs.spyOn(HTMLImageElement.prototype, "decode").mockResolvedValue();
+    using successToast = rs.spyOn(toast, "success");
+    const api = createFakeApi();
+    renderApp("/account", { api });
+
+    await screen.findByRole("button", { name: "Upload photo" });
+    const fileInput = document.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+
+    const small = new File([new Uint8Array([137, 80, 78, 71])], "small.png", {
+      type: "image/png",
+    });
+    fireEvent.change(fileInput, { target: { files: [small] } });
+    expect(await screen.findByRole("button", { name: "Remove" })).toBeTruthy();
+    const preview = screen
+      .getByAltText("Profile photo of Alex Kim")
+      .getAttribute("src");
+    expect(preview).toMatch(/^data:image\/png;base64,/);
+
+    fireEvent.change(fileInput, {
+      target: {
+        files: [new File(["plain text"], "note.txt", { type: "text/plain" })],
+      },
+    });
+    expect(
+      await screen.findByText("Choose a PNG, JPG, or WebP image."),
+    ).toBeTruthy();
+    expect(
+      screen.getByAltText("Profile photo of Alex Kim").getAttribute("src"),
+    ).toBe(preview);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => {
+      expect(api.accountProfile.avatarUrl).toBe(preview);
+    });
+    await waitFor(() => {
+      expect(successToast).toHaveBeenCalledWith("Profile saved.");
+    });
+    expect(screen.queryByText("Choose a PNG, JPG, or WebP image.")).toBeNull();
+    const updates = api.calls.filter(
+      ({ method }) => method === "UpdateProfile",
+    );
+    expect(updates).toHaveLength(1);
+    expect(updates[0]!.request.avatarUrl).toBe(preview);
+  });
+
+  test("Profile: keeps a photo error from a selection made while a save is pending", async () => {
+    rs.spyOn(HTMLImageElement.prototype, "decode").mockResolvedValue();
+    const api = createFakeApi();
+    let release: () => void = () => {};
+    api.gates.set(
+      "UpdateProfile",
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    renderApp("/account", { api });
+
+    await screen.findByRole("button", { name: "Upload photo" });
+    const fileInput = document.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+
+    fireEvent.change(fileInput, {
+      target: {
+        files: [new File(["first"], "first.txt", { type: "text/plain" })],
+      },
+    });
+    expect(
+      await screen.findByText("Choose a PNG, JPG, or WebP image."),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => {
+      expect(api.calls.some(({ method }) => method === "UpdateProfile")).toBe(
+        true,
+      );
+    });
+    fireEvent.change(fileInput, {
+      target: {
+        files: [new File(["second"], "second.gif", { type: "image/gif" })],
+      },
+    });
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => {
+      expect(
+        api.calls.filter(({ method }) => method === "GetProfile"),
+      ).toHaveLength(2);
+    });
+    await settle();
+    expect(screen.getByText("Choose a PNG, JPG, or WebP image.")).toBeTruthy();
+  });
+
   describe("Profile: overlapping photo reads", () => {
     const firstPhoto = new File(["first"], "first.png", { type: "image/png" });
     const secondPhoto = new File(["second"], "second.png", {
@@ -425,6 +522,49 @@ describe("account management pages", () => {
     await settle();
     expect(api.accountProfile.displayName).toBe("New name");
     expect(nameInput.value).toBe("New name");
+  });
+
+  test("Profile: brings the first rejected field into view and focuses it without saving", async () => {
+    const api = createFakeApi();
+    renderApp("/account", { api });
+
+    const nameInput = (await screen.findByLabelText(
+      "Display name",
+    )) as HTMLInputElement;
+    const nameScroll = rs.fn();
+    nameInput.scrollIntoView = nameScroll;
+    fireEvent.change(nameInput, { target: { value: "   " } });
+    const save = screen.getByRole("button", { name: "Save changes" });
+    fireEvent.click(save);
+
+    expect(await screen.findByText("Enter a name.")).toBeTruthy();
+    expect(nameInput.getAttribute("aria-invalid")).toBe("true");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(nameInput);
+    });
+    expect(nameScroll).toHaveBeenCalledWith({ block: "center" });
+
+    fireEvent.change(nameInput, { target: { value: "Alex Kim" } });
+    const usernameInput = (await screen.findByLabelText(
+      "Username",
+    )) as HTMLInputElement;
+    const usernameScroll = rs.fn();
+    usernameInput.scrollIntoView = usernameScroll;
+    fireEvent.change(usernameInput, { target: { value: "Bad Name!" } });
+    fireEvent.click(save);
+
+    expect(
+      await screen.findByText(/Use 3 to 32 lowercase letters/i),
+    ).toBeTruthy();
+    expect(usernameInput.getAttribute("aria-invalid")).toBe("true");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(usernameInput);
+    });
+    expect(usernameScroll).toHaveBeenCalledWith({ block: "center" });
+    expect(nameScroll).toHaveBeenCalledTimes(1);
+    expect(
+      api.calls.filter(({ method }) => method === "UpdateProfile"),
+    ).toHaveLength(0);
   });
 
   test("Profile: visible field errors change language without a new submission and clear on edit", async () => {
@@ -1866,11 +2006,11 @@ describe("account management pages", () => {
     expect(window.location.pathname).toBe("/account/danger");
   });
 
-  test("Sidebar navigation names the personal account sections without billing wording", async () => {
+  test("Sidebar navigation names the accounts navigation landmark", async () => {
     renderApp("/account");
     await screen.findByRole("heading", { name: "Profile", level: 1 });
 
-    const nav = screen.getByRole("navigation", { name: "Account sections" });
+    const nav = screen.getByRole("navigation", { name: "Accounts navigation" });
     expect(within(nav).getByRole("link", { name: "Profile" })).toBeTruthy();
     expect(
       screen.queryByRole("navigation", { name: "Billing account sections" }),

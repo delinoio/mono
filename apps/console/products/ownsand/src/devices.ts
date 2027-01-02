@@ -39,7 +39,7 @@ import { uniqueRows } from "../../../src/shared/pagination.ts";
  * even while their next read is pending or fails. A detail or list read that
  * does not hold the device keeps the cache as it is.
  */
-export function removeDeviceFromInventory(
+function removeDeviceFromInventory(
   queryClient: QueryClient,
   transport: Transport,
   organizationId: string,

@@ -62,7 +62,7 @@ export const SIGN_IN_NOT_CONFIGURED =
   "signIn.notConfigured" satisfies MessageKey;
 
 /** Path of the sign-in callback route. */
-export const CALLBACK_PATH = "/callback";
+const CALLBACK_PATH = "/callback";
 
 /** The auth state of a build without a Logto registration. */
 export const NOT_CONFIGURED: Auth = {
@@ -233,7 +233,7 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
 }
 
 /** The fake user of the mock API. */
-export const MOCK_USER_ID = "mock-user-owner";
+const MOCK_USER_ID = "mock-user-owner";
 
 /**
  * The sign-in of the mock API (development server and end-to-end suite

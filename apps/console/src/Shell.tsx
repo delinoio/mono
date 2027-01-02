@@ -46,7 +46,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "delino-ui/menu";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
   access,
   organizationPath,
@@ -64,6 +64,13 @@ export {
 
 export const ACCOUNTS_ORIGIN = "https://accounts.delino.io";
 export const ACCOUNTS_BILLING_URL = `${ACCOUNTS_ORIGIN}/billing`;
+
+function productActivationDescriptionId(
+  scope: "menu" | "sidebar",
+  path: ProductEntry["path"],
+) {
+  return `console-${scope}-product-activation-${path}`;
+}
 
 function timestampDate(timestamp: Timestamp | undefined): Date | undefined {
   if (!timestamp) return undefined;
@@ -112,7 +119,7 @@ export function userInitials(userId: string): string {
   return "?";
 }
 
-export function ChevronDownIcon() {
+function ChevronDownIcon() {
   return <DelinoChevronDownIcon className="console-chevron" />;
 }
 
@@ -120,7 +127,7 @@ export function ExternalArrowIcon() {
   return <ExternalLinkIcon size={13} />;
 }
 
-export function OrgKindIcon({ kind }: { kind: OrganizationKind }) {
+function OrgKindIcon({ kind }: { kind: OrganizationKind }) {
   return kind === OrganizationKind.PERSONAL ? (
     <OrgPersonalIcon size={15} />
   ) : (
@@ -128,7 +135,7 @@ export function OrgKindIcon({ kind }: { kind: OrganizationKind }) {
   );
 }
 
-export function NavIcon({
+function NavIcon({
   kind,
 }: {
   kind: "overview" | "members" | "permissions" | "billing";
@@ -161,11 +168,11 @@ export function PlusIcon() {
   return <DelinoPlusIcon size={14} />;
 }
 
-export function MoreHorizontalIcon() {
+function MoreHorizontalIcon() {
   return <DelinoMoreHorizontalIcon />;
 }
 
-export function LanguageSelect({
+function LanguageSelect({
   showLabel = false,
   failedLanguage,
   onLanguageChange,
@@ -204,7 +211,7 @@ const CREATE_ORG_VALUE = "__create_organization__";
 const PRODUCT_OVERVIEW_VALUE = "__overview__";
 const PRODUCT_SETTINGS_VALUE = "__settings__";
 
-export interface ConsoleTopBarProps {
+interface ConsoleTopBarProps {
   onHomeClick?: typeof followConsoleLink;
   organizations?: readonly Organization[];
   currentOrg?: Organization;
@@ -498,39 +505,42 @@ export function ConsoleTopBar({
                         const active = currentOrg.activations.some(
                           (entry) => entry.product === item.product,
                         );
+                        const current = item.path === selectedProduct.path;
+                        const activationId = productActivationDescriptionId(
+                          "menu",
+                          item.path,
+                        );
                         return (
-                          <MenuItem
-                            key={item.path}
-                            value={item.path}
-                            data-current={
-                              item.path === selectedProduct.path
-                                ? ""
-                                : undefined
-                            }
-                            aria-current={
-                              item.path === selectedProduct.path
-                                ? "true"
-                                : undefined
-                            }
-                          >
-                            <span className="console-menu-product-row">
-                              <DelinoLogoMark product={item.path} size={18} />
-                              <span className="console-menu-product-name">
-                                {item.name}
+                          <Fragment key={item.path}>
+                            <MenuItem
+                              value={item.path}
+                              data-current={current ? "" : undefined}
+                              aria-current={current ? "true" : undefined}
+                              aria-describedby={activationId}
+                            >
+                              <span className="console-menu-product-row">
+                                <DelinoLogoMark product={item.path} size={18} />
+                                <span className="console-menu-product-name">
+                                  {item.name}
+                                </span>
+                                {current ? (
+                                  <span
+                                    className="console-menu-current-dot"
+                                    aria-hidden="true"
+                                  />
+                                ) : null}
+                                {active ? (
+                                  <span
+                                    className="console-active-dot"
+                                    aria-hidden="true"
+                                  />
+                                ) : null}
                               </span>
-                              {item.path === selectedProduct.path ? (
-                                <span
-                                  className="console-menu-current-dot"
-                                  aria-hidden="true"
-                                />
-                              ) : active ? (
-                                <span
-                                  className="console-active-dot"
-                                  aria-hidden="true"
-                                />
-                              ) : null}
+                            </MenuItem>
+                            <span id={activationId} className="visually-hidden">
+                              {t(active ? "active" : "notActivated")}
                             </span>
-                          </MenuItem>
+                          </Fragment>
                         );
                       })}
                     </MenuGroup>
@@ -652,7 +662,7 @@ export function ConsoleTopBar({
   );
 }
 
-export interface ConsoleSidebarProps {
+interface ConsoleSidebarProps {
   org: Organization;
   activeSection:
     | "overview"
@@ -729,6 +739,10 @@ export function ConsoleSidebar({
             const activated = org.activations.some(
               (entry) => entry.product === item.product,
             );
+            const activationId = productActivationDescriptionId(
+              "sidebar",
+              item.path,
+            );
             return (
               <li key={item.path}>
                 <a
@@ -737,6 +751,7 @@ export function ConsoleSidebar({
                   aria-current={
                     activeSection === item.path ? "page" : undefined
                   }
+                  aria-describedby={activationId}
                 >
                   <DelinoLogoMark product={item.path} size={18} />
                   <span className="console-sidebar-item-label">
@@ -746,6 +761,9 @@ export function ConsoleSidebar({
                     <span className="console-active-dot" aria-hidden="true" />
                   ) : null}
                 </a>
+                <span id={activationId} className="visually-hidden">
+                  {t(activated ? "active" : "notActivated")}
+                </span>
               </li>
             );
           })}

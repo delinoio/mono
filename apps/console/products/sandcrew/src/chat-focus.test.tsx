@@ -4,6 +4,7 @@ import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import type { Transport } from "@connectrpc/connect";
 import {
   AgentActivity,
+  type ContentBlockSchema,
   PermissionOptionKind,
   PermissionOutcome,
   StopReason,
@@ -232,6 +233,84 @@ function resourceToolUpdate(content: ToolContentInit[]): FixtureEvent {
     value: { toolCallId: RESOURCE_TOOL_ID, content: { items: content } },
   };
 }
+
+describe("footnotes in mixed messages", () => {
+  const agent = (
+    block: MessageInitShape<typeof ContentBlockSchema>["block"],
+  ): FixtureEvent => ({
+    case: "agentMessageChunk",
+    value: { content: { block } },
+  });
+  const text = (value: string) => agent({ case: "text", value });
+  const turn: FixtureEvent = {
+    case: "userMessageChunk",
+    value: { content: { block: { case: "text", value: "Next" } } },
+  };
+  const history = [
+    text("Adjacent[^n]"),
+    text("\n\n[^n]: First note"),
+    turn,
+    text("Resource[^n] and [analysis][r]"),
+    agent({
+      case: "resourceLink",
+      value: { name: "Report", uri: "https://example.com/report" },
+    }),
+    text("\n\n[^n]: Second note\n\n[r]: https://example.com/analysis"),
+    turn,
+    text("Unsupported[^n]"),
+    agent({ case: "unsupported", value: '{"example":1}' }),
+  ];
+  const last = text("\n\n[^n]: Third note");
+
+  for (const live of [true, false]) {
+    test(`links notes within their message during ${live ? "streaming" : "replay"}`, async () => {
+      const { transport, sessionId, deliver } = focusTransport(
+        live ? history : [...history, last],
+      );
+      renderConsole(sessionPath(MOCK_IDS.acme, sessionId), { transport });
+      const messages = await screen.findAllByRole("article", {
+        name: "Agent message",
+      });
+      expect(messages).toHaveLength(3);
+      const disclosure = within(messages[2]!).getByRole("button", {
+        name: "Content that the console cannot show",
+      });
+      fireEvent.click(disclosure);
+      disclosure.focus();
+      if (live) {
+        expect(messages[2]!.textContent).toContain("Unsupported[^n]");
+        await act(async () => deliver(last));
+        await waitFor(() =>
+          expect(messages[2]!.textContent).toContain("Third note"),
+        );
+      }
+      expect(document.activeElement).toBe(disclosure);
+      expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+      for (const [index, message] of messages.entries()) {
+        const refs = message.querySelectorAll("a[data-footnote-ref]");
+        const returns = message.querySelectorAll("a[data-footnote-backref]");
+        expect(refs).toHaveLength(1);
+        expect(returns).toHaveLength(1);
+        const note = message.querySelector(".footnotes li")!;
+        expect(note.textContent).toContain(
+          ["First note", "Second note", "Third note"][index],
+        );
+        expect(
+          document.getElementById(refs[0]!.getAttribute("href")!.slice(1)),
+        ).toBe(note);
+        expect(
+          document.getElementById(returns[0]!.getAttribute("href")!.slice(1)),
+        ).toBe(refs[0]);
+      }
+      for (const name of ["Report", "analysis"]) {
+        const link = within(messages[1]!).getByRole("link", { name });
+        expect(link.getAttribute("href")).toBe(
+          `https://example.com/${name.toLowerCase()}`,
+        );
+      }
+    });
+  }
+});
 
 describe("focus after a streamed update removes the active chat control", () => {
   test("moves focus to the permission row when a cancellation removes its choices", async () => {

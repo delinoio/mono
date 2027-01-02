@@ -1837,6 +1837,12 @@ export function createMockTransport(): Transport {
           "ownsand-e2e-create-attempts",
           String(createAttempts),
         );
+        if (createResponse === "invalid") {
+          throw new ConnectError(
+            "Change the team label.",
+            Code.InvalidArgument,
+          );
+        }
         const response = await base.unary(
           method,
           signal,

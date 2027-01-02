@@ -276,7 +276,7 @@ describe("balance refresh after an accepted manual top-up", () => {
     const dialog = await openTopUp();
     await submit(dialog);
     const nav = screen.getByRole("navigation", {
-      name: "Billing account sections",
+      name: "Accounts navigation",
     });
 
     await act(async () => {

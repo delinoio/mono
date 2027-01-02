@@ -63,7 +63,7 @@ export function PageHeader({
 }
 
 /** Shows a failed action in a toast. */
-export function toastError(error: unknown, t: Translate): void {
+function toastError(error: unknown, t: Translate): void {
   toast.error(errorMessageWithCode(error, t));
 }
 
@@ -534,8 +534,6 @@ export function StateBadge({
 }) {
   return <Badge variant={tone}>{text}</Badge>;
 }
-
-export type { DialogOpening };
 
 /**
  * An explicit confirmation step for a destructive action. The cancel

@@ -625,7 +625,7 @@ function OwnerChat({ session }: { session: Session }) {
 }
 
 /** The banner of the states in which the agent cannot answer at once. */
-export function StateBanner({
+function StateBanner({
   session,
   onResume,
 }: {
@@ -801,7 +801,10 @@ export function TranscriptView({
     for (const item of pending) announced.add(item.key);
     const latest = fresh.at(-1);
     if (latest === undefined) return;
-    const subject = latest.toolTitle || t("chat.permission.aToolCall");
+    const subject =
+      latest.toolTitle.trim() !== ""
+        ? latest.toolTitle
+        : t("chat.permission.aToolCall");
     setPermissionAnnouncement((current) => ({
       id: (current?.id ?? 0) + 1,
       text: t("chat.permission.asks", { subject }),
@@ -812,6 +815,25 @@ export function TranscriptView({
   // view only then, so a user who scrolled away keeps their position.
   const ownFollowing = useRef(true);
   const following = followingRef ?? ownFollowing;
+  // Compact code blocks cap their height and scroll on their own, so new
+  // streamed lines can arrive below the visible pane while the outer
+  // transcript stays at its end. Track whether each pane is at its end to
+  // keep those lines visible; a reader who scrolls back in a pane keeps its
+  // position until they return to its end.
+  const codePaneFollowing = useRef(new WeakMap<HTMLElement, boolean>());
+  const onCodePaneScroll = useCallback((event: Event) => {
+    const pane = event.target;
+    if (
+      !(pane instanceof HTMLElement) ||
+      !pane.classList.contains("code-block")
+    ) {
+      return;
+    }
+    codePaneFollowing.current.set(
+      pane,
+      pane.scrollHeight - pane.scrollTop - pane.clientHeight <= FOLLOW_SLACK_PX,
+    );
+  }, []);
   const composerHeight = useCallback(
     () => composerRef?.current?.getBoundingClientRect().height ?? 0,
     [composerRef],
@@ -822,6 +844,25 @@ export function TranscriptView({
     marker.style.scrollMarginBlockEnd = `${composerHeight()}px`;
     marker.scrollIntoView?.({ block: "end" });
   }, [composerHeight]);
+  const followCodePanes = useCallback(() => {
+    if (!loaded) return;
+    const section = chat.current;
+    if (!section) return;
+    const transcriptFollowing = following.current;
+    for (const pane of section.querySelectorAll<HTMLElement>(".code-block")) {
+      let paneFollowing = codePaneFollowing.current.get(pane);
+      if (paneFollowing === undefined) {
+        // A pane that appears with more lines than its height limit starts at
+        // its top, so it must keep that reading position rather than jump.
+        paneFollowing =
+          pane.scrollHeight - pane.scrollTop - pane.clientHeight <=
+          FOLLOW_SLACK_PX;
+        codePaneFollowing.current.set(pane, paneFollowing);
+      }
+      if (!transcriptFollowing || !paneFollowing) continue;
+      pane.scrollTop = Math.max(0, pane.scrollHeight - pane.clientHeight);
+    }
+  }, [following, loaded]);
   useEffect(() => {
     const onScroll = () => {
       const marker = end.current;
@@ -830,9 +871,11 @@ export function TranscriptView({
       const viewportBottom = viewport
         ? viewport.offsetTop + viewport.height
         : window.innerHeight;
+      const wasFollowing = following.current;
       following.current =
         marker.getBoundingClientRect().top <=
         viewportBottom - composerHeight() + FOLLOW_SLACK_PX;
+      if (!wasFollowing && following.current) followCodePanes();
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     const viewport = window.visualViewport;
@@ -847,7 +890,13 @@ export function TranscriptView({
       viewport?.removeEventListener("scroll", onScroll);
       resize?.disconnect();
     };
-  }, [composerRef, composerHeight, followEnd]);
+  }, [composerRef, composerHeight, followCodePanes, following, followEnd]);
+  useEffect(() => {
+    const section = chat.current;
+    if (!loaded || !section) return;
+    section.addEventListener("scroll", onCodePaneScroll, true);
+    return () => section.removeEventListener("scroll", onCodePaneScroll, true);
+  }, [loaded, onCodePaneScroll]);
   // Content can grow without a React update, for example when a Markdown
   // image finishes loading. Follow that growth too; followEnd keeps the
   // position of a reader who scrolled away.
@@ -861,6 +910,9 @@ export function TranscriptView({
   useLayoutEffect(() => {
     followEnd();
   }, [followEnd, loaded, noticeKey, transcript]);
+  useLayoutEffect(() => {
+    followCodePanes();
+  }, [followCodePanes, loaded, transcript]);
   return (
     // Keep the notice at the same tree position across the loading, error and
     // loaded branches so a recovery action that mounts while the transcript
@@ -1504,9 +1556,12 @@ function SessionOptionsDialog({
   const permissionMode =
     (historyLoaded ? transcript.permissionMode : undefined) ??
     session.permissionMode;
-  const paused =
-    session.state === SessionState.PAUSED ||
-    session.state === SessionState.PAUSING;
+  const paused = [
+    SessionState.PAUSING,
+    SessionState.PAUSED,
+    SessionState.RESUME_QUEUED,
+    SessionState.RESUMING,
+  ].includes(session.state);
   const pending = setMode.isPending || setOption.isPending;
   const error = setMode.error ?? setOption.error;
 

@@ -47,7 +47,7 @@ function isEmailDomain(domain: string): boolean {
   }
 }
 
-export type InvitationEmailCheck =
+type InvitationEmailCheck =
   { ok: true; value: string } | { ok: false; reason: "required" | "invalid" };
 
 /** Checks an invitation address like the Accounts API. */

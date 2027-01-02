@@ -2319,6 +2319,130 @@ describe("chat view", () => {
     await app.screenshot("tool-resource-links-320px");
   });
 
+  test("keeps unbroken tool output and terminal identifiers readable in expanded details", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    // Matches the mock API's seeded 187-character unbroken token.
+    const token = "O".repeat(187);
+    await browser.emulateMedia({ reducedMotion: "reduce" });
+    await openConsole({ app, screen }, "/");
+    await browser.evaluate(() => {
+      window.sessionStorage.setItem("sandcrew.mock-long-tool-output", "true");
+      return null;
+    });
+    await openConsole(
+      { app, screen },
+      `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+    );
+    const cases = [
+      {
+        title: "Plain Markdown output",
+        selector: ".disclosure-panel .markdown p",
+        scrolls: false,
+      },
+      {
+        title: "Terminal identifier",
+        selector: ".disclosure-panel .muted code",
+        scrolls: false,
+      },
+      {
+        title: "Resource title",
+        selector: ".disclosure-panel .resource-link",
+        scrolls: false,
+      },
+      {
+        title: "Fenced code",
+        selector: ".disclosure-panel .code-block",
+        scrolls: true,
+      },
+    ] as const;
+
+    for (const width of [320, 375, 1150]) {
+      await browser.setViewport({ width, height: 960 });
+      for (const { title, selector, scrolls } of cases) {
+        const tool = screen.getByRole("article", `Tool call: ${title}`);
+        const details = tool.getByRole("button", { name: "Input and output" });
+        await details.tap();
+        await expect(details).toHaveAttribute("aria-expanded", "true");
+
+        const layout = await browser.evaluate(
+          ({ title: toolTitle, selector: targetSelector }) => {
+            const article = document.querySelector(
+              `[aria-label="Tool call: ${toolTitle}"]`,
+            );
+            const panel = article?.querySelector(".disclosure-panel");
+            const target = article?.querySelector(targetSelector);
+            if (!article || !panel || !target) {
+              throw new Error(
+                `The expanded tool details of ${toolTitle} are not rendered`,
+              );
+            }
+            let clipLeft = 0;
+            let clipRight = window.innerWidth;
+            for (
+              let ancestor = target.parentElement;
+              ancestor !== null;
+              ancestor = ancestor.parentElement
+            ) {
+              if (getComputedStyle(ancestor).overflowX !== "visible") {
+                const bounds = ancestor.getBoundingClientRect();
+                clipLeft = Math.max(clipLeft, bounds.left);
+                clipRight = Math.min(clipRight, bounds.right);
+              }
+            }
+            const range = document.createRange();
+            range.selectNodeContents(target);
+            const lines = Array.from(range.getClientRects());
+            const targetBounds = target.getBoundingClientRect();
+            const panelBounds = panel.getBoundingClientRect();
+            return {
+              text: target.textContent ?? "",
+              lineCount: new Set(lines.map((line) => Math.round(line.top)))
+                .size,
+              textFitsClip: lines.every(
+                (line) =>
+                  line.left >= clipLeft - 0.5 && line.right <= clipRight + 0.5,
+              ),
+              targetFitsClip:
+                targetBounds.left >= clipLeft - 0.5 &&
+                targetBounds.right <= clipRight + 0.5,
+              panelFitsClip:
+                panelBounds.left >= clipLeft - 0.5 &&
+                panelBounds.right <= clipRight + 0.5,
+              panelOverflow: panel.scrollWidth - panel.clientWidth,
+              scrolls: target.scrollWidth > target.clientWidth,
+              overflowX: getComputedStyle(target).overflowX,
+              viewportWidth: window.innerWidth,
+              pageOverflow:
+                document.documentElement.scrollWidth -
+                document.documentElement.clientWidth,
+            };
+          },
+          { title, selector },
+        );
+
+        expect(layout.text).toContain(token);
+        expect(layout.viewportWidth).toBe(width);
+        expect(layout.pageOverflow).toBe(0);
+        expect(layout.panelOverflow).toBeLessThanOrEqual(0);
+        expect(layout.panelFitsClip).toBe(true);
+        expect(layout.targetFitsClip).toBe(true);
+        if (scrolls) {
+          expect(layout.scrolls).toBe(true);
+          expect(layout.overflowX).not.toBe("visible");
+        } else {
+          expect(layout.lineCount).toBeGreaterThan(1);
+          expect(layout.textFitsClip).toBe(true);
+        }
+
+        await details.tap();
+        await expect(details).toHaveAttribute("aria-expanded", "false");
+      }
+    }
+  });
+
   for (const width of [1150, 320]) {
     test(`keeps numbered Markdown list markers visible in messages and expanded tool output at ${width} px`, async ({
       app,
@@ -5139,7 +5263,7 @@ describe("settings", () => {
     await waitForDialogExit(browser);
     await expect(subscriptions.getByRole("listitem")).toHaveCount(0);
     await expect(
-      screen.getByText("No browser gets notifications"),
+      screen.getByText("No browsers receive notifications"),
     ).toBeVisible();
   });
 

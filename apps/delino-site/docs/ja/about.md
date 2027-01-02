@@ -19,7 +19,7 @@ Delino は、ユーザーが主導権を保ちながら、便利に使える AI 
 
 ## チームでの作業方法
 
-[Delino Console](https://console.delino.io) では、同じ組織内で製品を切り替えたり、SandRun のジョブを確認したりできます。[DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) でエージェントセッションを再開することも、[Delino CLI](https://docs.delino.io/guide/getting-started/downloads) を使ってターミナルから OwnSand サンドボックス、SandCrew セッション、SandFlow ワークフローを管理することもできます。
+[Delino Console](https://console.delino.io) では、同じ組織内で製品を切り替えたり、SandRun のジョブを確認したりできます。[DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) でエージェントセッションを再開することも、ターミナルから [Delino CLI](https://docs.delino.io/guide/getting-started/downloads) を使って OwnSand サンドボックスの管理や共有 MCP サーバーの実行を行うこともでき、CLI ログインが設定されている環境では SandCrew セッションや SandFlow ワークフローも管理できます。
 
 ## オープンソースとソースアベイラブルのコード
 

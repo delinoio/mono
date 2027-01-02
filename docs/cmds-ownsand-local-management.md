@@ -29,4 +29,4 @@ The enrollment token is a one-time secret. The service logs only stable result c
 
 ## Build and Test
 
-Run `go test ./cmds/ownsand-agent/...` on each platform. Verify first enrollment, retries with the same token, denial for a different local user, denial for a different organization, pause across service restart, continued execution of admitted work and cancellation of removal. Verify Windows pipe security and the launchd socket using real system services in the package acceptance tests.
+Run `go test ./cmds/ownsand-agent/...` on each platform. Native access checks require the Windows service or the launchd daemon.

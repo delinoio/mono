@@ -127,10 +127,7 @@ describe("billing Overview activation announcements", () => {
       expect(await liveTexts()).toContain(PENDING_MESSAGE);
       await app.screenshot(`activation-pending-${width}`);
 
-      const navigation = screen.getByRole(
-        "navigation",
-        "Billing account sections",
-      );
+      const navigation = screen.getByRole("navigation", "Accounts navigation");
       await navigation.getByRole("link", "Usage").focus();
       const focused = await browser.evaluate(() => ({
         tag: document.activeElement?.tagName ?? "",

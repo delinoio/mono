@@ -150,7 +150,7 @@ function SettingsForm({
         aria-labelledby={id}
       >
         {children}
-        {error !== undefined ? <ErrorNotice error={error} /> : null}
+        {editable && error !== undefined ? <ErrorNotice error={error} /> : null}
         {editable ? (
           <div className="actions">
             <Button

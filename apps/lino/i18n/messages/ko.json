@@ -174,5 +174,5 @@
   "settings.utc": "일일 집계는 UTC 기준 자정에 초기화됩니다.",
   "setup.console": "Delino Console 열기",
   "share.review": "공유된 항목을 {account}에 저장하시겠습니까?",
-  "share.discard": "이 iPhone에서 공유된 항목을 삭제하시겠습니까?"
+  "share.discard": "이 iPhone에서 공유된 대기 항목을 저장하지 않고 버리시겠습니까?"
 }

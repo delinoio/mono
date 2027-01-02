@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useSignInOnEntry } from "delino-auth";
-import { useQuery } from "@connectrpc/connect-query";
+import { TransportProvider, useTransport } from "@connectrpc/connect-query";
 import type { Transport } from "@connectrpc/connect";
-import { TransportProvider } from "@connectrpc/connect-query";
+import { AccountAppearance } from "@delino/accounts-protos/v1/account_pb";
 import {
-  AccountAppearance,
-  AccountService,
-} from "@delino/accounts-protos/v1/account_pb";
-import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
+  type QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import { ToastRegion } from "delino-ui/toast";
 import {
   type ReactNode,
@@ -18,7 +18,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { createApiTransport, createQueryClient } from "./api.ts";
+import {
+  accountPreferencesQueryOptions,
+  createApiTransport,
+  createQueryClient,
+} from "./api.ts";
 import {
   AuthContextProvider,
   LogtoAuthProvider,
@@ -258,7 +262,8 @@ function SavedAccountPreferencesSync({
 }: {
   preferencesPage: boolean;
 }) {
-  const query = useQuery(AccountService.method.getPreferences, {});
+  const transport = useTransport();
+  const query = useQuery(accountPreferencesQueryOptions(transport));
   const i18n = useI18n();
   const currentI18n = useCurrentI18n(i18n);
   const lastSyncedRef = useRef<string | undefined>(undefined);

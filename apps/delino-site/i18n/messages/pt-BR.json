@@ -59,7 +59,7 @@
   "home.why.boundaries.title": "Limites claros",
   "home.why.boundaries.body": "O Lino funciona em um sandbox somente leitura e nunca executa ações externas em seu nome. Cada descoberta inclui um link para a fonte.",
   "home.why.open.title": "Abertura e transparência",
-  "home.why.open.body": "Clientes, SDKs, BYOA e Delino Gateway de código aberto sob a licença Apache 2.0, com serviços de backend cujo código-fonte está disponível para consulta.",
+  "home.why.open.body": "Clientes, SDKs, BYOA e Delino Gateway de código aberto sob a licença Apache 2.0, com serviços de backend e agente de dispositivo do OwnSand cujo código-fonte está disponível para consulta.",
   "home.why.privacyCta": "Privacidade e hardware",
   "home.why.aboutCta": "Sobre a Delino",
   "lino.preview.eyebrow": "Assistente pessoal · Desktop e dispositivos móveis",

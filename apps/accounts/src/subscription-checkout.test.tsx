@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import {
   act,
   cleanup,
@@ -21,7 +28,7 @@ import {
   createFakeApi,
   numbered,
 } from "./testing/fake-api.ts";
-import type { Checkout } from "./checkout.tsx";
+import { type Checkout, hostedCheckout } from "./checkout.tsx";
 import { deferNextCall } from "./testing/form-submit-deferral.ts";
 import {
   fakeCheckout,
@@ -116,6 +123,46 @@ describe("subscription checkout", () => {
       expect(startCount()).toBe(2);
     });
   }
+
+  test("releases checkout on page restoration and stops only the active load on account change", async () => {
+    const { api, secondId } = startableApi();
+    const stop = rs.fn();
+    rs.stubGlobal("stop", stop);
+    const assign = rs
+      .spyOn(window.location, "assign")
+      .mockImplementation(() => {});
+    const showPage = (persisted: boolean) =>
+      act(async () => {
+        window.dispatchEvent(
+          Object.assign(new Event("pageshow"), { persisted }),
+        );
+      });
+    try {
+      renderApp(`/billing/${ACCOUNT_ID}`, { api, checkout: hostedCheckout });
+      await startSubscription();
+      const continuation = await screen.findByRole("button", {
+        name: "Continue checkout",
+      });
+      await showPage(false);
+      expect(continuation.getAttribute("aria-disabled")).toBe("true");
+      await act(async () => fireEvent.click(continuation));
+      expect(assign).toHaveBeenCalledTimes(1);
+
+      await showPage(true);
+      await waitFor(() =>
+        expect(continuation.getAttribute("aria-disabled")).not.toBe("true"),
+      );
+      await act(async () => fireEvent.click(continuation));
+      await waitFor(() => expect(assign).toHaveBeenCalledTimes(2));
+      expect(stop).not.toHaveBeenCalled();
+      await goTo(secondId);
+      expect(stop).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+      rs.unstubAllGlobals();
+      assign.mockRestore();
+    }
+  });
 
   for (const stage of ["request", "checkout"] as const) {
     test(`allows a retry when the ${stage} fails`, async () => {

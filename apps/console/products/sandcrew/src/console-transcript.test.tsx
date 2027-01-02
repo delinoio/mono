@@ -61,6 +61,50 @@ describe("transcript scrolling", () => {
   });
 });
 
+describe("transcript footnotes", () => {
+  const message = (...chunks: string[]) =>
+    buildTranscript(
+      chunks.map((value, index) =>
+        create(TranscriptEventSchema, {
+          sequence: BigInt(index + 1),
+          event: {
+            case: "agentMessageChunk",
+            value: { content: { block: { case: "text", value } } },
+          },
+        }),
+      ),
+    );
+
+  test("keeps the current footnote target when an earlier definition streams in", () => {
+    const initial =
+      "First[^one] and second[^two].\n\n[^two]: Second explanation.";
+    const append = "\n\nPlain text.\n\n[^one]: First explanation.";
+    const view = (chunks: string[]) => (
+      <TranscriptView
+        transcript={message(...chunks)}
+        loaded
+        loadError={undefined}
+        onRetry={() => {}}
+      />
+    );
+    const { container, rerender } = render(view([initial]));
+    const target = container
+      .querySelector("a[data-footnote-ref]")
+      ?.getAttribute("href");
+    expect(target).toMatch(/^#/);
+    expect(container.querySelector(target!)?.textContent).toContain(
+      "Second explanation.",
+    );
+    rerender(view([initial, append]));
+    expect(container.querySelector(target!)?.textContent).toContain(
+      "Second explanation.",
+    );
+    const references = [...container.querySelectorAll("a[data-footnote-ref]")];
+    expect(references).toHaveLength(2);
+    expect(references[1]?.getAttribute("href")).toBe(target);
+  });
+});
+
 describe("transcript notice", () => {
   const exchanges = (count: number) =>
     buildTranscript(

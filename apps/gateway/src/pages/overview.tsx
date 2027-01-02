@@ -144,6 +144,10 @@ export function OverviewPage({
   const isFailed = (check: keyof ReadinessSummary) =>
     outcomes[check] === ReadOutcome.Failed;
   const usage = asRecord(data);
+  const unpriced =
+    typeof usage.Unpriced === "number" && usage.Unpriced > 0
+      ? usage.Unpriced
+      : 0;
   const endpoint = (getHost()?.origin ?? location.origin) + "/v1";
   const showHealth = pageDefinition("Health") !== undefined;
   const read = useEffectEvent((action: string, signal: AbortSignal) =>
@@ -421,10 +425,19 @@ export function OverviewPage({
           label={t("overview.spendInUsd")}
           value={
             typeof usage.MicroUSD === "number"
-              ? formatMicroUSD(usage.MicroUSD)
+              ? unpriced > 0
+                ? t("usage.partialCost", {
+                    cost: formatMicroUSD(usage.MicroUSD),
+                  })
+                : formatMicroUSD(usage.MicroUSD)
               : t("overview.unknown")
           }
-          caption={t("overview.trackedUsage")}
+          caption={[
+            t("overview.trackedUsage"),
+            unpriced > 0 && plural("usage.unpricedRequests", unpriced),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
           icon="M12 3v18M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 3 4.5 3 4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3"
         />
       </div>
@@ -438,7 +451,10 @@ export function OverviewPage({
                 {t("overview.configureProvidersCredentialsAndAliases")}
               </p>
             </div>
+            {/* The mounted status badge announces changes such as an
+                expiring key without moving keyboard focus. */}
             <Badge
+              status
               tone={
                 setupFailed
                   ? BadgeTone.Warning

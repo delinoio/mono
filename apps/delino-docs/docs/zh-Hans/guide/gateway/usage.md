@@ -8,6 +8,8 @@
 
 在控制台中，打开**用量**。**明细**选项卡显示指定时段内的总费用、Token 数、请求数以及各组的占比。**用量记录**选项卡中每个请求占一行。时间以您的本地时区显示。
 
+在**明细**中，如果某个分组内所有请求的依据都是 `unknown`，该分组会显示**未定价**而不是 `$0.00`。同时包含未定价请求和已定价请求的分组会标记为部分统计；只要存在未定价请求，**总支出**也会标记为部分统计。在**请求**中，请求追踪会在请求结算前显示**未结算**而不是费用。
+
 使用 CLI 时，`usage.get` 返回汇总数据，`usage.list` 返回各条记录：
 
 ```bash
@@ -45,7 +47,7 @@ printf '%s\n' '{
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
-在高于 0.6.4 的版本中，对于已完成但未返回 Token 数的流式响应，网关不会进行估算。除非该路由免费，否则请求会保持[未结算](#settle)状态，在您结算之前，其依据为 `unknown`。
+在高于 0.6.4 的版本中，对于已完成但未返回 Token 数的流式响应，网关不会进行估算。除非该路由免费，否则请求会保持[未结算](#settle)状态，在您结算之前，其依据为 `unknown`。对于 Gemini `:streamGenerateContent` JSON 数组流，当数组以结束原因或拦截原因结尾且不包含错误元素时，网关会根据最后一个累计 `usageMetadata` 摘要结算用量。
 
 输入和输出 Token 数包含缓存 Token 和推理 Token。`CacheWrite` 是提供商写入缓存的 Token 数。如果路由和[模型目录](/zh-Hans/guide/gateway/providers#models)都没有 `CachedUSD` 或 `CacheWriteUSD`，网关会对相应的 Token 使用常规输入价格。[Anthropic 缓存写入](/zh-Hans/guide/gateway/routing#price-tiers)除外：其价格更高，并按缓存有效期计算。如果没有 `ReasoningUSD`，则使用输出价格。
 

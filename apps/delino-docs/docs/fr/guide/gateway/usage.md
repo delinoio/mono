@@ -8,6 +8,8 @@ Les montants sont exprimés en micro-USD : 1 USD vaut 1 000 000 micro-USD. La pa
 
 Dans la console, ouvrez **Utilisation**. L’onglet **Répartition** affiche le coût total, le nombre de jetons et le nombre de requêtes pour une période donnée, ainsi que la part de chaque groupe. L’onglet **Enregistrements d’utilisation** affiche une ligne par requête. Les heures sont indiquées dans votre fuseau horaire local.
 
+Dans **Répartition**, un groupe dont toutes les requêtes ont la base `unknown` affiche **Sans prix** au lieu de `$0.00`. Un groupe qui mêle des requêtes sans prix et des requêtes tarifées, ainsi que **Dépenses totales** lorsqu’au moins une requête est sans prix, sont marqués comme partiels. Dans **Requêtes**, la trace de la requête affiche **Non clôturées** au lieu d’un coût tant que la requête n’est pas régularisée.
+
 Avec la CLI, `usage.get` renvoie les totaux et `usage.list` renvoie les relevés :
 
 ```bash
@@ -45,7 +47,7 @@ Pour l’entrée, l’estimation utilise le paramètre `BytesPerToken` de la rou
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
-Dans les versions ultérieures à la 0.6.4, la passerelle n’estime pas un flux terminé qui ne communique pas le nombre de jetons. Sauf si la route est gratuite, la requête reste [à régulariser](#settle) et sa base est `unknown` jusqu’à ce que vous la régularisiez.
+Dans les versions ultérieures à la 0.6.4, la passerelle n’estime pas un flux terminé qui ne communique pas le nombre de jetons. Sauf si la route est gratuite, la requête reste [à régulariser](#settle) et sa base est `unknown` jusqu’à ce que vous la régularisiez. Pour les flux en tableau JSON `:streamGenerateContent` de Gemini, la passerelle règle l’utilisation à partir du résumé cumulatif final `usageMetadata` lorsque le tableau se termine par un motif de fin ou de blocage et ne contient aucun élément d’erreur.
 
 Les décomptes des jetons d’entrée et de sortie incluent les jetons mis en cache et les jetons de raisonnement. `CacheWrite` compte les jetons que le fournisseur a écrits dans son cache. Si ni la route ni le [catalogue de modèles](/fr/guide/gateway/providers#models) ne contiennent `CachedUSD` ou `CacheWriteUSD`, la passerelle leur applique le tarif d’entrée normal. Les [écritures dans le cache d’Anthropic](/fr/guide/gateway/routing#price-tiers) font exception : elles coûtent plus cher, selon leur durée de vie. Sans `ReasoningUSD`, elle applique le tarif de sortie.
 

@@ -62,7 +62,7 @@ export function onFixtureTeardown(release: () => void): void {
  * in a test only to check the teardown itself. A test that unmounts and
  * renders again keeps its client, because nothing is disposed before the end.
  */
-export async function teardownFixtures(): Promise<void> {
+async function teardownFixtures(): Promise<void> {
   if (releases.length === 0 && queryClients.size === 0) return;
   // Unmount first, so that no observer starts a new fetch or schedules a
   // timer again. This repeats harmlessly the cleanup of a caller's hook, which

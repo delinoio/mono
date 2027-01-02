@@ -35,7 +35,7 @@ features:
     details: Continue agent sessions, check the queue, and manage sandboxes from one desktop app. Mobile builds are in internal testing.
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
-    details: Manage OwnSand sandboxes, SandCrew sessions, SandFlow workflows, and the shared MCP server from your terminal using per-service API keys.
+    details: Manage OwnSand sandboxes and run the shared MCP server from your terminal with API keys, plus SandCrew sessions and SandFlow workflows where CLI sign-in is configured.
     link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
     details: Add coding agents to desktop applications so each user runs the agent with their own login and plan.

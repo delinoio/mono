@@ -35,7 +35,7 @@ features:
     details: 1 つのデスクトップアプリで、エージェントセッションの再開、キューの確認、サンドボックスの管理ができます。モバイル版のビルドは内部テスト中です。
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
-    details: サービスごとの API キーを使用して、ターミナルから OwnSand サンドボックス、SandCrew セッション、SandFlow ワークフロー、共有 MCP サーバーを管理できます。
+    details: API キーを使用してターミナルから OwnSand サンドボックスを管理し、共有 MCP サーバーを実行できます。CLI ログインが設定されている環境では、SandCrew セッションや SandFlow ワークフローも管理できます。
     link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
     details: デスクトップアプリケーションにコーディングエージェントを組み込み、各ユーザーが自分のアカウントでログインして、自分のプランでエージェントを実行できるようにします。

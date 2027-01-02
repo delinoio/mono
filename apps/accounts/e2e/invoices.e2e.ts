@@ -401,7 +401,7 @@ describe("invoice access", () => {
   }) => {
     const invoice = await installInvoiceFixture(browser, app.baseUrl);
     await app.open(ACCOUNT_PATH);
-    const nav = screen.getByRole("navigation", "Billing account sections");
+    const nav = screen.getByRole("navigation", "Accounts navigation");
     const invoices = nav.getByRole("link", "Invoices");
     const invoicePanel = screen.getByRole("region", "Invoices");
     const overviewPanel = screen.getByRole("region", "Balance");

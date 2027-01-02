@@ -803,7 +803,7 @@ test("planner main() publishes the same outputs from a subdirectory with diff.re
   );
 });
 
-test("Lino builds follow the app, shared packaging and native session inputs", () => {
+test("Lino builds follow the app, shared packaging and shared Rust crates", () => {
   for (const path of [
     "apps/lino/src/App.tsx",
     "apps/lino/src-tauri/gen/android/app/build.gradle.kts",
@@ -813,6 +813,7 @@ test("Lino builds follow the app, shared packaging and native session inputs", (
     "apps/delidev/appimage-licenses.mjs",
     "apps/delidev/tauri-arguments.mjs",
     "crates/native-session/src/lib.rs",
+    "crates/rustls-provider/src/lib.rs",
     "Cargo.lock",
     ".github/workflows/ci-lino.yml",
   ])

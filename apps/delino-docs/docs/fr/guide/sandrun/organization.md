@@ -4,6 +4,8 @@ Une organisation a une liste de membres commune aux produits. OwnSand gère les 
 
 ## Rôles
 
+La gestion des membres, le transfert de propriété et la suppression de l’organisation sont des actions au niveau de l’organisation dans [Delino Console](https://console.delino.io).
+
 | Action                                                                                                                      | Propriétaire         | Administrateur       | Membre                          |
 | --------------------------------------------------------------------------------------------------------------------------- | -------------------- | -------------------- | ------------------------------- |
 | Consulter les membres, les profils, les intégrations, les demandes, les exécuteurs, les appareils et les événements d’audit | Oui                  | Oui                  | Oui                             |
@@ -29,7 +31,7 @@ Gérez les membres de l’équipe dans [Delino Console](https://console.delino.i
 
 Lorsqu’une personne quitte l’organisation ou en est supprimée, SandRun effectue immédiatement les opérations suivantes :
 
-- Il révoque les clés API personnelles et les invitations en attente de cette personne dans l’organisation.
+- Il révoque les clés API personnelles de cette personne dans l’organisation.
 - Il met fin aux sessions de développement de cette personne et supprime leurs bacs à sable.
 
 Les autres travaux, les profils d’exécuteur et les intégrations sont conservés.

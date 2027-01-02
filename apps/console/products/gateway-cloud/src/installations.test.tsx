@@ -32,6 +32,7 @@ import type { Translate } from "./i18n.tsx";
 import {
   checkPolicy,
   FormError,
+  installationLabels,
   installationState,
   InstallationsPage,
 } from "./installations.tsx";
@@ -89,6 +90,102 @@ function click(name: string) {
 const t: Translate = (key, values) =>
   new Translator("en", source, source).t(key, values);
 const source: Record<string, string> = { ...consoleSource, ...ownSource };
+
+test("revoked installations that share a name stay distinct in rows, actions and dialogs", async () => {
+  const firstId = "019b0000-0000-7000-8000-000000000011";
+  const secondId = "019b0000-0000-7000-8000-000000000012";
+  const retained = (installationId: string) =>
+    installation({
+      installationId,
+      name: "Reuse",
+      version: 0n,
+      reportedUnix: 0n,
+      status: undefined,
+      revoked: true,
+    });
+  const listed = [retained(firstId), retained(secondId)];
+  open({
+    listInstallations: () => ({ installations: listed }),
+    getInstallation: ({ installationId }) => ({
+      installation: listed.find(
+        (item) => item.installationId === installationId,
+      ),
+    }),
+  });
+
+  const firstLabel = "Reuse (019b0000…0011)";
+  const secondLabel = "Reuse (019b0000…0012)";
+  const firstRow = (await screen.findByText(firstLabel)).closest("tr")!;
+  const secondRow = screen.getByText(secondLabel).closest("tr")!;
+  expect(firstRow).not.toBe(secondRow);
+  expect(firstRow.textContent).toContain(firstLabel);
+  expect(firstRow.textContent).not.toContain(secondLabel);
+  expect(secondRow.textContent).toContain(secondLabel);
+  expect(secondRow.textContent).not.toContain(firstLabel);
+
+  const firstAction = within(firstRow).getByRole("button", {
+    name: `Details ${firstLabel}`,
+  });
+  const secondAction = within(secondRow).getByRole("button", {
+    name: `Details ${secondLabel}`,
+  });
+
+  fireEvent.click(firstAction);
+  let details = within(screen.getByRole("dialog"));
+  expect(
+    await details.findByRole("heading", { level: 2, name: firstLabel }),
+  ).toBeTruthy();
+  expect(
+    details.getByText("Installation ID").nextElementSibling?.textContent,
+  ).toBe(firstId);
+  click("Close");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  fireEvent.click(secondAction);
+  details = within(screen.getByRole("dialog"));
+  expect(
+    await details.findByRole("heading", { level: 2, name: secondLabel }),
+  ).toBeTruthy();
+  expect(
+    details.getByText("Installation ID").nextElementSibling?.textContent,
+  ).toBe(secondId);
+});
+
+test("installation labels fall back to full IDs and repeat after generated-label collisions", () => {
+  const withId = (name: string, id: string) => `${name} (${id})`;
+  const first = "019b0000-0000-7000-8000-000000000001";
+  const second = "019b0000-0000-7000-9000-000000000001";
+  const collidingIds = installationLabels(
+    [
+      { installationId: first, name: "Reuse" },
+      { installationId: second, name: "Reuse" },
+    ],
+    withId,
+  );
+  expect(collidingIds.get(first)).toBe(`Reuse (${first})`);
+  expect(collidingIds.get(second)).toBe(`Reuse (${second})`);
+
+  const third = "019b0000-0000-7000-8000-000000000003";
+  const fourth = "019b0000-0000-7000-8000-000000000004";
+  const fifth = "019b0000-0000-7000-8000-000000000005";
+  const sixth = "019b0000-0000-7000-8000-000000000006";
+  const collidingLabels = installationLabels(
+    [
+      { installationId: third, name: "Reuse box" },
+      { installationId: fourth, name: "Reuse  box" },
+      { installationId: fifth, name: "Reuse box (019b0000…0003)" },
+      { installationId: sixth, name: "edge-seoul" },
+    ],
+    withId,
+  );
+  expect(new Set(collidingLabels.values()).size).toBe(4);
+  expect(collidingLabels.get(third)).toBe("Reuse box (019b0000…0003)");
+  expect(collidingLabels.get(fourth)).toBe("Reuse  box (019b0000…0004)");
+  expect(collidingLabels.get(fifth)).toBe(
+    "Reuse box (019b0000…0003) (019b0000…0005)",
+  );
+  expect(collidingLabels.get(sixth)).toBe("edge-seoul");
+});
 
 test("the state never shows an old or revoked report as serving", () => {
   const label = (fields: object) =>
@@ -317,6 +414,87 @@ test("registration after closing the pending form explains the conflict and keep
   );
 });
 
+test("a rejected registration keeps focus in the dialog and returns it to the name field", async () => {
+  const sent: string[] = [];
+  let reject!: (error: unknown) => void;
+  open({
+    listInstallations: () => ({
+      installations: [
+        installation({
+          installationId: "019b0000-0000-7000-8000-000000000001",
+          name: "edge-seoul-1",
+          revoked: true,
+        }),
+        installation({
+          installationId: "019b0000-0000-7000-8000-000000000002",
+          name: "edge-seoul-2",
+          revoked: true,
+        }),
+      ],
+    }),
+    registerInstallation: ({ name }) => {
+      sent.push(name);
+      return new Promise<never>((_, fail) => {
+        reject = fail;
+      });
+    },
+  });
+  await screen.findByText("edge-seoul-1");
+  click("Register installation");
+  const dialog = screen.getByRole<HTMLDialogElement>("dialog");
+  const name = within(dialog).getByLabelText<HTMLInputElement>("Name");
+  fireEvent.change(name, { target: { value: "edge-seoul" } });
+  const submit = within(dialog).getByRole<HTMLButtonElement>("button", {
+    name: "Register",
+  });
+  await act(async () => submit.focus());
+  expect(document.activeElement).toBe(submit);
+
+  await act(async () => {
+    fireEvent.keyDown(submit, { key: "Enter" });
+    fireEvent.click(submit);
+  });
+  await waitFor(() => expect(sent).toEqual(["edge-seoul"]));
+  // A browser drops focus from a natively disabled button to the body.
+  if (submit.disabled) document.body.focus();
+  expect(submit.disabled).toBe(false);
+  expect(submit.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(submit);
+  expect(dialog.contains(document.activeElement)).toBe(true);
+
+  // A second activation while pending sends no request.
+  await act(async () => {
+    fireEvent.keyDown(submit, { key: "Enter" });
+    fireEvent.click(submit);
+  });
+  expect(sent).toEqual(["edge-seoul"]);
+
+  await act(async () => {
+    reject(new ConnectError("rejected", Code.AlreadyExists));
+  });
+  const alert = await within(dialog).findByRole("alert");
+  expect(alert.textContent).toContain("already uses this name");
+  await waitFor(() => expect(document.activeElement).toBe(name));
+  expect(submit.getAttribute("aria-disabled")).not.toBe("true");
+
+  // Tab continues with the next control in the dialog, not the page body.
+  const stops = Array.from(
+    dialog.querySelectorAll<HTMLElement>(
+      "a[href], button, input, select, textarea, [tabindex]",
+    ),
+  ).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.hasAttribute("disabled") &&
+      !element.closest("[hidden], [inert], [aria-hidden='true']"),
+  );
+  const next = stops[stops.indexOf(document.activeElement as HTMLElement) + 1];
+  expect(next).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
+  await act(async () => next?.focus());
+  expect(document.activeElement).toBe(next);
+  expect(dialog.contains(document.activeElement)).toBe(true);
+});
+
 test("registration sends only a name of at most 128 UTF-8 bytes", async () => {
   const names: string[] = [];
   open({
@@ -428,6 +606,7 @@ test("publication locks the draft until the reply and a failed draft can be edit
   fireEvent.click(confirmation);
 
   fireEvent.change(editor, { target: { value: "{" } });
+  fireEvent.click(confirmation);
   click("Publish policy");
   expect((await screen.findByRole("alert")).textContent).toContain(
     "valid JSON",
@@ -436,11 +615,13 @@ test("publication locks the draft until the reply and a failed draft can be edit
 
   const draft = '{"w":{}}';
   fireEvent.change(editor, { target: { value: draft } });
+  fireEvent.click(confirmation);
   click("Publish policy");
   await waitFor(() => expect(published).toHaveLength(1));
   expect(editor.disabled).toBe(true);
   expect(confirmation.disabled).toBe(true);
-  expect(submit.disabled).toBe(true);
+  expect(submit.disabled).toBe(false);
+  expect(submit.getAttribute("aria-disabled")).toBe("true");
   fireEvent.submit(editor.form!);
   expect(published).toEqual([
     { installationId: ID, expectedVersion: 5n, configurationJson: draft },
@@ -452,8 +633,10 @@ test("publication locks the draft until the reply and a failed draft can be edit
   expect(editor.disabled).toBe(false);
   expect(confirmation.disabled).toBe(false);
   expect(submit.disabled).toBe(false);
+  expect(submit.getAttribute("aria-disabled")).not.toBe("true");
   const revised = '{"w":{"Aliases":{}},"retry":{}}';
   fireEvent.change(editor, { target: { value: revised } });
+  fireEvent.click(confirmation);
   expect(published).toHaveLength(1);
 
   click("Publish policy");
@@ -469,6 +652,54 @@ test("publication locks the draft until the reply and a failed draft can be edit
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await screen.findByText("v6");
   expect(published).toHaveLength(2);
+});
+
+test("editing a policy requires a fresh confirmation before publication", async () => {
+  const published: { expectedVersion: bigint; configurationJson: string }[] =
+    [];
+  let version = 2n;
+  const demo = '{"demo":{"Aliases":{}}}';
+  const draft = JSON.stringify({ new: { Aliases: {} } }, null, 2);
+  open({
+    listInstallations: () => ({ installations: [installation({ version })] }),
+    getInstallation: () => ({
+      installation: installation({ version }),
+      configurationJson: demo,
+    }),
+    publishPolicy: ({ expectedVersion, configurationJson }) => {
+      published.push({ expectedVersion, configurationJson });
+      version = 3n;
+      return { version };
+    },
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Publish policy edge-seoul" }),
+  );
+  const editor =
+    await screen.findByLabelText<HTMLTextAreaElement>(/replaces v2/);
+  const confirmation =
+    screen.getByLabelText<HTMLInputElement>(/Replace the policy/);
+
+  click("Publish policy");
+  expect(published).toEqual([]);
+
+  fireEvent.click(confirmation);
+  expect(confirmation.checked).toBe(true);
+  fireEvent.change(editor, { target: { value: draft } });
+  expect(confirmation.checked).toBe(false);
+
+  click("Publish policy");
+  expect(published).toEqual([]);
+
+  fireEvent.click(confirmation);
+  click("Publish policy");
+  await waitFor(() => {
+    expect(published).toEqual([
+      { expectedVersion: 2n, configurationJson: draft },
+    ]);
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(await screen.findByText("v3")).toBeTruthy();
 });
 
 test("the policy editor takes focus when it loads and keeps focus the user moved", async () => {
@@ -623,6 +854,33 @@ test("a failed policy read on reopening does not expose the cached editor", asyn
   expect(screen.queryByRole("button", { name: "Publish policy" })).toBeNull();
 });
 
+test("a revoked installation reported by the policy read does not offer publication", async () => {
+  const published: unknown[] = [];
+  open({
+    listInstallations: () => ({
+      installations: [installation({ version: 2n })],
+    }),
+    getInstallation: () => ({
+      installation: installation({ version: 2n, revoked: true }),
+      configurationJson: '{"w":{}}',
+    }),
+    publishPolicy: (request) => {
+      published.push(request);
+      throw new ConnectError("revoked", Code.FailedPrecondition);
+    },
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Publish policy edge-seoul" }),
+  );
+  const dialog = within(await screen.findByRole("dialog"));
+  const alert = await dialog.findByRole("alert");
+  expect(alert.textContent).toContain("revoked");
+  expect(dialog.queryByRole("textbox")).toBeNull();
+  expect(dialog.queryByLabelText(/Replace the policy/)).toBeNull();
+  expect(dialog.queryByRole("button", { name: "Publish policy" })).toBeNull();
+  expect(published).toEqual([]);
+});
+
 test.each([
   ["formats a policy when the formatted text is exactly 2 MiB", 0, true],
   ["keeps the compact policy when formatting adds a byte too many", 1, false],
@@ -760,7 +1018,8 @@ test("a pending revocation stays pending across a dialog close and reopen", asyn
     name: "Revoke installation",
   });
   expect(confirmation.disabled).toBe(true);
-  expect(submit.disabled).toBe(true);
+  expect(submit.disabled).toBe(false);
+  expect(submit.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(confirmation);
   click("Revoke installation");
   expect(revocations).toHaveLength(1);
@@ -771,7 +1030,9 @@ test("a pending revocation stays pending across a dialog close and reopen", asyn
   expect((await screen.findByRole("alert")).textContent).toContain(
     "Could not verify",
   );
-  await waitFor(() => expect(submit.disabled).toBe(false));
+  await waitFor(() =>
+    expect(submit.getAttribute("aria-disabled")).not.toBe("true"),
+  );
   expect(revocations).toHaveLength(1);
   expect(screen.getByText("Revoked")).toBeTruthy();
   expect(screen.queryByText("Serving")).toBeNull();
@@ -856,6 +1117,40 @@ test("details identify each UTC usage hour across daylight saving and calendar y
     "Nov 1, 2026, 05:00 UTC",
     "Feb 1, 2026, 03:00 UTC",
     "Feb 1, 2025, 03:00 UTC",
+  ]);
+});
+
+test("details preserve exact 64-bit token counts for each usage hour", async () => {
+  const exactInputs = [9007199254740993n, 9007199254740992n, 5n];
+  const exactOutputs = [9007199254740992n, 9007199254740993n, 5n];
+  open({
+    getInstallation: () => ({
+      installation: installation(),
+      usage: exactInputs.map((inputTokens, index) => ({
+        hourUnix: BigInt(3 - index) * 3600n,
+        inputTokens,
+        outputTokens: exactOutputs[index],
+      })),
+    }),
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Details edge-seoul" }),
+  );
+  const usage = await screen.findByRole("region", {
+    name: "Hourly usage table",
+  });
+  const rows = within(usage).getAllByRole("row").slice(1);
+  const column = (index: number) =>
+    rows.map((row) => within(row).getAllByRole("cell")[index].textContent);
+  expect(column(2)).toEqual([
+    "9,007,199,254,740,993",
+    "9,007,199,254,740,992",
+    "5",
+  ]);
+  expect(column(3)).toEqual([
+    "9,007,199,254,740,992",
+    "9,007,199,254,740,993",
+    "5",
   ]);
 });
 

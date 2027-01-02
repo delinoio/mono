@@ -15,7 +15,7 @@ Beginnen Sie mit einem Computer, den Sie selbst verwalten. Registrieren Sie ihn 
 
 ### Delino Gateway
 
-Stellen Sie Ihren Anwendungen einen gemeinsamen Endpunkt für Ihre Modellanbieter bereit. Verwalten Sie Modellaliase, Schlüssel für Arbeitsbereiche, die Rotation von Zugangsdaten, Budgets und die Sichtbarkeit von Anfragen, ohne Anwendungscode zu ändern. Verfügbar als selbst gehostete Entwicklervorschau unter der Apache-Lizenz 2.0 und als gehostete Vorschau (Gateway Cloud).
+Stellen Sie Ihren Anwendungen einen gemeinsamen Endpunkt für Ihre Modellanbieter bereit. Verwalten Sie Modellaliase, virtuelle Schlüssel, die Rotation von Zugangsdaten, Budgets und Anfrageprotokolle, ohne Anwendungscode zu ändern. Verfügbar als selbst gehostete Entwicklervorschau unter der Apache-Lizenz 2.0 und als gehostete Vorschau (Gateway Cloud).
 
 [Leitfaden zu Delino Gateway lesen](https://docs.delino.io/guide/gateway) · [Gateway Cloud öffnen](https://console.delino.io/products/gateway)
 
@@ -51,10 +51,10 @@ Mit einer einzigen nativen Desktop-App können Sie ein SandCrew-Gespräch fortse
 
 ### Delino CLI
 
-Die zum Download verfügbare CLI unterstützt `delino login` noch nicht. Verwenden Sie für jeden Dienst einen eigenen API-Schlüssel:
+Veröffentlichte CLI-Binärdateien enthalten keine integrierte Logto-Konfiguration, daher erfordert `delino login` Ihre eigenen Logto-CLI-Einstellungen. Verwenden Sie für jeden Dienst einen eigenen API-Schlüssel:
 
-- Verwenden Sie einen persönlichen oder organisationsweiten OwnSand-API-Schlüssel (`OWNSAND_API_KEY`) mit `delino ownsand`, um Geräte aufzulisten und Sandboxes zu verwalten.
-- Verwenden Sie `delino sandcrew` (`SANDCREW_API_KEY`) zum Verwalten von Coding-Agenten-Sitzungen und `delino sandflow` (`SANDFLOW_API_KEY`) zum Verwalten von Workflows.
+- Erstellen Sie in Delino Console einen persönlichen oder organisationsweiten OwnSand-API-Schlüssel (`OWNSAND_API_KEY`), um mit `delino ownsand` Geräte aufzulisten und Sandboxes zu verwalten (und erstellen Sie in der Konsole einen persönlichen `SANDRUN_API_KEY` für SandRun-Entwicklungssitzungen).
+- Verwenden Sie `delino sandcrew` (`SANDCREW_API_KEY`) zum Verwalten von Coding-Agenten-Sitzungen und `delino sandflow` (`SANDFLOW_API_KEY`) zum Verwalten von Workflows mit Schlüsseln, die über eine konfigurierte `delino login`-Sitzung erstellt wurden. Ohne eine solche Sitzung nutzen Sie SandCrew und SandFlow in [Delino Console](https://console.delino.io).
 - Verwenden Sie `delino mcp`, um den gemeinsamen MCP-Server für alle konfigurierten Dienste auszuführen. Prüfen Sie SandRun-Jobs für GitHub Actions in [Delino Console](https://console.delino.io/products/sandrun).
 
 [Delino CLI installieren](https://docs.delino.io/guide/getting-started/downloads) · [API-Schlüssel einrichten](https://docs.delino.io/guide/getting-started/downloads#access)

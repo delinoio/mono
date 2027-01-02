@@ -51,7 +51,7 @@ The agent logs image installation, reuse and failure with the architecture. The 
 
 Run `go test ./cmds/ownsand-agent/internal/linuximage ./cmds/ownsand-agent/release-manifest ./cmds/ownsand-agent/images/linux`. Before creating the ext4 image, the builder checks the guest init, CA bundle, Git and a TypeScript program run by SJE inside the staged root. The checks use a temporary regular file for Git to open at `/dev/null`. The builder removes the file before packaging. The guest mounts devtmpfs at boot.
 
-A maintainer runs `gh workflow run ownsand-linux-image.yml --ref main`. This publishes only the Linux image for amd64 and arm64. It leaves pending changesets and the agent version unchanged. Build and publish before distributing the first installer. Verify a fresh install and boot on each supported hypervisor, then retry after a network interruption. Check that a second request makes no download. A release must carry the corresponding sources and notices in the [license contract](repository-license-contract.md#distribution).
+A maintainer runs `gh workflow run ownsand-linux-image.yml --ref main`. This publishes only the Linux image for amd64 and arm64. It leaves pending changesets and the agent version unchanged. The signed image must be available before distribution of the first installer. A release must carry the corresponding sources and notices in the [license contract](repository-license-contract.md#distribution).
 
 ### Firecracker OUTBOUND tests
 

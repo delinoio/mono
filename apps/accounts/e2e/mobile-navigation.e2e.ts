@@ -157,7 +157,7 @@ describe("sidebar link focus outline", () => {
       await app.open(ACCOUNT_PATH);
 
       const nav = screen.getByRole("navigation", {
-        name: "Billing account sections",
+        name: "Accounts navigation",
       });
       const home = nav.getByRole("link", { name: "Home" });
       await home.focus();

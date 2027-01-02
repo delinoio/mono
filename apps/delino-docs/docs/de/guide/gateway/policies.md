@@ -18,7 +18,7 @@ Für Zugriffslisten gilt die Schnittmenge, ein Anbieter muss also in jeder vorha
 
 ## Wirksame Richtlinie anzeigen
 
-Öffnen Sie in der Konsole **Richtlinien**. Wählen Sie **Arbeitsbereichsstandard** oder **Wirksam für virtuellen Schlüssel**. Die Seite zeigt die Limits, die Zugriffsregeln, die Inhalts- und Toolregeln sowie die geerbten Ebenen an.
+Öffnen Sie in der Konsole **Richtlinien**. Wählen Sie **Arbeitsbereichsstandard** oder **Wirksam für virtuellen Schlüssel**, oder verwenden Sie **Nach ID suchen**, um eine optionale ID eines virtuellen Schlüssels oder eine Kunden-ID einzugeben (wenn Sie beide Felder leer lassen, wird die Richtlinie des Arbeitsbereichs angezeigt). Die Seite zeigt die Limits, die Zugriffsregeln, die Inhalts- und Toolregeln sowie die geerbten Ebenen an.
 
 Mit der CLI:
 
@@ -33,7 +33,7 @@ printf '%s\n' '{"Key":"<virtual-key-id>"}' |
 
 **Warnung:** `policy.set` ersetzt die gesamte Richtlinie. Für ein Feld, das Sie weglassen, gilt danach keine Einschränkung mehr. Lesen Sie zuerst die aktuelle Richtlinie aus.
 
-Wählen Sie in der Konsole **Richtlinie ersetzen**. Das Formular ist mit den aktuellen Werten der ausgewählten Richtlinie vorbelegt und speichert nur Ihre Änderungen; die übrigen Einstellungen bleiben erhalten. Wenn Sie ein Feld leeren, entfernen Sie dieses Limit oder diese Einschränkung.
+Wählen Sie in der Konsole **Richtlinie ersetzen**. Sie können die Richtlinie des Arbeitsbereichs auswählen, indem Sie beide ID-Felder leer lassen, oder entweder eine optionale ID eines virtuellen Schlüssels oder eine Kunden-ID eingeben (nicht beides). Das Formular ist mit den aktuellen Werten der ausgewählten Richtlinie vorbelegt und speichert nur Ihre Änderungen; die übrigen Einstellungen bleiben erhalten. Wenn Sie ein Feld leeren, entfernen Sie dieses Limit oder diese Einschränkung.
 
 - Das Formular **Geführt** enthält das Budget, die Anfragerate, die Anzahl gleichzeitiger Anfragen, die Obergrenzen für Anfragen und Tokens sowie die erlaubten Modelle und Anbieter. Für Budgetfenster, Tokenlimits pro Minute, Netzwerkregeln und andere Einstellungen verwenden Sie **Erweitertes JSON**.
 - Das Feld **Inhalts- und Tool-Regeln (JSON)** ist immer leer. Lassen Sie es leer, um die gespeicherten Regeln zu behalten, oder geben Sie `{}` ein, um sie zu entfernen.
