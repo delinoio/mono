@@ -114,5 +114,7 @@
   "discardNew": "要丢弃此草稿吗？",
   "discardNewConfirm": "开始新的工作流将丢弃当前草稿和保存错误。如果要保留草稿，请继续编辑。",
   "discardNewAction": "丢弃并重新开始",
-  "continueEditing": "继续编辑"
+  "continueEditing": "继续编辑",
+  "requestQueued": "当前处于离线状态。请求已排队，等待重新连接。",
+  "decisionChanged": "运行已更改。请重新检查。排队的请求未发送。"
 }
