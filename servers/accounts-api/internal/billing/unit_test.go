@@ -290,26 +290,33 @@ func TestDesiredStatus(t *testing.T) {
 	}
 	bad := standing{Reason: ReasonNonPositiveBalance}
 	// The later of the non-payment start and the link time starts the block.
-	status, _, since, suspend := desiredStatus(bad, t0, t0.Add(time.Hour), t0.Add(2*time.Hour))
+	status, _, since, suspend := desiredStatus(bad, t0, t0.Add(time.Hour), nil, t0.Add(2*time.Hour))
 	if status != StatusBlocked || !since.Equal(t0.Add(time.Hour)) || !suspend.Equal(t0.Add(time.Hour+SuspendAfter)) {
 		t.Fatalf("blocked = %s %v %v", status, since, suspend)
 	}
-	if status, _, _, _ := desiredStatus(bad, t0, t0.Add(-time.Hour), t0.Add(SuspendAfter-time.Microsecond)); status != StatusBlocked {
+	if status, _, _, _ := desiredStatus(bad, t0, t0.Add(-time.Hour), nil, t0.Add(SuspendAfter-time.Microsecond)); status != StatusBlocked {
 		t.Fatalf("before the suspension time: %s", status)
 	}
-	if status, _, _, _ := desiredStatus(bad, t0, t0.Add(-time.Hour), t0.Add(SuspendAfter)); status != StatusSuspended {
+	if status, _, _, _ := desiredStatus(bad, t0, t0.Add(-time.Hour), nil, t0.Add(SuspendAfter)); status != StatusSuspended {
 		t.Fatalf("at the suspension time: %s", status)
 	}
 	immediate := standing{Reason: ReasonNonPositiveBalance, ImmediateSuspend: true}
-	status, reason, since, suspend := desiredStatus(immediate, t0, t0, t0)
+	status, reason, since, suspend := desiredStatus(immediate, t0, t0, nil, t0)
 	if status != StatusSuspended || reason != ReasonNonPositiveBalance || !since.Equal(t0) || !suspend.Equal(t0) {
 		t.Fatalf("immediate suspend at start = %s %s %v %v", status, reason, since, suspend)
 	}
-	status, reason, since, suspend = desiredStatus(immediate, t0, t0, t0.Add(time.Hour))
+	status, reason, since, suspend = desiredStatus(immediate, t0, t0, nil, t0.Add(time.Hour))
 	if status != StatusSuspended || reason != ReasonNonPositiveBalance || !since.Equal(t0) || !suspend.Equal(t0) {
 		t.Fatalf("immediate suspend during grace period = %s %s %v %v", status, reason, since, suspend)
 	}
-	if status, reason, since, suspend := desiredStatus(standing{Good: true, Reason: ReasonNone}, t0, t0, t0.Add(SuspendAfter*2)); status != StatusAllowed ||
+	// A recorded immediate suspension deadline stays pinned while non-payment
+	// continues, even after ImmediateSuspend becomes false.
+	recordedImmediate := t0
+	status, reason, since, suspend = desiredStatus(bad, t0, t0, &recordedImmediate, t0.Add(time.Hour))
+	if status != StatusSuspended || reason != ReasonNonPositiveBalance || !since.Equal(t0) || !suspend.Equal(t0) {
+		t.Fatalf("preserved immediate suspend = %s %s %v %v", status, reason, since, suspend)
+	}
+	if status, reason, since, suspend := desiredStatus(standing{Good: true, Reason: ReasonNone}, t0, t0, &recordedImmediate, t0.Add(time.Hour)); status != StatusAllowed ||
 		reason != ReasonNone || since != nil || suspend != nil {
 		t.Fatalf("good standing = %s %s %v %v", status, reason, since, suspend)
 	}

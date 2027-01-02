@@ -31,7 +31,8 @@ import (
 //     chargeback on a recorded purchase applies, in which case suspend_time
 //     equals blocked_since and the link transitions to SUSPENDED immediately.
 //     A new link also starts no earlier than its decision time, and a recorded
-//     block keeps its start.
+//     block keeps its start and never pushes its suspension deadline later
+//     until recovery.
 //   - SyncStatuses recomputes the status of every current link of a billing
 //     account. Every change of the balance or the subscription calls it in
 //     the transaction of the change, and the worker calls it when a
@@ -195,7 +196,9 @@ func evaluateStanding(sub Subscription, balance int64, now time.Time, openDisput
 // desiredStatus returns the status of a link whose block cannot start before
 // earliest (see blockStartFloor), for a billing account in st whose
 // non-payment started at nonpaymentSince (unused in good standing), at now.
-func desiredStatus(st standing, nonpaymentSince, earliest, now time.Time) (LinkStatus, StatusReason, *time.Time, *time.Time) {
+// When recordedSuspend is non-nil (an existing non-payment period on the link),
+// the suspension deadline never moves later until the link recovers to ALLOWED.
+func desiredStatus(st standing, nonpaymentSince, earliest time.Time, recordedSuspend *time.Time, now time.Time) (LinkStatus, StatusReason, *time.Time, *time.Time) {
 	if st.Good {
 		return StatusAllowed, ReasonNone, nil, nil
 	}
@@ -206,6 +209,12 @@ func desiredStatus(st standing, nonpaymentSince, earliest, now time.Time) (LinkS
 	suspend := since.Add(SuspendAfter)
 	if st.ImmediateSuspend {
 		suspend = since
+	}
+	if recordedSuspend != nil && recordedSuspend.Before(suspend) {
+		suspend = *recordedSuspend
+		if suspend.Before(since) {
+			suspend = since
+		}
 	}
 	status := StatusBlocked
 	if !now.Before(suspend) {
@@ -363,7 +372,11 @@ func (s *Service) syncStatuses(ctx context.Context, tx pgx.Tx, observations *TxO
 		return err
 	}
 	for _, cur := range links {
-		status, reason, blocked, suspend := desiredStatus(st, since, blockStartFloor(cur, now), now)
+		var recordedSuspend *time.Time
+		if cur.Status == StatusBlocked || cur.Status == StatusSuspended {
+			recordedSuspend = cur.SuspendTime
+		}
+		status, reason, blocked, suspend := desiredStatus(st, since, blockStartFloor(cur, now), recordedSuspend, now)
 		if cur.Status == status && cur.Reason == reason && sameTime(cur.BlockedSince, blocked) && sameTime(cur.SuspendTime, suspend) {
 			continue
 		}

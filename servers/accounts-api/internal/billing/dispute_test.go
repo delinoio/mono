@@ -167,6 +167,94 @@ func TestChargebackWarningSuspendsImmediatelyAndReverseRecovers(t *testing.T) {
 	f.checkInvariant(acct)
 }
 
+func TestImmediateSuspensionDeadlinePreservedUntilRecovery(t *testing.T) {
+	t.Parallel()
+
+	t.Run("chargeback_warning_reverse_while_zero_balance", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		acct := f.account()
+		f.activate(acct)
+		f.buyRecorded(acct, "txn_buy", 1000)
+		org := f.link(acct, "Zero Balance Warning Org")
+		f.wantStatus(org, StatusAllowed, ReasonNone)
+
+		// Exhaust balance so the account is in non-payment.
+		f.clock.Advance(time.Hour)
+		blockedAt := f.s.timestamp()
+		f.deduct(acct, 10*usd)
+		f.wantStatus(org, StatusBlocked, ReasonNonPositiveBalance)
+
+		// Warning suspends immediately with suspend_time = blocked_since.
+		f.clock.Advance(time.Hour)
+		f.wantResult(f.webhookResult(paddle.EventAdjustmentCreated, dispute("chargeback_warning")), webhookIgnored)
+		suspended := f.wantSuspendedImmediately(org, ReasonNonPositiveBalance)
+		if !suspended.BlockedSince.Equal(blockedAt) {
+			t.Fatalf("blocked_since = %v, want %v", suspended.BlockedSince, blockedAt)
+		}
+
+		// Warning reversal within 3 days while balance is still 0 must NOT
+		// downgrade SUSPENDED back to BLOCKED or extend suspend_time.
+		f.clock.Advance(time.Hour)
+		f.wantResult(f.webhookResult(paddle.EventAdjustmentUpdated, dispute("chargeback_warning_reverse")), webhookIgnored)
+		afterReverse := f.wantSuspendedImmediately(org, ReasonNonPositiveBalance)
+		if !afterReverse.BlockedSince.Equal(blockedAt) || afterReverse.Sequence != suspended.Sequence {
+			t.Fatalf("after warning reverse = %+v, want unchanged suspension %+v", afterReverse, suspended)
+		}
+
+		// Full recovery (positive balance + active subscription) returns to ALLOWED.
+		f.clock.Advance(time.Hour)
+		f.buyRecorded(acct, "txn_topup", 1000)
+		resumed := f.wantStatus(org, StatusAllowed, ReasonNone)
+		if resumed.Sequence <= suspended.Sequence {
+			t.Fatalf("resumed sequence %d <= suspended sequence %d", resumed.Sequence, suspended.Sequence)
+		}
+		f.checkInvariant(acct)
+	})
+
+	t.Run("chargeback_reverse_while_balance_remains_non_positive", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		acct := f.account()
+		f.activate(acct)
+		f.buyRecorded(acct, "txn_buy", 1000)
+		org := f.link(acct, "Debt Chargeback Reverse Org")
+		f.wantStatus(org, StatusAllowed, ReasonNone)
+
+		// Create -$10 debt so reversing a $10 chargeback still leaves balance <= 0.
+		f.clock.Advance(time.Hour)
+		blockedAt := f.s.timestamp()
+		f.deduct(acct, 20*usd)
+		f.wantStatus(org, StatusBlocked, ReasonNonPositiveBalance)
+
+		// Chargeback removes $10 (balance -$20) and suspends immediately.
+		f.clock.Advance(time.Hour)
+		f.wantResult(f.adjust("adj_cb", "chargeback", "approved", "txn_buy", 1000), webhookApplied)
+		suspended := f.wantSuspendedImmediately(org, ReasonNonPositiveBalance)
+		if !suspended.BlockedSince.Equal(blockedAt) {
+			t.Fatalf("blocked_since = %v, want %v", suspended.BlockedSince, blockedAt)
+		}
+
+		// Chargeback reversal clears chargeback exposure but leaves balance at -$10.
+		// The recorded immediate suspension deadline must be preserved until recovery.
+		f.clock.Advance(time.Hour)
+		f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 1000), webhookApplied)
+		afterReverse := f.wantSuspendedImmediately(org, ReasonNonPositiveBalance)
+		if !afterReverse.BlockedSince.Equal(blockedAt) || afterReverse.Sequence != suspended.Sequence {
+			t.Fatalf("after chargeback reverse = %+v, want unchanged suspension %+v", afterReverse, suspended)
+		}
+
+		// Paying off debt to a positive balance restores ALLOWED.
+		f.clock.Advance(time.Hour)
+		f.buyRecorded(acct, "txn_topup", 2000)
+		resumed := f.wantStatus(org, StatusAllowed, ReasonNone)
+		if resumed.Sequence <= suspended.Sequence {
+			t.Fatalf("resumed sequence %d <= suspended sequence %d", resumed.Sequence, suspended.Sequence)
+		}
+		f.checkInvariant(acct)
+	})
+}
+
 func TestDirectChargebackSuspendsImmediatelyAndRecovers(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
