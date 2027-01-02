@@ -264,7 +264,10 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     options?.stopAfterFirstNonEmptyPage ?? false;
   const cache = useQueryClient().getQueryCache();
   const transport = useTransport();
-  const pageUpdatedAt = useRef(new WeakMap<object, number>());
+  const pageReads = useRef<{ updateCount: number; times: number[] }>({
+    updateCount: -1,
+    times: [],
+  });
   const endsRepeated = (cachedData: unknown) => {
     const chain = cachedData as InfiniteData<MessageShape<O>> | undefined;
     return hasRepeatedToken(
@@ -371,17 +374,28 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   // Use the previous chain for display while the query loads or retries the
   // replacement. Paging and notices still follow the current query data.
   const shown = recovery ?? data;
+  const dataUpdateCount = cached?.state.dataUpdateCount ?? 0;
+  if (dataUpdateCount !== pageReads.current.updateCount) {
+    const pages = data?.pages ?? [];
+    const previousTimes = pageReads.current.times;
+    const continuation =
+      cached?.state.fetchMeta?.fetchMore?.direction === "forward";
+    pageReads.current = {
+      updateCount: dataUpdateCount,
+      // A full refresh rereads every page even when structural sharing keeps
+      // the page objects; a continuation reads only its new final page.
+      times:
+        continuation && pages.length === previousTimes.length + 1
+          ? [...previousTimes, dataUpdatedAt]
+          : pages.map(() => dataUpdatedAt),
+    };
+  }
+  const pageTimes = pageReads.current.times;
   const seen = new Set<string>();
   const items: Item[] = [];
   const itemTimes = new Map<string, number>();
-  for (const page of shown?.pages ?? []) {
-    // Page objects survive continuation appends, so keep each page's own read
-    // time instead of the infinite query's latest data update time.
-    let pageTime = pageUpdatedAt.current.get(page);
-    if (pageTime === undefined) {
-      pageTime = dataUpdatedAt;
-      pageUpdatedAt.current.set(page, pageTime);
-    }
+  for (const [index, page] of (shown?.pages ?? []).entries()) {
+    const pageTime = pageTimes[index] ?? dataUpdatedAt;
     for (const item of read(page).items) {
       const id = itemKey(item);
       if (!seen.has(id)) {

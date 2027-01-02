@@ -662,6 +662,48 @@ describe("billing account switcher", () => {
     ).toBeTruthy();
   });
 
+  test("advances switcher page freshness when an identical refresh confirms the name", async () => {
+    rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    const api = createFakeApi();
+    addBillingAccounts(api, 1);
+    const current = api.accounts.get(ACCOUNT_ID)!;
+    const other = [...api.accounts.values()].at(-1)!;
+    current.name = "Alpha";
+    other.name = "Other";
+
+    renderApp(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { name: "Alpha", level: 1 });
+    const trigger = () =>
+      screen.getByRole("button", { name: /, Switch billing account$/ });
+    await click(trigger());
+    expect(
+      await screen.findByText("Alpha", { selector: '[role="menuitem"]' }),
+    ).toBeTruthy();
+    await click(trigger());
+
+    current.name = "Beta";
+    rs.setSystemTime(Date.now() + 1_000);
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await settle();
+    await waitFor(() => expect(trigger().textContent).toContain("Beta"));
+    expect(
+      screen.getByRole("heading", { name: "Beta", level: 1 }),
+    ).toBeTruthy();
+
+    current.name = "Alpha";
+    rs.setSystemTime(Date.now() + 32_000);
+    await click(trigger());
+    expect(
+      await screen.findByText("Alpha", { selector: '[role="menuitem"]' }),
+    ).toBeTruthy();
+    await waitFor(() => expect(trigger().textContent).toContain("Alpha"));
+    expect(
+      screen.getByRole("heading", { name: "Alpha", level: 1 }),
+    ).toBeTruthy();
+  });
+
   test("keeps a failed account refresh notice when the switcher updates the name", async () => {
     rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
     const api = createFakeApi();
