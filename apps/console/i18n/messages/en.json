@@ -105,6 +105,7 @@
   "inviteLinkCopied": "Invitation link copied to clipboard.",
   "copyLinkFailed": "The browser could not copy the link. Select it in the Invitation link field and copy it yourself.",
   "inviteRevoked": "Invitation revoked.",
+  "inviteNoLongerAvailable": "This invitation is no longer available. It may have expired, been revoked, or already been used.",
   "organizationMembers": "Organization members ({count})",
   "you": "You",
   "leave": "Leave",

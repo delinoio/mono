@@ -34,7 +34,7 @@ In organization settings, the Organization name field shows the current name fro
 
 The Members heading formats the member count for the selected Console language. Each Permissions footer formats the member count for the selected Console language and uses the singular member label for one member.
 
-While an invitation revocation is pending, Console hides that invitation's link and disables its Copy link button. Sharing stays paused if Members reappears after a directory refresh error. If the revoke request fails and the invitation is still listed, the link is available again.
+While an invitation revocation is pending, Console hides that invitation's link and disables its Copy link button. Sharing stays paused if Members reappears after a directory refresh error. If the revoke request fails and the invitation is still listed, the link is available again. When revocation confirms that the invitation no longer exists, Console retires its callout even if a refresh still lists it and announces that the invitation is no longer available.
 
 While a team rename or an invitation is pending, only the button for that request shows a pending indicator; other settings controls remain disabled without indicating submission.
 

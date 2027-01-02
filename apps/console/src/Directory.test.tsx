@@ -3750,6 +3750,70 @@ test.each([
   },
 );
 
+test("retires an invitation confirmed missing and explains that it is no longer available", async () => {
+  const email = "consumed@example.test";
+  const invitationId = "consumed-invitation";
+  let invitations = [
+    { email: "other@example.test", invitationId: "other-invitation" },
+  ];
+  let listReads = 0;
+  const revoked: string[] = [];
+  using write = rs.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  mount("/orgs/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    listOrganizationInvitations: () => {
+      listReads += 1;
+      // The invitation was consumed elsewhere, but a stale list read still
+      // includes it after the revocation reports NotFound.
+      return { invitations: [...invitations] };
+    },
+    inviteOrganizationMember: () => {
+      invitations = [{ email, invitationId }, ...invitations];
+      return { invitationId };
+    },
+    revokeOrganizationInvitation: ({ invitationId: id }) => {
+      revoked.push(id);
+      throw new ConnectError("invitation not found", Code.NotFound);
+    },
+  });
+
+  fireEvent.change(await screen.findByLabelText(messages.email), {
+    target: { value: email },
+  });
+  fireEvent.click(screen.getByRole("button", { name: messages.inviteMember }));
+  const region = await screen.findByRole("region", { name: email });
+  const row = within(region);
+  const copy = row.getByRole<HTMLButtonElement>("button", {
+    name: messages.copyLink,
+  });
+  expect(copy.disabled).toBe(false);
+  const readsBeforeRevoke = listReads;
+
+  fireEvent.click(row.getByRole("button", { name: messages.revoke }));
+  await waitFor(() => expect(revoked).toStrictEqual([invitationId]));
+  expect(
+    await screen.findByText(messages.inviteNoLongerAvailable),
+  ).toBeTruthy();
+  await waitFor(() => expect(listReads).toBeGreaterThan(readsBeforeRevoke));
+  expect(region.isConnected).toBe(false);
+  expect(screen.queryByRole("region", { name: email })).toBeNull();
+  expect(
+    screen.getAllByRole("button", { name: messages.copyLink }),
+  ).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: messages.revoke })).toHaveLength(
+    1,
+  );
+  expect(screen.queryByRole("button", { name: messages.copied })).toBeNull();
+  expect(screen.queryByText(messages.failed)).toBeNull();
+  fireEvent.click(copy);
+  expect(write).not.toHaveBeenCalled();
+  expect(
+    within(
+      screen.getByRole("region", { name: "other@example.test" }),
+    ).getByRole("button", { name: messages.copyLink }),
+  ).toBeTruthy();
+});
+
 test("keeps sharing paused when Members returns during invitation revocation", async () => {
   const invitation = {
     email: "pending@example.test",

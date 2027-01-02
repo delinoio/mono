@@ -105,6 +105,7 @@
   "inviteLinkCopied": "Enlace de invitación copiado al portapapeles.",
   "copyLinkFailed": "El navegador no pudo copiar el enlace. Selecciónelo en el campo Enlace de invitación y cópielo manualmente.",
   "inviteRevoked": "Invitación revocada.",
+  "inviteNoLongerAvailable": "Esta invitación ya no está disponible. Es posible que haya caducado, se haya revocado o ya se haya utilizado.",
   "organizationMembers": "Miembros de la organización ({count})",
   "you": "Usted",
   "leave": "Salir",

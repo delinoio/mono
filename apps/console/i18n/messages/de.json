@@ -105,6 +105,7 @@
   "inviteLinkCopied": "Einladungslink wurde in die Zwischenablage kopiert.",
   "copyLinkFailed": "Der Browser konnte den Link nicht kopieren. Markieren Sie ihn im Feld „Einladungslink“ und kopieren Sie ihn selbst.",
   "inviteRevoked": "Einladung widerrufen.",
+  "inviteNoLongerAvailable": "Diese Einladung ist nicht mehr verfügbar. Sie ist möglicherweise abgelaufen, widerrufen oder bereits verwendet worden.",
   "organizationMembers": "Organisationsmitglieder ({count})",
   "you": "Sie",
   "leave": "Verlassen",

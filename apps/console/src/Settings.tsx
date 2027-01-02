@@ -537,6 +537,11 @@ export function Settings({
   // action's own success refreshes the roster and the membership, and that
   // refresh is not an outside change to the confirmation.
   const [confirmationExecuting, setConfirmationExecuting] = useState(false);
+  // Invitations that this visit confirmed missing or revoked. A stale
+  // invitation list read can still include them after the directory refresh.
+  const [retiredInvitationIds, setRetiredInvitationIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
   const membersHeading = useRef<HTMLHeadingElement>(null);
   const rosterHeading = useRef<HTMLHeadingElement>(null);
   const memberListRef = useRef<HTMLUListElement>(null);
@@ -641,7 +646,14 @@ export function Settings({
       toast({ title: t("inviteRevoked") });
     } catch (error) {
       if (ConnectError.from(error).code !== Code.NotFound) throw error;
+      toast({ title: t("inviteNoLongerAvailable") });
     }
+    setRetiredInvitationIds((previous) => {
+      if (previous.has(invitationId)) return previous;
+      const next = new Set(previous);
+      next.add(invitationId);
+      return next;
+    });
     await cache.cancelQueries({ queryKey: invitationsKey });
     cache.setQueryData<OrganizationInvitation[]>(invitationsKey, (previous) =>
       previous?.filter((item) => item.invitationId !== invitationId),
@@ -1479,6 +1491,12 @@ export function Settings({
                   );
                   setInviteEmail("");
                   setInviteFieldKey((key) => key + 1);
+                  setRetiredInvitationIds((previous) => {
+                    if (!previous.has(res.invitationId)) return previous;
+                    const next = new Set(previous);
+                    next.delete(res.invitationId);
+                    return next;
+                  });
                 },
               });
             }}
@@ -1548,25 +1566,30 @@ export function Settings({
             </Banner>
           ) : null}
           {!invitationAccessLost &&
-            invitations.data?.map((invitation) => (
-              <InvitationLink
-                key={invitation.invitationId}
-                invitation={invitation}
-                isRevoking={revokingInvitationIds.includes(
-                  invitation.invitationId,
-                )}
-                isRevocationPending={() =>
-                  isRevocationPending(invitation.invitationId)
-                }
-                revokeDisabled={change.isPending}
-                onRevoke={() =>
-                  change.mutate({
-                    kind: SettingsChangeKind.RevokeInvitation,
-                    revokeInvitationId: invitation.invitationId,
-                  })
-                }
-              />
-            ))}
+            invitations.data
+              ?.filter(
+                (invitation) =>
+                  !retiredInvitationIds.has(invitation.invitationId),
+              )
+              .map((invitation) => (
+                <InvitationLink
+                  key={invitation.invitationId}
+                  invitation={invitation}
+                  isRevoking={revokingInvitationIds.includes(
+                    invitation.invitationId,
+                  )}
+                  isRevocationPending={() =>
+                    isRevocationPending(invitation.invitationId)
+                  }
+                  revokeDisabled={change.isPending}
+                  onRevoke={() =>
+                    change.mutate({
+                      kind: SettingsChangeKind.RevokeInvitation,
+                      revokeInvitationId: invitation.invitationId,
+                    })
+                  }
+                />
+              ))}
         </Card>
       ) : null}
 

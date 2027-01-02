@@ -105,6 +105,7 @@
   "inviteLinkCopied": "Lien d’invitation copié dans le presse-papiers.",
   "copyLinkFailed": "Le navigateur n’a pas pu copier le lien. Sélectionnez-le dans le champ Lien d’invitation et copiez-le vous-même.",
   "inviteRevoked": "Invitation révoquée.",
+  "inviteNoLongerAvailable": "Cette invitation n’est plus disponible. Elle a peut-être expiré, été révoquée ou déjà été utilisée.",
   "organizationMembers": "Membres de l’organisation ({count})",
   "you": "Vous",
   "leave": "Quitter",

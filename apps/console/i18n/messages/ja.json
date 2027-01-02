@@ -105,6 +105,7 @@
   "inviteLinkCopied": "招待リンクをクリップボードにコピーしました。",
   "copyLinkFailed": "ブラウザーがリンクをコピーできませんでした。招待リンクの欄でリンクを選択して、手動でコピーしてください。",
   "inviteRevoked": "招待を無効にしました。",
+  "inviteNoLongerAvailable": "この招待は利用できなくなりました。有効期限が切れているか、無効にされているか、すでに使用されている可能性があります。",
   "organizationMembers": "組織メンバー ({count})",
   "you": "自分",
   "leave": "退出",

@@ -105,6 +105,7 @@
   "inviteLinkCopied": "已将邀请链接复制到剪贴板。",
   "copyLinkFailed": "浏览器无法复制链接。请在邀请链接字段中选中链接，然后手动复制。",
   "inviteRevoked": "已撤销邀请。",
+  "inviteNoLongerAvailable": "此邀请已不再可用。它可能已过期、已被撤销或已被使用。",
   "organizationMembers": "组织成员（{count}）",
   "you": "您",
   "leave": "退出",
