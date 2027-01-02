@@ -763,6 +763,44 @@ test("Overview links only to the pages that the host offers", async () => {
   expect(screen.queryByRole("button", { name: /Requests/ })).toBeNull();
 });
 
+test("a view-only Overview offers administrator guidance and keeps each setup tile", async () => {
+  results["identity.list"] = {
+    ...directory,
+    Permissions: { ...directory.Permissions, w: ["view"] },
+  };
+  results["provider.list"] = [];
+  results["credential.list"] = [];
+  results["alias.list"] = [];
+  results["key.list"] = [];
+  results["policy.get"] = {};
+  results["usage.get"] = { Requests: 0 };
+  open();
+  const steps = [
+    ["Providers", "Ask a workspace administrator to register model endpoints"],
+    [
+      "Provider keys",
+      "Ask a workspace administrator to add upstream credentials",
+    ],
+    ["Aliases", "Ask a workspace administrator to map model names"],
+    ["Policies", "Ask a workspace administrator to set routing limits"],
+    ["Virtual keys", "Ask a workspace administrator to issue client tokens"],
+    ["Requests", "Inspect live traffic"],
+  ] as const;
+  for (const [page, hint] of steps) {
+    const tile = await screen.findByRole("button", {
+      name: new RegExp(`${page}.*${hint}`),
+    });
+    fireEvent.click(tile);
+    await screen.findByRole("heading", { level: 1, name: page });
+    window.history.back();
+    await screen.findByRole("heading", { level: 1, name: "Overview" });
+    await screen.findByRole("button", {
+      name: new RegExp(`${page}.*${hint}`),
+    });
+  }
+  expect(await screen.findByText("0 / 6 ready")).toBeTruthy();
+});
+
 test("Overview setup failures show the request ID and unavailable guidance", async () => {
   const setupResults: Values = {
     "provider.list": [
