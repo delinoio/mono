@@ -32,10 +32,12 @@ fn main() {
     passes_lines_in_order_and_closes();
     reports_an_unexpected_exit();
     separates_owners();
+    closes_all_without_passing_more_lines();
+    closes_from_the_line_callback();
     does_not_start_for_an_ended_webview();
     reports_a_missing_command();
     forwards_the_log_past_invalid_utf8();
-    println!("test result: ok. 6 passed");
+    println!("test result: ok. 8 passed");
 }
 
 fn fake_byoa(arguments: &[String]) -> ! {
@@ -44,6 +46,7 @@ fn fake_byoa(arguments: &[String]) -> ! {
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();
         if line == "exit" {
+            writeln!(stdout, "before exit").unwrap();
             process::exit(3);
         }
         if line == "log" {
@@ -53,6 +56,8 @@ fn fake_byoa(arguments: &[String]) -> ! {
         }
         writeln!(stdout, "{line}").unwrap();
     }
+    // The plugin has already closed stdin when this line is written.
+    writeln!(stdout, "after EOF").unwrap();
     process::exit(0);
 }
 
@@ -117,6 +122,7 @@ fn reports_an_unexpected_exit() {
     let connections = Connections::default();
     let (id, events) = connect(&connections, "main");
     connections.send("main", id, "exit".into()).unwrap();
+    assert_eq!(next(&events), line("before exit"));
     assert_eq!(next(&events), closed(CloseReason::UnexpectedExit));
     assert_eq!(
         connections.send("main", id, "late".into()),
@@ -133,6 +139,8 @@ fn separates_owners() {
         Err(NotConnected)
     );
     connections.close("second", first);
+    connections.send("first", first, "echo".into()).unwrap();
+    assert_eq!(next(&first_events), line("echo"));
     connections.close_webview("first");
     assert_eq!(next(&first_events), closed(CloseReason::Closed));
     connections
@@ -144,6 +152,29 @@ fn separates_owners() {
     assert_eq!(next(&second_events), line("open"));
     connections.close_window("window");
     assert_eq!(next(&second_events), closed(CloseReason::Closed));
+}
+
+fn closes_all_without_passing_more_lines() {
+    let connections = Connections::default();
+    let (_, events) = connect(&connections, "main");
+    connections.close_all();
+    assert_eq!(next(&events), closed(CloseReason::Closed));
+}
+
+fn closes_from_the_line_callback() {
+    let connections = Connections::default();
+    let callback = connections.clone();
+    let (sender, events) = mpsc::channel();
+    connections
+        .connect(owner("main"), policy, move |event| {
+            if matches!(event, Event::Line { .. }) {
+                callback.close_webview("main");
+            }
+            sender.send(event).unwrap();
+        })
+        .unwrap();
+    assert_eq!(next(&events), line("serve --stdio"));
+    assert_eq!(next(&events), closed(CloseReason::Closed));
 }
 
 /// The page can reload while the application still finds its policy.

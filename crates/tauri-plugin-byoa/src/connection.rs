@@ -6,7 +6,7 @@ use std::{
     path::Path,
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc,
     },
@@ -60,6 +60,7 @@ pub struct Connections(Arc<State>);
 struct State {
     next: AtomicU32,
     open: Mutex<HashMap<u32, Connection>>,
+    delivered: Condvar,
 }
 
 /// The webview that opened a connection. No other webview can use it.
@@ -73,8 +74,9 @@ pub struct Owner {
 
 struct Connection {
     owner: Owner,
-    lines: mpsc::Sender<String>,
+    lines: Option<mpsc::Sender<String>>,
     closing: Arc<AtomicBool>,
+    delivering: Option<thread::ThreadId>,
 }
 
 impl State {
@@ -82,10 +84,40 @@ impl State {
         // The map stays valid after a panic in another thread.
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    fn begin_line(&self, id: u32) -> Option<Delivery<'_>> {
+        let mut open = self.open();
+        let connection = open.get_mut(&id)?;
+        connection.lines.as_ref()?;
+        connection.delivering = Some(thread::current().id());
+        Some(Delivery { state: self, id })
+    }
+}
+
+// Only the supervisor delivers lines. Keep the delivery registered across the
+// callback, including unwinding, without holding the map lock in user code.
+struct Delivery<'a> {
+    state: &'a State,
+    id: u32,
+}
+
+impl Drop for Delivery<'_> {
+    fn drop(&mut self) {
+        if let Some(connection) = self.state.open().get_mut(&self.id) {
+            connection.delivering = None;
+            if connection.lines.is_none() {
+                self.state.delivered.notify_all();
+            }
+        }
+    }
 }
 
 impl Connections {
     /// Starts `byoa` for a webview. `emit` gets the events in their order.
+    ///
+    /// Closing a connection can wait for a line callback in progress. The
+    /// callback can close connections directly, but must not block waiting
+    /// for another thread to close its connection.
     ///
     /// The connection belongs to the webview from the start of this call, also
     /// while `policy` runs. When the webview ends in this time, the call
@@ -101,8 +133,9 @@ impl Connections {
         let id = self.0.next.fetch_add(1, Ordering::Relaxed);
         let connection = Connection {
             owner,
-            lines,
+            lines: Some(lines),
             closing: Arc::clone(&closing),
+            delivering: None,
         };
         self.0.open().insert(id, connection);
         let mut child = start(&policy(), &closing).inspect_err(|_| {
@@ -127,7 +160,11 @@ impl Connections {
         let state = Arc::clone(&self.0);
         thread::spawn(move || {
             // Pass the lines here, so that the last event follows all of them.
-            let pass = |line| emit(Event::Line { line });
+            let pass = |line| {
+                if let Some(_delivery) = state.begin_line(id) {
+                    emit(Event::Line { line });
+                }
+            };
             // Without the connection, stdin closes.
             let disconnect = || drop(state.open().remove(&id));
             let code = supervise(&mut child, &closing, &received, pass, &disconnect);
@@ -150,57 +187,71 @@ impl Connections {
             return Err(NotConnected);
         }
         let open = self.0.open();
-        let connection = open
+        let lines = open
             .get(&id)
             .filter(|connection| connection.owner.webview == webview)
+            .and_then(|connection| connection.lines.as_ref())
             .ok_or(NotConnected)?;
-        connection.lines.send(line).map_err(|_| NotConnected)
+        lines.send(line).map_err(|_| NotConnected)
     }
 
-    /// Closes stdin. `byoa` then stops its runs and exits, and the `Closed`
-    /// event follows.
+    /// Stops passing lines and closes stdin. `byoa` then stops its runs and
+    /// exits, and the `Closed` event follows.
     pub fn close(&self, webview: &str, id: u32) {
-        let mut open = self.0.open();
-        if open
-            .get(&id)
-            .is_some_and(|connection| connection.owner.webview == webview)
-        {
-            close(open.remove(&id));
-        }
+        self.close_where(|key, owner| key == id && owner.webview == webview);
     }
 
     /// Closes the connections of a webview that loads another page.
     pub fn close_webview(&self, webview: &str) {
-        self.close_where(|connection| connection.owner.webview == webview);
+        self.close_where(|_, owner| owner.webview == webview);
     }
 
     /// Closes the connections of all webviews in a window that ended.
     pub fn close_window(&self, window: &str) {
-        self.close_where(|connection| connection.owner.window == window);
+        self.close_where(|_, owner| owner.window == window);
     }
 
     /// Closes all connections. The processes end on their own, so the
     /// application does not wait for them.
     pub fn close_all(&self) {
-        self.close_where(|_| true);
+        self.close_where(|_, _| true);
     }
 
-    fn close_where(&self, matches: impl Fn(&Connection) -> bool) {
-        let ended: Vec<_> = self
-            .0
-            .open()
-            .extract_if(|_, connection| matches(connection))
-            .collect();
-        for (_, connection) in ended {
-            close(Some(connection));
+    fn close_where(&self, matches: impl Fn(u32, &Owner) -> bool) {
+        let caller = thread::current().id();
+        let mut open = self.0.open();
+        let mut pending = Vec::new();
+        for (&id, connection) in open.iter_mut() {
+            // A close from a callback proves that callback has already started.
+            // Never wait for it to return, even if two callbacks close each
+            // other.
+            if connection.delivering == Some(caller) {
+                connection.delivering = None;
+                self.0.delivered.notify_all();
+            }
+            if matches(id, &connection.owner) {
+                connection.closing.store(true, Ordering::Release);
+                // Drop the sender to close stdin. Keep the entry until
+                // disconnect so concurrent closes also wait for any delivery in
+                // progress.
+                connection.lines.take();
+                if connection.delivering.is_some() {
+                    pending.push(id);
+                }
+            }
         }
-    }
-}
-
-fn close(connection: Option<Connection>) {
-    if let Some(connection) = connection {
-        // The writer thread closes stdin when the sender is dropped.
-        connection.closing.store(true, Ordering::Release);
+        // A supervisor can be preempted between begin_line and the callback.
+        // Wait only for those deliveries, never for the process to exit.
+        while pending.iter().any(|id| {
+            open.get(id)
+                .is_some_and(|connection| connection.delivering.is_some())
+        }) {
+            open = self
+                .0
+                .delivered
+                .wait(open)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
     }
 }
 
@@ -291,8 +342,8 @@ fn supervise(
     let code = loop {
         match lines.recv_timeout(POLL_INTERVAL) {
             Ok(line) => {
-                pass(line);
                 if !closing.load(Ordering::Acquire) {
+                    pass(line);
                     continue;
                 }
             }
@@ -322,7 +373,9 @@ fn supervise(
     };
     let end = Instant::now() + DRAIN_TIMEOUT;
     while let Ok(line) = lines.recv_timeout(end.saturating_duration_since(Instant::now())) {
-        pass(line);
+        if !closing.load(Ordering::Acquire) {
+            pass(line);
+        }
     }
     code
 }
@@ -330,6 +383,40 @@ fn supervise(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_waits_for_a_line_admitted_before_the_callback() {
+        let connections = Connections::default();
+        let (lines, stdin) = mpsc::channel();
+        connections.0.open().insert(
+            0,
+            Connection {
+                owner: Owner {
+                    webview: "main".into(),
+                    window: "window".into(),
+                },
+                lines: Some(lines),
+                closing: Arc::default(),
+                delivering: None,
+            },
+        );
+        let delivery = connections.0.begin_line(0).unwrap();
+        let (done, closed) = mpsc::channel();
+        let other = connections.clone();
+        thread::spawn(move || {
+            other.close_webview("main");
+            done.send(()).unwrap();
+        });
+        // Dropping the sender proves the other thread has begun the close.
+        assert_eq!(
+            stdin.recv_timeout(STOP_TIMEOUT),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+        assert!(connections.0.begin_line(0).is_none());
+        assert_eq!(closed.try_recv(), Err(mpsc::TryRecvError::Empty));
+        drop(delivery);
+        closed.recv_timeout(STOP_TIMEOUT).unwrap();
+    }
 
     #[test]
     fn reads_the_log_past_invalid_utf8() {
