@@ -35,6 +35,7 @@ import {
   type ReactNode,
   type Ref,
   useEffect,
+  useId,
   useRef,
   useState,
 } from "react";
@@ -286,7 +287,8 @@ export function SignInFailureNotice() {
  * futile. `children` (for example a link out of the page) render after the
  * buttons. `subject` names the failed list in the alert, and `retryLabel`
  * overrides the retry button's accessible name when several notices share the
- * displayed text.
+ * displayed text. `description` adds context before the error inside the alert
+ * and describes the retry button.
  */
 export function ErrorNotice({
   error,
@@ -294,6 +296,7 @@ export function ErrorNotice({
   onSignIn,
   subject,
   retryLabel,
+  description,
   children,
 }: {
   error: unknown;
@@ -301,9 +304,11 @@ export function ErrorNotice({
   onSignIn?: () => void | Promise<void>;
   subject?: string;
   retryLabel?: string;
+  description?: string;
   children?: ReactNode;
 }) {
   const i18n = useI18n();
+  const descriptionId = useId();
   const billing = billingReasonOf(error) !== undefined;
   const retryFutile =
     error instanceof ConnectError &&
@@ -316,6 +321,11 @@ export function ErrorNotice({
   return (
     <div className="notice notice-error" role="alert">
       <p>
+        {description === undefined ? null : (
+          <>
+            <span id={descriptionId}>{description}</span>{" "}
+          </>
+        )}
         {subject === undefined
           ? message
           : i18n.rich("errors.subject", {
@@ -330,6 +340,9 @@ export function ErrorNotice({
           variant={ButtonVariant.Secondary}
           pendingAnnouncement={i18n.t("common.loading")}
           aria-label={retryLabel}
+          aria-describedby={
+            description === undefined ? undefined : descriptionId
+          }
           onClick={onRetry}
         >
           {i18n.t("common.tryAgain")}
@@ -537,7 +550,6 @@ export function MorePagesNotice({
   if (pages.loadMoreError) {
     return (
       <>
-        <p className="muted">{t(text.notShown)}</p>
         {pages.isLoadingMore ? (
           <p className="muted" role="status">
             {t(text.loading)}
@@ -548,6 +560,7 @@ export function MorePagesNotice({
           onRetry={pages.retryLoadMore}
           subject={subject}
           retryLabel={retryLabel}
+          description={t(text.notShown)}
         />
       </>
     );
