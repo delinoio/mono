@@ -136,6 +136,23 @@ test("loads profiles for the Console organization through the supplied transport
   ).toBe("/orgs/studio/sandrun");
 });
 
+test("shows the new-workflow editor and its profile option for an empty library without choosing New", async () => {
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "qa-linux-dev" }],
+    }),
+  });
+  await screen.findByRole("heading", { name: messages.newWorkflow });
+  const select = (await screen.findByLabelText(
+    messages.profile,
+  )) as HTMLSelectElement;
+  const options = Array.from(select.options).filter(
+    (option) => option.textContent === "qa-linux-dev",
+  );
+  expect(options).toHaveLength(1);
+});
+
 function enter(name: string, value: string) {
   fireEvent.change(screen.getByLabelText(name), { target: { value } });
 }
