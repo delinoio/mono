@@ -43,7 +43,7 @@ React components -> @delino/byoa-tauri -> tauri-plugin-byoa -> byoa serve -> age
 
 ## Current limits
 
-- The `byoa` command is at version `0.3.1`, and the npm packages are at version `0.1.7`.
+- The `byoa` command is at version `0.3.2`, and the npm packages are at version `0.1.7`.
 - Mobile applications cannot use the plugin, because they cannot start `byoa`.
 - BYOA does not install or update an agent. The React components show the user the installation command.
 - BYOA has no field for an API key. An agent that already uses an API key works, and BYOA shows that it uses one.

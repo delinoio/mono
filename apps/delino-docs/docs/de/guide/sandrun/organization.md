@@ -4,6 +4,8 @@ Alle Produkte einer Organisation nutzen dieselbe Mitgliederliste. OwnSand verwal
 
 ## Rollen
 
+Mitgliederverwaltung, Übertragung der Inhaberschaft und Löschung der Organisation sind Aktionen auf Organisationsebene in [Delino Console](https://console.delino.io).
+
 | Aktion                                                                                     | Inhaber | Administrator | Mitglied   |
 | ------------------------------------------------------------------------------------------ | ------- | ------------- | ---------- |
 | Mitglieder, Profile, Integrationen, Anfragen, Runner, Geräte und Audit-Ereignisse anzeigen | Ja      | Ja            | Ja         |
@@ -29,7 +31,7 @@ Verwalten Sie Teammitglieder in [Delino Console](https://console.delino.io) unte
 
 Wenn eine Person die Organisation verlässt oder entfernt wird, führt SandRun sofort folgende Schritte aus:
 
-- SandRun widerruft die persönlichen API-Schlüssel und die ausstehenden Einladungen der Person in dieser Organisation.
+- SandRun widerruft die persönlichen API-Schlüssel der Person in dieser Organisation.
 - SandRun beendet die Entwicklungssitzungen der Person und löscht ihre Sandboxes.
 
 Andere Aufträge, Runner-Profile und Integrationen bleiben erhalten.

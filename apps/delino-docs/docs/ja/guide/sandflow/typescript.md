@@ -29,14 +29,14 @@ export default async function workflow(input: { label: string }) {
 - `waitForEvent(event)` は、オーナーが待機中のステップに渡した JSON を返します。
 - `sand.devices()` は、組織の OwnSand デバイスとそれぞれの状態、上限、割り当て状況、ホスト負荷、新規作業の受け入れ状況を一覧表示します。
 - `sand.provision(spec)` は永続的な OwnSand サンドボックスを作成し、`sandboxId`、`deviceId`、`guestOs`、`restorePath` を返します。
-- `sand.exec(sandboxId, argv, options)` はそのサンドボックス内でコマンドを実行し、`exitCode`、`stdout`、`stderr` と切り詰めフラグを返します。
-- `sand.readFile(sandboxId, path)` と `sand.writeFile(sandboxId, path, content, options)` は、そのサンドボックス内で UTF-8 ファイルを読み書きします。
+- `sand.exec(sandboxId, argv, execOptions)` はそのサンドボックス内でコマンドを実行し、`exitCode`、`stdout`、`stderr` と切り詰めフラグを返します。
+- `sand.readFile(sandboxId, path)` と `sand.writeFile(sandboxId, path, content, fileOptions)` は、そのサンドボックス内で UTF-8 ファイルを読み書きします。
 - `sand.snapshot(sandboxId)`、`sand.pause(sandboxId)`、`sand.resume(sandboxId)`、`sand.release(sandboxId)` は、スナップショットの作成、サンドボックスの一時停止または再開、作業終了後の解放を行います。
-- `crew.run(options)` は新規または既存のサンドボックスで SandCrew セッションを開始し、`sessionId`、`text`、`sandboxId`、`deviceId` を返します。
-- `crew.attach(sandboxId, options)` は既存のサンドボックスに SandCrew エージェントを接続し、`sessionId`、`text`、`sandboxId`、`deviceId` を返します。
+- `crew.run(spec)` は新規または既存のサンドボックスで SandCrew セッションを開始し、`sessionId`、`text`、`sandboxId`、`deviceId` を返します。
+- `crew.attach(sandboxId, spec)` は既存のサンドボックスに SandCrew エージェントを接続し、`sessionId`、`text`、`sandboxId`、`deviceId` を返します。
 - `crew.send(sessionId, prompt)` は SandCrew セッションにフォローアップのターンを送信し、`sessionId` と `text` を返します。
 
-すべての呼び出しで、最後の引数にオプションオブジェクトを指定できます。`group` は関連するステップにラベルを付けます。`parent` には、先行する呼び出しの番号を 1 から始まる連番で指定します。`retries` には追加の試行回数を 0～10 回の範囲で指定でき、デフォルトは 0 回です。処理を繰り返しても安全な場合にのみ再試行を使用してください。
+すべての呼び出しは、呼び出し固有の引数（`execOptions`、`fileOptions`、`spec` など）の後に、省略可能な末尾のステップオプションオブジェクトを受け取れます。`group` は関連するステップにラベルを付けます。`parent` には、先行する呼び出しの番号を 1 から始まる連番で指定します。`retries` には追加の試行回数を 0～10 回の範囲で指定でき、デフォルトは 0 回です。処理を繰り返しても安全な場合にのみ再試行を使用してください。
 
 すべての操作に `await` を使用してください。同時に発行された呼び出しは、最大 128 件の操作を含むバッチにまとめられます。1 回の実行で許可される操作は 4,096 件までです。ステップ名、グループ名、イベントラベルの上限は、それぞれ UTF-8 で 256 バイトです。各操作のペイロードの上限は JSON で 256 KiB です。再生される操作も含め、スクリプトの呼び出しごとに実行時間を 30 秒以内、出力を 4 MiB 以内に収めてください。
 

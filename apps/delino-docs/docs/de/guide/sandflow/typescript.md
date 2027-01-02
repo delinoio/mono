@@ -29,14 +29,14 @@ Jeder Aufruf von `command()` läuft in einer einmalig verwendeten Sitzung. Über
 - `waitForEvent(event)` gibt die JSON-Daten zurück, die der Inhaber für den wartenden Schritt bereitstellt.
 - `sand.devices()` listet die OwnSand-Geräte der Organisation mit ihrem Status, ihren Limits, ihrer Belegung, der Host-Auslastung und dem Aufnahmestatus auf.
 - `sand.provision(spec)` erstellt eine dauerhafte OwnSand-Sandbox und gibt `sandboxId`, `deviceId`, `guestOs` und `restorePath` zurück.
-- `sand.exec(sandboxId, argv, options)` führt einen Befehl in dieser Sandbox aus und gibt `exitCode`, `stdout`, `stderr` sowie ein Kürzungskennzeichen zurück.
-- `sand.readFile(sandboxId, path)` und `sand.writeFile(sandboxId, path, content, options)` lesen und schreiben UTF-8-Dateien in dieser Sandbox.
+- `sand.exec(sandboxId, argv, execOptions)` führt einen Befehl in dieser Sandbox aus und gibt `exitCode`, `stdout`, `stderr` sowie ein Kürzungskennzeichen zurück.
+- `sand.readFile(sandboxId, path)` und `sand.writeFile(sandboxId, path, content, fileOptions)` lesen und schreiben UTF-8-Dateien in dieser Sandbox.
 - `sand.snapshot(sandboxId)`, `sand.pause(sandboxId)`, `sand.resume(sandboxId)` und `sand.release(sandboxId)` erstellen einen Snapshot, pausieren oder setzen die Sandbox fort oder geben sie nach Abschluss frei.
-- `crew.run(options)` startet eine SandCrew-Sitzung in einer neuen oder vorhandenen Sandbox und gibt `sessionId`, `text`, `sandboxId` und `deviceId` zurück.
-- `crew.attach(sandboxId, options)` verbindet einen SandCrew-Agenten mit einer vorhandenen Sandbox und gibt `sessionId`, `text`, `sandboxId` und `deviceId` zurück.
+- `crew.run(spec)` startet eine SandCrew-Sitzung in einer neuen oder vorhandenen Sandbox und gibt `sessionId`, `text`, `sandboxId` und `deviceId` zurück.
+- `crew.attach(sandboxId, spec)` verbindet einen SandCrew-Agenten mit einer vorhandenen Sandbox und gibt `sessionId`, `text`, `sandboxId` und `deviceId` zurück.
 - `crew.send(sessionId, prompt)` sendet einen Folgeschritt an eine SandCrew-Sitzung und gibt `sessionId` und `text` zurück.
 
-Jeder Aufruf akzeptiert als letztes Argument ein Optionsobjekt. `group` kennzeichnet zusammengehörige Schritte. `parent` ist die bei 1 beginnende Nummer eines früheren Aufrufs. `retries` erlaubt 0 bis 10 zusätzliche Versuche. Der Standardwert ist 0. Verwenden Sie Wiederholungsversuche nur, wenn sich der Vorgang gefahrlos wiederholen lässt.
+Jeder Aufruf akzeptiert nach seinen aufrufspezifischen Argumenten (wie `execOptions`, `fileOptions` oder `spec`) ein optionales abschließendes Schritt-Optionsobjekt. `group` kennzeichnet zusammengehörige Schritte. `parent` ist die bei 1 beginnende Nummer eines früheren Aufrufs. `retries` erlaubt 0 bis 10 zusätzliche Versuche. Der Standardwert ist 0. Verwenden Sie Wiederholungsversuche nur, wenn sich der Vorgang gefahrlos wiederholen lässt.
 
 Verwenden Sie für jede Operation `await`. Gleichzeitig ausgelöste Aufrufe bilden einen Stapel von bis zu 128 Operationen. Pro Ausführung sind 4.096 Operationen zulässig. Schrittnamen, Gruppenbezeichnungen und Ereignisbezeichnungen dürfen jeweils bis zu 256 UTF-8-Bytes lang sein. Die Nutzdaten jeder Operation dürfen bis zu 256 KiB JSON umfassen. Begrenzen Sie jeden Skriptaufruf auf 30 Sekunden und 4 MiB Ausgabe, einschließlich erneut abgespielter Operationen.
 

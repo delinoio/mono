@@ -2,7 +2,7 @@
 
 `byoa serve --stdio`는 표준 입력과 표준 출력을 통해 애플리케이션에 서비스를 제공합니다. Electron, 편집기 확장 프로그램 또는 다른 언어로 작성한 프로그램 등에서 Tauri를 사용하지 않는 경우 프로토콜을 직접 사용하세요.
 
-프로토콜 버전은 `1.1`입니다. `byoa` 0.2.6 이하는 `1.0`을 사용합니다. 메시지의 패키지 이름은 `delino.byoa.v1`입니다. [메시지 정의](https://github.com/delinoio/mono/tree/byoa%400.3.1/protos/delino/byoa/v1)는 Protocol Buffers 파일로 작성되어 있습니다.
+프로토콜 버전은 `1.1`입니다. `byoa` 0.2.6 이하는 `1.0`을 사용합니다. 메시지의 패키지 이름은 `delino.byoa.v1`입니다. [메시지 정의](https://github.com/delinoio/mono/tree/byoa%400.3.2/protos/delino/byoa/v1)는 Protocol Buffers 파일로 작성되어 있습니다.
 
 ## 서버 시작
 
@@ -12,6 +12,7 @@ byoa serve --stdio --allow-dir /home/user/project
 
 - `--allow-dir`은 지정한 디렉터리와 그 하위 디렉터리에서 실행을 허용합니다. 경로는 절대 경로여야 하며 디렉터리가 존재해야 합니다. 디렉터리를 더 지정하려면 플래그를 반복해서 사용하세요. 이 플래그가 없으면 어떤 실행도 시작할 수 없습니다.
 - `--allow-auto-approve`는 자동 승인을 사용하는 실행을 허용합니다.
+- `--allow-codex-persistent-rules`는 Codex 명령어 접두사를 영구적으로 승인하는 옵션을 제공합니다.
 - `--agent-path <agent>=<path>`는 에이전트의 실행 파일을 선택합니다.
 
 이 인수들이 정책을 결정합니다. 어떤 메시지로도 정책을 변경할 수 없습니다. 신뢰할 수 없는 코드가 이 인수들을 선택하도록 허용하지 마세요.
@@ -53,7 +54,7 @@ byoa serve --stdio --allow-dir /home/user/project
 
 ```text
 > {"id":"1","hello":{"protocolVersion":{"major":1,"minor":0},"clientName":"my-app"}}
-< {"requestId":"1","hello":{"protocolVersion":{"major":1,"minor":1},"byoaVersion":"0.3.1"}}
+< {"requestId":"1","hello":{"protocolVersion":{"major":1,"minor":1},"byoaVersion":"0.3.2"}}
 > {"id":"2","startRun":{"agent":"AGENT_CLAUDE_CODE","prompt":"Run the tests","workingDirectory":"/home/user/project","permissionMode":"PERMISSION_MODE_ASK"}}
 < {"requestId":"2","runEvent":{"sequence":1,"time":"2026-12-25T03:34:19.862807Z","started":{"sessionId":"3f0c2b1e-7a55-4c1d-9b52-0d5f7f6d9a10","model":"claude-sonnet"}}}
 < {"requestId":"2","runEvent":{"sequence":2,"time":"2026-12-25T03:34:19.863Z","messageChunk":{"textId":"m1#0","text":"I will run the tests."}}}
