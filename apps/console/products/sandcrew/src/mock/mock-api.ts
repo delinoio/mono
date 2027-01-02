@@ -175,6 +175,13 @@ const LONG_DIFF_FILE_NAME = `${"a".repeat(116)}.txt`;
 const LONG_DIFF_LINE = `${"x".repeat(160)}`;
 const LONG_RESOURCE_TITLE = "r".repeat(300);
 
+/**
+ * A 187-character token without a break opportunity, seeded as plain
+ * Markdown output, a terminal identifier, a resource title and fenced code
+ * so browser tests can check that expanded tool details stay readable.
+ */
+const LONG_TOOL_OUTPUT_TOKEN = "O".repeat(187);
+
 const LONG_UPLOAD_TEST_PATH =
   "uploader/internal/integration/storage/retry/scenarios/concurrentmultipartuploadretrytiming_test.go";
 
@@ -353,6 +360,12 @@ export interface MockTransportOptions {
    * consecutive spaces in their paths.
    */
   spacedPaths?: () => boolean;
+  /**
+   * Adds four tool calls whose details hold the same long unbroken token as
+   * plain Markdown output, a terminal identifier, a resource title and fenced
+   * code, so browser tests can check that expanded details stay readable.
+   */
+  longToolOutput?: () => boolean;
 }
 
 interface OrgState {
@@ -1261,6 +1274,96 @@ export function createMockTransport(
           })),
         },
       },
+      ...(options.longToolOutput?.()
+        ? [
+            {
+              case: "toolCall" as const,
+              value: {
+                toolCallId: "tool-long-plain-output",
+                title: "Plain Markdown output",
+                kind: ToolKind.EXECUTE,
+                status: ToolCallStatus.COMPLETED,
+                content: [
+                  {
+                    content: {
+                      case: "block" as const,
+                      value: {
+                        block: {
+                          case: "text" as const,
+                          value: LONG_TOOL_OUTPUT_TOKEN,
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+            {
+              case: "toolCall" as const,
+              value: {
+                toolCallId: "tool-long-terminal-id",
+                title: "Terminal identifier",
+                kind: ToolKind.EXECUTE,
+                status: ToolCallStatus.COMPLETED,
+                content: [
+                  {
+                    content: {
+                      case: "terminal" as const,
+                      value: { terminalId: LONG_TOOL_OUTPUT_TOKEN },
+                    },
+                  },
+                ],
+              },
+            },
+            {
+              case: "toolCall" as const,
+              value: {
+                toolCallId: "tool-long-resource-title",
+                title: "Resource title",
+                kind: ToolKind.FETCH,
+                status: ToolCallStatus.COMPLETED,
+                content: [
+                  {
+                    content: {
+                      case: "block" as const,
+                      value: {
+                        block: {
+                          case: "resourceLink" as const,
+                          value: {
+                            uri: "https://example.com/long-tool-output",
+                            title: LONG_TOOL_OUTPUT_TOKEN,
+                          },
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+            {
+              case: "toolCall" as const,
+              value: {
+                toolCallId: "tool-long-fenced-code",
+                title: "Fenced code",
+                kind: ToolKind.EXECUTE,
+                status: ToolCallStatus.COMPLETED,
+                content: [
+                  {
+                    content: {
+                      case: "block" as const,
+                      value: {
+                        block: {
+                          case: "text" as const,
+                          value: `\`\`\`\n${LONG_TOOL_OUTPUT_TOKEN}\n\`\`\``,
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ]
+        : []),
       {
         case: "toolCall",
         value: {
