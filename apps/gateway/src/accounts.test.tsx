@@ -1467,6 +1467,65 @@ test("a late Edit pool read does not overwrite settings loaded by a refresh", as
   );
 });
 
+test("an Edit pool read stays newer than an earlier pending page read", async () => {
+  const orderedPool = { ...pool, Strategy: "ordered" };
+  const pagePool = {
+    ...orderedPool,
+    Members: [{ Key: "red" }, { Key: "blue" }],
+    Accounts: [],
+    Models: { model: ["old"] },
+  };
+  const editPool = {
+    ...orderedPool,
+    Members: [{ Key: "blue" }, { Key: "red" }],
+    Accounts: [],
+    Models: { model: ["new"] },
+  };
+  let resolvePage!: (value: unknown) => void;
+  let resolveEdit!: (value: unknown) => void;
+  // Workaround: the gateway tsconfig lib is ES2023, which lacks Promise.withResolvers.
+  const pageRead = new Promise<unknown>((resolve) => {
+    resolvePage = resolve;
+  });
+  const editRead = new Promise<unknown>((resolve) => {
+    resolveEdit = resolve;
+  });
+  const { calls, results } = openAccounts({
+    "account.usage": {
+      Accounts: [account("red"), account("blue")],
+      Pools: [orderedPool],
+    },
+    "pool.list": pageRead as unknown as Values,
+    "pool.set": {},
+  });
+  const editButton = await screen.findByRole("button", {
+    name: "Edit pool coding-pool",
+  });
+  await waitFor(() => expect(sent(calls, "pool.list")).toHaveLength(1));
+  results["pool.list"] = editRead as unknown as Values;
+  fireEvent.click(editButton);
+  await waitFor(() => expect(sent(calls, "pool.list")).toHaveLength(2));
+
+  resolvePage([pagePool]);
+  await screen.findByText("Listed order");
+  resolveEdit([editPool]);
+  await screen.findByRole("button", { name: "Save pool" });
+  fireEvent.click(button("Save pool"));
+  await waitFor(() =>
+    expect(sent(calls, "pool.set")).toEqual([
+      {
+        Name: "coding-pool",
+        Strategy: "ordered",
+        Members: [
+          { Key: "blue", Tier: 0 },
+          { Key: "red", Tier: 0 },
+        ],
+        Models: { model: ["new"] },
+      },
+    ]),
+  );
+});
+
 test("Edit pool saves the reordered members of a listed-order pool", async () => {
   const orderedPool = { ...pool, Strategy: "ordered" };
   const { calls } = openAccounts({

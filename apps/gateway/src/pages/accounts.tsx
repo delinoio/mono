@@ -381,11 +381,15 @@ export function AccountsPage({
     rows: Pool[];
     errors: unknown[];
   }>();
-  // The newest confirmed pool list and the page read that supplied it. An Edit
-  // pool read that started before a newer page read must not open with its
-  // delayed settings, because `pool.set` replaces the complete pool.
-  const poolReadVersion = useRef(0);
-  const latestPools = useRef<Pool[]>([]);
+  // Request-start order for pool reads. An Edit pool read must use the newest
+  // confirmed page list only when that page read started after the edit read,
+  // so an older pending page read cannot replace the edit's newer settings.
+  // `pool.set` replaces the complete pool.
+  const poolReadOrder = useRef(0);
+  const latestPools = useRef<{ order: number; rows: Pool[] }>({
+    order: 0,
+    rows: [],
+  });
   const [services, setServices] = useState<{
     providers: Values[];
     presets: Preset[];
@@ -450,12 +454,12 @@ export function AccountsPage({
           catalog.status === "fulfilled" || (previous?.catalogLoaded ?? false),
       }));
     });
+    const pageRead = ++poolReadOrder.current;
     void execute(session, "pool.list", {}, signal).then(
       (result) => {
         if (signal.aborted) return;
         const rows = asArray<Pool>(result.data);
-        poolReadVersion.current += 1;
-        latestPools.current = rows;
+        latestPools.current = { order: pageRead, rows };
         setPoolList({ rows, errors: [] });
         // A refresh that lists the pool again makes the missing-pool notice
         // stale, because Edit pool can open the pool now.
@@ -572,14 +576,14 @@ export function AccountsPage({
     const { signal } = controller;
     setEditing(name);
     setNotice(undefined);
-    const read = poolReadVersion.current;
+    const editRead = ++poolReadOrder.current;
     try {
       const result = await execute(session, "pool.list", {}, signal);
       if (signal.aborted) return;
       const rows =
-        poolReadVersion.current === read
-          ? asArray<Pool>(result.data)
-          : latestPools.current;
+        latestPools.current.order > editRead
+          ? latestPools.current.rows
+          : asArray<Pool>(result.data);
       const pool = rows.find(
         (item) => item.Name === name && item.Owner === directory.Actor,
       );
