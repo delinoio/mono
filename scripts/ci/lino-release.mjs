@@ -176,6 +176,14 @@ export function checkIosArchive(archive, version, runner = run) {
       "arm64"
   )
     throw new Error("Unexpected Lino share extension, version or architecture");
+  for (const bundle of [plist, share]) {
+    const sdk = bundle("DTSDKName");
+    const match = /^iphoneos(\d+)(?:\.\d+)*$/.exec(sdk);
+    if (!match || Number(match[1]) < 27)
+      throw new Error(
+        `Lino requires iOS SDK 27 or later for ${bundle("CFBundleIdentifier")}, got ${sdk}`,
+      );
+  }
   const directory = checkNotices(join(app, "assets/licenses"));
   const crates = readFileSync(join(directory, "rust/LICENSES.txt"), "utf8");
   if (
