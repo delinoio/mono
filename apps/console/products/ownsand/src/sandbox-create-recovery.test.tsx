@@ -36,6 +36,7 @@ import {
   type CreateSandboxResponse,
   SandboxService,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
+import { createQueryClient } from "./api.ts";
 import { ACCOUNTS_URL } from "./config.ts";
 import englishMessages from "../i18n/messages/en.json";
 import germanMessages from "../i18n/messages/de.json";
@@ -186,6 +187,45 @@ const EARLIER = /The result of an earlier request .* was never confirmed/;
 const EARLIER_EXPIRED = /An earlier request .* its retry window has ended/;
 
 describe("create sandbox recovery after dismissal", () => {
+  for (const outcome of ["confirmed", "lost"] as const) {
+    test(`replaces a pending device inventory after a ${outcome} create reply`, async () => {
+      const api = holdCreateReplies();
+      let releaseInventory!: () => void;
+      const inventoryGate = new Promise<void>((resolve) => {
+        releaseInventory = resolve;
+      });
+      onFixtureTeardown(releaseInventory);
+      const transport: Transport = {
+        ...api.transport,
+        async unary(method, ...args) {
+          const response = await api.transport.unary(method, ...args);
+          if (method.name === "ListDevices" && api.seen.ListDevices === 1) {
+            // Hold the response so it still contains the pre-create allocation.
+            await inventoryGate;
+          }
+          return response;
+        },
+      };
+      renderConsole(SANDBOXES, { transport, queryClient: createQueryClient() });
+      await submitAndDismiss("allocation");
+      expect(api.seen.ListDevices).toBe(1);
+      expect(api.sandboxIds).toHaveLength(1);
+      await end(api.replies[0], outcome === "lost" ? lost() : undefined);
+      await act(async () => releaseInventory());
+      await settle();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("link", { name: "Devices" }));
+      });
+      const device = await screen.findByRole("link", { name: "build-box-1" });
+      const row = within(device.closest("tr")!);
+      expect(api.seen.ListDevices).toBe(2);
+      expect(row.getByText("12 of 24 (16 × 1.5)")).toBeTruthy();
+      expect(row.getByText("24 GiB of 64 GiB")).toBeTruthy();
+      expect(row.getByText("100 of 500 GiB")).toBeTruthy();
+      expect(api.requests).toHaveLength(1);
+    });
+  }
+
   test("distinguishes two unresolved requests with the same source and send time", async () => {
     const api = holdCreateReplies();
     const wallStart = Date.now();
