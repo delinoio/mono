@@ -87,6 +87,10 @@ import {
   vendorName,
 } from "../format.ts";
 import { type MessageKey, type Translate, useI18n } from "../i18n.ts";
+import {
+  type MessageSendAttempt,
+  useMessageRetryStore,
+} from "../message-retry.tsx";
 import { Link, orgPath, RouteId, sessionPath, useRouter } from "../router.tsx";
 import {
   type SessionAction,
@@ -1188,30 +1192,24 @@ function Composer({
     }
     ref.current?.querySelector("textarea")?.focus();
   }, [historyLoaded, ref]);
-  // The IDs of the sends that did not succeed, keyed by message text. The API
-  // stores a message before the resume that can fail, so a message stays
-  // pending after its send fails, even when another message is sent next. A
-  // retry of the same text reuses its ID, so the API deduplicates a message
-  // whose response was lost; an interleaved send of another text must not
-  // make this retry start a duplicate. Once the transcript shows the
-  // submitted input's own turn finishing, an edited draft with the same text
-  // is a new operation, while an unchanged draft retry and a failed-message
-  // retry action still repeat the original ID. The entry also keeps the
-  // session snapshot of the first attempt: the API answers a retry with the
-  // stored first result, which a session update in between has superseded. It
-  // keeps the transcript sequence at submission so an earlier identical turn
-  // that ends later does not confirm this send.
-  const unconfirmed = useRef(
-    new Map<
-      string,
-      {
-        clientMessageId: string;
-        since: SessionSnapshot;
-        submittedSequence: bigint;
-        submittedRevision: number;
-      }
-    >(),
-  );
+  // The failed-send attempts keyed by message text, in a per-user store above
+  // the routes. The API stores a message before the resume that can fail, so
+  // a message stays pending after its send fails, even when another message is
+  // sent next, and leaving and reopening the chat keeps its retry ID. A retry
+  // of the same text reuses its ID, so the API deduplicates a message whose
+  // response was lost; an interleaved send of another text must not make this
+  // retry start a duplicate. Once the transcript shows the submitted input's
+  // own turn finishing, an edited draft with the same text is a new operation,
+  // while an unchanged draft retry and a failed-message retry action still
+  // repeat the original ID. The entry also keeps the session snapshot of the
+  // first attempt: the API answers a retry with the stored first result, which
+  // a session update in between has superseded. It keeps the transcript
+  // sequence at submission so an earlier identical turn that ends later does
+  // not confirm this send.
+  const messageRetry = useMessageRetryStore();
+  // Identifies this composer visit, so a draft typed after reopening the chat
+  // counts as retyped for the completed-turn rule.
+  const [visit] = useState(() => Symbol("chat-visit"));
   // Counts the user's edits of the field. A send that succeeds compares it to
   // the count at submission, because a new draft can repeat the sent text.
   const draftRevision = useRef(0);
@@ -1220,8 +1218,19 @@ function Composer({
     useChatSubmissions().send,
     session,
     ({ text, attempt }, error) => {
-      unconfirmed.current.set(text, attempt);
       const untouched = draftRevision.current === 0;
+      messageRetry.set(
+        organizationId,
+        session.sessionId,
+        text,
+        untouched
+          ? {
+              ...attempt,
+              submittedVisit: visit,
+              submittedRevision: draftRevision.current,
+            }
+          : attempt,
+      );
       if (untouched) {
         draftRef.current = text;
         setText(text);
@@ -1289,27 +1298,36 @@ function Composer({
     setError(undefined);
     failures.clearDraftError();
     const submittedRevision = draftRevision.current;
-    const previous = unconfirmed.current.get(message);
-    const retyped = previous?.submittedRevision !== submittedRevision;
+    const previous = messageRetry.get(
+      organizationId,
+      session.sessionId,
+      message,
+    );
+    const retyped =
+      previous !== undefined &&
+      (previous.submittedVisit !== visit ||
+        previous.submittedRevision !== submittedRevision);
     const completed =
       previous !== undefined &&
       submittedTurnCompleted(transcript, message, previous.submittedSequence);
-    const attempt =
-      previous !== undefined && (!fromDraft || !retyped || !completed)
-        ? previous
-        : {
-            clientMessageId: uuidV7(),
-            since: snapshotSession(),
-            submittedSequence: transcript.lastSequence,
-            submittedRevision,
-          };
-    if (fromDraft && attempt === previous) {
+    let attempt: MessageSendAttempt;
+    if (previous !== undefined && (!fromDraft || !retyped || !completed)) {
       // This draft now belongs to the reused operation, so only an edit after
       // this submission can mark a later completed-turn submission as new.
-      previous.submittedRevision = submittedRevision;
+      attempt = fromDraft
+        ? { ...previous, submittedRevision, submittedVisit: visit }
+        : previous;
+    } else {
+      attempt = {
+        clientMessageId: uuidV7(),
+        since: snapshotSession(),
+        submittedSequence: transcript.lastSequence,
+        submittedRevision,
+        submittedVisit: visit,
+      };
     }
     const { clientMessageId, since } = attempt;
-    unconfirmed.current.set(message, attempt);
+    messageRetry.set(organizationId, session.sessionId, message, attempt);
     try {
       const result = runSessionAction(async () => {
         const response = await send.mutateAsync({
@@ -1329,7 +1347,7 @@ function Composer({
         return response;
       }, since);
       await submission.track({ text: message, attempt, result });
-      unconfirmed.current.delete(message);
+      messageRetry.delete(organizationId, session.sessionId, message);
       failures.remove(message);
       // The textarea stays editable while the message sends; clear only the
       // submitted draft, and keep one the user entered after submitting it.

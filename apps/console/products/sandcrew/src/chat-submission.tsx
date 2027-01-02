@@ -23,6 +23,7 @@ interface Send extends Submission {
     since: SessionSnapshot;
     submittedSequence: bigint;
     submittedRevision: number;
+    submittedVisit: symbol;
   };
 }
 
