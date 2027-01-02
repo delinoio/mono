@@ -1712,6 +1712,24 @@ test("a code span in a comment may hold localized text", () => {
   );
 });
 
+test("code spans with any backtick delimiter length may hold localized text", () => {
+  assert.deepEqual(
+    reportedCommentLines(
+      "a.ts",
+      "// keeps ``说明`` here",
+      "// keeps ````说明```` here",
+      "// keeps ```说明``` here",
+      "// keeps `` `说明` `` here",
+      "// keeps ``说明`` and `설명` here",
+      "// keeps ``a``说明``b`` here",
+      "// keeps 说明 here",
+      "// keeps `说明 here",
+      "// keeps ``说明` here",
+    ),
+    [6, 7, 8, 9],
+  );
+});
+
 test("literals may be localized, with comment markers inside them", () => {
   assert.deepEqual(
     reportedCommentLines(
