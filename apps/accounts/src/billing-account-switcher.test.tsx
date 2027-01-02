@@ -17,6 +17,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { createQueryClient } from "./api.ts";
 import {
   ACCOUNT_ID,
   addBillingAccounts,
@@ -605,7 +606,7 @@ describe("billing account switcher", () => {
     ).toBeTruthy();
   });
 
-  test("keeps a newer account name when a later switcher page loads", async () => {
+  test("keeps a newer account name when a later switcher page loads and after navigation", async () => {
     rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
     const api = createFakeApi();
     addBillingAccounts(api, 200);
@@ -613,10 +614,10 @@ describe("billing account switcher", () => {
     current.name = "Alpha";
     api.failContinuation.set(
       "ListBillingAccounts",
-      new ConnectError("page 2 unavailable", Code.Unavailable),
+      new ConnectError("page 2 failed", Code.Internal),
     );
 
-    renderApp(ACCOUNT_PATH, { api });
+    renderApp(ACCOUNT_PATH, { api, queryClient: createQueryClient() });
     await screen.findByRole("heading", { name: "Alpha", level: 1 });
     const trigger = () =>
       screen.getByRole("button", { name: /, Switch billing account$/ });
@@ -656,6 +657,31 @@ describe("billing account switcher", () => {
       ),
     ).toBeTruthy();
     await settle();
+    expect(trigger().textContent).toContain("Alpha Renamed");
+    expect(
+      screen.getByRole("heading", { name: "Alpha Renamed", level: 1 }),
+    ).toBeTruthy();
+
+    // Remount the switcher while both the account and the list are fresh.
+    const accountReads = () =>
+      api.calls.filter(
+        ({ method }) =>
+          method === "GetBillingAccount" || method === "ListBillingAccounts",
+      ).length;
+    const readsBeforeNavigation = accountReads();
+    await act(async () => {
+      window.history.pushState(null, "", "/unknown");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(
+      screen.queryByRole("button", { name: /Switch billing account/ }),
+    ).toBeNull();
+    await act(async () => {
+      window.history.pushState(null, "", ACCOUNT_PATH);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await settle();
+    expect(accountReads()).toBe(readsBeforeNavigation);
     expect(trigger().textContent).toContain("Alpha Renamed");
     expect(
       screen.getByRole("heading", { name: "Alpha Renamed", level: 1 }),

@@ -17,7 +17,7 @@ import {
   useInfiniteQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { LIST_PAGE_SIZE } from "./api.ts";
 
 /** The page of a list RPC that this app reads completely. */
@@ -264,10 +264,6 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     options?.stopAfterFirstNonEmptyPage ?? false;
   const cache = useQueryClient().getQueryCache();
   const transport = useTransport();
-  const pageReads = useRef<{ updateCount: number; times: number[] }>({
-    updateCount: -1,
-    times: [],
-  });
   const endsRepeated = (cachedData: unknown) => {
     const chain = cachedData as InfiniteData<MessageShape<O>> | undefined;
     return hasRepeatedToken(
@@ -307,6 +303,12 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   );
   const query = useInfiniteQuery({
     ...listOptions,
+    // Keep the read time with the cached page across remounts. A continuation
+    // leaves earlier pages untouched. A refresh timestamps even identical rows.
+    queryFn: async (context) => ({
+      ...(await listOptions.queryFn(context)),
+      pageReadAt: Date.now(),
+    }),
     enabled: options?.enabled === undefined ? enabled : enabledWhenReady,
     ...(options?.staleTime !== undefined
       ? { staleTime: options.staleTime }
@@ -341,8 +343,8 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   // start after render, so the continuation call must preserve that fetch.
   // A fast response can update the data without a render in the fetching state.
   // A refresh that cancels an active continuation can also settle with a page
-  // identical to the cached one. Structural sharing then keeps `data` and every
-  // other input unchanged, so `dataUpdatedAt` reruns the effect to resume the
+  // identical to the cached one. If structural sharing keeps `data` and every
+  // other input unchanged, `dataUpdatedAt` reruns the effect to resume the
   // continuation from the token that the refresh returned. Failures set
   // `isRefetchError` or `isFetchNextPageError`, which stop the loop, so this
   // input cannot start a retry loop.
@@ -374,34 +376,16 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   // Use the previous chain for display while the query loads or retries the
   // replacement. Paging and notices still follow the current query data.
   const shown = recovery ?? data;
-  const dataUpdateCount = cached?.state.dataUpdateCount ?? 0;
-  if (dataUpdateCount !== pageReads.current.updateCount) {
-    const pages = data?.pages ?? [];
-    const previousTimes = pageReads.current.times;
-    const continuation =
-      cached?.state.fetchMeta?.fetchMore?.direction === "forward";
-    pageReads.current = {
-      updateCount: dataUpdateCount,
-      // A full refresh rereads every page even when structural sharing keeps
-      // the page objects; a continuation reads only its new final page.
-      times:
-        continuation && pages.length === previousTimes.length + 1
-          ? [...previousTimes, dataUpdatedAt]
-          : pages.map(() => dataUpdatedAt),
-    };
-  }
-  const pageTimes = pageReads.current.times;
   const seen = new Set<string>();
   const items: Item[] = [];
   const itemTimes = new Map<string, number>();
-  for (const [index, page] of (shown?.pages ?? []).entries()) {
-    const pageTime = pageTimes[index] ?? dataUpdatedAt;
+  for (const page of shown?.pages ?? []) {
     for (const item of read(page).items) {
       const id = itemKey(item);
       if (!seen.has(id)) {
         seen.add(id);
         items.push(item);
-        itemTimes.set(id, pageTime);
+        itemTimes.set(id, page.pageReadAt);
       }
     }
   }
