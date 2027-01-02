@@ -152,4 +152,4 @@ Before implementing a new project, add `project-<id>.md`, at least one `<domain>
 
 ## Instruction update policy
 
-Keep feature behavior in its owning contract. Update `AGENTS.md` only when development procedures, directory ownership or development rules change. Keep validation evidence and issue or pull request traceability in pull requests, Linear issues and CI logs, rather than instruction files or documentation. See [root instructions](../AGENTS.md).
+Keep feature behavior and repeatable procedures in the owning contract. File pending work in [Linear PLAN](https://linear.app/delinoio/team/PLAN) under the [issue tracker contract](repository-issue-tracker-contract.md). Keep task lists and progress reports out of repository documentation. Update `AGENTS.md` only when development procedures, directory ownership or development rules change. Keep validation evidence and issue or pull request traceability in pull requests, Linear issues and CI logs, rather than instruction files or documentation. See [root instructions](../AGENTS.md).

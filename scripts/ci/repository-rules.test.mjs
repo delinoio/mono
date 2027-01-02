@@ -923,6 +923,35 @@ test("issue and pull request references are rejected in owned agent text only", 
   ]);
 });
 
+test("documentation keeps planned work in Linear", (t) => {
+  const root = fixture(t, {
+    "docs/project-demo.md": [
+      "# Demo",
+      "Owns `apps/demo/` and `internal/util/`.",
+      "See PLAN-42.",
+      "## TODO",
+      "- [ ] Verify on a device",
+      "  1. [ ] Verify after a reboot",
+      "- [x] Finished",
+      "",
+      "```md",
+      "- [ ] Literal example",
+      "TODO: example",
+      "```",
+      "",
+      "TODO: Verify installation",
+      "Use `PLAN-<number>` in examples.",
+    ].join("\n"),
+  });
+  assert.deepEqual(rulesOf(root).sort(), [
+    `${RuleKind.DocumentationTask} docs/project-demo.md:14`,
+    `${RuleKind.DocumentationTask} docs/project-demo.md:4`,
+    `${RuleKind.DocumentationTask} docs/project-demo.md:5`,
+    `${RuleKind.DocumentationTask} docs/project-demo.md:6`,
+    `${RuleKind.IssueReference} docs/project-demo.md:3`,
+  ]);
+});
+
 test("explicit-only skills set both invocation policies", (t) => {
   const root = fixture(t, {
     ".agents/skills/demo/agents/openai.yaml":
