@@ -351,8 +351,10 @@ export function RequestsPage({
     ? t("requests.requestTrace", { id: inspectedId })
     : t("common.requests");
   const attempts = asArray<Values>(activeRow?.Attempts);
+  // A refresh can revoke eligibility before it replaces the visible trace.
   const settlementId =
     activeRow?.ReconciliationEligible === true &&
+    (!selectedMatch || selectedMatch.ReconciliationEligible === true) &&
     typeof activeRow.ID === "string"
       ? activeRow.ID
       : "";

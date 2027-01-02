@@ -1553,23 +1553,25 @@ function Output({ json, id }: { json: string; id?: string }) {
     value !== null &&
     hasOnlyKeys(value, ["stdout", "stderr", "exitCode"]) &&
     typeof value.stdout === "string" &&
-    typeof value.stderr === "string" &&
-    typeof value.exitCode === "number" &&
-    Number.isSafeInteger(value.exitCode)
+    typeof value.stderr === "string"
   ) {
     // Keep the stored token so the compact view does not normalize a number
     // such as 1.0 or -0.
-    const exitCode =
-      rawTopLevelValue(json, "exitCode") ?? String(value.exitCode);
-    return (
-      <pre id={id}>
-        <code>exitCode {exitCode}</code>
-        {"\nstdout\n"}
-        {value.stdout}
-        {"\nstderr\n"}
-        {value.stderr}
-      </pre>
+    const exitCode = compactExitCode(
+      value.exitCode,
+      rawTopLevelValue(json, "exitCode"),
     );
+    if (exitCode !== undefined) {
+      return (
+        <pre id={id}>
+          <code>exitCode {exitCode}</code>
+          {"\nstdout\n"}
+          {value.stdout}
+          {"\nstderr\n"}
+          {value.stderr}
+        </pre>
+      );
+    }
   }
   if (
     typeof value === "object" &&
@@ -1585,6 +1587,19 @@ function Output({ json, id }: { json: string; id?: string }) {
   // service stored, and a JSON string keeps its quotes, so it stays distinct
   // from null, booleans and numbers.
   return <pre id={id}>{formatJson(json)}</pre>;
+}
+
+// A compact command result prints the stored exitCode token verbatim, so an
+// integer above 2^53 keeps every digit. Safe integers keep their stored token
+// too, such as 1.0 and -0, while plain integer tokens beyond that range stay
+// compact instead of rounding.
+function compactExitCode(value: unknown, token: string | undefined) {
+  if (typeof value !== "number") return undefined;
+  if (!Number.isFinite(value) || !Number.isInteger(value)) return undefined;
+  if (!Number.isSafeInteger(value) && !/^-?(?:0|[1-9]\d*)$/.test(token ?? "")) {
+    return undefined;
+  }
+  return token ?? String(value);
 }
 
 // Indents valid JSON text like JSON.stringify(value, null, 2) while it copies

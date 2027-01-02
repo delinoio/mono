@@ -187,8 +187,9 @@ export function BillingSection() {
   const { queryKey, queryFn, structuralSharing } = usageOptions;
   // Scope the cache by the reported account while keeping the RPC input and
   // the Connect service and method invalidation keys intact.
+  const usageKey = [...queryKey, billingAccountId] as const;
   const usage = useReactQuery({
-    queryKey: [...queryKey, billingAccountId],
+    queryKey: usageKey,
     queryFn:
       queryFn === skipToken
         ? skipToken
@@ -288,6 +289,21 @@ export function BillingSection() {
     Boolean(billingAccountId) &&
     usage.data !== undefined &&
     usage.data.billingAccountId !== billingAccountId;
+  const retryMismatchedUsage = async () => {
+    const current = await status.refetch({ cancelRefetch: false });
+    // A new account key already triggers a usage read. Only refresh the
+    // original query if status confirms its link and it is still active.
+    if (
+      current.isSuccess &&
+      current.data.billing?.linked &&
+      current.data.billingAccountId === billingAccountId
+    ) {
+      await queryClient.refetchQueries(
+        { queryKey: usageKey, exact: true, type: "active" },
+        { cancelRefetch: false },
+      );
+    }
+  };
   const unlink = useMutation(BillingService.method.unlinkBillingAccount, {
     onSuccess: () => invalidateServices(queryClient, BillingService),
     onError: (error) => {
@@ -360,7 +376,10 @@ export function BillingSection() {
     // Linked: the usage portion depends on `GetBillingUsage`, but the owner's
     // unlink action must not, so a loading or failed usage request keeps it.
     let usageBody;
-    if (usage.isPending || (usageAccountMismatch && usage.isFetching)) {
+    if (
+      usage.isPending ||
+      (usageAccountMismatch && (status.isFetching || usage.isFetching))
+    ) {
       usageBody = <Loading label={t("billing.loadingUsage")} />;
     } else if (
       usageAccountMismatch ||
@@ -371,11 +390,8 @@ export function BillingSection() {
         <ErrorNotice
           error={usage.error}
           onRetry={() =>
-            // A mismatch means the cached status names another account than the
-            // usage read. Another read of usage cannot resolve it, so read the
-            // status again: its account ID selects the usage to load.
             void (usageAccountMismatch
-              ? invalidateServices(queryClient, BillingService)
+              ? retryMismatchedUsage()
               : usage.refetch())
           }
         />

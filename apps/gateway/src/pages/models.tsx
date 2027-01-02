@@ -139,6 +139,18 @@ export function ModelsPage({
     const t = retirementTime(r.RetiresAt);
     return t > now && t <= soonThreshold;
   });
+  // The tab badge belongs to the selected provider and retirement window, so
+  // it agrees with the list that the retirements tab requests.
+  const retirementWindowEnd = now + Number(days) * 86_400_000;
+  const scopedRetirements = rows.filter((r) => {
+    if (
+      providerFilter !== ALL_PROVIDERS &&
+      String(r.Provider ?? "") !== providerFilter
+    )
+      return false;
+    const t = retirementTime(r.RetiresAt);
+    return t > now && t <= retirementWindowEnd;
+  });
   const upcomingRetirements = retirements?.filter(
     (item) => retirementTime(item.RetiresAt) > now,
   );
@@ -283,7 +295,8 @@ export function ModelsPage({
     {
       id: "retirements",
       label: t("models.upcomingRetirements"),
-      badge: retiringSoon.length > 0 ? retiringSoon.length : undefined,
+      badge:
+        scopedRetirements.length > 0 ? scopedRetirements.length : undefined,
       badgeTone: BadgeTone.Warning,
     },
     { id: "sync", label: t("models.syncStatus") },

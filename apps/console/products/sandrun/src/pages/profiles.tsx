@@ -554,6 +554,7 @@ export function ProfilesPage() {
         }
         description={t("profiles.deleteDialog.description")}
         confirmLabel={t("profiles.deleteDialog.confirm")}
+        pendingKey={deleteTarget?.runnerProfileId}
         onConfirm={async () => {
           if (deleteTarget === undefined || !currentProfile(deleteTarget))
             return;

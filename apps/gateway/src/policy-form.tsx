@@ -140,9 +140,8 @@ function parsePolicyObject(
   json: string,
 ): Values {
   let value: unknown;
-  const text = json || "{}";
   try {
-    value = JSON.parse(text);
+    value = JSON.parse(json);
   } catch {
     // Use the same localized guidance for syntax and shape errors.
   }
@@ -152,7 +151,7 @@ function parsePolicyObject(
     throw Error(t("policyForm.enterAJsonObjectFor", { label }));
   if (
     field === "Limits" &&
-    (hasUnsafeLimit(record) || hasUnsafeJsonNumber(text))
+    (hasUnsafeLimit(record) || hasUnsafeJsonNumber(json))
   ) {
     throw Error(
       t("policyForm.enterSafeIntegersIn", {

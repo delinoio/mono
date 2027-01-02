@@ -331,6 +331,7 @@ export function GitHubSection({
         }
         description={t("integrations.github.unlinkDialog.description")}
         confirmLabel={t("integrations.github.unlink")}
+        pendingKey={unlinking?.installationId}
         onConfirm={async () => {
           if (
             !admin ||

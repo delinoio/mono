@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
-import { RunnerState } from "@delino/sandrun-protos/v1/common_pb";
+import {
+  RequestState,
+  RunnerState,
+  WorkloadKind,
+} from "@delino/sandrun-protos/v1/common_pb";
 import {
   type DeleteRunnerResponse,
   DeleteRunnerResponseSchema,
@@ -46,17 +50,24 @@ async function click(element: HTMLElement) {
 }
 
 /**
- * Renders a console page whose list read fails with `Unavailable` once the
+ * Renders a console page whose list read fails once the
  * mutation succeeded, so the page shows what the console cached.
  */
-function renderPage(path: string, mutation: string, list: string) {
-  const mock = createMockTransport();
+function renderPage(
+  path: string,
+  mutation: string,
+  list: string,
+  mock = createMockTransport(),
+) {
   let mutated = false;
   const transport: Transport = {
     ...mock,
     async unary(method, ...args) {
       if (method.name === list && mutated) {
-        throw new ConnectError("Fixture rejected the read.", Code.Unavailable);
+        throw new ConnectError(
+          "Fixture rejected the read.",
+          mutation === "DeleteDevSession" ? Code.Internal : Code.Unavailable,
+        );
       }
       const response = await mock.unary(method, ...args);
       if (method.name === mutation) mutated = true;
@@ -107,7 +118,81 @@ function renderPage(path: string, mutation: string, list: string) {
   );
 }
 
+async function deleteSessionAndGoBack(label: RegExp) {
+  const nav = screen.getByRole("navigation", { name: "Organization" });
+  await click(within(nav).getByRole("link", { name: "Dev sessions" }));
+  const session = await screen.findByRole("row", { name: label });
+  await click(within(session).getByRole("button", { name: "Delete" }));
+  const dialog = await screen.findByRole("alertdialog");
+  await click(
+    within(dialog).getByRole("button", { name: "Delete dev session" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await act(async () => window.history.back());
+  await screen.findByText(/The last refresh failed/);
+}
+
 describe("confirmed work mutations with a failed list refresh", () => {
+  test("retires Cancel on the request of a deleted queued session", async () => {
+    renderPage("requests", "DeleteDevSession", "ListRequests");
+    const row = await screen.findByRole("row", { name: /00e3/ });
+    expect(
+      within(row).getByRole("button", { name: /^Cancel request / }),
+    ).toBeTruthy();
+
+    await deleteSessionAndGoBack(/msvc build/);
+
+    const updated = within(screen.getByRole("row", { name: /00e3/ }));
+    expect(updated.getByText("Canceled")).toBeTruthy();
+    expect(
+      updated.queryByRole("button", { name: /^Cancel request / }),
+    ).toBeNull();
+  });
+
+  test("retires Delete on the runner of a deleted running session", async () => {
+    const requestId = "0193b000-0000-7000-8000-0000000000e9";
+    const runnerId = "0193b000-0000-7000-8000-0000000000f9";
+    const work = {
+      runnerId,
+      runnerProfileId: MOCK_IDS.devProfile,
+      kind: WorkloadKind.DEV_SESSION,
+      requestId,
+    };
+    const mock = createMockTransport({
+      workFixtures: [
+        {
+          organizationId: MOCK_IDS.acme,
+          requests: [{ ...work, state: RequestState.RUNNING }],
+          runners: [{ ...work, state: RunnerState.BUSY }],
+          devSessions: [
+            {
+              devSessionId: requestId,
+              runnerId,
+              runnerProfileId: MOCK_IDS.devProfile,
+              ownerUserId: MOCK_USER,
+              label: "running build",
+              state: RequestState.RUNNING,
+            },
+          ],
+        },
+      ],
+    });
+    renderPage("runners", "DeleteDevSession", "ListRunners", mock);
+    const row = await screen.findByRole("row", { name: /00f9/ });
+    expect(within(row).getByText("Busy")).toBeTruthy();
+    expect(
+      within(row).getByRole("button", { name: /^Delete runner / }),
+    ).toBeTruthy();
+
+    await deleteSessionAndGoBack(/running build/);
+
+    const updated = within(screen.getByRole("row", { name: /00f9/ }));
+    expect(updated.getByText("Deleting")).toBeTruthy();
+    expect(
+      updated.queryByRole("button", { name: /^Delete runner / }),
+    ).toBeNull();
+  });
+
   test("shows a deleted runner as deleting and hides its Delete action", async () => {
     renderPage("runners", "DeleteRunner", "ListRunners");
     const row = await screen.findByRole("row", { name: /00f1/ });
