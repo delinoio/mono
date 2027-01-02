@@ -941,6 +941,7 @@ export function createFakeApi({
    * unchanged.
    */
   const acceptedTopUpKeys = new Map<string, Set<string>>();
+  let dataExportInFlight = false;
   const member = (account: FakeAccount) =>
     account.members.find((m) => m.userId === api.userId);
   const load = (id: string, roles?: Set<BillingAccountRole>) => {
@@ -1054,12 +1055,27 @@ export function createFakeApi({
       },
       async requestDataExport(req) {
         record("RequestDataExport", req);
-        api.accountLatestExport = {
-          exportId: newId(),
-          status: AccountDataExportStatus.COMPLETED,
-          createTime: ts(),
-        };
-        return { export: api.accountLatestExport };
+        // Model the active delivery lease: an overlapping request fails with
+        // unavailable instead of replacing the pending export.
+        if (dataExportInFlight) {
+          throw new ConnectError(
+            "a data export is already in progress; try again in a moment",
+            Code.Unavailable,
+          );
+        }
+        dataExportInFlight = true;
+        try {
+          await api.gates.get("RequestDataExport");
+          await awaitDeferredCall(api, "RequestDataExport");
+          api.accountLatestExport = {
+            exportId: newId(),
+            status: AccountDataExportStatus.COMPLETED,
+            createTime: ts(),
+          };
+          return { export: api.accountLatestExport };
+        } finally {
+          dataExportInFlight = false;
+        }
       },
       async deleteAccount(req) {
         record("DeleteAccount", req);

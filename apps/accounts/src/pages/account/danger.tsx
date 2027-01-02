@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useMutation, useQuery } from "@connectrpc/connect-query";
 import { AccountService } from "@delino/accounts-protos/v1/account_pb";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutationState, useQueryClient } from "@tanstack/react-query";
 import {
   AlertDialog,
   AlertDialogActions,
@@ -29,11 +29,12 @@ import {
   useDialogSubmission,
 } from "../../components/ui.tsx";
 import { suiteAppUrls } from "../../config.ts";
-import { formatCount, formatDate } from "../../format.ts";
+import { errorMessage, formatCount, formatDate } from "../../format.ts";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import { BillingSection, Link, RouteId, routePath } from "../../router.tsx";
 
 const DELETE_CONFIRMATION_WORD = "DELETE";
+const requestExportMutationKey = ["accounts", "requestDataExport"] as const;
 
 export function DangerSection() {
   const auth = useAuth();
@@ -43,11 +44,13 @@ export function DangerSection() {
   const { lang, t } = i18n;
 
   const query = useQuery(AccountService.method.getAccountDeletionStatus, {});
-  const requestExport = useMutation(AccountService.method.requestDataExport);
+  const requestExport = useMutation(AccountService.method.requestDataExport, {
+    mutationKey: requestExportMutationKey,
+  });
   const deleteAccount = useMutation(AccountService.method.deleteAccount);
 
   const [exportError, setExportError] = useState<unknown>();
-  const [exporting, setExporting] = useState(false);
+  const [requestingExport, setRequestingExport] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmInput, setConfirmInput] = useState("");
   const [confirmInputError, setConfirmInputError] = useState<string>();
@@ -57,6 +60,31 @@ export function DangerSection() {
   const deleteHintId = useId();
   const deleteButtonRef = useRef<HTMLButtonElement>(null);
   const checklistRef = useRef<HTMLUListElement>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  // The export request outlives this section when the user changes sections,
+  // so its pending state is kept outside component state.
+  const pendingExports = useMutationState({
+    filters: {
+      mutationKey: requestExportMutationKey,
+      exact: true,
+      status: "pending",
+    },
+    select: (mutation) => mutation.state.status,
+  });
+  const exporting =
+    requestingExport ||
+    pendingExports.length > 0 ||
+    queryClient.isMutating({
+      mutationKey: requestExportMutationKey,
+      exact: true,
+    }) > 0;
 
   const status = query.data;
   const blockers = status?.blockingBillingAccounts ?? [];
@@ -94,17 +122,30 @@ export function DangerSection() {
   }, [canDelete, confirmOpen, deletion.clearError]);
 
   const onRequestExport = async () => {
-    if (exporting) return;
-    setExporting(true);
+    if (
+      exporting ||
+      queryClient.isMutating({
+        mutationKey: requestExportMutationKey,
+        exact: true,
+      }) > 0
+    ) {
+      return;
+    }
+    setRequestingExport(true);
     setExportError(undefined);
     try {
       await requestExport.mutateAsync({});
       await invalidateServices(queryClient, AccountService);
       toast.success(currentI18n.current.t("account.danger.exportRequested"));
     } catch (error) {
-      setExportError(error);
+      if (mounted.current) {
+        setExportError(error);
+      } else {
+        // The section is gone, so its inline notice cannot show the failure.
+        toast.error(errorMessage(error, currentI18n.current));
+      }
     } finally {
-      setExporting(false);
+      setRequestingExport(false);
     }
   };
 
