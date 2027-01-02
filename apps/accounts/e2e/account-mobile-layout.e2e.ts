@@ -3,6 +3,7 @@ import { create, toBinary } from "@bufbuild/protobuf";
 import {
   GetAccountDeletionStatusResponseSchema,
   GetPreferencesResponseSchema,
+  GetProfileResponseSchema,
 } from "@delino/accounts-protos/v1/account_pb";
 import {
   BillingAccountRole,
@@ -27,9 +28,23 @@ async function intercept(
   browser: Browser,
   appOrigin: string,
   personalBillingLinked = false,
+  calls?: string[],
 ) {
   await seedFixtureSession(browser, appOrigin);
   const responses: Record<string, Uint8Array> = {
+    GetProfile: toBinary(
+      GetProfileResponseSchema,
+      create(GetProfileResponseSchema, {
+        profile: {
+          userId: "fixture-user",
+          displayName: "Alex Kim",
+          username: "alexkim",
+          avatarUrl: "",
+          primaryEmail: "alex@delino.io",
+          emailVerified: true,
+        },
+      }),
+    ),
     GetBillingAccount: toBinary(
       GetBillingAccountResponseSchema,
       create(GetBillingAccountResponseSchema, {
@@ -89,6 +104,7 @@ async function intercept(
       return;
     }
     const method = new URL(route.request.url).pathname.split("/").pop()!;
+    calls?.push(method);
     await route.fulfill({
       contentType: "application/proto",
       headers,
@@ -236,6 +252,57 @@ describe("narrow account layouts", () => {
         await expect.poll(() => pageOverflow(browser)).toBe(0);
       });
     }
+  }
+
+  for (const [orientation, viewport] of [
+    ["landscape", { width: 568, height: 320 }],
+    ["portrait", { width: 390, height: 660 }],
+  ] as const) {
+    test(`brings the rejected display name error into view after saving in ${orientation}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const calls: string[] = [];
+      await intercept(browser, app.baseUrl, false, calls);
+      await browser.setViewport(viewport);
+      await app.open("/account");
+
+      const displayName = screen.getByRole("textbox", { name: "Display name" });
+      await displayName.fill("   ");
+      await scrollToCenter(
+        browser,
+        'form[aria-labelledby="account-public-title"] button[type="submit"]',
+      );
+      await screen.getByRole("button", { name: "Save changes" }).click();
+
+      const error = screen.getByText("Enter a name.");
+      await expect(error).toBeVisible();
+      await expect(displayName).toBeFocused();
+      await expect(displayName).toHaveAttribute("aria-invalid", "true");
+      const layout = await browser.evaluate(() => {
+        const field = document.querySelector<HTMLInputElement>(
+          'input[aria-invalid="true"]',
+        );
+        const message = field
+          ?.closest(".dui-text-field")
+          ?.querySelector<HTMLElement>(".dui-text-field-error");
+        if (!field || !message) return null;
+        const fieldBounds = field.getBoundingClientRect();
+        const messageBounds = message.getBoundingClientRect();
+        return {
+          fieldTop: fieldBounds.top,
+          messageTop: messageBounds.top,
+          messageBottom: messageBounds.bottom,
+          viewportHeight: window.innerHeight,
+        };
+      });
+      expect(layout).not.toBeNull();
+      expect(layout!.fieldTop).toBeGreaterThanOrEqual(0);
+      expect(layout!.messageTop).toBeGreaterThanOrEqual(layout!.fieldTop);
+      expect(layout!.messageBottom).toBeLessThanOrEqual(layout!.viewportHeight);
+      expect(calls).not.toContain("UpdateProfile");
+    });
   }
 
   test("shows how to unlink personal billing before deletion", async ({
