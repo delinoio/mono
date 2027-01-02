@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 )
 
@@ -53,10 +54,19 @@ func DefaultNewOrgQuotas() NewOrgQuotas {
 	}
 }
 
-// pendingUsageReader is optionally implemented by UsageRecorder (such as
-// *billing.Metering) so quota checks include unflushed in-memory usage.
+// pendingUsageReader is optionally implemented by UsageRecorder so quota checks
+// include unflushed in-memory usage.
 type pendingUsageReader interface {
 	PendingQuantitySince(orgID string, meter ownsandv1.BillingMeter, since time.Time) int64
+}
+
+// pendingSnapshotReader is optionally implemented by UsageRecorder (such as
+// *billing.Metering) so quota checks read a flush-consistent sum of persisted
+// and in-memory usage without double-counting receipt-backed pending batches.
+type pendingSnapshotReader interface {
+	PendingSnapshotSince(orgID string, meter ownsandv1.BillingMeter, since time.Time) billing.PendingSnapshot
+	SealSeq() uint64
+	WithFlushLock(fn func() error) error
 }
 
 func errNewOrgQuotaExceeded(msg string) error {
@@ -178,6 +188,110 @@ func saturatingAddInt64(a, b int64) int64 {
 	return a + b
 }
 
+// readRelayEgressUsage returns the organization's create_time and a
+// flush-consistent total of BILLING_METER_RELAY_EGRESS usage in windows
+// starting at or after dayStart. Pending flush batches whose commit response
+// was lost (or whose flush committed concurrently) are reconciled against
+// usage_flush_receipts in the same SQL snapshot as usage_counters and
+// usage_outbox so each batch is counted once.
+func (s *Service) readRelayEgressUsage(ctx context.Context, q db.Querier, orgID string, now, dayStart, sqlCutoff time.Time, age time.Duration) (time.Time, int64, error) {
+	snapReader, hasSnap := s.Usage.(pendingSnapshotReader)
+	queryOnce := func() (ct time.Time, total int64, retry bool, qerr error) {
+		var snap billing.PendingSnapshot
+		pendingIDs := []string{}
+		if hasSnap {
+			snap = snapReader.PendingSnapshotSince(orgID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, dayStart)
+			if len(snap.Pending) > 0 {
+				pendingIDs = make([]string, len(snap.Pending))
+				for i, b := range snap.Pending {
+					pendingIDs[i] = b.BatchID
+				}
+			}
+		}
+		var counterBytes, outboxBytes int64
+		var appliedBatchIDs []string
+		err := q.QueryRow(ctx, `SELECT o.create_time,
+				CASE WHEN o.create_time > $4 THEN
+					(SELECT LEAST(COALESCE(SUM(quantity), 0), 9223372036854775807)::bigint
+						FROM usage_counters
+						WHERE organization_id = $1 AND meter = $2 AND window_start >= $3)
+				ELSE 0 END,
+				CASE WHEN o.create_time > $4 THEN
+					(SELECT LEAST(COALESCE(SUM(quantity), 0), 9223372036854775807)::bigint
+						FROM usage_outbox
+						WHERE organization_id = $1 AND meter = $2 AND window_start >= $3)
+				ELSE 0 END,
+				CASE WHEN o.create_time > $4 AND cardinality($5::uuid[]) > 0 THEN
+					(SELECT COALESCE(array_agg(batch_id::text), ARRAY[]::text[])
+						FROM usage_flush_receipts
+						WHERE batch_id = ANY($5::uuid[]))
+				ELSE ARRAY[]::text[] END
+			FROM organizations o
+			WHERE o.organization_id = $1`,
+			orgID, int16(ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS), dayStart, sqlCutoff, pendingIDs).Scan(&ct, &counterBytes, &outboxBytes, &appliedBatchIDs)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return time.Time{}, 0, false, errNotFound("organization")
+		}
+		if err != nil {
+			return time.Time{}, 0, false, s.internal(ctx, "check relay egress quota", err)
+		}
+		if now.Sub(ct) >= age {
+			return ct, 0, false, nil
+		}
+		if hasSnap && snapReader.SealSeq() != snap.SealSeq {
+			// A concurrent flush sealed live counters while the SQL query ran,
+			// so snap.Live could overlap with usage_counters. Retry to obtain
+			// a flush-consistent reading.
+			return time.Time{}, 0, true, nil
+		}
+		total = saturatingAddInt64(counterBytes, outboxBytes)
+		if hasSnap {
+			applied := make(map[string]struct{}, len(appliedBatchIDs))
+			for _, id := range appliedBatchIDs {
+				applied[id] = struct{}{}
+			}
+			for _, b := range snap.Pending {
+				if _, ok := applied[b.BatchID]; ok {
+					continue
+				}
+				total = saturatingAddInt64(total, b.Quantity)
+			}
+			total = saturatingAddInt64(total, snap.Live)
+		} else if reader, ok := s.Usage.(pendingUsageReader); ok {
+			total = saturatingAddInt64(total, reader.PendingQuantitySince(orgID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, dayStart))
+		}
+		return ct, total, false, nil
+	}
+
+	const maxLockFreeAttempts = 4
+	for range maxLockFreeAttempts {
+		ct, total, retry, qerr := queryOnce()
+		if qerr != nil {
+			return time.Time{}, 0, qerr
+		}
+		if !retry {
+			return ct, total, nil
+		}
+	}
+	var ct time.Time
+	var total int64
+	if err := snapReader.WithFlushLock(func() error {
+		var retry bool
+		var qerr error
+		ct, total, retry, qerr = queryOnce()
+		if qerr != nil {
+			return qerr
+		}
+		if retry {
+			return s.internal(ctx, "check relay egress quota", errors.New("unexpected concurrent flush while holding flush lock"))
+		}
+		return nil
+	}); err != nil {
+		return time.Time{}, 0, err
+	}
+	return ct, total, nil
+}
+
 // checkRelayEgressQuota verifies that orgID has remaining UTC-day relay egress
 // quota. It returns the remaining byte allowance (> 0) for a new organization,
 // or -1 when the organization is established or the quota is disabled.
@@ -193,34 +307,12 @@ func (s *Service) checkRelayEgressQuota(ctx context.Context, q db.Querier, orgID
 	// organization near the Age boundary; Go performs the exact comparison.
 	sqlCutoff := now.Add(-quotas.Age).Add(-time.Second)
 
-	var createTime time.Time
-	var counterBytes, outboxBytes int64
-	err := q.QueryRow(ctx, `SELECT o.create_time,
-			CASE WHEN o.create_time > $4 THEN
-				(SELECT LEAST(COALESCE(SUM(quantity), 0), 9223372036854775807)::bigint
-					FROM usage_counters
-					WHERE organization_id = $1 AND meter = $2 AND window_start >= $3)
-			ELSE 0 END,
-			CASE WHEN o.create_time > $4 THEN
-				(SELECT LEAST(COALESCE(SUM(quantity), 0), 9223372036854775807)::bigint
-					FROM usage_outbox
-					WHERE organization_id = $1 AND meter = $2 AND window_start >= $3)
-			ELSE 0 END
-		FROM organizations o
-		WHERE o.organization_id = $1`,
-		orgID, int16(ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS), dayStart, sqlCutoff).Scan(&createTime, &counterBytes, &outboxBytes)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, errNotFound("organization")
-	}
+	createTime, used, err := s.readRelayEgressUsage(ctx, q, orgID, now, dayStart, sqlCutoff, quotas.Age)
 	if err != nil {
-		return 0, s.internal(ctx, "check relay egress quota", err)
+		return 0, err
 	}
 	if now.Sub(createTime) >= quotas.Age {
 		return -1, nil
-	}
-	used := saturatingAddInt64(counterBytes, outboxBytes)
-	if reader, ok := s.Usage.(pendingUsageReader); ok {
-		used = saturatingAddInt64(used, reader.PendingQuantitySince(orgID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, dayStart))
 	}
 	if used >= quotas.DailyRelayEgressBytes {
 		s.Logger.WarnContext(ctx, "relay_egress_quota_exceeded",

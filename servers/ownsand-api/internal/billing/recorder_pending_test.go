@@ -36,17 +36,45 @@ func TestRecorderPendingQuantitySince(t *testing.T) {
 	rec.Add(orgB, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, today1, 777)
 
 	// Today's usage for orgA, split across a sealed pending batch and live counts.
+	if got := rec.SealSeq(); got != 0 {
+		t.Fatalf("initial SealSeq = %d, want 0", got)
+	}
 	rec.Add(orgA, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, today1, 100)
 	if err := rec.sealBatch(false, today1); err != nil {
 		t.Fatal(err)
 	}
+	if got := rec.SealSeq(); got != 1 {
+		t.Fatalf("SealSeq after first seal = %d, want 1", got)
+	}
+	// Sealing an empty live map does not advance SealSeq.
+	if err := rec.sealBatch(false, today1); err != nil {
+		t.Fatal(err)
+	}
+	if got := rec.SealSeq(); got != 1 {
+		t.Fatalf("SealSeq after empty seal = %d, want 1", got)
+	}
 	rec.Add(orgA, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, today2, 250)
 
+	snap := rec.PendingSnapshotSince(orgA, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, dayStart)
+	if snap.SealSeq != 1 || snap.Live != 250 || len(snap.Pending) != 1 || snap.Pending[0].Quantity != 100 || snap.Pending[0].BatchID == "" {
+		t.Fatalf("PendingSnapshotSince = %+v, want SealSeq=1 Live=250 Pending=[{non-empty, 100}]", snap)
+	}
 	if got := rec.PendingQuantitySince(orgA, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, dayStart); got != 350 {
 		t.Fatalf("PendingQuantitySince = %d, want 350", got)
 	}
 	if got := rec.PendingQuantitySince("not-a-uuid", ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, dayStart); got != 0 {
 		t.Fatalf("invalid org PendingQuantitySince = %d, want 0", got)
+	}
+
+	// Acknowledging the pending batch removes it from PendingSnapshotSince.
+	b := rec.firstPending()
+	if b == nil || b.id != snap.Pending[0].BatchID {
+		t.Fatalf("firstPending = %v, want batch %s", b, snap.Pending[0].BatchID)
+	}
+	rec.ack(b)
+	snapAfterAck := rec.PendingSnapshotSince(orgA, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, dayStart)
+	if snapAfterAck.Live != 250 || len(snapAfterAck.Pending) != 0 {
+		t.Fatalf("PendingSnapshotSince after ack = %+v, want Live=250 Pending=[]", snapAfterAck)
 	}
 
 	// Saturation across batches and live counters.

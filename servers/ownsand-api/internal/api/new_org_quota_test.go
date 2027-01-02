@@ -5,7 +5,9 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
@@ -443,5 +446,198 @@ func TestEstablishedOrgExemptFromRelayEgressQuota(t *testing.T) {
 	}
 	if resp.Msg.GetLength() != int64(len(largePayload)) {
 		t.Fatalf("established org WriteFile length = %d, want %d", resp.Msg.GetLength(), len(largePayload))
+	}
+}
+
+func TestNewOrgRelayEgressQuotaReconcilesReceiptBackedPendingBatch(t *testing.T) {
+	t.Parallel()
+	quotas := api.DefaultNewOrgQuotas()
+	quotas.DailyRelayEgressBytes = 5000
+	env := testenv.New(t, withNewOrgQuotas(quotas))
+	ctx := context.Background()
+	org, _, sandboxID := runningSandbox(t, env)
+	key := env.Clients(org.APIKey)
+
+	now := env.Clock.Now()
+	dayStart := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day(), 0, 0, 0, 0, time.UTC)
+
+	// Record 3000 bytes (60% of the 5000-byte cap) and force Flush to seal the
+	// batch into rec.pending without acknowledging it by rejecting writes to
+	// usage_counters temporarily.
+	env.App.Metering.Add(org.ID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, now, 3000)
+	for _, stmt := range []string{
+		`CREATE FUNCTION fail_quota_usage_write() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE EXCEPTION 'injected flush failure';
+		END $$`,
+		`CREATE TRIGGER fail_quota_usage_write_trigger
+			BEFORE INSERT OR UPDATE ON usage_counters
+			FOR EACH ROW EXECUTE FUNCTION fail_quota_usage_write()`,
+	} {
+		if _, err := env.DB.Pool.Exec(ctx, stmt); err != nil {
+			t.Fatalf("install flush failure trigger: %v", err)
+		}
+	}
+	if err := env.App.Metering.Flush(ctx); err == nil {
+		t.Fatal("expected Flush to fail under injected trigger")
+	}
+	for _, stmt := range []string{
+		`DROP TRIGGER fail_quota_usage_write_trigger ON usage_counters`,
+		`DROP FUNCTION fail_quota_usage_write()`,
+	} {
+		if _, err := env.DB.Pool.Exec(ctx, stmt); err != nil {
+			t.Fatalf("drop flush failure trigger: %v", err)
+		}
+	}
+
+	snap := env.App.Metering.PendingSnapshotSince(org.ID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, dayStart)
+	if len(snap.Pending) != 1 || snap.Pending[0].Quantity != 3000 {
+		t.Fatalf("PendingSnapshotSince = %+v, want 1 pending batch of 3000", snap)
+	}
+	batchID := snap.Pending[0].BatchID
+
+	// Recreate the lost-commit-response state: the batch's receipt and counter
+	// row are both committed in Postgres while the unacknowledged batch stays
+	// in Metering's pending slice.
+	if _, err := env.DB.Pool.Exec(ctx,
+		`INSERT INTO usage_flush_receipts (batch_id, create_time) VALUES ($1, $2)`,
+		batchID, now); err != nil {
+		t.Fatalf("insert receipt: %v", err)
+	}
+	if _, err := env.DB.Pool.Exec(ctx,
+		`INSERT INTO usage_counters (organization_id, meter, window_start, quantity) VALUES ($1, $2, $3, $4)`,
+		org.ID, int16(ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS), billing.WindowStart(now), int64(3000)); err != nil {
+		t.Fatalf("insert counter: %v", err)
+	}
+
+	// Only 3000 of 5000 bytes have been used; AuthorizeRelay must NOT
+	// double-count the receipt-backed pending batch to 6000.
+	if _, err := authorizeExec(t, key, newExec(org.ID, sandboxID)); err != nil {
+		t.Fatalf("AuthorizeRelay with receipt-backed pending batch (3000/5000): %v", err)
+	}
+
+	// Adding 2000 more live bytes brings the true total to 5000 and must
+	// exhaust the quota even before the pending batch is retried.
+	env.App.Metering.Add(org.ID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, now, 2000)
+	_, err := authorizeExec(t, key, newExec(org.ID, sandboxID))
+	assertQuotaExhausted(t, "AuthorizeRelay after live usage reaches cap with receipt-backed pending batch", err)
+
+	// Retrying Flush reconciles the receipt-backed batch once and persists the
+	// 2000 live bytes; total remains 5000 and quota stays exhausted.
+	if err := env.App.Metering.Flush(ctx); err != nil {
+		t.Fatalf("reconcile Flush: %v", err)
+	}
+	var persisted int64
+	if err := env.DB.Pool.QueryRow(ctx,
+		`SELECT COALESCE(SUM(quantity), 0) FROM usage_counters WHERE organization_id = $1 AND meter = $2`,
+		org.ID, int16(ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS)).Scan(&persisted); err != nil {
+		t.Fatalf("read persisted usage_counters: %v", err)
+	}
+	if persisted != 5000 {
+		t.Fatalf("persisted relay egress = %d, want 5000", persisted)
+	}
+	_, err = authorizeExec(t, key, newExec(org.ID, sandboxID))
+	assertQuotaExhausted(t, "AuthorizeRelay after reconciled Flush", err)
+}
+
+func TestNewOrgRelayEgressQuotaConcurrentFlushConsistency(t *testing.T) {
+	t.Parallel()
+	quotas := api.DefaultNewOrgQuotas()
+	quotas.DailyRelayEgressBytes = 1000
+	env := testenv.New(t, withNewOrgQuotas(quotas))
+	ctx := context.Background()
+
+	// Org A: 1000 bytes recorded (at cap) and flushed concurrently while
+	// AuthorizeRelay checks run. A concurrent flush ack must never cause a
+	// check to miss the batch and allow an over-quota call.
+	orgAtCap, _, sbAtCap := runningSandbox(t, env)
+	keyAtCap := env.Clients(orgAtCap.APIKey)
+
+	// Org B: 600 bytes recorded (under cap) and flushed concurrently while
+	// AuthorizeRelay checks run. A concurrent flush must never double-count
+	// to 1200 and falsely reject an under-quota call.
+	orgUnder, _, sbUnder := runningSandbox(t, env)
+	keyUnder := env.Clients(orgUnder.APIKey)
+
+	now := env.Clock.Now()
+	const rounds = 20
+	env.App.Metering.Add(orgAtCap.ID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, now, 1000)
+	// Seed orgUnder with 550 bytes so any double-count during Flush reaches
+	// 1100 >= 1000 and would falsely reject AuthorizeRelay.
+	env.App.Metering.Add(orgUnder.ID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, now, 550)
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 1)
+	reportErr := func(err error) {
+		select {
+		case errCh <- err:
+		default:
+		}
+	}
+
+	stop := make(chan struct{})
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range rounds {
+			if i < 10 {
+				// Keep orgUnder strictly below 1000 (550 + 10*20 = 750 bytes).
+				env.App.Metering.Add(orgUnder.ID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, now, 20)
+			}
+			env.App.Metering.Add(orgAtCap.ID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, now, 1)
+			if err := env.App.Metering.Flush(ctx); err != nil {
+				reportErr(err)
+				return
+			}
+		}
+		close(stop)
+	}()
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			_, err := authorizeExec(t, keyAtCap, newExec(orgAtCap.ID, sbAtCap))
+			if err == nil {
+				reportErr(connect.NewError(connect.CodeInternal, errors.New("at-cap org was unexpectedly authorized during concurrent Flush")))
+				return
+			}
+			detail := errDetail(err)
+			if testenv.Code(err) != connect.CodeResourceExhausted || detail == nil || detail.GetRetryAfter() != nil {
+				reportErr(err)
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if _, err := authorizeExec(t, keyUnder, newExec(orgUnder.ID, sbUnder)); err != nil {
+				// Ignore rate limiter / grant limit (which set retry_after);
+				// quota rejections never set retry_after.
+				if detail := errDetail(err); detail != nil && detail.GetRetryAfter() != nil {
+					time.Sleep(20 * time.Millisecond)
+					continue
+				}
+				reportErr(err)
+				return
+			}
+		}
+	}()
+	wg.Wait()
+	select {
+	case err := <-errCh:
+		t.Fatalf("concurrent flush consistency failure: %v", err)
+	default:
 	}
 }
