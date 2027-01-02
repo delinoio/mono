@@ -6,12 +6,19 @@ import {
   type Transport,
 } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
-import { GuestOs } from "@delino/sandcrew-protos/v1/common_pb";
+import {
+  AgentVendor,
+  CredentialScope,
+  CredentialUpdateSource,
+  GuestOs,
+  VendorCredentialKind,
+} from "@delino/sandcrew-protos/v1/common_pb";
 import {
   CredentialService,
   ListSessionSecretsResponseSchema,
   ListVendorCredentialsResponseSchema,
   SessionSecretSchema,
+  VendorCredentialSchema,
 } from "@delino/sandcrew-protos/v1/credential_pb";
 import {
   GetOrganizationSettingsResponseSchema,
@@ -24,7 +31,14 @@ import {
 import { create, isMessage } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { onlineManager } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import {
   act,
   cleanup,
@@ -33,7 +47,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { invalidateServices } from "./api.ts";
+import { QUERY_STALE_TIME_MS } from "../../../src/shared/query-client.ts";
+import { createQueryClient, invalidateServices } from "./api.ts";
 import { MAX_AUTH_JSON_BYTES } from "./components/credentials.tsx";
 import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
 import {
@@ -162,6 +177,158 @@ describe("settings: credential deletion while the list fails", () => {
         within(dialog).getByRole("button", { name: "Delete credential" }),
       );
       await waitFor(() => expect(deletes(calls)).toHaveLength(1));
+    });
+  });
+});
+
+describe("settings: deletion confirmations follow the latest list", () => {
+  const secretId = "0193b000-0000-7000-8000-0000000000e1";
+  const credentialId = "0193b000-0000-7000-8000-0000000000e2";
+  const createdAt = create(TimestampSchema, { seconds: 1n });
+  const secret = () =>
+    create(SessionSecretSchema, {
+      sessionSecretId: secretId,
+      name: "GITHUB_TOKEN",
+      createdAt,
+      valueSetAt: createdAt,
+    });
+  const credential = () =>
+    create(VendorCredentialSchema, {
+      vendorCredentialId: credentialId,
+      scope: CredentialScope.ORGANIZATION,
+      vendor: AgentVendor.CLAUDE_CODE,
+      kind: VendorCredentialKind.API_KEY,
+      ownerUserId: "",
+      createdAt,
+      valueSetAt: createdAt,
+      updatedBy: CredentialUpdateSource.USER,
+    });
+
+  const surfaces = [
+    {
+      name: "session secret on user settings",
+      path: `/orgs/${ACME}/settings?tab=secrets`,
+      deleteMethod: "DeleteSessionSecret",
+      deleteLabel: "Delete GITHUB_TOKEN",
+      confirmLabel: "Delete secret",
+      removedText: "No session secrets",
+      field: "sessionSecretId",
+      id: secretId,
+    },
+    {
+      name: "organization vendor credential on organization settings",
+      path: `/orgs/${ACME}/settings/organization`,
+      deleteMethod: "DeleteVendorCredential",
+      deleteLabel: "Delete the Claude Code credential",
+      confirmLabel: "Delete credential",
+      removedText: "Set the Claude Code credential",
+      field: "vendorCredentialId",
+      id: credentialId,
+    },
+  ] as const;
+
+  describe.each(surfaces)("$name", (surface) => {
+    test("closes when a refresh removes the entry and needs a fresh selection", async () => {
+      let now = 1_700_000_000_000;
+      using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
+      let secretList = [secret()];
+      let vendorList = [credential()];
+      const base = createMockTransport({ agentStepMs: 5 });
+      const { transport: recorded, calls } = recording({
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name === "ListSessionSecrets") {
+            return {
+              method,
+              header: new Headers(),
+              trailer: new Headers(),
+              stream: false,
+              service: method.parent,
+              message: create(ListSessionSecretsResponseSchema, {
+                secrets: secretList,
+                nextPageToken: "",
+              }),
+            } as never;
+          }
+          if (method.name === "ListVendorCredentials") {
+            return {
+              method,
+              header: new Headers(),
+              trailer: new Headers(),
+              stream: false,
+              service: method.parent,
+              message: create(ListVendorCredentialsResponseSchema, {
+                credentials: vendorList,
+                nextPageToken: "",
+              }),
+            } as never;
+          }
+          if (
+            method.name === "DeleteSessionSecret" ||
+            method.name === "DeleteVendorCredential"
+          ) {
+            throw new ConnectError("entry no longer exists", Code.NotFound);
+          }
+          return base.unary(method, ...rest);
+        },
+      });
+      const deletions = () =>
+        calls.filter((call) => call.method === surface.deleteMethod);
+      renderConsole(surface.path, {
+        transport: recorded,
+        queryClient: createQueryClient(),
+      });
+      await click(
+        await screen.findByRole("button", { name: surface.deleteLabel }),
+      );
+      expect(await screen.findByRole("alertdialog")).toBeTruthy();
+
+      // A successful empty refresh arrives while the confirmation is open.
+      now += QUERY_STALE_TIME_MS + 1;
+      secretList = [];
+      vendorList = [];
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await settle();
+      // A stale confirmation would still send a deletion for the removed ID.
+      const remaining = screen.queryByRole("button", {
+        name: surface.confirmLabel,
+      });
+      if (remaining) await click(remaining);
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      if (surface.field === "sessionSecretId") {
+        expect(await screen.findByText(surface.removedText)).toBeTruthy();
+      } else {
+        expect(
+          await screen.findByRole("button", { name: surface.removedText }),
+        ).toBeTruthy();
+      }
+      expect(deletions()).toHaveLength(0);
+
+      // A later refresh that lists the entry again does not reopen the prompt.
+      now += QUERY_STALE_TIME_MS + 1;
+      secretList = [secret()];
+      vendorList = [credential()];
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: surface.deleteLabel }),
+        ).toBeTruthy(),
+      );
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+
+      // A fresh Delete click opens the confirmation and sends its deletion.
+      await click(screen.getByRole("button", { name: surface.deleteLabel }));
+      const fresh = await screen.findByRole("alertdialog");
+      await click(
+        within(fresh).getByRole("button", { name: surface.confirmLabel }),
+      );
+      await waitFor(() => expect(deletions()).toHaveLength(1));
+      const input = deletions()[0]!.input as Record<string, unknown>;
+      expect(input[surface.field]).toBe(surface.id);
     });
   });
 });
