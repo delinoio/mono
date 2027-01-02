@@ -43,7 +43,7 @@
   "validation.emailRequired": "Saisissez une adresse e-mail.",
   "validation.emailInvalid": "Saisissez une adresse e-mail, par exemple nom@example.com.",
   "validation.amountRequired": "Saisissez un montant.",
-  "validation.amountInvalid": "Saisissez un montant en crédits, par exemple 25,000.",
+  "validation.amountInvalid": "Saisissez un montant en crédits, par exemple 10,000,000.",
   "validation.amountTooPrecise": "Saisissez un nombre entier de crédits.",
   "validation.amountNotWholeCents": "Saisissez un multiple de 10 crédits.",
   "validation.amountMin": "Saisissez un montant d’au moins {amount}.",

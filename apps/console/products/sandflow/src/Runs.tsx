@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
+import { equals, type MessageInitShape } from "@bufbuild/protobuf";
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
-import { Code } from "@connectrpc/connect";
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
+  callUnaryMethod,
   createConnectQueryKey,
+  createQueryOptions,
   useInfiniteQuery,
-  useMutation,
+  useMutation as useConnectMutation,
   useQuery,
   useTransport,
 } from "@connectrpc/connect-query";
 import {
   Action,
+  type InterveneRequestSchema,
   Kind,
+  RunSchema,
   Status,
+  StepSchema,
   WorkflowService,
   type Attempt,
   type GetRunResponse,
@@ -30,7 +36,9 @@ import {
 import { Button, ButtonVariant } from "delino-ui/button";
 import {
   type QueryClient,
-  useIsMutating,
+  onlineManager,
+  useMutation,
+  useMutationState,
   useQueryClient,
 } from "@tanstack/react-query";
 import {
@@ -385,6 +393,14 @@ function startAttemptsOf(client: QueryClient) {
   return attempts;
 }
 
+function usePendingRequest(mutationKey: readonly string[]) {
+  const requests = useMutationState({
+    filters: { mutationKey, exact: true, status: "pending" },
+    select: (mutation) => mutation.state.isPaused,
+  });
+  return { pending: requests.length > 0, queued: requests.includes(true) };
+}
+
 function Start({
   workflowId,
   eventName,
@@ -402,11 +418,10 @@ function Start({
   const startKey = ["startRun", workflowId] as const;
   // Another mount can hold the pending start after a workflow switch, so the
   // shared mutation cache carries the lock.
-  const sharedPending =
-    useIsMutating({ mutationKey: startKey, exact: true }) > 0;
+  const shared = usePendingRequest(startKey);
   // The confirmed run is selected from the response. A hidden view's refresh
   // must not hold the start pending.
-  const start = useMutation(methods.startRun, {
+  const start = useConnectMutation(methods.startRun, {
     mutationKey: startKey,
     onSuccess: (_response, variables) => {
       const id = variables.workflowId ?? workflowId;
@@ -423,7 +438,7 @@ function Start({
         attempts.set(id, { ...attempt, error });
     },
   });
-  const pending = start.isPending || sharedPending;
+  const pending = start.isPending || shared.pending;
   // Keep the event name that the owner chose, not only the choice. The
   // workflow can change while this form stays mounted, and a choice must not
   // move to another trigger. When the chosen event changes or disappears,
@@ -541,6 +556,7 @@ function Start({
           {t(tooLarge ? "inputTooLarge" : "invalidJson")}
         </small>
       )}
+      {shared.queued && <p role="status">{t("requestQueued")}</p>}
       <Problem error={failure ?? null} />
     </form>
   );
@@ -774,6 +790,22 @@ function Failure({ error, announce }: { error?: string; announce: boolean }) {
   );
 }
 
+interface Decision {
+  request: MessageInitShape<typeof InterveneRequestSchema>;
+  reviewed?: Run;
+}
+
+function decisionStillApplies(reviewed: Run, current: Run, stepId?: string) {
+  if (reviewed.runId !== current.runId || reviewed.status !== current.status)
+    return false;
+  // Cancellation applies to the whole run. Other decisions depend only on
+  // the reviewed step, including its payload and the complete attempt history.
+  if (!stepId) return equals(RunSchema, reviewed, current);
+  const before = reviewed.steps.find((step) => step.stepId === stepId);
+  const after = current.steps.find((step) => step.stepId === stepId);
+  return !!before && !!after && equals(StepSchema, before, after);
+}
+
 export function Timeline({
   runId,
   visible = true,
@@ -846,10 +878,31 @@ export function Timeline({
   // Keep a pending action locked when the run unmounts during another
   // selection and mounts again before the request settles.
   const pendingKey = ["intervene", runId] as const;
-  const sharedPending =
-    useIsMutating({ mutationKey: pendingKey, exact: true }) > 0;
-  const action = useMutation(methods.intervene, {
+  const shared = usePendingRequest(pendingKey);
+  const requireRunRead = () => {
+    const state = client.getQueryState(runKey);
+    markStaleRun(client, runId, {
+      data: state?.data,
+      count: state?.dataUpdateCount ?? 0,
+    });
+  };
+  const action = useMutation({
     mutationKey: pendingKey,
+    mutationFn: async ({ request, reviewed }: Decision) => {
+      if (reviewed) {
+        // React Query resumes paused mutations before reconnect refetches.
+        // Discard any earlier poll and bypass the console's fresh cache.
+        await cancelRun();
+        requireRunRead();
+        const { run } = await client.fetchQuery({
+          ...createQueryOptions(methods.getRun, { runId }, { transport }),
+          staleTime: 0,
+        });
+        if (!run || !decisionStillApplies(reviewed, run, request.stepId))
+          throw new Error(t("decisionChanged"));
+      }
+      return callUnaryMethod(transport, methods.intervene, request);
+    },
     onSuccess: async ({ run }) => {
       // Show the run that the server acknowledged even if the following read
       // fails, so a cancelled run does not keep its actions.
@@ -862,14 +915,14 @@ export function Timeline({
       await client.invalidateQueries();
     },
     onError: (error) => {
-      if (error.code !== Code.FailedPrecondition) return;
+      if (
+        !(error instanceof ConnectError) ||
+        error.code !== Code.FailedPrecondition
+      )
+        return;
       // A step-state conflict means the cached run is stale. Read the run
       // again, and keep the action controls locked until that read succeeds.
-      const state = client.getQueryState(runKey);
-      markStaleRun(client, runId, {
-        data: state?.data,
-        count: state?.dataUpdateCount ?? 0,
-      });
+      requireRunRead();
       void (async () => {
         await client.cancelQueries({ queryKey: runKey, exact: true });
         await client.invalidateQueries({
@@ -914,7 +967,7 @@ export function Timeline({
   } | null>(null);
   const actionErrorArea = useRef<HTMLDivElement>(null);
   const revealedActionError = useRef<Error>(null);
-  const mutationPending = action.isPending || sharedPending;
+  const mutationPending = action.isPending || shared.pending;
   const pending = mutationPending || decisionStale;
   // A pending action disables its control, so the browser drops focus to the
   // body. On failure, return focus to that control; when a successful action
@@ -976,7 +1029,10 @@ export function Timeline({
       actionFocus.current = stepId
         ? { stepId, trigger: trigger ?? null }
         : null;
-      action.mutate({ runId, action: actionType, stepId, valueJson });
+      action.mutate({
+        request: { runId, action: actionType, stepId, valueJson },
+        reviewed: onlineManager.isOnline() ? undefined : run,
+      });
     }
   };
   const controls = {
@@ -1048,10 +1104,11 @@ export function Timeline({
       <small>
         <code>{run.runId}</code> · <DateTime value={run.createdAt} />
       </small>
+      {shared.queued && <p role="status">{t("requestQueued")}</p>}
       {(query.error || action.error) && (
         <div ref={actionErrorArea} tabIndex={-1}>
           <Problem error={query.error} />
-          <Problem error={action.error} />
+          {action.error !== query.error && <Problem error={action.error} />}
         </div>
       )}
       <Failure error={run.error} announce={alerts.has("run")} />

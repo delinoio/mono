@@ -3731,6 +3731,14 @@
       border-color: CanvasText;
     }
 
+    /* The suite app switcher marks the current app with a background-only
+       dot, which forced colors replace with the menu surface. Use the
+       Highlight system color so the current app stays visible while another
+       row is highlighted. */
+    .dui-app-switcher-dot {
+      background: Highlight;
+    }
+
     .dui-badge-dot {
       background: CanvasText;
     }
