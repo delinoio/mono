@@ -428,6 +428,7 @@ test("publication locks the draft until the reply and a failed draft can be edit
   fireEvent.click(confirmation);
 
   fireEvent.change(editor, { target: { value: "{" } });
+  fireEvent.click(confirmation);
   click("Publish policy");
   expect((await screen.findByRole("alert")).textContent).toContain(
     "valid JSON",
@@ -436,6 +437,7 @@ test("publication locks the draft until the reply and a failed draft can be edit
 
   const draft = '{"w":{}}';
   fireEvent.change(editor, { target: { value: draft } });
+  fireEvent.click(confirmation);
   click("Publish policy");
   await waitFor(() => expect(published).toHaveLength(1));
   expect(editor.disabled).toBe(true);
@@ -454,6 +456,7 @@ test("publication locks the draft until the reply and a failed draft can be edit
   expect(submit.disabled).toBe(false);
   const revised = '{"w":{"Aliases":{}},"retry":{}}';
   fireEvent.change(editor, { target: { value: revised } });
+  fireEvent.click(confirmation);
   expect(published).toHaveLength(1);
 
   click("Publish policy");
@@ -469,6 +472,54 @@ test("publication locks the draft until the reply and a failed draft can be edit
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await screen.findByText("v6");
   expect(published).toHaveLength(2);
+});
+
+test("editing a policy requires a fresh confirmation before publication", async () => {
+  const published: { expectedVersion: bigint; configurationJson: string }[] =
+    [];
+  let version = 2n;
+  const demo = '{"demo":{"Aliases":{}}}';
+  const draft = JSON.stringify({ new: { Aliases: {} } }, null, 2);
+  open({
+    listInstallations: () => ({ installations: [installation({ version })] }),
+    getInstallation: () => ({
+      installation: installation({ version }),
+      configurationJson: demo,
+    }),
+    publishPolicy: ({ expectedVersion, configurationJson }) => {
+      published.push({ expectedVersion, configurationJson });
+      version = 3n;
+      return { version };
+    },
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Publish policy edge-seoul" }),
+  );
+  const editor =
+    await screen.findByLabelText<HTMLTextAreaElement>(/replaces v2/);
+  const confirmation =
+    screen.getByLabelText<HTMLInputElement>(/Replace the policy/);
+
+  click("Publish policy");
+  expect(published).toEqual([]);
+
+  fireEvent.click(confirmation);
+  expect(confirmation.checked).toBe(true);
+  fireEvent.change(editor, { target: { value: draft } });
+  expect(confirmation.checked).toBe(false);
+
+  click("Publish policy");
+  expect(published).toEqual([]);
+
+  fireEvent.click(confirmation);
+  click("Publish policy");
+  await waitFor(() => {
+    expect(published).toEqual([
+      { expectedVersion: 2n, configurationJson: draft },
+    ]);
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(await screen.findByText("v3")).toBeTruthy();
 });
 
 test("the policy editor takes focus when it loads and keeps focus the user moved", async () => {
