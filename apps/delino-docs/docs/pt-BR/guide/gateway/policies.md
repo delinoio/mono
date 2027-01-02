@@ -18,7 +18,7 @@ As listas de acesso são combinadas por interseção, portanto um provedor deve 
 
 ## Consultar a política efetiva
 
-No console, abra **Políticas**. Selecione **Padrão do espaço de trabalho** ou **Efetiva da chave virtual**. A página mostra os limites, as regras de acesso, as regras de conteúdo e de ferramentas e as camadas herdadas.
+No console, abra **Políticas**. Selecione **Padrão do espaço de trabalho** ou **Efetiva da chave virtual**, ou use **Buscar por ID** para inserir um ID de chave virtual ou um ID de cliente opcional (deixar ambos em branco inspeciona a política do espaço de trabalho). A página mostra os limites, as regras de acesso, as regras de conteúdo e de ferramentas e as camadas herdadas.
 
 Com a CLI:
 
@@ -33,7 +33,7 @@ printf '%s\n' '{"Key":"<virtual-key-id>"}' |
 
 **Aviso:** `policy.set` substitui a política inteira. Os campos que você omitir ficarão sem restrições depois disso. Leia a política atual primeiro.
 
-No console, selecione **Substituir política**. O formulário começa com os valores atuais da política selecionada e salva somente as suas alterações, portanto as demais configurações são mantidas. Se você esvaziar um campo, removerá esse limite ou essa restrição.
+No console, selecione **Substituir política**. Você pode direcionar a política do espaço de trabalho deixando os dois campos de ID em branco, ou inserir um ID de chave virtual opcional ou um ID de cliente (não ambos). O formulário começa com os valores atuais da política selecionada e salva somente as suas alterações, portanto as demais configurações são mantidas. Se você esvaziar um campo, removerá esse limite ou essa restrição.
 
 - O formulário **Guiado** tem o orçamento, a taxa de solicitações, a simultaneidade, os tetos de solicitações e de tokens e os modelos e provedores permitidos. Para janelas de orçamento, limites de tokens por minuto, regras de rede e outras configurações, use **JSON avançado**.
 - O campo **Regras de conteúdo e ferramentas (JSON)** está sempre vazio. Deixe-o vazio para manter as regras armazenadas ou insira `{}` para removê-las.

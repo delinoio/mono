@@ -8,6 +8,8 @@ Os valores são expressos em micro-USD: USD 1 equivale a 1000000. O gateway calc
 
 No console, abra **Uso**. A aba **Detalhamento** mostra o custo total, os tokens e as solicitações de um período, além da participação de cada grupo. A aba **Registros de uso** mostra uma linha para cada solicitação. Os horários são exibidos no seu fuso horário local.
 
+Em **Detalhamento**, um grupo cujas solicitações têm todas a base `unknown` exibe **Sem preço** em vez de `$0.00`. Um grupo que mistura solicitações sem preço e com preço, bem como **Gasto total** quando há alguma solicitação sem preço, são marcados como parciais. Em **Requisições**, o rastreamento da solicitação exibe **Não liquidada** em vez de um custo até que a solicitação seja liquidada.
+
 Na CLI, `usage.get` retorna os totais e `usage.list` retorna os registros:
 
 ```bash
@@ -45,7 +47,7 @@ Para a entrada, a estimativa usa o valor de `BytesPerToken` da rota (4 bytes por
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
-Nas versões posteriores à 0.6.4, o gateway não estima um streaming concluído que não informa as contagens de tokens. A menos que a rota seja gratuita, a solicitação fica [não liquidada](#settle), e a base dela é `unknown` até você liquidá-la.
+Nas versões posteriores à 0.6.4, o gateway não estima um streaming concluído que não informa as contagens de tokens. A menos que a rota seja gratuita, a solicitação fica [não liquidada](#settle), e a base dela é `unknown` até você liquidá-la. Em fluxos de array JSON `:streamGenerateContent` do Gemini, o gateway liquida o uso com base no resumo cumulativo final de `usageMetadata` quando o array termina com um motivo de conclusão ou de bloqueio e não contém nenhum elemento de erro.
 
 As contagens de entrada e saída incluem tokens em cache e tokens de raciocínio. `CacheWrite` conta os tokens que o provedor gravou no cache dele. Se nem a rota nem o [catálogo de modelos](/pt-BR/guide/gateway/providers#models) tiver `CachedUSD` ou `CacheWriteUSD`, o gateway usará o preço normal de entrada para esses tokens. As [gravações em cache da Anthropic](/pt-BR/guide/gateway/routing#price-tiers) são uma exceção: elas custam mais, conforme o tempo de vida. Sem `ReasoningUSD`, ele usará o preço de saída.
 

@@ -12,13 +12,13 @@ Pour modifier les fournisseurs et leurs clés, vous devez disposer de l’autori
 2. Recherchez le fournisseur. Si des paramètres de configuration par défaut sont disponibles pour ce fournisseur, son URL de base et le bouton **Utiliser le préréglage** s’affichent. Pour les autres entrées, sélectionnez **Configurer manuellement**.
 3. Vérifiez les valeurs et modifiez-les si nécessaire :
 
-   | Champ                                                 | Signification                                                                                                                                              |
-   | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | **Nom**                                               | Le nom utilisé par les routes. Il ne peut pas contenir `/`.                                                                                                |
-   | **URL de base**                                       | L’origine de l’API, sans le chemin de l’opération. Par exemple, `https://api.openai.com`.                                                                  |
-   | **Fournisseur auto-hébergé**                          | Marque le fournisseur comme local. Seuls les [alias locaux uniquement](/fr/guide/gateway/routing#local-only) et les politiques utilisent cette indication. |
-   | **Exiger une clé de fournisseur**                     | Refuse toute route sans clé de fournisseur.                                                                                                                |
-   | **Chemins d’API autorisés, séparés par des virgules** | Les opérations que la passerelle peut envoyer à ce fournisseur.                                                                                            |
+   | Champ                                                 | Signification                                                                                                                                          |
+   | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+   | **Nom**                                               | Le nom utilisé par les routes. Il ne peut pas contenir `/`.                                                                                            |
+   | **URL de base**                                       | L’origine de l’API, sans le chemin de l’opération. Par exemple, `https://api.openai.com`.                                                              |
+   | **Fournisseur auto-hébergé**                          | Marque le fournisseur comme local. Seuls les [alias locaux uniquement](/fr/guide/gateway/routing#local-only) et les politiques vérifient ce paramètre. |
+   | **Exiger une clé de fournisseur**                     | Refuse toute route sans clé de fournisseur.                                                                                                            |
+   | **Chemins d’API autorisés, séparés par des virgules** | Les opérations que la passerelle peut envoyer à ce fournisseur.                                                                                        |
 
 4. Sélectionnez **Ajouter un fournisseur**.
 
@@ -216,7 +216,7 @@ La passerelle ne marque jamais une route comme gratuite simplement parce que son
 
 Un modèle peut avoir une date de retrait et un modèle de remplacement. À partir de cette date, la passerelle refuse le modèle avec le motif `retired_model`.
 
-Ouvrez l’onglet **Retraits à venir** ou utilisez `model.retirements` avec `{"Days":90}`. Le résultat indique les alias qui utilisent chaque modèle, les clés qui peuvent l’appeler et les requêtes des 30 derniers jours. Une [règle d’alerte](/fr/guide/gateway/monitoring#alerts) peut envoyer un webhook avant la date de retrait.
+Ouvrez l’onglet **Retraits à venir** ou utilisez `model.retirements` avec `{"Days":90}`. Le résultat indique les alias qui utilisent chaque modèle, les requêtes des 30 derniers jours et deux listes de clés distinctes : `RecentKeys` pour les clés qui ont appelé le modèle au cours des 30 derniers jours (y compris les clés révoquées) et `PotentialKeys` pour les clés actives dont les autorisations statiques actuelles permettent d’utiliser une route configurée. Une [règle d’alerte](/fr/guide/gateway/monitoring#alerts) peut envoyer un webhook avant la date de retrait.
 
 ## Utiliser un fournisseur simulé {#mock}
 

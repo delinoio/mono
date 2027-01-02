@@ -8,6 +8,8 @@ Beträge werden in Mikro-USD angegeben: 1 USD entspricht 1000000 Mikro-USD. Das 
 
 Öffnen Sie in der Konsole **Nutzung**. Die Registerkarte **Aufschlüsselung** zeigt die Gesamtkosten, die Tokens und die Anfragen für einen Zeitraum sowie den Anteil jeder Gruppe. Die Registerkarte **Nutzungseinträge** zeigt für jede Anfrage eine Zeile. Die Zeitangaben entsprechen Ihrer lokalen Zeitzone.
 
+In **Aufschlüsselung** zeigt eine Gruppe, deren Anfragen alle die Basis `unknown` haben, **Ohne Preis** statt `$0.00` an. Eine Gruppe mit gemischten Anfragen ohne und mit Preis sowie **Gesamtausgaben**, sobald mindestens eine Anfrage keinen Preis hat, werden als unvollständig markiert. In **Anfragen** zeigt der Anfrage-Trace **Nicht abgerechnet** statt eines Kostenbetrags an, bis die Anfrage abgerechnet ist.
+
 In der CLI gibt `usage.get` die Summen und `usage.list` die Datensätze zurück:
 
 ```bash
@@ -45,7 +47,7 @@ Für die Eingabe verwendet die Schätzung den Routenwert `BytesPerToken` (standa
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
-In Versionen nach 0.6.4 schätzt das Gateway einen abgeschlossenen Stream ohne gemeldete Tokenzahlen nicht. Sofern die Route nicht kostenlos ist, bleibt die Anfrage [nicht abgerechnet](#settle), und ihre Basis ist `unknown`, bis Sie sie abrechnen.
+In Versionen nach 0.6.4 schätzt das Gateway einen abgeschlossenen Stream ohne gemeldete Tokenzahlen nicht. Sofern die Route nicht kostenlos ist, bleibt die Anfrage [nicht abgerechnet](#settle), und ihre Basis ist `unknown`, bis Sie sie abrechnen. Bei JSON-Array-Streams von Gemini `:streamGenerateContent` rechnet das Gateway die Nutzung anhand der letzten kumulativen `usageMetadata`-Zusammenfassung ab, wenn das Array mit einem Abschluss- oder Blockierungsgrund endet und kein Fehlerelement enthält.
 
 Die Eingabe- und Ausgabezahlen enthalten auch zwischengespeicherte Tokens und Reasoning-Tokens. `CacheWrite` zählt die Token, die der Anbieter in seinen Cache geschrieben hat. Wenn weder die Route noch der [Modellkatalog](/de/guide/gateway/providers#models) `CachedUSD` oder `CacheWriteUSD` enthält, verwendet das Gateway für diese Tokens den normalen Eingabepreis. [Cache-Schreibvorgänge von Anthropic](/de/guide/gateway/routing#price-tiers) sind eine Ausnahme: Sie kosten je nach Laufzeit mehr. Ohne `ReasoningUSD` verwendet es den Ausgabepreis.
 

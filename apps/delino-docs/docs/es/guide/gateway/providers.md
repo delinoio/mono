@@ -12,13 +12,13 @@ Para modificar proveedores y claves de proveedor, necesita el permiso `manage_ke
 2. Busque el proveedor. Si tiene valores de configuración predeterminados, se muestran su URL base y la opción **Usar preajuste**. Para las demás entradas, seleccione **Configurar manualmente**.
 3. Revise los valores y cámbielos si es necesario:
 
-   | Campo                                            | Significado                                                                                                                                   |
-   | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-   | **Nombre**                                       | El nombre que usan las rutas. No puede contener `/`.                                                                                          |
-   | **URL base**                                     | El origen de la API, sin la ruta de la operación. Por ejemplo, `https://api.openai.com`.                                                      |
-   | **Proveedor autoalojado**                        | Marca el proveedor como local. Solo los [alias exclusivamente locales](/es/guide/gateway/routing#local-only) y las políticas usan esta marca. |
-   | **Requerir una clave de proveedor**              | Rechaza las rutas que no tienen una clave de proveedor.                                                                                       |
-   | **Rutas de API permitidas, separadas por comas** | Las operaciones que la puerta de enlace puede enviar a este proveedor.                                                                        |
+   | Campo                                            | Significado                                                                                                                                          |
+   | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | **Nombre**                                       | El nombre que usan las rutas. No puede contener `/`.                                                                                                 |
+   | **URL base**                                     | El origen de la API, sin la ruta de la operación. Por ejemplo, `https://api.openai.com`.                                                             |
+   | **Proveedor autoalojado**                        | Marca el proveedor como local. Solo los [alias exclusivamente locales](/es/guide/gateway/routing#local-only) y las políticas comprueban este ajuste. |
+   | **Requerir una clave de proveedor**              | Rechaza las rutas que no tienen una clave de proveedor.                                                                                              |
+   | **Rutas de API permitidas, separadas por comas** | Las operaciones que la puerta de enlace puede enviar a este proveedor.                                                                               |
 
 4. Seleccione **Añadir proveedor**.
 
@@ -216,7 +216,7 @@ La puerta de enlace nunca marca una ruta como gratuita solo porque el precio del
 
 Un modelo puede tener una fecha de retirada y un sustituto. A partir de esa fecha, la puerta de enlace rechaza el modelo con el motivo `retired_model`.
 
-Abra la pestaña **Próximas retiradas** o use `model.retirements` con `{"Days":90}`. El resultado muestra los alias que usan cada modelo, las claves que pueden llamarlo y las solicitudes de los últimos 30 días. Una [regla de alerta](/es/guide/gateway/monitoring#alerts) puede enviar un webhook antes de la fecha de retirada.
+Abra la pestaña **Próximas retiradas** o use `model.retirements` con `{"Days":90}`. El resultado muestra los alias que usan cada modelo, las solicitudes de los últimos 30 días y dos listas de claves independientes: `RecentKeys` para las claves que llamaron al modelo en los últimos 30 días (incluidas las claves revocadas) y `PotentialKeys` para las claves activas cuyos permisos estáticos actuales autorizan una ruta configurada. Una [regla de alerta](/es/guide/gateway/monitoring#alerts) puede enviar un webhook antes de la fecha de retirada.
 
 ## Usar un proveedor simulado {#mock}
 

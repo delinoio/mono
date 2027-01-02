@@ -24,7 +24,7 @@ Gateway Cloud는 Delino Gateway의 호스팅 프리뷰 서비스입니다. 두 �
 
 ## 명령어 사용 준비 {#before-you-start}
 
-- `delino-gateway` 버전 0.7.0 이상의 [아카이브 또는 이미지를 설치합니다](/ko/guide/gateway/installation).
+- `delino-gateway` 버전 0.7.0 이상의 [압축 파일 또는 이미지를 설치합니다](/ko/guide/gateway/installation).
 - 접근 권한을 준 관리자에게 프리뷰용 로그인 엔드포인트와 애플리케이션 ID를 받습니다. 명령어에는 이 값의 기본값이 없습니다.
 - `jq`를 설치합니다. 예제는 Bash를 기준으로 합니다.
 
@@ -47,7 +47,7 @@ Gateway Cloud는 Delino Gateway의 호스팅 프리뷰 서비스입니다. 두 �
 
 이 명령어는 이후 `cloud` 명령어에서 사용할 [로그인 정보를 저장](/ko/guide/gateway/cli#saved-login)하고 첫 번째 워크스페이스도 저장합니다. 액세스 토큰은 자동으로 갱신됩니다. 로그인 정보를 폐기하고 삭제하려면 `delino-gateway cloud logout`을 실행합니다.
 
-이전 버전이 운영체제 키체인에 저장한 로그인 정보는 0.7.4보다 높은 버전에서 갱신할 수 없습니다. 업그레이드한 다음 `delino-gateway cloud login --save`를 다시 실행하세요.
+이전 버전이 운영 체제 키체인에 저장한 로그인 정보는 0.7.4보다 높은 버전에서 갱신할 수 없습니다. 업그레이드한 다음 `delino-gateway cloud login --save`를 다시 실행하세요.
 
 대신 현재 터미널에서만 토큰을 보관하려면 다음 명령어를 사용합니다.
 
