@@ -249,6 +249,10 @@ export function MemoryPanel({
   // Keep its submitted draft until a read verifies the new document, so the
   // previous document cannot replace text that the server saved.
   const [unreturnedRevision, setUnreturnedRevision] = useState<number>();
+  // The base revision of a save that the server rejected as obsolete. Keep it
+  // blocked until a read returns a newer revision, so editing the retained
+  // draft cannot repeat the guaranteed conflict.
+  const [rejectedRevision, setRejectedRevision] = useState<number>();
   const revisionUnavailable = unreturnedRevision !== undefined;
   const panel = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -293,6 +297,12 @@ export function MemoryPanel({
   // The textarea shows a draft of an older revision than the head. The owner has
   // not reviewed the head, so the draft must go before a deletion can start.
   const stale = !!activeDraft && revision !== (latest?.revision ?? 0);
+  // A rejected conflict marks its base revision obsolete even before the
+  // recovery read returns a newer revision.
+  const rejectedObsolete =
+    rejectedRevision !== undefined &&
+    (latest?.revision ?? 0) <= rejectedRevision;
+  const conflicted = stale || rejectedObsolete;
   // A read verifies a save whose response omitted the new revision once it
   // returns a newer revision. Clear the retained draft when it matches.
   if (
@@ -349,11 +359,28 @@ export function MemoryPanel({
       await client.invalidateQueries(memoryQueries);
     },
     // A conflict means the cached head is stale. Read the newer revision.
-    onError: (error) => {
+    onError: (error, request) => {
       setUnreturnedRevision(undefined);
-      if (error.code === Code.Aborted) refresh();
+      if (error.code === Code.Aborted) {
+        // Record the rejected base before starting the read. A late rejection
+        // from an older request must not lower the revision already blocked.
+        setRejectedRevision((current) =>
+          Math.max(current ?? 0, request.revision ?? 0),
+        );
+        refresh();
+      }
     },
   });
+  // A read resolves the rejected base once it returns a newer revision. Drafts
+  // of that base stay stale until the owner discards them.
+  useEffect(() => {
+    if (
+      rejectedRevision !== undefined &&
+      latest !== undefined &&
+      latest.revision > rejectedRevision
+    )
+      setRejectedRevision(undefined);
+  }, [latest, rejectedRevision]);
   // Clear a matching draft for good so newer refreshes cannot reactivate it,
   // and drop the rejected-save error that belonged to it.
   useEffect(() => {
@@ -410,7 +437,7 @@ export function MemoryPanel({
     editor.current?.focus();
   }, [visible, save.isSuccess, save.isPending, save.data, save.variables]);
   function submit(markdown: string, baseRevision = revision) {
-    if (!save.isPending)
+    if (!save.isPending && !conflicted)
       save.mutate({ workflowId, revision: baseRevision, markdown });
   }
   function clearDraft() {
@@ -434,8 +461,7 @@ export function MemoryPanel({
   const savedNotRefreshed =
     save.isSuccess && !draft && (headRefreshFailed || deletionSearchFailed);
   // A failed read hides the newer revision of a rejected save conflict too.
-  const conflictNotRefreshed =
-    headRefreshFailed && save.error?.code === Code.Aborted;
+  const conflictNotRefreshed = rejectedObsolete && headRefreshFailed;
   const unrefreshed = savedNotRefreshed || conflictNotRefreshed;
   // A failed first read leaves the editor unavailable. Keep its error and
   // retry action in the panel, including while a search shows its own result.
@@ -502,7 +528,7 @@ export function MemoryPanel({
               }}
             />
           </label>
-          {stale && <p role="alert">{t("changed")}</p>}
+          {activeDraft && conflicted && <p role="alert">{t("changed")}</p>}
           {tooLarge && (
             <p id={editorErrorId} role="alert">
               {t("memoryTooLarge")}
@@ -512,7 +538,7 @@ export function MemoryPanel({
             <Button
               disabled={
                 !activeDraft ||
-                stale ||
+                conflicted ||
                 revisionUnavailable ||
                 save.isPending ||
                 !text.trim() ||
@@ -535,7 +561,7 @@ export function MemoryPanel({
               <Button
                 ref={deleteButton}
                 variant={ButtonVariant.Danger}
-                disabled={save.isPending || stale || revisionUnavailable}
+                disabled={save.isPending || conflicted || revisionUnavailable}
                 onClick={() => setConfirmDelete(latest.revision)}
               >
                 {t("delete")}

@@ -8622,6 +8622,74 @@ test("discarding a conflicting memory draft shows the newer revision and saves a
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+test("blocks resubmitting a memory draft against a rejected revision until the owner discards it", async () => {
+  let head = { revision: 1, markdown: "revision A" };
+  let refreshPending = false;
+  let releaseRefresh: (() => void) | undefined;
+  const saves: SaveMemoryRequest[] = [];
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: async () => {
+      if (refreshPending) {
+        refreshPending = false;
+        await new Promise<void>((resolve) => (releaseRefresh = resolve));
+      }
+      return { memories: [head] };
+    },
+    saveMemory: (request) => {
+      saves.push(request);
+      if (request.revision !== head.revision)
+        throw new ConnectError("memory changed", Code.Aborted);
+      head = { revision: request.revision + 1, markdown: request.markdown };
+      return { memory: head };
+    },
+  });
+  await screen.findByDisplayValue("revision A");
+  enter("Markdown", "edited");
+  // Another client saves revision 2 before this save reaches the server.
+  head = { revision: 2, markdown: "revision C" };
+  refreshPending = true;
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await screen.findByText(/memory changed/);
+  await waitFor(() => expect(releaseRefresh).toBeDefined());
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  // Editing the retained draft does not clear the obsolete base revision.
+  enter("Markdown", "edited again");
+  expect(save.disabled).toBe(true);
+  fireEvent.click(save);
+  await act(async () => {});
+  expect(saves).toHaveLength(1);
+  // Restoring the old saved text also does not release the rejected revision
+  // before the recovery read shows a newer one.
+  enter("Markdown", "revision A");
+  enter("Markdown", "edited again");
+  expect(save.disabled).toBe(true);
+  fireEvent.click(save);
+  await act(async () => {});
+  expect(saves).toHaveLength(1);
+  // The recovery read shows revision 2 while the retained draft stays blocked.
+  await act(async () => releaseRefresh?.());
+  await screen.findByText(messages.changed);
+  expect(screen.getByText("revision C", { selector: "pre" })).toBeTruthy();
+  expect(save.disabled).toBe(true);
+  enter("Markdown", "final edit");
+  fireEvent.click(save);
+  await act(async () => {});
+  expect(saves).toHaveLength(1);
+  // Discarding loads revision 2; the same edit then saves against it.
+  fireEvent.click(screen.getByRole("button", { name: messages.discard }));
+  await screen.findByDisplayValue("revision C");
+  expect(screen.queryByText(messages.changed)).toBeNull();
+  enter("Markdown", "final edit");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() => expect(saves).toHaveLength(2));
+  expect(saves[1]).toEqual(
+    expect.objectContaining({ revision: 2, markdown: "final edit" }),
+  );
+});
+
 test("surfaces a failed memory refresh after a save conflict and retries it with the draft kept", async () => {
   let head = { revision: 1, markdown: "revision A" };
   let offline = false;
