@@ -476,6 +476,7 @@
   "profiles.item.maxQueueWait": "durée maximale en file d’attente : {duration}",
   "profiles.item.noMaxTtl": "sans durée de vie maximale",
   "profiles.item.windowsUnsupported": "Les profils d’exécuteur Windows ne sont pas encore pris en charge. Ce profil ne peut donc pas exécuter de tâches. Modifiez-le pour utiliser Linux ou macOS, ou supprimez-le.",
+  "profiles.item.windowsUnsupportedMember": "Les profils d’exécuteur Windows ne sont pas encore pris en charge. Ce profil ne peut donc pas exécuter de tâches. Demandez à un administrateur de le modifier pour utiliser Linux ou macOS.",
   "profiles.item.runsOnLabel": "étiquette runs-on : {name}",
   "profiles.item.workspace": "Espace de travail : {path}",
   "profiles.action.copyId": "Copier l’ID de {name}",

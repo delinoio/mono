@@ -476,6 +476,7 @@
   "profiles.item.maxQueueWait": "Wartezeit in der Warteschlange: max. {duration}",
   "profiles.item.noMaxTtl": "keine maximale Lebensdauer",
   "profiles.item.windowsUnsupported": "Windows-Runner-Profile werden noch nicht unterstützt, daher kann dieses Profil keine Aufgaben ausführen. Stellen Sie es auf Linux oder macOS um oder löschen Sie es.",
+  "profiles.item.windowsUnsupportedMember": "Windows-Runner-Profile werden noch nicht unterstützt, daher kann dieses Profil keine Aufgaben ausführen. Bitten Sie einen Administrator, es auf Linux oder macOS umzustellen.",
   "profiles.item.runsOnLabel": "runs-on-Label: {name}",
   "profiles.item.workspace": "Arbeitsbereich: {path}",
   "profiles.action.copyId": "ID von {name} kopieren",

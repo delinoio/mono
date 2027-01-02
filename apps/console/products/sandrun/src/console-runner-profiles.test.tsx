@@ -65,7 +65,7 @@ function profileRoleTransport({
   profiles,
 }: {
   role: Role;
-  profiles: "dev-session" | "empty";
+  profiles: "dev-session" | "empty" | "windows-github";
 }): Transport {
   const mock = createMockTransport();
   return {
@@ -83,10 +83,17 @@ function profileRoleTransport({
         message.profiles =
           profiles === "empty"
             ? []
-            : message.profiles.filter(
-                (profile) =>
-                  profile.runnerProfileId === MOCK_IDS.linuxDevProfile,
-              );
+            : message.profiles
+                .filter((profile) =>
+                  profiles === "windows-github"
+                    ? profile.runnerProfileId === MOCK_IDS.devProfile
+                    : profile.runnerProfileId === MOCK_IDS.linuxDevProfile,
+                )
+                .map((profile) =>
+                  profiles === "windows-github"
+                    ? { ...profile, workloadKind: WorkloadKind.GITHUB_JOB }
+                    : profile,
+                );
       }
       return response;
     },
@@ -1133,6 +1140,55 @@ describe("runner profiles", () => {
     await click(screen.getByRole("radio", { name: "Dev session" }));
     expect(
       await screen.findByText("linux-check · Dev session · Linux"),
+    ).toBeTruthy();
+  });
+
+  test("directs a member with only a legacy Windows profile to an admin through the workload filter", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+      transport: profileRoleTransport({
+        role: Role.MEMBER,
+        profiles: "windows-github",
+      }),
+    });
+    const row = (
+      await screen.findByText(/^windows-dev · GitHub job · Windows/)
+    ).closest("li")!;
+    expect(
+      within(row).getByText(
+        "Windows runner profiles are not supported yet, so this profile cannot run work. Ask an admin to edit it to use Linux or macOS.",
+      ),
+    ).toBeTruthy();
+    expect(
+      within(row).queryByText(
+        "Windows runner profiles are not supported yet, so this profile cannot run work. Edit it to use Linux or macOS, or delete it.",
+      ),
+    ).toBeNull();
+    expect(
+      within(row).queryByRole("button", { name: "Edit windows-dev" }),
+    ).toBeNull();
+    expect(
+      within(row).queryByRole("button", { name: "Delete windows-dev" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Create runner profile" }),
+    ).toBeNull();
+
+    await click(screen.getByRole("radio", { name: "Dev session" }));
+    expect(await screen.findByText("No matching runner profiles")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Choose another workload kind or ask an admin to create a new runner profile.",
+      ),
+    ).toBeTruthy();
+
+    await click(screen.getByRole("radio", { name: "All" }));
+    const restored = (
+      await screen.findByText(/^windows-dev · GitHub job · Windows/)
+    ).closest("li")!;
+    expect(
+      within(restored).getByText(
+        "Windows runner profiles are not supported yet, so this profile cannot run work. Ask an admin to edit it to use Linux or macOS.",
+      ),
     ).toBeTruthy();
   });
 
