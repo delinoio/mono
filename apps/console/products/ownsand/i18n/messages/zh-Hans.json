@@ -109,6 +109,7 @@
   "errors.notFound": "未找到该资源，或者您已无权访问。",
   "errors.alreadyExists": "该资源已存在。",
   "errors.unavailable": "OwnSand 暂时不可用，请稍后重试。",
+  "errors.snapshotExportHolderOffline": "存有此快照副本的设备需要重新连接后才能导出。请重新连接该设备，然后重试。",
   "errors.noDeviceAvailable": "目前没有可以运行沙箱的设备，因此未创建沙箱。服务器消息：{message}",
   "errors.billing": "由于计费问题，无法执行此操作。请前往 {url} 查看计费信息。",
   "errors.billingAccountRequired": "此组织尚未关联结算账户。组织所有者必须在 Delino Accounts 中关联一个结算账户。请前往 {url} 管理计费。",
