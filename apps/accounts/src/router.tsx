@@ -256,7 +256,7 @@ function focusPageHeading(pathname: string): (() => void) | undefined {
     heading.focus({ preventScroll: true });
     return undefined;
   }
-  // A billing account page shows its heading only after the account loads.
+  // The first account read can reveal either the loaded or the recovery heading.
   if (parseRoute(pathname).id !== RouteId.BillingAccount) return undefined;
   return focusLaterHeading();
 }
