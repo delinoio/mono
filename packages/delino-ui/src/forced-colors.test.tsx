@@ -53,6 +53,21 @@ describe("Forced colors", () => {
     );
   });
 
+  test("draws an inside CanvasText outline around dialog panels", () => {
+    const forced = forcedColorsStyles();
+    const rule = findRuleBlock(forced, ".dui-dialog-content") ?? "";
+    expect(effectiveValue(rule, "outline", OUTLINE_PARTS)).toBe(
+      "1px solid CanvasText",
+    );
+    expect(effectiveValue(rule, "outline-offset")).toBe("-1px");
+    // The default panel is borderless, so forced colors paint it with the
+    // same Canvas as the backdrop and the page behind it unless the outline
+    // above separates the two.
+    expect(
+      effectiveValue(block(".dui-dialog-content"), "border", BORDER_PARTS),
+    ).toBe("0");
+  });
+
   test("keeps the current app marker visible in the suite app switcher", () => {
     const forced = forcedColorsStyles();
     const rule = findRuleBlock(forced, ".dui-app-switcher-dot") ?? "";
