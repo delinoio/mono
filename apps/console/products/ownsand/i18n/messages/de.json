@@ -109,6 +109,7 @@
   "errors.notFound": "Die Ressource wurde nicht gefunden oder Sie haben keinen Zugriff mehr darauf.",
   "errors.alreadyExists": "Die Ressource existiert bereits.",
   "errors.unavailable": "OwnSand ist derzeit nicht verfügbar. Versuchen Sie es gleich noch einmal.",
+  "errors.snapshotExportHolderOffline": "Ein Gerät mit einer Kopie dieses Snapshots muss sich erneut verbinden, bevor der Snapshot exportiert werden kann. Verbinden Sie das Gerät erneut und versuchen Sie es dann noch einmal.",
   "errors.noDeviceAvailable": "Derzeit kann kein Gerät die Sandbox ausführen, daher wurde keine Sandbox erstellt. Servermeldung: {message}",
   "errors.billing": "Diese Aktion ist wegen eines Abrechnungsproblems nicht möglich. Prüfen Sie die Abrechnung unter {url}.",
   "errors.billingAccountRequired": "Mit dieser Organisation ist kein Abrechnungskonto verknüpft. Der Inhaber der Organisation muss in Delino Accounts ein Abrechnungskonto verknüpfen. Verwalten Sie die Abrechnung unter {url}.",
