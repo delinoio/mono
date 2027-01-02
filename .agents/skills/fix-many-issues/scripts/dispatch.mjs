@@ -24,7 +24,7 @@ import { isWorkspaceCli } from "../../../../scripts/ci/workspace-node.mjs";
 
 const resources = ["cpu", "memoryGiB", "diskGiB"];
 const providers = {
-  deepseek: "omp",
+  deepseek: "opencode",
   carbon: "gemini",
   neon: "gemini",
   terra: "codex",
