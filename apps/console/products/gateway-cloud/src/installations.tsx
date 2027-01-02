@@ -46,6 +46,16 @@ const POLICY_LIMIT = 2 << 20;
 
 /** The longest installation name that the API accepts, in UTF-8 bytes. */
 const NAME_LIMIT = 128;
+/**
+ * The characters that the API trims from the edges of an installation name,
+ * matching Go's `strings.TrimSpace` and `unicode.IsSpace`. JavaScript's `trim`
+ * differs: it trims U+FEFF but not U+0085 (NEL).
+ */
+const NAME_SPACE =
+  "\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+const NAME_EDGE_SPACE = new RegExp(`^[${NAME_SPACE}]+|[${NAME_SPACE}]+$`, "g");
+/** Matches an installation name with at least one character the API keeps. */
+const NAME_PATTERN = `[\\s\\S]*[^${NAME_SPACE}][\\s\\S]*`;
 const MAX_DATE_SECONDS = 8_640_000_000_000n;
 
 enum DialogKind {
@@ -609,9 +619,11 @@ function InstallationDialog({
             // user closed this dialog before the reply.
             onSubmit={async (form) => {
               const input = String(form.get("name"));
+              const name = checkName(input);
+              if (name === "") return;
               try {
                 const { credentials } = await client.registerInstallation({
-                  name: checkName(input),
+                  name,
                 });
                 onChanged();
                 onShowCredentials(credentials!);
@@ -623,16 +635,15 @@ function InstallationDialog({
               }
             }}
           >
-            {/* `.` stops at U+2028 and U+2029; `[\s\S]` lets trim handle them. */}
             <label>
               <span>{t("common.name")}</span>
               <input
                 name="name"
                 defaultValue={state.failed?.input}
                 required
-                pattern="[\s\S]*\S[\s\S]*"
+                pattern={NAME_PATTERN}
                 onChange={(event) => {
-                  const name = event.currentTarget.value.trim();
+                  const name = trimName(event.currentTarget.value);
                   const tooLong =
                     new TextEncoder().encode(name).length > NAME_LIMIT;
                   event.currentTarget.setCustomValidity(
@@ -909,9 +920,14 @@ function problemText(problem: unknown, t: Translate): string {
     : errorMessage(problem, t);
 }
 
+/** Returns the name without the edge whitespace that the API also trims. */
+function trimName(text: string): string {
+  return text.replace(NAME_EDGE_SPACE, "");
+}
+
 /** Returns the trimmed name. The API limits its UTF-8 bytes, not characters. */
 function checkName(text: string): string {
-  const name = text.trim();
+  const name = trimName(text);
   if (new TextEncoder().encode(name).length > NAME_LIMIT) {
     throw new FormError("cloud.installationNameTooLong");
   }

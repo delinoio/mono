@@ -566,6 +566,46 @@ test("registration trims a name surrounded by Unicode line separators", async ()
   expect(names).toEqual(["qa-edge", "qa-edge"]);
 });
 
+test("registration trims the same whitespace as the API", async () => {
+  const names: string[] = [];
+  open({
+    listInstallations: () => ({ installations: [] }),
+    registerInstallation: ({ name }) => {
+      names.push(name);
+      throw new ConnectError("rejected", Code.AlreadyExists);
+    },
+  });
+  await screen.findByText("No installations yet");
+  click("Register installation");
+  const name = screen.getByLabelText<HTMLInputElement>("Name");
+
+  // U+0085 is whitespace to the API, which trims with strings.TrimSpace, but
+  // not to JavaScript's String.prototype.trim.
+  const accepted = [
+    [`\u0085${"a".repeat(128)}`, "a".repeat(128)],
+    [`\u2009${"a".repeat(128)}`, "a".repeat(128)],
+    ["\u0085a\u0085", "a"],
+    ["\u2028qa-edge\u2028", "qa-edge"],
+  ];
+  for (const [index, [value, expected]] of accepted.entries()) {
+    fireEvent.change(name, { target: { value } });
+    expect(name.checkValidity()).toBe(true);
+    click("Register");
+    await waitFor(() => expect(names).toHaveLength(index + 1));
+    await screen.findByText(/already uses this name/);
+    expect(names.at(-1)).toBe(expected);
+  }
+  expect(names).toEqual(accepted.map(([, expected]) => expected));
+
+  // A name that is blank after the API's trimming stays local.
+  for (const value of ["\u0085", "\u2009\u0085\u2028"]) {
+    fireEvent.change(name, { target: { value } });
+    expect(name.checkValidity()).toBe(false);
+    click("Register");
+  }
+  expect(names).toEqual(accepted.map(([, expected]) => expected));
+});
+
 test.each(["Escape", "Close"])(
   "%s cannot dismiss a pending publication and hide a version conflict",
   async (action) => {
