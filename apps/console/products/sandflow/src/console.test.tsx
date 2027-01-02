@@ -613,6 +613,46 @@ test.each([
   },
 );
 
+test.each(["", "   "])(
+  "keeps the missing async default export explanation when the TypeScript source becomes %j",
+  async (blank) => {
+    const saves: string[] = [];
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [savedWorkflow("one", "Check")] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listRuns: () => ({ runs: [] }),
+      saveWorkflow: ({ workflow }) => {
+        saves.push(workflow?.source ?? "");
+        throw new ConnectError("not saved", Code.Unavailable);
+      },
+    });
+    await screen.findByRole("heading", { name: "Check" });
+    fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+    await screen.findByText("Linux dev");
+    enter(messages.mode, String(Mode.TYPESCRIPT));
+    const source = screen.getByRole("textbox", { name: "TypeScript" });
+    fireEvent.change(source, { target: { value: "const draft = 1;" } });
+    expect(screen.getByText(messages.entryMissing)).toBeTruthy();
+
+    fireEvent.change(source, { target: { value: blank } });
+    const message = screen.getByText(messages.entryMissing);
+    expect(source.getAttribute("aria-invalid")).toBe("true");
+    expect(source.getAttribute("aria-describedby")).toBe(message.id);
+    expect(document.getElementById(message.id)?.textContent).toBe(
+      messages.entryMissing,
+    );
+    const save = screen.getByRole("button", {
+      name: messages.save,
+    }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.submit(save.closest("form") as HTMLFormElement);
+    await act(async () => {});
+    expect(saves).toEqual([]);
+  },
+);
+
 test("shows a first-operation-safe options example and explains parent on a later call", async () => {
   mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({ workflows: [] }),
