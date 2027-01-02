@@ -31,6 +31,7 @@ import {
 import { formatDate, labels, serviceName } from "../../format.ts";
 import {
   CreditService,
+  type CreditGrant,
   type Subscription,
   SubscriptionStatus,
 } from "@delino/accounts-protos/v1/credit_pb";
@@ -102,6 +103,31 @@ export const TOP_UP_CREDIT_POLL_MS = 10_000;
 const SUBSCRIPTION_CREDIT_CAP_USD_MICROS = usd(10n);
 /** Browsers fire a longer `setTimeout` delay immediately. */
 const MAX_TIMEOUT_MS = 2_147_483_647;
+/**
+ * Limits the wait for a credit grant expiry so a forward clock jump still
+ * refreshes the balance promptly while Overview stays visible.
+ */
+const GRANT_EXPIRY_RECHECK_MS = 60_000;
+/** Delay before the first recovery read after a grant expiry. */
+const GRANT_EXPIRY_RECOVERY_MS = 1_000;
+/** Maximum automatic recovery reads until a deadline refresh replaces the data. */
+const GRANT_EXPIRY_MAX_RECOVERIES = 5;
+
+/**
+ * The expiry instants of the loaded grants that still carry usable credit.
+ * They identify the next refresh deadline and restart the timer when the
+ * server returns a different set of grants.
+ */
+function grantExpiryKey(grants: readonly CreditGrant[] | undefined): string {
+  const expiries = new Set<number>();
+  for (const grant of grants ?? []) {
+    if (grant.expireTime === undefined || grant.remainingUsdMicros <= 0n) {
+      continue;
+    }
+    expiries.add(timestampMs(grant.expireTime));
+  }
+  return [...expiries].sort((a, b) => a - b).join(",");
+}
 
 /**
  * Tracks whether a paid period end has passed while the component stays
@@ -726,10 +752,135 @@ function grantPercent(remaining: bigint, original: bigint): number {
 
 function CreditGrants() {
   const { billingAccountId } = useBillingAccount();
+  const queryClient = useQueryClient();
+  const transport = useTransport();
   const balance = useQuery(CreditService.method.getBalance, {
     billingAccountId,
   });
   const grants = balance.data?.creditGrants;
+  const expiryKey = grantExpiryKey(grants);
+  // A grant that expires while Overview stays mounted changes the spendable
+  // balance and the remaining grants. Refresh GetBalance at the next future
+  // expiry, catch up when visibility returns after a skipped deadline, and
+  // keep retrying an overdue grant for a bounded time if the server still
+  // returns it (for example when the browser clock is ahead of the server).
+  useEffect(() => {
+    if (expiryKey === "") return;
+    const expiries = expiryKey.split(",").map(Number);
+    let cancelled = false;
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    let overdueTimer: ReturnType<typeof setTimeout> | undefined;
+    let overdueRechecks = 0;
+    let refreshInFlight: Promise<void> | undefined;
+
+    const hasOverdueExpiry = () =>
+      expiries.some((expiry) => expiry <= Date.now());
+
+    const refetchBalance = (cancelRefetch: boolean) => {
+      if (cancelled) return Promise.resolve();
+      if (refreshInFlight !== undefined) return refreshInFlight;
+      refreshInFlight = queryClient
+        .refetchQueries(
+          {
+            queryKey: createConnectQueryKey({
+              schema: CreditService.method.getBalance,
+              transport,
+              input: { billingAccountId },
+              cardinality: "finite",
+            }),
+            exact: true,
+          },
+          { cancelRefetch },
+        )
+        // The query state reports the failure; only a successful replacement
+        // changes the visible balance and grants.
+        .then(
+          () => undefined,
+          () => undefined,
+        )
+        .finally(() => {
+          refreshInFlight = undefined;
+        });
+      return refreshInFlight;
+    };
+
+    function armNextExpiry() {
+      if (cancelled) return;
+      clearTimeout(expiryTimer);
+      expiryTimer = undefined;
+      const now = Date.now();
+      const next = expiries.find((expiry) => expiry > now);
+      if (next === undefined) return;
+      const delay = Math.min(Math.max(next - now, 0), GRANT_EXPIRY_RECHECK_MS);
+      expiryTimer = setTimeout(() => {
+        expiryTimer = undefined;
+        if (cancelled) return;
+        if (next <= Date.now()) {
+          overdueRechecks = 0;
+          void refreshAtExpiry();
+        } else {
+          armNextExpiry();
+        }
+      }, delay);
+    }
+
+    function scheduleOverdue() {
+      if (cancelled || overdueTimer !== undefined) return;
+      if (overdueRechecks >= GRANT_EXPIRY_MAX_RECOVERIES) return;
+      if (!hasOverdueExpiry()) return;
+      const delay = GRANT_EXPIRY_RECOVERY_MS * 2 ** overdueRechecks;
+      overdueTimer = setTimeout(() => {
+        overdueTimer = undefined;
+        if (cancelled) return;
+        overdueRechecks += 1;
+        void refetchBalance(true).then(advanceAfterRefresh);
+      }, delay);
+    }
+
+    function advanceAfterRefresh() {
+      if (cancelled) return;
+      if (hasOverdueExpiry()) {
+        scheduleOverdue();
+      } else {
+        armNextExpiry();
+      }
+    }
+
+    const refreshAtExpiry = () =>
+      refetchBalance(true).then(advanceAfterRefresh);
+
+    function refreshOnVisible() {
+      if (cancelled || document.visibilityState !== "visible") return;
+      clearTimeout(expiryTimer);
+      expiryTimer = undefined;
+      clearTimeout(overdueTimer);
+      overdueTimer = undefined;
+      if (hasOverdueExpiry()) {
+        overdueRechecks = 0;
+        void refreshAtExpiry();
+      } else {
+        armNextExpiry();
+      }
+    }
+
+    if (hasOverdueExpiry()) {
+      overdueRechecks = 0;
+      void refreshAtExpiry();
+    } else {
+      armNextExpiry();
+    }
+    // Listen on both so a synthetic event on either target catches a deadline
+    // the browser timer missed; a real event reaches both listeners.
+    document.addEventListener("visibilitychange", refreshOnVisible);
+    window.addEventListener("visibilitychange", refreshOnVisible);
+    return () => {
+      cancelled = true;
+      clearTimeout(expiryTimer);
+      clearTimeout(overdueTimer);
+      document.removeEventListener("visibilitychange", refreshOnVisible);
+      window.removeEventListener("visibilitychange", refreshOnVisible);
+    };
+  }, [billingAccountId, expiryKey, queryClient, transport]);
   const i18n = useI18n();
   const { lang, t, rich } = i18n;
   return (
