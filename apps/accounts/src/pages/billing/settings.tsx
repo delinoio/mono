@@ -21,6 +21,7 @@ import {
   type FormEvent,
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -91,6 +92,27 @@ export function SettingsSection() {
   );
 }
 
+/** The last control before Save that can take keyboard focus. */
+function lastFormControlBeforeSave(
+  form: HTMLFormElement,
+  save: HTMLButtonElement | null,
+): HTMLElement | null {
+  let target: HTMLElement | null = null;
+  const controls = form.querySelectorAll<HTMLElement>(
+    "button, a[href], input, select, textarea, [tabindex]",
+  );
+  for (const control of controls) {
+    if (control === save) continue;
+    if (control.matches('[type="hidden"]')) continue;
+    if (control.tabIndex < 0) continue;
+    if (control.matches(":disabled")) continue;
+    if (control.getAttribute("aria-hidden") === "true") continue;
+    if (control.closest("[inert], [hidden]") !== null) continue;
+    target = control;
+  }
+  return target;
+}
+
 /** A settings form; read-only for roles that may not change it. */
 function SettingsForm({
   title,
@@ -116,14 +138,43 @@ function SettingsForm({
   const [pending, setPending] = useState(false);
   const busy = pending || pendingOutside;
   const formRef = useRef<HTMLFormElement>(null);
+  // Disabling Save during a submission drops focus to the page body in a
+  // browser. After a failed save, return it to the form unless the user moved
+  // focus to another control meanwhile.
+  const restoreFocus = useRef(false);
   const { t } = useI18n();
+  useLayoutEffect(() => {
+    if (busy || error === undefined || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    const form = formRef.current;
+    if (form === null) return;
+    const save = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+    const active = document.activeElement;
+    const focusLost =
+      active === null ||
+      active === document.body ||
+      active === document.documentElement ||
+      !active.isConnected ||
+      active === save ||
+      (active instanceof HTMLElement && active.matches(":disabled"));
+    if (!focusLost) return;
+    lastFormControlBeforeSave(form, save)?.focus({ preventScroll: true });
+  }, [busy, error]);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
+    const form = formRef.current;
+    const active = document.activeElement;
+    restoreFocus.current =
+      form !== null &&
+      active !== null &&
+      form.contains(active) &&
+      !(active instanceof HTMLElement && active.matches(":disabled"));
     setPending(true);
     setError(undefined);
     try {
       await onSubmit();
+      restoreFocus.current = false;
       const invalidField = formRef.current?.querySelector<HTMLElement>(
         '[aria-invalid="true"]',
       );
