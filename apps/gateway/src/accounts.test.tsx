@@ -1518,9 +1518,12 @@ async function startEdit(name = "coding-pool") {
   fetched.mockImplementation((input, options) => {
     if (released || JSON.parse(String(options?.body)).action !== "pool.list")
       return answer(input, options);
+    // Build the reply now so a later change to the mocked result does not
+    // alter the delayed answer of the earlier read.
+    const response = answer(input, { ...options, signal: null });
     return (released = new Promise((resolve) => {
       // The answer arrives also after the page aborted the request.
-      release = () => resolve(answer(input, { ...options, signal: null }));
+      release = () => resolve(response);
     }));
   });
   fireEvent.click(button(`Edit pool ${name}`));
@@ -1702,6 +1705,118 @@ test("Edit pool starts from the current pool and keeps its models", async () => 
           { Key: "new", Tier: 2 },
         ],
         Models,
+      },
+    ]),
+  );
+});
+
+test("a late Edit pool read does not overwrite settings loaded by a refresh", async () => {
+  const orderedPool = { ...pool, Strategy: "ordered" };
+  const oldPool = {
+    ...orderedPool,
+    Members: [{ Key: "red" }, { Key: "blue" }],
+    Accounts: [],
+    Models: { model: ["old"] },
+  };
+  const newPool = {
+    ...orderedPool,
+    Members: [{ Key: "blue" }, { Key: "red" }],
+    Accounts: [],
+    Models: { model: ["new"] },
+  };
+  const { calls, results } = openAccounts({
+    "account.usage": {
+      Accounts: [account("red"), account("blue")],
+      Pools: [orderedPool],
+    },
+    "pool.list": [oldPool],
+    "pool.set": {},
+  });
+  await screen.findByText("Listed order");
+  await waitFor(() => expect(sent(calls, "pool.list")).toHaveLength(1));
+  const names = () =>
+    within(screen.getByRole("list", { name: "Accounts of coding-pool" }))
+      .getAllByRole("heading")
+      .map((item) => item.textContent);
+  expect(names()).toEqual(["red", "blue"]);
+
+  const finish = await startEdit();
+  results["pool.list"] = [newPool];
+  fireEvent.click(button("Refresh"));
+  await waitFor(() => expect(names()).toEqual(["blue", "red"]));
+
+  await finish();
+  await screen.findByRole("button", { name: "Save pool" });
+  fireEvent.click(button("Save pool"));
+  await waitFor(() =>
+    expect(sent(calls, "pool.set")).toEqual([
+      {
+        Name: "coding-pool",
+        Strategy: "ordered",
+        Members: [
+          { Key: "blue", Tier: 0 },
+          { Key: "red", Tier: 0 },
+        ],
+        Models: { model: ["new"] },
+      },
+    ]),
+  );
+});
+
+test("an Edit pool read stays newer than an earlier pending page read", async () => {
+  const orderedPool = { ...pool, Strategy: "ordered" };
+  const pagePool = {
+    ...orderedPool,
+    Members: [{ Key: "red" }, { Key: "blue" }],
+    Accounts: [],
+    Models: { model: ["old"] },
+  };
+  const editPool = {
+    ...orderedPool,
+    Members: [{ Key: "blue" }, { Key: "red" }],
+    Accounts: [],
+    Models: { model: ["new"] },
+  };
+  let resolvePage!: (value: unknown) => void;
+  let resolveEdit!: (value: unknown) => void;
+  // Workaround: the gateway tsconfig lib is ES2023, which lacks Promise.withResolvers.
+  const pageRead = new Promise<unknown>((resolve) => {
+    resolvePage = resolve;
+  });
+  const editRead = new Promise<unknown>((resolve) => {
+    resolveEdit = resolve;
+  });
+  const { calls, results } = openAccounts({
+    "account.usage": {
+      Accounts: [account("red"), account("blue")],
+      Pools: [orderedPool],
+    },
+    "pool.list": pageRead as unknown as Values,
+    "pool.set": {},
+  });
+  const editButton = await screen.findByRole("button", {
+    name: "Edit pool coding-pool",
+  });
+  await waitFor(() => expect(sent(calls, "pool.list")).toHaveLength(1));
+  results["pool.list"] = editRead as unknown as Values;
+  fireEvent.click(editButton);
+  await waitFor(() => expect(sent(calls, "pool.list")).toHaveLength(2));
+
+  resolvePage([pagePool]);
+  await screen.findByText("Listed order");
+  resolveEdit([editPool]);
+  await screen.findByRole("button", { name: "Save pool" });
+  fireEvent.click(button("Save pool"));
+  await waitFor(() =>
+    expect(sent(calls, "pool.set")).toEqual([
+      {
+        Name: "coding-pool",
+        Strategy: "ordered",
+        Members: [
+          { Key: "blue", Tier: 0 },
+          { Key: "red", Tier: 0 },
+        ],
+        Models: { model: ["new"] },
       },
     ]),
   );

@@ -381,6 +381,15 @@ export function AccountsPage({
     rows: Pool[];
     errors: unknown[];
   }>();
+  // Request-start order for pool reads. An Edit pool read must use the newest
+  // confirmed page list only when that page read started after the edit read,
+  // so an older pending page read cannot replace the edit's newer settings.
+  // `pool.set` replaces the complete pool.
+  const poolReadOrder = useRef(0);
+  const latestPools = useRef<{ order: number; rows: Pool[] }>({
+    order: 0,
+    rows: [],
+  });
   const [services, setServices] = useState<{
     providers: Values[];
     presets: Preset[];
@@ -445,10 +454,12 @@ export function AccountsPage({
           catalog.status === "fulfilled" || (previous?.catalogLoaded ?? false),
       }));
     });
+    const pageRead = ++poolReadOrder.current;
     void execute(session, "pool.list", {}, signal).then(
       (result) => {
         if (signal.aborted) return;
         const rows = asArray<Pool>(result.data);
+        latestPools.current = { order: pageRead, rows };
         setPoolList({ rows, errors: [] });
         // A refresh that lists the pool again makes the missing-pool notice
         // stale, because Edit pool can open the pool now.
@@ -565,10 +576,15 @@ export function AccountsPage({
     const { signal } = controller;
     setEditing(name);
     setNotice(undefined);
+    const editRead = ++poolReadOrder.current;
     try {
       const result = await execute(session, "pool.list", {}, signal);
       if (signal.aborted) return;
-      const pool = asArray<Pool>(result.data).find(
+      const rows =
+        latestPools.current.order > editRead
+          ? latestPools.current.rows
+          : asArray<Pool>(result.data);
+      const pool = rows.find(
         (item) => item.Name === name && item.Owner === directory.Actor,
       );
       if (pool)
