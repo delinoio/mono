@@ -89,6 +89,15 @@ async function expectDistinctTeams(
     fireEvent.change(picker(), { target: { value: id } });
     await waitFor(() => expect(picker().value).toBe(id));
     expect(selectedLabel()).toBe(label);
+    expect(picker().className).toBe("workspace-picker-truncated");
+    const overlay = document.querySelector(".workspace-picker-value");
+    expect(overlay?.textContent).toBe(label);
+    expect(
+      overlay?.querySelector(".workspace-picker-workspace")?.textContent,
+    ).toBe(sharedName);
+    expect(
+      overlay?.querySelector(".workspace-picker-suffix")?.textContent,
+    ).toBe(label.slice(sharedName.length));
   }
 }
 
@@ -96,18 +105,27 @@ async function expectDistinctTeams(
 // the distinguishing team visible in the closed workspace picker. Verified in
 // Chromium at 1280 and 390 px with workspaces named Project + 48 W characters
 // under Dev and Support: before the fix the closed picker clipped the entire
-// team suffix and produced the same image for both selections; after the fix
-// the picker shows "...WWWW · Dev" and "...WWWW · Support", keeping the arrow
-// at the end and short labels such as Default · Dev aligned to the start.
-test("the closed workspace picker shortens long workspace names from the start to keep the team visible", () => {
+// team suffix and produced the same image for both selections. With the fix
+// the picker shows the shortened workspace name followed by the full team
+// suffix, such as "Project WWWW… · Dev" and "Project WWWW… · Support", while
+// short labels and numeric names such as "123 · Dev" keep their reading order.
+test("the closed workspace picker shortens only the workspace name before the team suffix", () => {
   const select = declarations(".workspace-picker select");
-  expect(select).toContain("text-align: left;");
   expect(select).toContain("overflow: hidden;");
   expect(select).toContain("white-space: nowrap;");
   expect(select).toContain("text-overflow: ellipsis;");
-  const option = declarations(".workspace-picker option");
-  expect(option).toContain("direction: rtl;");
-  expect(option).toContain("text-align: left;");
+  expect(
+    declarations(".workspace-picker select.workspace-picker-truncated"),
+  ).toContain("-webkit-text-fill-color: transparent;");
+  const workspace = declarations(".workspace-picker-workspace");
+  expect(workspace).toContain("min-width: 0;");
+  expect(workspace).toContain("overflow: hidden;");
+  expect(workspace).toContain("text-overflow: ellipsis;");
+  expect(workspace).toContain("white-space: nowrap;");
+  const suffix = declarations(".workspace-picker-suffix");
+  expect(suffix).toContain("flex: none;");
+  expect(suffix).toContain("white-space: pre;");
+  expect(declarations(".workspace-picker option")).not.toContain("direction:");
 });
 
 test("the closed picker keeps the team visible for a long shared workspace name", async () => {
@@ -120,4 +138,17 @@ test("the closed picker keeps the team visible for a long shared workspace name"
 
 test("the closed picker keeps the team visible for the short shared name Default", async () => {
   await expectDistinctTeams("Default", "Default · Dev", "Default · Support");
+});
+
+test("the closed picker keeps the team visible and the order for a short numeric workspace name", async () => {
+  await expectDistinctTeams("123", "123 · Dev", "123 · Support");
+});
+
+test("the closed picker keeps the team visible and the order for a long numeric workspace name", async () => {
+  const numericName = `123 ${longName}`;
+  await expectDistinctTeams(
+    numericName,
+    `${numericName} · Dev`,
+    `${numericName} · Support`,
+  );
 });
