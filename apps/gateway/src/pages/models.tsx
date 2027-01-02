@@ -190,7 +190,12 @@ export function ModelsPage({
   }
 
   async function runCompare() {
-    if (selected.length < 2 || selected.length > MODEL_COMPARISON_LIMIT) return;
+    if (
+      compareAbort.current ||
+      selected.length < 2 ||
+      selected.length > MODEL_COMPARISON_LIMIT
+    )
+      return;
     const controller = new AbortController();
     compareAbort.current = controller;
     setComparing(true);
@@ -447,14 +452,17 @@ export function ModelsPage({
                         <Badge tone={BadgeTone.Accent}>
                           {t("models.selected", { count: selected.length })}
                         </Badge>
+                        {/* Keep keyboard focus on the control that opened the
+                            comparison while the request runs, so closing the
+                            result can return focus to it. */}
                         <button
                           type="button"
                           className="primary small"
                           disabled={
                             selected.length < 2 ||
-                            selected.length > MODEL_COMPARISON_LIMIT ||
-                            comparing
+                            selected.length > MODEL_COMPARISON_LIMIT
                           }
+                          aria-disabled={comparing}
                           onClick={() => void runCompare()}
                         >
                           {comparing
