@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   asArray,
   asRecord,
@@ -15,6 +15,7 @@ import {
   getHost,
   supports,
   teamLabel,
+  type ManagementError,
   type Values,
 } from "../operations";
 import { plural, rich, t } from "../i18n";
@@ -184,6 +185,44 @@ export function AccessPage({
     value: team.ID,
     label: `${team.Name || team.ID} · ${team.ID}`,
   }));
+
+  // The modal must close before the operator can refresh the directory.
+  // Keep each uncertain submission with its opener until Access unmounts.
+  const drafts = useRef(
+    new Map<
+      string,
+      { name: string; parent: string; notice: string | ManagementError }
+    >(),
+  );
+  function openCreation(
+    action: "team.create" | "workspace.create",
+    rowId?: string,
+  ) {
+    const field = action === "team.create" ? "Organization" : "Team";
+    const options =
+      action === "team.create" ? organizationOptions : teamOptions;
+    const key = JSON.stringify([action, rowId]);
+    const draft = drafts.current.get(key);
+    const parent =
+      rowId ?? draft?.parent ?? (options.length === 1 ? options[0].value : "");
+    open({
+      action,
+      initial: { [field]: parent, Name: draft?.name ?? "" },
+      locked: rowId ? [field] : undefined,
+      choices: rowId ? undefined : { [field]: options },
+      initialNotice: draft?.notice,
+      onUnverified: host
+        ? (params, notice) => {
+            drafts.current.set(key, {
+              name: String(params.Name),
+              parent: String(params[field]),
+              notice,
+            });
+          }
+        : undefined,
+      onSuccess: () => drafts.current.delete(key),
+    });
+  }
 
   // `Held` is only the count of held deliveries. `HeldIDs` names them.
   const heldHybrid = asArray<string>(hybrid?.HeldIDs);
@@ -463,16 +502,7 @@ export function AccessPage({
                 <button
                   type="button"
                   className="small"
-                  onClick={() =>
-                    open({
-                      action: "team.create",
-                      initial:
-                        manageableOrganizations.length === 1
-                          ? { Organization: manageableOrganizations[0].ID }
-                          : undefined,
-                      choices: { Organization: organizationOptions },
-                    })
-                  }
+                  onClick={() => openCreation("team.create")}
                 >
                   {t("access.createTeam")}
                 </button>
@@ -481,16 +511,7 @@ export function AccessPage({
                 <button
                   type="button"
                   className="small"
-                  onClick={() =>
-                    open({
-                      action: "workspace.create",
-                      initial:
-                        manageableTeams.length === 1
-                          ? { Team: manageableTeams[0].ID }
-                          : undefined,
-                      choices: { Team: teamOptions },
-                    })
-                  }
+                  onClick={() => openCreation("workspace.create")}
                 >
                   {t("access.createWorkspace")}
                 </button>
@@ -532,13 +553,7 @@ export function AccessPage({
                                 type="button"
                                 className="link"
                                 onClick={() =>
-                                  open({
-                                    action: "team.create",
-                                    initial: {
-                                      Organization: org.ID,
-                                    },
-                                    locked: ["Organization"],
-                                  })
+                                  openCreation("team.create", org.ID)
                                 }
                               >
                                 {t("access.teamNew")}
@@ -593,13 +608,7 @@ export function AccessPage({
                                   name: teamLabel(directory, team.ID),
                                 })}
                                 onClick={() =>
-                                  open({
-                                    action: "workspace.create",
-                                    initial: {
-                                      Team: team.ID,
-                                    },
-                                    locked: ["Team"],
-                                  })
+                                  openCreation("workspace.create", team.ID)
                                 }
                               >
                                 {t("access.workspace")}

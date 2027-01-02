@@ -147,6 +147,45 @@ test("cost estimates preserve the exact input text", () => {
     text,
   );
 });
+test("routing previews accept a task and an output token cap", () => {
+  assert.deepEqual(
+    form("estimate", {
+      Key: "key",
+      Model: "model",
+      Text: "hello",
+      "Task?": " quick ",
+      "MaxTokens?": "64",
+    }),
+    {
+      Key: "key",
+      Model: "model",
+      Text: "hello",
+      Task: "quick",
+      MaxTokens: 64,
+    },
+  );
+  assert.deepEqual(
+    form("simulate", {
+      Key: "key",
+      Model: "model",
+      Text: "hello",
+      "Task?": " ",
+      "MaxTokens?": "",
+    }),
+    { Key: "key", Model: "model", Text: "hello" },
+  );
+  for (const invalid of ["-1", "1.5"])
+    assert.throws(
+      () =>
+        form("estimate", {
+          Key: "key",
+          Model: "model",
+          Text: "hello",
+          "MaxTokens?": invalid,
+        }),
+      /Enter a whole number for Output token cap\./,
+    );
+});
 test("other textarea inputs keep their existing whitespace normalization", () => {
   assert.equal(
     form("backup.restore", { Password: "p", Archive: "  YQ==\n" }).Archive,
