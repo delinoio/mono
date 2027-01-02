@@ -140,6 +140,7 @@
   "messages/workspace.openAccessCreateWorkspace": "0e8f5032e28e2c1ae4c231b0cad23fb835c2a367a113ef152c800d838f3ebba6",
   "messages/workspace.openAccess": "43590cba26a970189076fdae299d7158df026419d14ca5ae8f1355c7745ee1d2",
   "messages/workspace.selectAWorkspace": "70a8ce66743e9dd9e9b344c6c024de1ac1a65e4177c8e8b8a08c24b857ae228d",
+  "messages/workspace.noWorkspacesAvailable": "663c666b98596ee2becded8ac3b2a7cf3fc428585f67937544aa219d8ad8f4b4",
   "messages/workspace.selectedWorkspaceUnavailable": "9ed4c2e6149c2eee69518a749f79ffb8f5d53de04b277009b0b93de5d52e530b",
   "messages/signIn.signInTitle": "bfd402b2f6f3812529b55596136d3a11c51616317e3b1cd999928e2d4eae7d3f",
   "messages/signIn.signInHint": "91d63027ecffbff36c8b1e64389f8b9736ac705497136972afc6d47fd0eed6fd",

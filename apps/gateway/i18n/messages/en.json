@@ -142,6 +142,7 @@
   "workspace.openAccessCreateWorkspace": "Open Access to create a workspace.",
   "workspace.openAccess": "Open Access",
   "workspace.selectAWorkspace": "Select a workspace",
+  "workspace.noWorkspacesAvailable": "No workspaces available",
   "workspace.selectedWorkspaceUnavailable": "The workspace that you selected is no longer available. Select another workspace to continue.",
   "signIn.signInTitle": "Sign in",
   "signIn.signInHint": "Route across providers, enforce budgets, and trace requests locally without collecting conversations.",

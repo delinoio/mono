@@ -141,6 +141,7 @@
   "workspace.openAccessCreateWorkspace": "打开访问管理创建工作区。",
   "workspace.openAccess": "打开访问管理",
   "workspace.selectAWorkspace": "请选择工作区",
+  "workspace.noWorkspacesAvailable": "没有可用的工作区。",
   "workspace.selectedWorkspaceUnavailable": "您选择的工作区已不可用。请选择其他工作区以继续。",
   "signIn.signInTitle": "登录",
   "signIn.signInHint": "在本地跨提供商路由、执行预算限制并追踪请求，且不收集对话内容。",

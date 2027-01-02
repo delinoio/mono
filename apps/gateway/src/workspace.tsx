@@ -650,34 +650,42 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
   const actorRecord = directory?.Users?.find((u) => u.ID === actor);
   const actorDisplay = actorRecord?.Email || actorRecord?.Name || actor;
 
-  const workspacePicker = (
-    <div className="workspace-picker">
-      <label className="workspace-picker-label" htmlFor="workspace">
-        {t("workspace.workspace")}
-      </label>
-      <select
-        id="workspace"
-        aria-label={t("workspace.workspace")}
-        value={workspace}
-        onChange={(event) => {
-          selection.current = event.target.value;
-          rememberWorkspace(window, event.target.value);
-          loadPage({ page, tab });
-        }}
-      >
-        {selectionLost && (
-          <option value="" disabled>
-            {workspacePrompt}
-          </option>
-        )}
-        {directory?.Workspaces?.map((w) => (
-          <option key={w.ID} value={w.ID}>
-            {labels?.get(w.ID)}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
+  const workspaceOptions = directory?.Workspaces ?? [];
+  const workspacePicker =
+    workspaceOptions.length > 0 ? (
+      <div className="workspace-picker">
+        <label className="workspace-picker-label" htmlFor="workspace">
+          {t("workspace.workspace")}
+        </label>
+        <select
+          id="workspace"
+          aria-label={t("workspace.workspace")}
+          value={workspace}
+          onChange={(event) => {
+            selection.current = event.target.value;
+            rememberWorkspace(window, event.target.value);
+            loadPage({ page, tab });
+          }}
+        >
+          {selectionLost && (
+            <option value="" disabled>
+              {workspacePrompt}
+            </option>
+          )}
+          {workspaceOptions.map((w) => (
+            <option key={w.ID} value={w.ID}>
+              {labels?.get(w.ID)}
+            </option>
+          ))}
+        </select>
+      </div>
+    ) : directory ? (
+      <div className="workspace-picker">
+        <span className="workspace-picker-empty">
+          {t("workspace.noWorkspacesAvailable")}
+        </span>
+      </div>
+    ) : null;
 
   const installationsOwnRefresh =
     page === "Installations" && Boolean(snapshot?.updated);
