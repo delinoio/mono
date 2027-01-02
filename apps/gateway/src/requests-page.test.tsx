@@ -423,6 +423,91 @@ test("a failed shadow comparison removes the earlier report", async () => {
   expect(screen.queryByText(/"Requests": 41/)).toBeNull();
 });
 
+test("Shadow comparison rejects local times skipped by a forward clock change", async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const inputs = await openShadowComparison([
+      shadowReport(4),
+      shadowReport(5),
+    ]);
+    const from = screen.getByLabelText<HTMLInputElement>("From (optional)");
+    const until = screen.getByLabelText<HTMLInputElement>("Until (optional)");
+    const time = new Intl.DateTimeFormat("en", {
+      timeStyle: "short",
+      timeZone: "UTC",
+    });
+    const boundary = new Intl.DateTimeFormat("en", {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: "UTC",
+    });
+    const nonexistentFrom = `The From time ${time.format(
+      new Date(Date.UTC(2027, 2, 14, 2, 30)),
+    )} does not exist in your local time zone. The clock jumps forward from ${boundary.format(
+      new Date(Date.UTC(2027, 2, 14, 2, 0)),
+    )} to ${boundary.format(
+      new Date(Date.UTC(2027, 2, 14, 3, 0)),
+    )}. Choose another time.`;
+    const nonexistentUntil = `The Until time ${time.format(
+      new Date(Date.UTC(2027, 2, 14, 2, 30)),
+    )} does not exist in your local time zone. The clock jumps forward from ${boundary.format(
+      new Date(Date.UTC(2027, 2, 14, 2, 0)),
+    )} to ${boundary.format(
+      new Date(Date.UTC(2027, 2, 14, 3, 0)),
+    )}. Choose another time.`;
+
+    // On March 14, 2027, America/New_York skips from 02:00 to 03:00.
+    editShadowBound("From (optional)", "2027-03-14T02:30");
+    editShadowBound("Until (optional)", "2027-03-14T03:00");
+    submitShadowComparison();
+    expect(inputs).toEqual([]);
+    expect(screen.getByRole("alert").textContent).toBe(nonexistentFrom);
+    expect(from.getAttribute("aria-invalid")).toBe("true");
+    expect(from.getAttribute("aria-describedby")).toBeTruthy();
+    expect(document.activeElement).toBe(from);
+    expect(from.value).toBe("2027-03-14T02:30");
+    expect(until.value).toBe("2027-03-14T03:00");
+
+    // A valid earlier start sends the EST and EDT bounds that the fields show.
+    editShadowBound("From (optional)", "2027-03-14T01:30");
+    submitShadowComparison();
+    await waitFor(() =>
+      expect(inputs).toEqual([
+        {
+          From: "2027-03-14T06:30:00.000Z",
+          To: "2027-03-14T07:00:00.000Z",
+        },
+      ]),
+    );
+    await screen.findAllByRole("cell", { name: "4" });
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // The skipped hour is rejected when it is the Until bound as well.
+    editShadowBound("Until (optional)", "2027-03-14T02:30");
+    submitShadowComparison();
+    expect(inputs).toHaveLength(1);
+    expect(screen.getByRole("alert").textContent).toBe(nonexistentUntil);
+    expect(until.getAttribute("aria-invalid")).toBe("true");
+    expect(until.getAttribute("aria-describedby")).toBeTruthy();
+    expect(document.activeElement).toBe(until);
+
+    // A descending range is rejected before dispatch.
+    editShadowBound("From (optional)", "2027-03-14T04:00");
+    editShadowBound("Until (optional)", "2027-03-14T03:00");
+    submitShadowComparison();
+    expect(inputs).toHaveLength(1);
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Until must be later than From.",
+    );
+    expect(until.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(until);
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
+
 test("a new Playground comparison clears the earlier comparison while pending and after it fails", async () => {
   let resolveFailure!: (response: Response) => void;
   const pendingFailure = new Promise<Response>((resolve) => {
