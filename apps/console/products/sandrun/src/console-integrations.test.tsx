@@ -157,6 +157,43 @@ describe("integrations", () => {
     },
   );
 
+  test("keeps a reopened unlink confirmation disabled while the request is pending", async () => {
+    const mock = createMockTransport();
+    const { transport, calls } = gatedTransport(
+      GitHubService.method.unlinkGitHubInstallation.name,
+      mock,
+    );
+    renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, { transport });
+    const installation = (
+      await screen.findByText("acme-robotics · Active")
+    ).closest("li")!;
+    const openUnlink = () =>
+      click(within(installation).getByRole("button", { name: "Unlink" }));
+    await openUnlink();
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Unlink acme-robotics?",
+    });
+    await click(within(dialog).getByRole("button", { name: "Unlink" }));
+    expect(calls).toHaveLength(1);
+
+    await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await openUnlink();
+    const reopened = await screen.findByRole("alertdialog", {
+      name: "Unlink acme-robotics?",
+    });
+    const confirm = within(reopened).getByRole<HTMLButtonElement>("button", {
+      name: "Unlink",
+    });
+    expect(confirm.disabled).toBe(true);
+    await click(confirm);
+    expect(calls).toHaveLength(1);
+
+    await act(async () => calls[0].settle());
+    await waitFor(() => expect(installation.isConnected).toBe(false));
+    expect(calls).toHaveLength(1);
+  });
+
   test("keeps a confirmed GitHub unlink when the list refresh fails", async () => {
     const mock = createMockTransport();
     const unlinks: UnlinkGitHubInstallationRequest[] = [];
