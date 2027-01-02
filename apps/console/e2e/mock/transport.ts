@@ -26,6 +26,7 @@ import {
   eventSpacingFixture,
   fixtureFor,
   MEMORY_KEY,
+  MEMORY_SEARCH_KEY,
   memoryFixture,
   RUN_PAGED_KEY,
   RUN_PICKER_KEY,
@@ -178,7 +179,7 @@ function createBackend(baseUrl: string) {
           listWorkflows: () => ({
             workflows,
           }),
-          listMemory: async () => {
+          listMemory: async ({ query }) => {
             if (sessionStorage.getItem(MEMORY_KEY) === "hold") {
               await new Promise<void>((resolve) => {
                 window.addEventListener(
@@ -189,11 +190,25 @@ function createBackend(baseUrl: string) {
                 sessionStorage.setItem(`${MEMORY_KEY}-held`, "true");
               });
             }
+            const memories =
+              sessionStorage.getItem(MEMORY_KEY) === "loaded"
+                ? memoryFixture()
+                : [];
+            if (!query) return { memories };
+            if (sessionStorage.getItem(MEMORY_SEARCH_KEY) === "hold") {
+              await new Promise<void>((resolve) => {
+                window.addEventListener(
+                  `${MEMORY_SEARCH_KEY}-release`,
+                  () => resolve(),
+                  { once: true },
+                );
+                sessionStorage.setItem(`${MEMORY_SEARCH_KEY}-held`, query);
+              });
+            }
             return {
-              memories:
-                sessionStorage.getItem(MEMORY_KEY) === "loaded"
-                  ? memoryFixture()
-                  : [],
+              memories: memories.filter((memory) =>
+                memory.markdown?.includes(query),
+              ),
             };
           },
           listRunnerProfiles: () => ({ profiles: [] }),
