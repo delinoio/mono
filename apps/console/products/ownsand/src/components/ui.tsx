@@ -464,6 +464,7 @@ export enum ListNoun {
   EnrollmentTokens = "enrollmentTokens",
   ApiKeys = "apiKeys",
   Snapshots = "snapshots",
+  Sandboxes = "sandboxes",
   Templates = "templates",
 }
 
@@ -496,6 +497,10 @@ const MORE_PAGES_TEXT = {
   [ListNoun.Snapshots]: {
     notShown: "morePages.snapshots.notShown",
     loading: "morePages.snapshots.loading",
+  },
+  [ListNoun.Sandboxes]: {
+    notShown: "morePages.sandboxes.notShown",
+    loading: "morePages.sandboxes.loading",
   },
   [ListNoun.Templates]: {
     notShown: "morePages.templates.notShown",
