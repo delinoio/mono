@@ -295,6 +295,11 @@ describe("billing account heading focus", () => {
     const retry = await screen.findByRole<HTMLButtonElement>("button", {
       name: "Try again",
     });
+    const recoveryHeading = screen.getByRole("heading", {
+      name: last.name,
+      level: 1,
+    });
+    await waitFor(() => expect(document.activeElement).toBe(recoveryHeading));
     await act(async () => retry.focus());
     expect(document.activeElement).toBe(retry);
 
@@ -303,7 +308,9 @@ describe("billing account heading focus", () => {
       fireEvent.keyDown(retry, { key: "Enter" });
       fireEvent.click(retry);
     });
-    const heading = await screen.findByRole("heading", {
+    // Both views name the account. Only the loaded Overview shows Balance.
+    await screen.findByRole("region", { name: "Balance" });
+    const heading = screen.getByRole("heading", {
       name: last.name,
       level: 1,
     });
@@ -346,7 +353,10 @@ describe("billing account heading focus", () => {
     } finally {
       held.release();
     }
-    await screen.findByRole("heading", { name: last.name, level: 1 });
+    await screen.findByRole("region", { name: "Balance" });
+    expect(
+      screen.getByRole("heading", { name: last.name, level: 1 }),
+    ).toBeTruthy();
     await settle();
     expect(document.activeElement).toBe(language);
   });
