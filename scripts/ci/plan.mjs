@@ -436,7 +436,11 @@ function planFixtures(paths, existingSkillTests, root) {
   return { fixtures: tests.size > 0, fixtureTests: [...tests].sort() };
 }
 
-const e2eInputs = new Set([".github/workflows/ci-e2e.yml", "turbo.json"]);
+const e2eInputs = new Set([
+  ".github/workflows/ci-e2e.yml",
+  "turbo.json",
+  "turbo.jsonc",
+]);
 
 // The app e2e suites render sources from these workspace dependencies, direct
 // and transitive, in a browser. A change inside one of these packages changes
@@ -507,13 +511,11 @@ const rspressE2eSupport = "scripts/dev/rspress-e2e/";
 // workspace dependent. Their manifests and Turbo configurations stay inputs:
 // every browser job installs the workspace and loads its task graph.
 export const e2eExcludedApps = ["apps/delidev/", "apps/lino/"];
-const appConfiguration = /^apps\/[^/]+\/(?:package\.json|turbo\.jsonc?)$/;
 
 function isE2eAppInput(path) {
   return (
     /^apps\/[^/]+\//.test(path) &&
-    (appConfiguration.test(path) ||
-      !e2eExcludedApps.some((app) => path.startsWith(app)))
+    !e2eExcludedApps.some((app) => path.startsWith(app))
   );
 }
 
@@ -527,26 +529,19 @@ export const e2eExcludedPackages = [
   "packages/byoa-tauri/",
   "protos/delino/lino/",
 ];
-const packageConfiguration = /^turbo\.jsonc?$/;
-
-function isE2eExcludedPackageConfiguration(path) {
-  const prefix = e2eExcludedPackages.find((pkg) => path.startsWith(pkg));
-  return (
-    prefix !== undefined && packageConfiguration.test(path.slice(prefix.length))
-  );
-}
 
 // Paths inside an app package (except the sources of an excluded app), inside
-// a workspace package that an app depends on, or the configuration of an
-// excluded workspace package select the app e2e suites.
+// a workspace package that an app depends on, or the workspace task
+// configuration select the app e2e suites. The `other` matrix group asks Turbo
+// to resolve packages even when they have no browser tasks of their own.
 export function isE2eInput(path) {
   return (
     e2eInputs.has(path) ||
     isPnpmJobInput(path) ||
+    isTurboConfigInput(path) ||
     isSiteLogoInput(path) ||
     path.startsWith(rspressE2eSupport) ||
     isE2eAppInput(path) ||
-    isE2eExcludedPackageConfiguration(path) ||
     e2eWorkspacePackages.some((prefix) => path.startsWith(prefix))
   );
 }
@@ -596,14 +591,15 @@ function isWorkspacePackageFile(path, file) {
   return workspacePackageDirs.some((dir) => path === `${dir}/${file}`);
 }
 
-// Only the root `turbo.json` and the `turbo.json` placed directly inside a
-// workspace package configure the tasks that the Turbo fixtures inspect. Turbo
-// ignores a `turbo.json` at any other depth, so it does not select fixtures.
+// Turbo reads task configuration at the root and directly inside workspace
+// packages. A configuration at any other depth has no effect on the graph.
 export function isTurboConfigInput(path) {
+  const file = posix.basename(path);
   return (
-    path === "turbo.json" ||
-    isWorkspacePackageFile(path, "turbo.json") ||
-    new RegExp(`^(${workspaceRoots.join("|")})/[^/]+/turbo\\.json$`).test(path)
+    /^turbo\.jsonc?$/.test(file) &&
+    (path === file ||
+      isWorkspacePackageFile(path, file) ||
+      workspaceRoots.includes(posix.dirname(posix.dirname(path))))
   );
 }
 
@@ -629,7 +625,6 @@ const workspaceTaskInputs = new Set([
   ".github/workflows/ci-workspace.yml",
   "go.mod",
   "go.sum",
-  "turbo.json",
 ]);
 
 // Files outside every workspace package that the tasks of a package read.
@@ -695,11 +690,12 @@ function isWorkspaceGoDependency(path) {
 // tasks of every workspace package (except the Go checks of the server
 // packages, which the `go` output selects), because `turbo run --affected`
 // selects no package when only a root input such as `package.json`, `turbo.json` or `go.mod`
-// changes (checked with turbo 2.11.11). A release-only package has no tasks, so
-// only its manifest is an input.
+// changes (checked with turbo 2.11.11). Turbo still resolves the task
+// configuration of release-only packages.
 export function isWorkspaceInput(path) {
   return (
     workspaceTaskInputs.has(path) ||
+    isTurboConfigInput(path) ||
     // The `servers/sandflow-api` build runs `cargo build --locked -p
     // sandflow-worker` through `scripts/worker.mjs`, so the shared provider and
     // the Rust workspace manifests, lockfile and toolchain are build inputs.
