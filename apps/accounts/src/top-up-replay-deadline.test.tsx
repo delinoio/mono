@@ -195,6 +195,33 @@ describe("top-up retry at the end of the replay window", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  test("keeps the retry closed after a wall-clock correction, also after reopening", async () => {
+    const app = renderWithAppTopUpTransport();
+    const submittedAt = await submitUnresolvedTopUp();
+
+    await click(button("Cancel"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // The wall clock moves past the cutoff while the monotonic clock stays
+    // inside the window.
+    jumpTo(submittedAt + DAY_MS + 60_000);
+    await click(screen.getByRole("button", { name: "Top up" }));
+    expect(within(dialog()).getByText(EXPIRED)).toBeTruthy();
+    expect(
+      within(dialog()).queryByRole("button", { name: "Retry top-up" }),
+    ).toBeNull();
+    expect(app.sent).toHaveLength(1);
+
+    await click(button("Cancel"));
+    jumpTo(submittedAt + 60_000);
+    await click(screen.getByRole("button", { name: "Top up" }));
+    expect(within(dialog()).getByText(EXPIRED)).toBeTruthy();
+    expect(
+      within(dialog()).queryByRole("button", { name: "Retry top-up" }),
+    ).toBeNull();
+    expect(app.sent).toHaveLength(1);
+  });
+
   test("closes the retry when the service has nothing to replay, also after reopening", async () => {
     const app = renderWithAppTopUpTransport({ replayUnavailable: true });
     await submitUnresolvedTopUp();

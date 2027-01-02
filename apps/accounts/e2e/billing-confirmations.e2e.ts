@@ -946,6 +946,38 @@ describe("top-up retry window on the monotonic clock", () => {
     expect(await requests()).toHaveLength(1);
   });
 
+  test("stays expired after the wall clock returns inside the retry window", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const { dialog, retry, requests, moveClocks } = await submitAmbiguousTopUp({
+      app,
+      browser,
+      screen,
+      freezeClocks: true,
+    });
+    await browser.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
+
+    // Only the wall clock passes the cutoff; the monotonic clock is unchanged.
+    await moveClocks(25 * HOUR, 0);
+    await screen.getByRole("button", { name: "Top up", exact: true }).click();
+    await expect(dialog.getByText(EXPIRED, { exact: false })).toBeVisible();
+    await expect(retry).toBeHidden();
+    expect(await requests()).toHaveLength(1);
+
+    await browser.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
+    await moveClocks(-25 * HOUR, 0);
+    await screen.getByRole("button", { name: "Top up", exact: true }).click();
+    await expect(dialog.getByText(EXPIRED, { exact: false })).toBeVisible();
+    await expect(retry).toBeHidden();
+    expect(await requests()).toHaveLength(1);
+  });
+
   test("keeps the retry one millisecond before the monotonic cutoff and expires it exactly at 24 hours", async ({
     app,
     browser,

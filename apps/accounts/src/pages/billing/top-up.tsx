@@ -69,8 +69,9 @@ import { sameBillingAccountId, uuidV7 } from "../../uuid.ts";
 // The server's 24-hour window starts when it records the top-up. Start the
 // client window earlier, at the first submission, and never extend it on retry.
 // The window ends at the earlier of two limits: 24 hours on the wall clock and
-// 24 hours on the monotonic clock. The monotonic limit keeps a backward wall
-// clock adjustment from extending the window.
+// 24 hours on the monotonic clock. Once the app observes the end of the window,
+// it records that on the in-memory attempt, so a later backward wall-clock
+// adjustment cannot reopen the retry.
 const REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 enum AttemptStatus {
@@ -97,6 +98,8 @@ interface TopUpAttempt {
   status: AttemptStatus;
   /** The service has no top-up to replay, so this attempt cannot be retried. */
   replayUnavailable?: boolean;
+  /** True after the app observed the end of this attempt's retry window. */
+  retryWindowEnded?: boolean;
   /** The last failed request error, for the dialog's error notice. */
   error?: unknown;
   /** True when the app sends this attempt after reconnecting from offline. */
@@ -105,6 +108,7 @@ interface TopUpAttempt {
 
 /** Milliseconds until the retry window ends; zero or less once it has ended. */
 function replayTimeRemaining(attempt: TopUpAttempt): number {
+  if (attempt.retryWindowEnded) return 0;
   return Math.min(
     attempt.submittedAt + REPLAY_WINDOW_MS - Date.now(),
     attempt.monotonicStart + REPLAY_WINDOW_MS - performance.now(),
@@ -186,6 +190,8 @@ interface TopUpQueue {
   prune: () => void;
   /** Claims the acceptance notice of an attempt once per provider lifetime. */
   claimAccepted: (idempotencyKey: string) => boolean;
+  /** Keeps the retry window ended for this attempt across clock changes. */
+  markRetryWindowEnded: (idempotencyKey: string) => void;
 }
 
 const TopUpQueueContext = createContext<TopUpQueue | undefined>(undefined);
@@ -233,6 +239,23 @@ export function TopUpQueueProvider({ children }: { children?: ReactNode }) {
     notifiedAccepted.current.add(key);
     return true;
   }, []);
+  const markRetryWindowEnded = useCallback((key: string) => {
+    setAttempts((current) => {
+      if (
+        !current.some(
+          (item) =>
+            item.request.idempotencyKey === key && !item.retryWindowEnded,
+        )
+      ) {
+        return current;
+      }
+      return current.map((item) =>
+        item.request.idempotencyKey === key
+          ? { ...item, retryWindowEnded: true }
+          : item,
+      );
+    });
+  }, []);
 
   const send = async (
     attempt: TopUpAttempt,
@@ -268,6 +291,7 @@ export function TopUpQueueProvider({ children }: { children?: ReactNode }) {
       status: AttemptStatus,
       error?: unknown,
       replayUnavailable?: boolean,
+      retryWindowEnded = false,
     ) =>
       setAttempts((current) =>
         current.map((item) =>
@@ -277,6 +301,7 @@ export function TopUpQueueProvider({ children }: { children?: ReactNode }) {
                 status,
                 error: status === AttemptStatus.Accepted ? undefined : error,
                 replayUnavailable,
+                retryWindowEnded: retryWindowEnded || item.retryWindowEnded,
               }
             : item,
         ),
@@ -290,6 +315,7 @@ export function TopUpQueueProvider({ children }: { children?: ReactNode }) {
           : AttemptStatus.Unresolved,
         error,
         replayNotAvailable(error),
+        notSent(error),
       );
       throw error;
     }
@@ -366,7 +392,11 @@ export function TopUpQueueProvider({ children }: { children?: ReactNode }) {
           setAttempts((current) =>
             current.map((item) =>
               item.request.idempotencyKey === key
-                ? { ...item, status: AttemptStatus.Unresolved }
+                ? {
+                    ...item,
+                    status: AttemptStatus.Unresolved,
+                    retryWindowEnded: true,
+                  }
                 : item,
             ),
           );
@@ -390,6 +420,7 @@ export function TopUpQueueProvider({ children }: { children?: ReactNode }) {
         queue,
         prune: () => setAttempts((current) => current.filter(unresolved)),
         claimAccepted,
+        markRetryWindowEnded,
       }}
     >
       {children}
@@ -461,6 +492,7 @@ export function TopUpActions({
     queue: queueAttempt,
     prune,
     claimAccepted,
+    markRetryWindowEnded,
   } = useTopUpQueue();
   const [dialog, setDialog] = useState<{
     opening: number;
@@ -546,6 +578,7 @@ export function TopUpActions({
               onClose={close}
               onSend={send}
               onQueue={queue}
+              onRetryWindowEnded={markRetryWindowEnded}
             />
           ) : null}
         </DialogContent>
@@ -563,6 +596,7 @@ function TopUpForm({
   onClose,
   onSend,
   onQueue,
+  onRetryWindowEnded,
 }: {
   initialAttemptKey?: string;
   attempts: TopUpAttempt[];
@@ -572,6 +606,7 @@ function TopUpForm({
   onClose: () => void;
   onSend: (attempt: TopUpAttempt, replay: boolean) => Promise<void>;
   onQueue: (attempt: TopUpAttempt, replay: boolean) => void;
+  onRetryWindowEnded: (idempotencyKey: string) => void;
 }) {
   const i18n = useI18n();
   const { lang, t } = i18n;
@@ -636,6 +671,11 @@ function TopUpForm({
   const timedAttempt = useRef(attempt);
   timedAttempt.current = attempt;
   const attemptKeyInUse = attempt?.request.idempotencyKey;
+  useEffect(() => {
+    if (expired && attemptKeyInUse !== undefined) {
+      onRetryWindowEnded(attemptKeyInUse);
+    }
+  }, [attemptKeyInUse, expired, onRetryWindowEnded]);
   useEffect(() => {
     if (attemptKeyInUse === undefined || expired || !waitingForOutcome) return;
     const expire = () => {
