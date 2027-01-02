@@ -339,7 +339,7 @@
   "account.profile.displayName": "Nom d’affichage",
   "account.profile.username": "Nom d’utilisateur",
   "account.profile.usernameHint": "Doit être unique.",
-  "account.profile.usernameInvalid": "Utilisez de 3 à 32 caractères parmi les lettres minuscules, les chiffres, les traits d’union et les tirets bas. Commencez et terminez par une lettre ou un chiffre.",
+  "account.profile.usernameInvalid": "Utilisez de 3 à 32 caractères parmi les lettres minuscules de a à z, les chiffres, les traits d’union et les tirets bas. Commencez et terminez par une lettre ou un chiffre.",
   "account.profile.accountId": "Identifiant du compte",
   "account.profile.copyAccountId": "Copier l’identifiant du compte",
   "account.profile.accountIdCopied": "Identifiant du compte copié.",
