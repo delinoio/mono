@@ -94,7 +94,7 @@ env_vars = ["SANDRUN_API_KEY"]
 | 选项                | 作用                                                                                                                                                    |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--org <id>`        | 所选 Sand 服务的组织 ID。不指定时，每个服务使用各自的组织变量（`OWNSAND_ORG`、`SANDCREW_ORG`、`SANDFLOW_ORG` 或 `SANDRUN_ORG`），然后使用已保存的组织。 |
-| `--service <name>`  | 将服务器限制为指定的服务（`gateway`、`ownsand`、`sandcrew`、`sandflow` 或 `sandrun`）。可以重复使用此选项。                                             |
+| `--service <name>`  | 将服务器限制为单个服务（`gateway`、`ownsand`、`sandcrew`、`sandflow` 或 `sandrun`），默认为 `all`。                                                     |
 | `--pass-env <name>` | 将服务器的一个环境变量传递给 SandRun 会话中的每条命令。可以多次使用此选项。                                                                             |
 | `--verbose`         | 向标准错误输出写入更多日志。                                                                                                                            |
 

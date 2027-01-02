@@ -29,14 +29,14 @@ export default async function workflow(input: { label: string }) {
 - `waitForEvent(event)` 返回所有者向等待中的步骤提供的 JSON。
 - `sand.devices()` 列出组织的 OwnSand 设备及其状态、限额、已分配资源、主机负载和准入状态。
 - `sand.provision(spec)` 创建一个持久的 OwnSand 沙箱，并返回 `sandboxId`、`deviceId`、`guestOs` 和 `restorePath`。
-- `sand.exec(sandboxId, argv, options)` 在该沙箱中运行命令，并返回 `exitCode`、`stdout`、`stderr` 以及截断标志。
-- `sand.readFile(sandboxId, path)` 和 `sand.writeFile(sandboxId, path, content, options)` 用于在该沙箱中读写 UTF-8 文件。
+- `sand.exec(sandboxId, argv, execOptions)` 在该沙箱中运行命令，并返回 `exitCode`、`stdout`、`stderr` 以及截断标志。
+- `sand.readFile(sandboxId, path)` 和 `sand.writeFile(sandboxId, path, content, fileOptions)` 用于在该沙箱中读写 UTF-8 文件。
 - `sand.snapshot(sandboxId)`、`sand.pause(sandboxId)`、`sand.resume(sandboxId)` 和 `sand.release(sandboxId)` 用于创建快照、暂停或恢复沙箱，以及在完成后释放沙箱。
-- `crew.run(options)` 在新建或现有沙箱上启动一个 SandCrew 会话，并返回 `sessionId`、`text`、`sandboxId` 和 `deviceId`。
-- `crew.attach(sandboxId, options)` 将 SandCrew 智能体附加到现有沙箱，并返回 `sessionId`、`text`、`sandboxId` 和 `deviceId`。
+- `crew.run(spec)` 在新建或现有沙箱上启动一个 SandCrew 会话，并返回 `sessionId`、`text`、`sandboxId` 和 `deviceId`。
+- `crew.attach(sandboxId, spec)` 将 SandCrew 智能体附加到现有沙箱，并返回 `sessionId`、`text`、`sandboxId` 和 `deviceId`。
 - `crew.send(sessionId, prompt)` 向 SandCrew 会话发送后续轮次，并返回 `sessionId` 和 `text`。
 
-每个调用都可以接受一个选项对象作为最后一个参数。`group` 用于标记相关步骤。`parent` 是先前某次调用的编号，从 1 开始计数。`retries` 允许额外尝试 0 到 10 次，默认为 0。仅当重复执行操作是安全的情况下，才使用重试功能。
+每个调用都可以在其特定参数（例如 `execOptions`、`fileOptions` 或 `spec`）之后接受一个可选的末尾步骤选项对象。`group` 用于标记相关步骤。`parent` 是先前某次调用的编号，从 1 开始计数。`retries` 允许额外尝试 0 到 10 次，默认为 0。仅当重复执行操作是安全的情况下，才使用重试功能。
 
 请对每个操作使用 `await`。一起发出的调用构成一个批次，每批最多包含 128 个操作。每次运行最多允许 4,096 个操作。步骤名称、组名和事件标签各自最多允许 256 个 UTF-8 字节。每个操作的 JSON 有效负载上限为 256 KiB。每次脚本调用的执行时间不得超过 30 秒，输出不得超过 4 MiB，重放的操作也计算在内。
 

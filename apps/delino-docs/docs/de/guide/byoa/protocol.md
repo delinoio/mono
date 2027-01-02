@@ -2,7 +2,7 @@
 
 `byoa serve --stdio` kommuniziert über stdin und stdout mit einer Anwendung. Verwenden Sie das Protokoll direkt, wenn Sie Tauri nicht verwenden, zum Beispiel in Electron, in einer Editor-Erweiterung oder in einem Programm, das in einer anderen Sprache geschrieben ist.
 
-Die Protokollversion ist `1.1`. `byoa` 0.2.6 und ältere Versionen verwenden `1.0`. Der Paketname der Nachrichten ist `delino.byoa.v1`. Die [Nachrichtendefinitionen](https://github.com/delinoio/mono/tree/byoa%400.3.1/protos/delino/byoa/v1) liegen als Protocol-Buffers-Dateien vor.
+Die Protokollversion ist `1.1`. `byoa` 0.2.6 und ältere Versionen verwenden `1.0`. Der Paketname der Nachrichten ist `delino.byoa.v1`. Die [Nachrichtendefinitionen](https://github.com/delinoio/mono/tree/byoa%400.3.2/protos/delino/byoa/v1) liegen als Protocol-Buffers-Dateien vor.
 
 ## Server starten
 
@@ -12,6 +12,7 @@ byoa serve --stdio --allow-dir /home/user/project
 
 - `--allow-dir` erlaubt Ausführungen in einem Verzeichnis und seinen Unterverzeichnissen. Der Pfad muss absolut sein und das Verzeichnis muss existieren. Geben Sie das Flag für weitere Verzeichnisse mehrfach an. Ohne dieses Flag kann keine Ausführung starten.
 - `--allow-auto-approve` erlaubt Ausführungen mit automatischer Genehmigung.
+- `--allow-codex-persistent-rules` bietet Optionen zur dauerhaften Genehmigung von Codex-Befehlspräfixen an.
 - `--agent-path <agent>=<path>` legt die ausführbare Datei eines Agenten fest.
 
 Diese Argumente legen die Richtlinie fest. Keine Nachricht kann sie ändern. Lassen Sie diese Argumente niemals von nicht vertrauenswürdigem Code festlegen.
@@ -53,7 +54,7 @@ Diese Zeilen starten eine Ausführung und erlauben einen Befehl. `>` kennzeichne
 
 ```text
 > {"id":"1","hello":{"protocolVersion":{"major":1,"minor":0},"clientName":"my-app"}}
-< {"requestId":"1","hello":{"protocolVersion":{"major":1,"minor":1},"byoaVersion":"0.3.1"}}
+< {"requestId":"1","hello":{"protocolVersion":{"major":1,"minor":1},"byoaVersion":"0.3.2"}}
 > {"id":"2","startRun":{"agent":"AGENT_CLAUDE_CODE","prompt":"Run the tests","workingDirectory":"/home/user/project","permissionMode":"PERMISSION_MODE_ASK"}}
 < {"requestId":"2","runEvent":{"sequence":1,"time":"2026-12-25T03:34:19.862807Z","started":{"sessionId":"3f0c2b1e-7a55-4c1d-9b52-0d5f7f6d9a10","model":"claude-sonnet"}}}
 < {"requestId":"2","runEvent":{"sequence":2,"time":"2026-12-25T03:34:19.863Z","messageChunk":{"textId":"m1#0","text":"I will run the tests."}}}
