@@ -820,10 +820,86 @@ export class FormInputError extends Error {
   }
 }
 
+// A datetime-local value has no time zone offset. Date resolves a local time
+// skipped by a forward clock change to another existing time, so compare the
+// local parts with the entered text to identify a time that does not exist.
+// When a backward clock change repeats a local hour, keep the offset of the
+// field's original instant so an edit keeps the occurrence the operator saw,
+// and reject the repeated time when no original offset identifies one.
+function parseDateTime(
+  value: string,
+  reference?: string,
+): { time: number; exists: boolean; ambiguous?: boolean } | undefined {
+  const time = new Date(value).getTime();
+  if (Number.isNaN(time)) return undefined;
+  const match =
+    /^(\d{4,})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/.exec(
+      value,
+    );
+  if (!match) return { time, exists: true };
+  const [, year, month, day, hour, minute, second = "0", fraction = "0"] =
+    match;
+  const milliseconds = Number(fraction.padEnd(3, "0").slice(0, 3));
+  const localParts = (instant: number) => {
+    const date = new Date(instant);
+    return [
+      date.getFullYear(),
+      date.getMonth() + 1,
+      date.getDate(),
+      date.getHours(),
+      date.getMinutes(),
+      date.getSeconds(),
+      date.getMilliseconds(),
+    ];
+  };
+  const target = [
+    Number(year),
+    Number(month),
+    Number(day),
+    Number(hour),
+    Number(minute),
+    Number(second),
+    milliseconds,
+  ];
+  const same = (parts: number[]) =>
+    parts.every((part, index) => part === target[index]);
+  if (!same(localParts(time))) return { time, exists: false };
+  const offset = new Date(time).getTimezoneOffset();
+  const offsets = new Set([
+    new Date(time - 86_400_000).getTimezoneOffset(),
+    offset,
+    new Date(time + 86_400_000).getTimezoneOffset(),
+  ]);
+  const candidates = new Set<number>();
+  for (const each of offsets) {
+    const candidate = time + (each - offset) * 60_000;
+    if (
+      same(localParts(candidate)) &&
+      new Date(candidate).getTimezoneOffset() === each
+    )
+      candidates.add(candidate);
+  }
+  if (candidates.size <= 1) return { time, exists: true };
+  if (reference) {
+    const referenceTime = Date.parse(reference);
+    if (!Number.isNaN(referenceTime)) {
+      const wanted = new Date(referenceTime).getTimezoneOffset();
+      const candidate = time + (wanted - offset) * 60_000;
+      if (
+        candidates.has(candidate) &&
+        new Date(candidate).getTimezoneOffset() === wanted
+      )
+        return { time: candidate, exists: true };
+    }
+  }
+  return { time, exists: true, ambiguous: true };
+}
+
 export function inputFor(
   op: Operation,
   form: FormData,
   initial?: Record<string, string>,
+  dateReferences?: Record<string, string>,
 ): Values {
   const data: Values = {};
   for (const [field, label, type, , max] of op.fields) {
@@ -849,9 +925,23 @@ export function inputFor(
       throw new FormInputError(t("form.check", { label: t(label) }), field);
     const key = field.replace(/\?$/, "");
     switch (type) {
-      case "date":
-        data[key] = new Date(value).toISOString();
+      case "date": {
+        const parsed = parseDateTime(value, dateReferences?.[field]);
+        if (!parsed)
+          throw new FormInputError(t("form.check", { label: t(label) }), field);
+        if (!parsed.exists)
+          throw new FormInputError(
+            t("form.nonexistentLocalTime", { label: t(label) }),
+            field,
+          );
+        if (parsed.ambiguous)
+          throw new FormInputError(
+            t("form.ambiguousLocalTime", { label: t(label) }),
+            field,
+          );
+        data[key] = new Date(parsed.time).toISOString();
         break;
+      }
       case "number": {
         const n = Number(value);
         if (!Number.isSafeInteger(n) || n < 0 || (key === "Context" && n === 0))
