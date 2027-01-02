@@ -40,6 +40,7 @@ import {
   FormDialog,
   PageHeader,
   QueryBoundary,
+  showsFullError,
 } from "../components/ui.tsx";
 import { formatTime } from "../format.ts";
 import {
@@ -421,8 +422,22 @@ function SessionSecretsSection() {
   const [errors, setErrors] = useState<{
     name?: MessageKey;
     value?: MessageKey;
+    missing?: MessageKey;
   }>({});
   const [deleting, setDeleting] = useState<SessionSecret>();
+  // Follow the selected secret in the current list. A failed list or a
+  // successful refresh that no longer lists the secret clears the target, so
+  // the confirmation closes and a later refetch does not reopen it.
+  const listUnavailable = showsFullError(secrets);
+  const deletingEntry =
+    deleting === undefined || listUnavailable
+      ? undefined
+      : secrets.data?.find(
+          (secret) => secret.sessionSecretId === deleting.sessionSecretId,
+        );
+  if (deleting !== undefined && deletingEntry === undefined) {
+    setDeleting(undefined);
+  }
 
   const close = () => {
     setEditing(undefined);
@@ -521,14 +536,18 @@ function SessionSecretsSection() {
           // cannot run and the service would replace an existing secret.
           if (editing === null && secrets.data === undefined) return;
           const trimmedName = name.trim();
-          const nextErrors = {
+          const nextErrors: {
+            name?: MessageKey;
+            value?: MessageKey;
+            missing?: MessageKey;
+          } = {
             name: secretNameError(trimmedName),
             value:
               value === ""
-                ? ("credentials.error.enterValue" as const)
+                ? "credentials.error.enterValue"
                 : new TextEncoder().encode(value).byteLength >
                     MAX_SECRET_VALUE_BYTES
-                  ? ("secrets.error.valueTooLarge" as const)
+                  ? "secrets.error.valueTooLarge"
                   : undefined,
           };
           // Add must not overwrite a secret: the service matches names
@@ -542,8 +561,20 @@ function SessionSecretsSection() {
           ) {
             nextErrors.name = "secrets.error.nameExists";
           }
+          // Replace must not recreate a row that another view already
+          // removed: with the default write mode, the service creates a new
+          // secret when the name is gone.
+          if (editing !== null && editing !== undefined) {
+            const originalId = editing.sessionSecretId;
+            if (
+              secrets.data === undefined ||
+              !secrets.data.some((s) => s.sessionSecretId === originalId)
+            ) {
+              nextErrors.missing = "secrets.error.notListed";
+            }
+          }
           setErrors(nextErrors);
-          if (nextErrors.name || nextErrors.value) return;
+          if (nextErrors.name || nextErrors.value || nextErrors.missing) return;
           try {
             await set.mutateAsync({
               organizationId,
@@ -602,21 +633,30 @@ function SessionSecretsSection() {
           autoComplete="off"
           autoFocus={editing !== null && shouldAutoFocus()}
         />
+        {errors.missing === undefined ? null : (
+          <p className="field-error" role="alert">
+            {t(errors.missing)}
+          </p>
+        )}
       </FormDialog>
       <ConfirmDialog
-        open={deleting !== undefined}
+        open={deletingEntry !== undefined}
         onOpenChange={(open) => !open && setDeleting(undefined)}
         title={t("secrets.deleteTitle", {
-          name: deleting?.name ?? t("secrets.thisSecret"),
+          name: deletingEntry?.name ?? t("secrets.thisSecret"),
         })}
         description={t("secrets.deleteDescription")}
         confirmLabel={t("secrets.deleteConfirm")}
-        onConfirm={() =>
-          remove.mutateAsync({
+        onConfirm={async () => {
+          if (deletingEntry === undefined || showsFullError(secrets)) {
+            setDeleting(undefined);
+            return;
+          }
+          await remove.mutateAsync({
             organizationId,
-            sessionSecretId: deleting!.sessionSecretId,
-          })
-        }
+            sessionSecretId: deletingEntry.sessionSecretId,
+          });
+        }}
       />
     </section>
   );

@@ -3441,6 +3441,60 @@ test("names the run input and repeated event inputs for their control and step",
   expect(screen.getAllByRole("textbox")).toHaveLength(3);
 });
 
+test("checks a queued approval against its original run after switching workflows", async () => {
+  const requests: InterveneRequest[] = [];
+  const reads: string[] = [];
+  let payloadJson = '"first"';
+  const client = mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({
+      workflows: [
+        savedWorkflow("one", "First"),
+        savedWorkflow("two", "Second"),
+      ],
+    }),
+    listRuns: ({ workflowId }) => ({
+      runs: [{ runId: workflowId, status: Status.WAITING }],
+    }),
+    getRun: ({ runId }) => {
+      reads.push(runId);
+      return {
+        run: {
+          runId,
+          status: Status.WAITING,
+          steps: [
+            {
+              stepId: "gate",
+              kind: Kind.APPROVAL,
+              status: Status.WAITING,
+              payloadJson,
+            },
+          ],
+        },
+      };
+    },
+    intervene: (request) => {
+      requests.push(request);
+      return {};
+    },
+  });
+  const approve = await screen.findByRole("button", { name: /^Approve/ });
+  try {
+    fireEvent(window, new Event("offline"));
+    fireEvent.click(approve);
+    await screen.findByText(messages.requestQueued);
+    fireEvent.click(screen.getByRole("button", { name: /^Second/ }));
+    await screen.findByRole("heading", { name: "Second" });
+    expect(screen.queryByText(messages.requestQueued)).toBeNull();
+    reads.length = 0;
+    payloadJson = '"replacement"';
+  } finally {
+    fireEvent(window, new Event("online"));
+  }
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(reads).toContain("one");
+  expect(requests).toHaveLength(0);
+});
+
 test("keeps a pending decision locked after switching to another run and back", async () => {
   const actions: InterveneRequest[] = [];
   let release: (() => void) | undefined;
@@ -4872,6 +4926,98 @@ test("rejects nonzero command exit codes that JSON.parse rounds to zero", async 
     }),
   );
 });
+
+test.each(["changed", "unchanged", "unavailable"] as const)(
+  "checks a queued result against the %s attempt before delivery",
+  async (outcome) => {
+    const requests: InterveneRequest[] = [];
+    const events: string[] = [];
+    let reconnecting = false;
+    mount(<Runs workflow={savedWorkflow("one", "Check")} />, {
+      listRuns: () => ({ runs: [{ runId: "run", status: Status.PAUSED }] }),
+      getRun: ({ runId }) => {
+        events.push("read");
+        const attempts = [{ attemptId: "first", error: "exit 1" }];
+        if (reconnecting && outcome === "unavailable")
+          throw new ConnectError("Cannot refresh run", Code.Unavailable);
+        if (reconnecting && outcome === "changed")
+          attempts.push({ attemptId: "second", error: "exit 2" });
+        return {
+          run: {
+            runId,
+            status: Status.PAUSED,
+            steps: [
+              {
+                stepId: "build",
+                kind: Kind.COMMAND,
+                status: Status.PAUSED,
+                attempts,
+              },
+            ],
+          },
+        };
+      },
+      intervene: (request) => {
+        events.push("write");
+        requests.push(request);
+        return {};
+      },
+    });
+    fireEvent.click(
+      await screen.findByText(messages.resolve, { selector: "summary" }),
+    );
+    const field = screen.getByLabelText(/Result \(JSON/) as HTMLTextAreaElement;
+    const draft = '{"exitCode":0,"stdout":"verified","stderr":""}';
+    fireEvent.change(field, { target: { value: draft } });
+    const submit = screen.getByRole("button", {
+      name: messages.resolve,
+    }) as HTMLButtonElement;
+    events.length = 0;
+    try {
+      fireEvent(window, new Event("offline"));
+      fireEvent.click(submit);
+      await waitFor(() => expect(submit.disabled).toBe(true));
+      expect(requests).toHaveLength(0);
+      expect(
+        screen.getByText(messages.requestQueued).getAttribute("role"),
+      ).toBe("status");
+      reconnecting = true;
+    } finally {
+      fireEvent(window, new Event("online"));
+    }
+    await waitFor(() => expect(events[0]).toBe("read"));
+    await waitFor(() =>
+      expect(screen.queryByText(messages.requestQueued)).toBeNull(),
+    );
+    if (outcome === "unavailable") {
+      await screen.findAllByText(/Cannot refresh run/);
+      expect(requests).toHaveLength(0);
+      expect(submit.disabled).toBe(true);
+      return;
+    }
+    if (outcome === "changed") {
+      const review = await screen.findByRole("checkbox", {
+        name: messages.resolveReviewAttempt.replace("{attempt}", "2"),
+      });
+      await waitFor(() => expect(field.disabled).toBe(false));
+      expect(field.value).toBe(draft);
+      expect(
+        screen.getByText(messages.decisionChanged).getAttribute("role"),
+      ).toBe("alert");
+      expect(submit.disabled).toBe(true);
+      expect(requests).toHaveLength(0);
+      fireEvent.click(review);
+      fireEvent.click(submit);
+    }
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]).toMatchObject({
+      runId: "run",
+      stepId: "build",
+      action: Action.RESOLVE,
+      valueJson: draft,
+    });
+  },
+);
 
 test("keeps a manual result draft for copying and requires review of a newer attempt", async () => {
   rs.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
