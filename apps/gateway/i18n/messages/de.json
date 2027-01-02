@@ -385,6 +385,7 @@
   "accounts.thisIsMyOwnAccount": "Dies ist mein eigenes Konto, und die Bedingungen des Anbieters erlauben diese Nutzung",
   "accounts.anAccountWithThisName": "Ein Konto mit diesem Namen ist bereits vorhanden. Wählen Sie einen neuen Namen.",
   "accounts.enterANewKeyFor": "Geben Sie einen neuen {serviceName}-Schlüssel für {account} ein. Pool und Tarif bleiben gleich.",
+  "accounts.reconnectNeedsPool": "Geben Sie einen neuen {serviceName}-Schlüssel für {account} ein. Dieses Konto benötigt einen Pool. Beim erneuten Verbinden wird es als Mitglied zu diesem Pool hinzugefügt. Der Tarif bleibt gleich.",
   "accounts.chooseYourSubscription": "Wählen Sie Ihr Abonnement",
   "accounts.servicesUnavailable": "Dienste nicht verfügbar",
   "accounts.loadingServices": "Dienste werden geladen…",

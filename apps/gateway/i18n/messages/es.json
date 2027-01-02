@@ -385,6 +385,7 @@
   "accounts.thisIsMyOwnAccount": "Esta es mi propia cuenta y los términos del proveedor permiten este uso",
   "accounts.anAccountWithThisName": "Ya existe una cuenta con este nombre. Elija otro nombre.",
   "accounts.enterANewKeyFor": "Introduzca una nueva clave de {serviceName} para {account}. El grupo y el plan no cambian.",
+  "accounts.reconnectNeedsPool": "Introduzca una nueva clave de {serviceName} para {account}. Esta cuenta necesita un grupo. Al reconectarla, se añadirá al grupo como miembro. El plan no cambia.",
   "accounts.chooseYourSubscription": "Elija su suscripción",
   "accounts.servicesUnavailable": "Servicios no disponibles",
   "accounts.loadingServices": "Cargando servicios…",

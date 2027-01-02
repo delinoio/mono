@@ -1024,9 +1024,13 @@ test("Reconnect asks only for the new key", async () => {
   });
   fireEvent.click(await screen.findByRole("button", { name: /^Reconnect/ }));
   screen.getByRole("heading", { name: "Reconnect kimi-1" });
+  screen.getByText(
+    "Enter a new Kimi Code key for kimi-1. The pool and the plan stay the same.",
+  );
   const secret = screen.getByLabelText("Key");
   expect(document.activeElement).toBe(secret);
   expect(screen.queryByLabelText("Service")).toBeNull();
+  expect(screen.queryByLabelText("Pool")).toBeNull();
   enter("Key", "new-key");
   fireEvent.click(screen.getByRole("checkbox"));
   fireEvent.submit(secret.closest("form")!);
@@ -1036,6 +1040,56 @@ test("Reconnect asks only for the new key", async () => {
         Service: "kimi-code",
         Name: "kimi-1",
         Pool: "coding-pool",
+        Secret: "new-key",
+        OwnAccount: true,
+      },
+    ]),
+  );
+});
+
+test("Reconnect explains that an account without a pool needs one and adds membership", async () => {
+  const { calls } = openAccounts({
+    "account.usage": {
+      Accounts: [
+        account("kimi-1", {
+          Providers: ["kimi-code"],
+          Pools: [],
+          Status: "reconnect_needed",
+        }),
+      ],
+      Pools: [],
+    },
+    "account.connect": { Replaced: true },
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reconnect kimi-1" }),
+  );
+  screen.getByRole("heading", { name: "Reconnect kimi-1" });
+  const dialog = within(screen.getByRole("dialog"));
+  dialog.getByText(
+    "Enter a new Kimi Code key for kimi-1. This account needs a pool. Reconnecting adds it to that pool as a member. The plan stays the same.",
+  );
+  expect(
+    dialog.queryByText(
+      "Enter a new Kimi Code key for kimi-1. The pool and the plan stay the same.",
+    ),
+  ).toBeNull();
+  const pool = dialog.getByLabelText<HTMLInputElement>("Pool");
+  expect(pool.required).toBe(true);
+  expect(pool.value).toBe("");
+  enter("Key", "new-key");
+  fireEvent.click(dialog.getByRole("checkbox"));
+  fireEvent.click(dialog.getByRole("button", { name: "Reconnect" }));
+  expect(sent(calls, "account.connect")).toEqual([]);
+  expect(pool.validity.valueMissing).toBe(true);
+  enter("Pool", "new-pool");
+  fireEvent.click(dialog.getByRole("button", { name: "Reconnect" }));
+  await waitFor(() =>
+    expect(sent(calls, "account.connect")).toEqual([
+      {
+        Service: "kimi-code",
+        Name: "kimi-1",
+        Pool: "new-pool",
         Secret: "new-key",
         OwnAccount: true,
       },

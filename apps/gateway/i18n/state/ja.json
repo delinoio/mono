@@ -378,6 +378,7 @@
   "messages/accounts.thisIsMyOwnAccount": "84b9daeb738917562573051d0352541bbd4087b3bac93637c0a257f7fd79dec3",
   "messages/accounts.anAccountWithThisName": "6bbcb0a55e03912b18a7478c2634c3976cfa6a12c91b1d10276ba6c169f4d73f",
   "messages/accounts.enterANewKeyFor": "69253ae05f32ed195507ea347bd66aae8554727e417a181caa6ae8f6fcb9d328",
+  "messages/accounts.reconnectNeedsPool": "ebe90faebb5de595927437e06b5e400d5cc74067f905abc50c343b4ee6fd1055",
   "messages/accounts.chooseYourSubscription": "5e3c673904363bc5af2a3a2c9063f225728f338cb2e8f8edfba518efd42561e3",
   "messages/accounts.servicesUnavailable": "229da2af44ebbf7429301856b7bd885f8b0c68fe6b11e1d5936015ec36fa3b64",
   "messages/accounts.loadingServices": "70082ff30aae0b92fc67b605f1a341b56a0a323f4c7a093650df21c177e37b08",

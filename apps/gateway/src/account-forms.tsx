@@ -193,10 +193,15 @@ export function ConnectAccountForm({
     <form autoComplete="off" onSubmit={handleSubmit}>
       {reconnect ? (
         <p className="dialog-help">
-          {t("accounts.enterANewKeyFor", {
-            serviceName: initial?.ServiceName,
-            account: reconnect,
-          })}
+          {t(
+            initial?.Pool
+              ? "accounts.enterANewKeyFor"
+              : "accounts.reconnectNeedsPool",
+            {
+              serviceName: initial?.ServiceName,
+              account: reconnect,
+            },
+          )}
         </p>
       ) : (
         <>

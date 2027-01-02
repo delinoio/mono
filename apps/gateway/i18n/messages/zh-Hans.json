@@ -385,6 +385,7 @@
   "accounts.thisIsMyOwnAccount": "这是我本人的账号，且提供商条款允许此用途",
   "accounts.anAccountWithThisName": "已存在同名账号。请使用新名称。",
   "accounts.enterANewKeyFor": "请为 {account} 输入新的 {serviceName} 密钥。账号池和套餐保持不变。",
+  "accounts.reconnectNeedsPool": "请为 {account} 输入新的 {serviceName} 密钥。该账号需要账号池。重新连接后，它会被作为成员添加到该账号池。套餐保持不变。",
   "accounts.chooseYourSubscription": "选择您的订阅",
   "accounts.servicesUnavailable": "服务不可用",
   "accounts.loadingServices": "正在加载服务…",

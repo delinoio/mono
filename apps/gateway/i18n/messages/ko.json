@@ -385,6 +385,7 @@
   "accounts.thisIsMyOwnAccount": "본인 계정이며, 제공업체 약관에서 이러한 사용을 허용합니다",
   "accounts.anAccountWithThisName": "같은 이름의 계정이 있습니다. 새 이름을 선택해 주세요.",
   "accounts.enterANewKeyFor": "{account}에 사용할 새 {serviceName} 키를 입력해 주세요. 풀과 요금제는 그대로 유지됩니다.",
+  "accounts.reconnectNeedsPool": "{account}에 사용할 새 {serviceName} 키를 입력해 주세요. 이 계정에는 풀이 필요합니다. 다시 연결하면 해당 풀에 멤버로 추가됩니다. 요금제는 그대로 유지됩니다.",
   "accounts.chooseYourSubscription": "구독 선택",
   "accounts.servicesUnavailable": "서비스를 사용할 수 없음",
   "accounts.loadingServices": "서비스 불러오는 중…",

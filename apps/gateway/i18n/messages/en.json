@@ -386,6 +386,7 @@
   "accounts.thisIsMyOwnAccount": "This is my own account, and the provider's terms allow this use",
   "accounts.anAccountWithThisName": "An account with this name already exists. Choose a new name.",
   "accounts.enterANewKeyFor": "Enter a new {serviceName} key for {account}. The pool and the plan stay the same.",
+  "accounts.reconnectNeedsPool": "Enter a new {serviceName} key for {account}. This account needs a pool. Reconnecting adds it to that pool as a member. The plan stays the same.",
   "accounts.chooseYourSubscription": "Choose your subscription",
   "accounts.servicesUnavailable": "Services unavailable",
   "accounts.loadingServices": "Loading services…",
