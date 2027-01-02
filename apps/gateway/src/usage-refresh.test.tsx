@@ -491,6 +491,45 @@ test.each(["From", "Until"])(
   },
 );
 
+test("an incomplete date on an unbounded Usage report shows unapplied changes", async () => {
+  const fixture = openUsage([record("r1", "openai"), record("r2", "other")]);
+  await screen.findByRole("region", { name: "Usage records table" });
+  showBreakdown();
+  const breakdownSnapshot = () =>
+    within(screen.getByRole("region", { name: "Usage breakdown table" }))
+      .getAllByRole("row")
+      .map((row) => row.textContent);
+  const before = breakdownSnapshot();
+  fixture.reads.length = 0;
+
+  const from = screen.getByLabelText<HTMLInputElement>("From");
+  expect(from.value).toBe("");
+  expect(screen.getByLabelText<HTMLInputElement>("Until").value).toBe("");
+  expect(screen.queryByText(unapplied)).toBeNull();
+
+  // Happy DOM has no segmented date editor. Chromium keeps the typed month
+  // visible but reports an empty value and badInput while the date is incomplete.
+  const validity = rs.spyOn(from, "validity", "get").mockReturnValue({
+    ...from.validity,
+    badInput: true,
+  });
+  fireEvent.input(from);
+
+  expect(screen.getByText(unapplied)).toBeTruthy();
+  expect(breakdownSnapshot()).toEqual(before);
+  expect(fixture.reads).toEqual([]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Enter a complete From date and time, or clear the field.",
+  );
+  expect(from.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(from);
+  expect(fixture.reads).toEqual([]);
+  expect(breakdownSnapshot()).toEqual(before);
+  validity.mockRestore();
+});
+
 test("submitting the corrected Usage form clears the date range error", async () => {
   const fixture = openUsage([record("r1", "openai"), record("r2", "other")]);
   await screen.findByRole("region", { name: "Usage records table" });

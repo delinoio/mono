@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useId, useRef, useState, type SubmitEvent } from "react";
+import { useEffect, useId, useRef, useState, type SubmitEvent } from "react";
 import {
   asArray,
   asRecord,
@@ -119,22 +119,37 @@ function parseLocalDateTime(
 }
 
 // A draft is local text until Apply. Keep a submitted instant separately from
-// its display text because the same local hour can occur twice.
-type UsageBound = string | { instant: string };
+// its display text because the same local hour can occur twice. A partially
+// entered date reports an empty value with badInput, so track it separately
+// from a cleared field.
+type UsageBound = string | { instant: string } | { incomplete: true };
+
+const incompleteBound: UsageBound = { incomplete: true };
+
+function isIncompleteBound(bound: UsageBound): bound is { incomplete: true } {
+  return typeof bound === "object" && "incomplete" in bound;
+}
 
 function boundInput(bound: UsageBound) {
+  if (isIncompleteBound(bound)) return "";
   return typeof bound === "string"
     ? bound
     : dateTimeInputValue(bound.instant, { seconds: true });
 }
 
+function boundFromInput(input: HTMLInputElement): UsageBound {
+  return input.validity.badInput ? incompleteBound : input.value;
+}
+
 function parseBound(bound: UsageBound) {
+  if (isIncompleteBound(bound)) return undefined;
   return typeof bound === "string"
     ? parseLocalDateTime(bound)
     : { time: Date.parse(bound.instant), exists: true };
 }
 
 function matchesAppliedBound(bound: UsageBound, applied: string | undefined) {
+  if (isIncompleteBound(bound)) return false;
   if (!bound) return !applied;
   if (!applied) return false;
   const parsed = parseBound(bound);
@@ -200,6 +215,25 @@ export function UsagePage({
       ? [{ id: "billing" as const, label: t("usage.billingReconciliation") }]
       : []),
   ]);
+
+  // An incomplete datetime-local reports an empty value, so React skips its
+  // change event when the field was already empty. Listen to the native input
+  // event to record that draft state before Apply.
+  useEffect(() => {
+    const pairs = [
+      [fromInput.current, setFrom],
+      [untilInput.current, setTo],
+    ] as const;
+    const removers = pairs.flatMap(([input, setBound]) => {
+      if (!input) return [];
+      const sync = () => setBound(boundFromInput(input));
+      input.addEventListener("input", sync);
+      return [() => input.removeEventListener("input", sync)];
+    });
+    return () => {
+      for (const remove of removers) remove();
+    };
+  }, [tab]);
 
   let totalMicroUsd = 0n;
   let totalTokens = 0n;
@@ -292,12 +326,20 @@ export function UsagePage({
     // Check the live inputs here so the form can show a localized error.
     const fromDate = parseBound(from);
     const untilDate = parseBound(to);
-    if (fromField.validity.badInput || (from && !fromDate)) {
+    if (
+      fromField.validity.badInput ||
+      isIncompleteBound(from) ||
+      (from && !fromDate)
+    ) {
       setDateError("usage.completeFrom");
       fromField.focus();
       return;
     }
-    if (untilField.validity.badInput || (to && !untilDate)) {
+    if (
+      untilField.validity.badInput ||
+      isIncompleteBound(to) ||
+      (to && !untilDate)
+    ) {
       setDateError("usage.completeUntil");
       untilField.focus();
       return;
@@ -408,7 +450,7 @@ export function UsagePage({
                 type="datetime-local"
                 ref={fromInput}
                 value={boundInput(from)}
-                onChange={(e) => setFrom(e.target.value)}
+                onChange={(e) => setFrom(boundFromInput(e.target))}
                 aria-invalid={invalidFrom || undefined}
                 aria-describedby={invalidFrom ? dateErrorID : undefined}
               />
@@ -419,7 +461,7 @@ export function UsagePage({
                 type="datetime-local"
                 ref={untilInput}
                 value={boundInput(to)}
-                onChange={(e) => setTo(e.target.value)}
+                onChange={(e) => setTo(boundFromInput(e.target))}
                 aria-invalid={invalidUntil || undefined}
                 aria-describedby={invalidUntil ? dateErrorID : undefined}
               />
