@@ -742,14 +742,29 @@ function InstallationDialog({
 function Confirm({
   children,
   disabled,
+  checked,
+  onChange,
 }: {
   children: ReactNode;
   disabled?: boolean;
+  checked?: boolean;
+  onChange?: (checked: boolean) => void;
 }) {
   return (
     <label className="field-check">
       <span>{children}</span>
-      <input type="checkbox" name="confirm" required disabled={disabled} />
+      <input
+        type="checkbox"
+        name="confirm"
+        required
+        disabled={disabled}
+        checked={checked}
+        onChange={
+          checked === undefined
+            ? undefined
+            : (event) => onChange?.(event.currentTarget.checked)
+        }
+      />
     </label>
   );
 }
@@ -912,6 +927,8 @@ function PublishPolicy({
 }) {
   const { t } = useI18n();
   const editor = useRef<HTMLTextAreaElement>(null);
+  // Confirmation applies to the exact policy text the user reviewed.
+  const [confirmed, setConfirmed] = useState(false);
   // Read on every opening, then keep that revision as the base of this draft.
   const { data, error, fetchStatus, isFetchedAfterMount } = useQuery(
     CloudService.method.getInstallation,
@@ -985,9 +1002,16 @@ function PublishPolicy({
                 fitsPolicyLimit(formatted) ? formatted : configurationJson
               }
               placeholder={`{\n  "<${t("cloud.localWorkspaceId")}>": { … }\n}`}
+              onChange={() => setConfirmed(false)}
             />
           </label>
-          <Confirm disabled={pending}>{t("cloud.publishConfirm")}</Confirm>
+          <Confirm
+            disabled={pending}
+            checked={confirmed}
+            onChange={setConfirmed}
+          >
+            {t("cloud.publishConfirm")}
+          </Confirm>
         </>
       )}
     </DialogForm>
