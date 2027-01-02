@@ -44,6 +44,7 @@ import {
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { QueryClient } from "@tanstack/react-query";
+import type { Window as HappyDOMWindow } from "happy-dom";
 import {
   afterEach,
   beforeEach,
@@ -2776,6 +2777,87 @@ describe("chat view", () => {
     }
   });
 
+  test.each([
+    { width: 375, restart: false, edit: false },
+    { width: 320, restart: false, edit: false },
+    { width: 320, restart: false, edit: true },
+    { width: 320, restart: true, edit: false },
+    { width: 375, restart: true, edit: false },
+  ])(
+    "recovers a rejection after returning to the chat at $width px (restart $restart, edit $edit)",
+    async ({ width, restart, edit }) => {
+      const viewport = (window as unknown as HappyDOMWindow).happyDOM;
+      const originalWidth = window.innerWidth;
+      const held = holdResponse();
+      const methodName = restart
+        ? "RestartSessionFromTranscript"
+        : "SendMessage";
+      const path = restart
+        ? sessionPath(ACME, MOCK_IDS.endedSession)
+        : chatPath;
+      const fieldName = restart
+        ? "First message of the new session"
+        : "Message";
+      const action = restart ? "Start new session from transcript" : "Send";
+      const base = createMockTransport({ agentStepMs: 5 });
+      const { transport, calls } = recording({
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name === methodName) await held.promise;
+          return base.unary(method, ...rest);
+        },
+      });
+      const requests = () => calls.filter((call) => call.method === methodName);
+      const draft = "  Keep this message  ";
+      viewport.setViewport({ width });
+      try {
+        renderConsole(path, { transport });
+        await type(
+          await screen.findByRole("textbox", { name: fieldName }),
+          draft,
+        );
+        await click(screen.getByRole("button", { name: action }));
+        expect(requests()).toHaveLength(1);
+        await click(screen.getByRole("link", { name: "Back to the sessions" }));
+        expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`);
+        await act(async () => window.history.back());
+        const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+          name: fieldName,
+        });
+        await waitFor(() => expect(field.disabled).toBe(false));
+        expect(isDisabled(screen.getByRole("button", { name: action }))).toBe(
+          true,
+        );
+        expect(field.readOnly).toBe(restart);
+        if (restart) expect(field.value).toBe(draft);
+        if (edit) await type(field, "New draft");
+        await act(async () => {
+          held.reject(
+            new ConnectError("Message rejected", Code.InvalidArgument),
+          );
+        });
+        expect(
+          await screen.findByText("Message rejected (invalid_argument)"),
+        ).toBeTruthy();
+        expect(window.location.pathname).toBe(path);
+        expect(field.readOnly).toBe(false);
+        expect(field.value).toBe(edit ? "New draft" : draft);
+        expect(requests()).toHaveLength(1);
+        await click(
+          screen.getByRole("button", {
+            name: edit ? "Retry failed message" : action,
+          }),
+        );
+        expect(requests()).toHaveLength(2);
+        expect(requests()[1]!.input).toEqual(requests()[0]!.input);
+        if (edit) expect(field.value).toBe("New draft");
+      } finally {
+        held.resolve();
+        viewport.setViewport({ width: originalWidth });
+      }
+    },
+  );
+
   test("clears a send error when the draft is replaced", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     let rejectSend = true;
@@ -2923,6 +3005,27 @@ describe("chat view", () => {
           }
         }
         return response;
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              const { event } = message as WatchSessionResponse;
+              // Keep both sends unconfirmed by hiding their turn ends, so the
+              // later identical text is still a retry of its first send.
+              if (
+                event.case === "transcriptEvent" &&
+                event.value.event?.case === "turnEnded"
+              ) {
+                continue;
+              }
+              yield message;
+            }
+          })(),
+        } as never;
       },
     };
     renderConsole(chatPath, { transport });
