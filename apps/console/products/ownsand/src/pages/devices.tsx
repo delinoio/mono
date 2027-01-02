@@ -19,7 +19,13 @@ import { Select, SelectOption } from "delino-ui/select";
 import { StatCard, StatGrid, StatTone } from "delino-ui/stat-card";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { DeviceState, GuestOs } from "@delino/ownsand-protos/v1/common_pb";
+import {
+  AgentUpdateState,
+  Arch,
+  DeviceState,
+  GuestOs,
+  HostOs,
+} from "@delino/ownsand-protos/v1/common_pb";
 import {
   type Device,
   DeviceService,
@@ -99,20 +105,43 @@ function vcpuSummary(d: Device, text: Text): string {
   });
 }
 
-/** The host OS and architecture of a device, for example `Linux x86-64`. */
+/**
+ * The host OS and architecture of a device, for example `Linux x86-64`.
+ * Absent metadata shows one localized placeholder, and a missing part omits
+ * its separator.
+ */
 function platformText(d: Device, text: Text): string {
-  return text.t("devices.platformValue", {
-    os: enumText(text, labels.hostOs, d.hostOs),
-    arch: enumText(text, labels.arch, d.arch),
-  });
+  const os =
+    d.hostOs === HostOs.UNSPECIFIED
+      ? undefined
+      : enumText(text, labels.hostOs, d.hostOs);
+  const arch =
+    d.arch === Arch.UNSPECIFIED
+      ? undefined
+      : enumText(text, labels.arch, d.arch);
+  if (os === undefined) {
+    return arch ?? enumText(text, labels.hostOs, d.hostOs);
+  }
+  if (arch === undefined) return os;
+  return text.t("devices.platformValue", { os, arch });
 }
 
-/** The agent version and its update state. */
+/**
+ * The agent version and its update state, for example `1.4.2 · Up to date`.
+ * Absent metadata shows one localized placeholder, and a missing version or
+ * state omits its separator.
+ */
 function agentText(d: Device, text: Text): string {
-  return text.t("devices.agentValue", {
-    version: d.agentVersion,
-    state: enumText(text, labels.updateState, d.updateState),
-  });
+  const version = d.agentVersion.trim();
+  const state =
+    d.updateState === AgentUpdateState.UNSPECIFIED
+      ? undefined
+      : enumText(text, labels.updateState, d.updateState);
+  if (version === "") {
+    return state ?? enumText(text, labels.updateState, d.updateState);
+  }
+  if (state === undefined) return version;
+  return text.t("devices.agentValue", { version, state });
 }
 
 /**
