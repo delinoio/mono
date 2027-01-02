@@ -83,6 +83,31 @@ describe(
       ]);
     });
 
+    test("adds the account ID to canonically equivalent names", async () => {
+      const composed = "Caf\u00e9";
+      const decomposed = "Cafe\u0301";
+      const dialog = await openLinkDialog([
+        account(FIRST, composed),
+        account(SECOND, decomposed),
+      ]);
+
+      const options = await dialog.findAllByRole("radio", {}, WAIT);
+      expect(
+        options.map((option) => option.parentElement?.textContent),
+      ).toEqual([
+        `${composed} · Owner (${FIRST})`,
+        `${decomposed} · Owner (${SECOND})`,
+      ]);
+      expect(
+        dialog.getByRole("radio", { name: `${composed} · Owner (${FIRST})` }),
+      ).toBe(options[0]);
+      expect(
+        dialog.getByRole("radio", {
+          name: `${decomposed} · Owner (${SECOND})`,
+        }),
+      ).toBe(options[1]);
+    });
+
     test("leaves distinct names without an ID", async () => {
       const dialog = await openLinkDialog([
         account(FIRST, "Build Corp"),

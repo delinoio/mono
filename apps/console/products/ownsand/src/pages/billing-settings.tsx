@@ -741,8 +741,10 @@ function LinkBillingDialog({
     );
   } else {
     // Compare the text that the browser shows: it collapses runs of ASCII
-    // whitespace, so names such as "Build Corp" and "Build  Corp" look the
-    // same. Accounts accepts both names.
+    // whitespace and shows canonically equivalent Unicode spellings the same
+    // way, so names such as "Build Corp" and "Build  Corp", or "Café" with
+    // U+00E9 and with "e" followed by U+0301, look the same. Accounts accepts
+    // both names.
     const shownLabel = (name: string, role: BillingAccountRole) =>
       t("billing.linkDialog.accountOption", {
         name,
@@ -755,6 +757,8 @@ function LinkBillingDialog({
         id: billingAccountId,
         label: shownLabel(name, role),
       })),
+      [],
+      (label) => label.normalize("NFC"),
     );
     const options = list.map(({ billingAccountId }) => ({
       billingAccountId,
