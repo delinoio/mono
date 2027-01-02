@@ -120,6 +120,8 @@ export function ModelsPage({
   const providers = Array.from(
     new Set(rows.map((r) => String(r.Provider ?? "")).filter(Boolean)),
   ).sort();
+  const currentProviders = useRef(providers);
+  currentProviders.current = providers;
   const syncBusy = providers.some(
     (provider) => syncStatuses.get(provider)?.kind === SyncStatusKind.Pending,
   );
@@ -166,6 +168,14 @@ export function ModelsPage({
         ? selected.filter((item) => item !== key)
         : [...selected, key],
     );
+  }
+
+  function clearSelection(button: HTMLButtonElement) {
+    // Clearing removes the focused Clear button and the toolbar around it.
+    // Keep focus on the catalog's first filter control instead of the body.
+    const restoreFocus = document.activeElement === button;
+    updateSelection([]);
+    if (restoreFocus) document.getElementById("filter-models")?.focus();
   }
 
   // A pending comparison must not replace a dialog that opened after it began.
@@ -257,6 +267,12 @@ export function ModelsPage({
     for (const provider of targets) void loadProvider(provider);
   }
 
+  function refreshProviderStatus(params: Values) {
+    const provider = String(params.Provider ?? "");
+    if (!provider || !currentProviders.current.includes(provider)) return;
+    loadSyncStatus([provider]);
+  }
+
   const { tabs, active: tab } = pageTabs(requestedTab, [
     { id: "catalog", label: t("models.catalog", { count: rows.length }) },
     {
@@ -328,7 +344,12 @@ export function ModelsPage({
           {canOperate("model.sync", permissions) && (
             <button
               type="button"
-              onClick={() => show({ action: "model.sync" })}
+              onClick={() =>
+                show({
+                  action: "model.sync",
+                  onSuccess: refreshProviderStatus,
+                })
+              }
             >
               {t("models.syncModels")}
             </button>
@@ -445,7 +466,9 @@ export function ModelsPage({
                         <button
                           type="button"
                           className="ghost small"
-                          onClick={() => updateSelection([])}
+                          onClick={(event) =>
+                            clearSelection(event.currentTarget)
+                          }
                         >
                           {t("models.clear")}
                         </button>
@@ -704,6 +727,8 @@ export function ModelsPage({
               <div className="inset-list">
                 {upcomingRetirements.map((model, idx) => {
                   const aliases = asArray<string>(model.Aliases);
+                  const recentKeys = asArray<string>(model.RecentKeys);
+                  const potentialKeys = asArray<string>(model.PotentialKeys);
                   return (
                     <div className="inset-row" key={idx}>
                       <div className="cell-stack">
@@ -730,6 +755,14 @@ export function ModelsPage({
                             aliases.length > 0 &&
                               t("routing.affectedAliases", {
                                 aliases: aliases.join(", "),
+                              }),
+                            recentKeys.length > 0 &&
+                              t("routing.recentKeys", {
+                                keys: recentKeys.join(", "),
+                              }),
+                            potentialKeys.length > 0 &&
+                              t("routing.potentialKeys", {
+                                keys: potentialKeys.join(", "),
                               }),
                           ]
                             .filter(Boolean)
@@ -770,7 +803,12 @@ export function ModelsPage({
                 <button
                   type="button"
                   className="small"
-                  onClick={() => show({ action: "model.status" })}
+                  onClick={() =>
+                    show({
+                      action: "model.status",
+                      onSuccess: refreshProviderStatus,
+                    })
+                  }
                 >
                   {t("models.checkProvider")}
                 </button>
@@ -851,6 +889,7 @@ export function ModelsPage({
                             show({
                               action: "model.sync",
                               initial: { Provider: provider },
+                              onSuccess: refreshProviderStatus,
                             })
                           }
                         >

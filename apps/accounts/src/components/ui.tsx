@@ -25,6 +25,7 @@ import { ListSkeleton } from "delino-ui/skeleton";
 import {
   type FormEvent,
   type ReactNode,
+  type Ref,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -44,10 +45,12 @@ export function PageHeader({
   title,
   description,
   action,
+  headingRef,
 }: {
   title: string;
   description?: ReactNode;
   action?: ReactNode;
+  headingRef?: Ref<HTMLHeadingElement>;
 }) {
   return (
     <DelinoPageHeader
@@ -55,6 +58,7 @@ export function PageHeader({
       title={title}
       description={description}
       action={action}
+      headingRef={headingRef}
     />
   );
 }

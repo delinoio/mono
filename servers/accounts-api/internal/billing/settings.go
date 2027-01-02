@@ -197,6 +197,20 @@ func UpdateAutoTopUp(ctx context.Context, tx pgx.Tx, accountID string, in *accou
 	if err := ValidateAutoTopUp(in); err != nil {
 		return Settings{}, err
 	}
+	if in.GetEnabled() {
+		limits, err := accountTopUpLimits(ctx, tx, accountID, now)
+		if err != nil {
+			return Settings{}, err
+		}
+		if !limits.Mature {
+			if in.GetAmountUsdMicros() > limits.MaxSingle {
+				return Settings{}, failedPrecondition("new billing accounts are limited to 100,000 credits per automatic top-up until 14 days after their first paid charge")
+			}
+			if in.GetMonthlyCapUsdMicros() > limits.MonthlyTotalCap {
+				return Settings{}, failedPrecondition("new billing accounts are limited to a 200,000-credit monthly automatic top-up cap until 14 days after their first paid charge")
+			}
+		}
+	}
 	if err := ensureSettings(ctx, tx, accountID, now); err != nil {
 		return Settings{}, err
 	}

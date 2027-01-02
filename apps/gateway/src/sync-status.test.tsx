@@ -28,6 +28,7 @@ afterEach(() => {
 function openSyncStatus(
   providers: string[],
   permissions = ["manage_keys", "manage", "view"],
+  strict = true,
 ) {
   const catalog = {
     providers,
@@ -35,6 +36,7 @@ function openSyncStatus(
     held: new Map<string, (() => void) | null>(),
     requests: [] as string[],
     statuses: new Map<string, Values>(),
+    syncs: new Map<string, () => Values>(),
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action, inputJson } = JSON.parse(String(options?.body));
@@ -76,6 +78,11 @@ function openSyncStatus(
       }
       if (status) results[action] = status;
     }
+    if (action === "model.sync") {
+      const { Provider } = JSON.parse(inputJson) as { Provider: string };
+      const sync = catalog.syncs.get(Provider);
+      if (sync) results[action] = sync();
+    }
     return Response.json({
       resultJson: JSON.stringify(results[action] ?? []),
     });
@@ -83,9 +90,13 @@ function openSyncStatus(
   rememberSession(window, { ID: "local" });
   window.history.replaceState(null, "", "#!/models/sync");
   render(
-    <StrictMode>
+    strict ? (
+      <StrictMode>
+        <Console />
+      </StrictMode>
+    ) : (
       <Console />
-    </StrictMode>,
+    ),
   );
   return catalog;
 }
@@ -312,4 +323,85 @@ test("each sync now action names its provider", async () => {
     row("beta").getByRole("button", { name: "Sync now for beta" }),
   ).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+});
+
+test("a successful sync now refreshes the status row", async () => {
+  const catalog = openSyncStatus(["alpha"], undefined, false);
+  const april = {
+    LastSuccess: "2026-04-01T00:00:00Z",
+    LastAttempt: "2026-04-02T00:00:00Z",
+    Failed: true,
+  };
+  const may = {
+    LastSuccess: "2026-05-01T00:00:00Z",
+    LastAttempt: "2026-05-02T00:00:00Z",
+    Failed: false,
+  };
+  catalog.statuses.set("alpha", april);
+  await expect
+    .poll(
+      () =>
+        screen.queryByText("alpha") &&
+        row("alpha").queryByText("Last sync failed"),
+    )
+    .toBeTruthy();
+  catalog.requests.length = 0;
+  catalog.syncs.set("alpha", () => {
+    catalog.statuses.set("alpha", may);
+    return may;
+  });
+
+  fireEvent.click(
+    row("alpha").getByRole("button", { name: "Sync now for alpha" }),
+  );
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: "Sync models" }));
+  await dialog.findByText(/Request ID/);
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  await expect.poll(() => screen.queryByRole("dialog")).toBeNull();
+
+  await expect.poll(() => row("alpha").queryByText("Synced")).toBeTruthy();
+  expect(catalog.requests).toEqual(["alpha"]);
+  const shown = screen
+    .getByText("alpha")
+    .closest<HTMLElement>(".inset-row")!.textContent;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+  await settled("alpha");
+  expect(
+    screen.getByText("alpha").closest<HTMLElement>(".inset-row")!.textContent,
+  ).toBe(shown);
+});
+
+test("a successful check provider refreshes the status row with a later failure", async () => {
+  const catalog = openSyncStatus(["alpha"], undefined, false);
+  const may = {
+    LastSuccess: "2026-05-01T00:00:00Z",
+    LastAttempt: "2026-05-02T00:00:00Z",
+    Failed: false,
+  };
+  const june = {
+    LastSuccess: "2026-05-01T00:00:00Z",
+    LastAttempt: "2026-06-02T00:00:00Z",
+    Failed: true,
+  };
+  catalog.statuses.set("alpha", may);
+  await settled("alpha");
+  catalog.requests.length = 0;
+  catalog.statuses.set("alpha", june);
+
+  fireEvent.click(screen.getByRole("button", { name: "Check provider" }));
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Provider name"), {
+    target: { value: "alpha" },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Sync status" }));
+  await dialog.findByText(/Request ID/);
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  await expect.poll(() => screen.queryByRole("dialog")).toBeNull();
+
+  await expect
+    .poll(() => row("alpha").queryByText("Last sync failed"))
+    .toBeTruthy();
+  expect(row("alpha").queryByText("Synced")).toBeNull();
+  expect(catalog.requests).toEqual(["alpha", "alpha"]);
 });

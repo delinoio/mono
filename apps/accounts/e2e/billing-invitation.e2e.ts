@@ -951,6 +951,76 @@ describe("billing invitation acceptance", () => {
   }
 });
 
+describe("billing invitation acceptance focus", () => {
+  for (const width of [1280, 320]) {
+    test(`moves focus to the recovery heading after an incomplete success at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 844 });
+      await seedFixtureSession(browser, app.baseUrl);
+      await captureAcceptances(browser, { firstResponse: {} });
+      await app.open(`${INVITATION_PATH}#token=${FIRST_TOKEN}`);
+
+      const accept = screen.getByRole("button", "Accept invitation");
+      await expect(accept).toBeVisible();
+      await accept.focus();
+      await expect(accept).toBeFocused();
+      await browser.keyboard.press("Enter");
+
+      await expect(screen.getByRole("main").getByRole("alert")).toHaveText(
+        "You may have joined the billing account.",
+      );
+      await expect(accept).toHaveCount(0);
+      const heading = screen.getByRole("heading", "Join the billing account", {
+        level: 1,
+      });
+      await expect(heading).toBeFocused();
+      await browser.keyboard.press("Tab");
+      await expect(
+        screen.getByRole("link", "Go to your billing accounts"),
+      ).toBeFocused();
+      expect(await browser.evaluate(() => location.pathname)).toBe(
+        INVITATION_PATH,
+      );
+    });
+
+    test(`moves focus to the replacement accept button when another invitation replaces the focused pending button at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 844 });
+      await seedFixtureSession(browser, app.baseUrl);
+      const fixture = await captureAcceptances(browser, { holdFirst: true });
+      try {
+        await app.open(`${INVITATION_PATH}#token=${FIRST_TOKEN}`);
+        const accept = screen.getByRole("button", "Accept invitation");
+        await expect(accept).toBeVisible();
+        await accept.focus();
+        await browser.keyboard.press("Enter");
+        await fixture.firstStarted;
+        await expect(accept).toBeDisabled();
+        await expect(accept).toBeFocused();
+
+        await openInvitationLink(browser, REPLACEMENT_TOKEN);
+        const replacement = screen.getByRole("button", "Accept invitation");
+        await expect(replacement).toBeEnabled();
+        await expect(replacement).toBeFocused();
+
+        await browser.keyboard.press("Enter");
+        await expect(
+          screen.getByRole("heading", REPLACEMENT_ACCOUNT.name, { level: 1 }),
+        ).toBeVisible();
+        expect(fixture.accepted).toEqual([FIRST_TOKEN, REPLACEMENT_TOKEN]);
+      } finally {
+        fixture.releaseFirst();
+      }
+    });
+  }
+});
+
 test("malformed invitation emails stay in the dialog without an RPC", async ({
   app,
   browser,

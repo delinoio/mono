@@ -127,6 +127,7 @@ export function ProfileSection() {
   const [saving, setSaving] = useState(false);
   const [readingPhoto, setReadingPhoto] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadPhotoRef = useRef<HTMLButtonElement>(null);
   const pendingPhotoRead = useRef<Promise<string> | undefined>(undefined);
   // The update outlives this section when the user changes sections, so its
   // pending state is held outside component state.
@@ -310,6 +311,7 @@ export function ProfileSection() {
                       onChange={onPhotoSelected}
                     />
                     <Button
+                      ref={uploadPhotoRef}
                       type="button"
                       variant={ButtonVariant.Secondary}
                       size={ButtonSize.Small}
@@ -327,6 +329,9 @@ export function ProfileSection() {
                           clearPhotoRead();
                           setPhotoError(undefined);
                           setDraft((prev) => ({ ...prev, avatarUrl: "" }));
+                          // The Remove button unmounts with the preview, so
+                          // keep keyboard focus on the remaining picker action.
+                          uploadPhotoRef.current?.focus();
                         }}
                       >
                         {t("account.profile.removePhoto")}
