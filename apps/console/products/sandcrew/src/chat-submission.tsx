@@ -18,7 +18,12 @@ interface Submission {
 
 interface Send extends Submission {
   text: string;
-  attempt: { clientMessageId: string; since: SessionSnapshot };
+  attempt: {
+    clientMessageId: string;
+    since: SessionSnapshot;
+    submittedSequence: bigint;
+    submittedRevision: number;
+  };
 }
 
 interface Restart extends Submission {
