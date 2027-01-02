@@ -279,13 +279,19 @@ export function Editor({
       // create. Refresh the list; warn even when this editor unmounted, so that
       // another create needs the owner's confirmation.
       if (!workflow) setUncertain(true);
-      return refresh();
+      // Complete the save while reads such as the runner profile list refresh
+      // in the background.
+      void refresh();
     },
     onError: (error, request) => {
       setCreatePending?.(false);
       // A conflict means that the cached revision is stale. Read the newer one,
-      // so that the next editor starts from it.
-      if (error.code === Code.Aborted) return reload();
+      // so that the next editor starts from it. Report the rejection without
+      // waiting for background reads such as the runner profile list.
+      if (error.code === Code.Aborted) {
+        void reload();
+        return;
+      }
       if (request.workflow?.workflowId || storedNothing.has(error.code)) return;
       setUncertain(true);
       // Show the workflow if it was stored. Do not delay the warning for this.
