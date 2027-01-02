@@ -1302,6 +1302,62 @@ test("rejects a name of only U+0085 NEXT LINE and accepts a normal name", async 
   await waitFor(() => expect(saves).toBe(1));
 });
 
+test.each(["ko", "es", "fr"])(
+  "reports an empty workflow name in the selected Console language in %s",
+  async (lang) => {
+    const text = messagesFor(lang);
+    let saves = 0;
+    const workflow = create(WorkflowSchema, {
+      workflowId: "wf-name",
+      name: "Nightly audit",
+      mode: Mode.GOAL,
+      organizationId: "studio",
+      source: "Check the branch",
+      runnerProfileId: "linux",
+      revision: 1,
+    });
+    mount(
+      <Workflows organizationId="studio" />,
+      {
+        listWorkflows: () => ({ workflows: [workflow] }),
+        listRunnerProfiles: () => ({
+          profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+        }),
+        listRuns: () => ({ runs: [] }),
+        saveWorkflow: () => {
+          saves += 1;
+          throw new Error("empty workflow name reached SaveWorkflow");
+        },
+      },
+      { lang, messages: text },
+    );
+    await screen.findByRole("heading", { name: "Nightly audit" });
+    fireEvent.click(screen.getByRole("button", { name: text.edit }));
+    const input = (await screen.findByLabelText(text.name)) as HTMLInputElement;
+    const submit = () =>
+      fireEvent.click(screen.getByRole("button", { name: text.save }));
+
+    fireEvent.change(input, { target: { value: "" } });
+    // A native required attribute would stop the submission in the browser
+    // language before the localized form validation could report the field.
+    expect(input.required).toBe(false);
+    expect(input.checkValidity()).toBe(true);
+    submit();
+    const emptyError = await screen.findByText(text.nameRequired);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(input.getAttribute("aria-describedby")).toBe(emptyError.id);
+    expect(document.activeElement).toBe(input);
+    expect(saves).toBe(0);
+
+    fireEvent.change(input, { target: { value: "   " } });
+    submit();
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect(screen.getAllByText(text.nameRequired)).toEqual([emptyError]);
+    expect(input.getAttribute("aria-describedby")).toBe(emptyError.id);
+    expect(saves).toBe(0);
+  },
+);
+
 test("rejects a goal that contains only whitespace and focuses the goal field", async () => {
   let saves = 0;
   mount(<Workflows organizationId="studio" />, {
