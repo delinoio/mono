@@ -20,6 +20,8 @@ Console runs the [in-app browser script](packages-delino-ui-foundation.md#in-app
 
 - Selecting the open workflow's library row keeps the newest revision that a save confirmed, even when the workflow list refresh fails.
 
+- When a refresh moves the open workflow beyond the loaded pages, its heading keeps the latest loaded name. If the owner leaves Edit with a conflicted draft, reopening Edit shows the latest loaded revision.
+
 - If the owner restores all workflow fields to their saved values, Edit follows newer revisions. The next edit starts from the latest loaded values and revision.
 
 - An unchanged Save submits the loaded definition as a draft. If that save conflicts, Edit keeps the submitted definition for copying until the owner leaves Edit, like a rejected draft with local changes.
