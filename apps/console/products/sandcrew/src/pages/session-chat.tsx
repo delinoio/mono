@@ -251,6 +251,8 @@ function OwnerChat({ session }: { session: Session }) {
   // ends, and the restart field of the ended panel starts from this text, so
   // the draft stays available to copy or to start the new session with.
   const composerDraft = useRef("");
+  // A send can fail after the ended panel replaces the composer.
+  const failures = useSendFailures();
   // The last message that the composer sent, which can succeed after the
   // session ended and the composer unmounted. The ended panel drops a draft
   // that it took from the composer when that draft turns out to be sent.
@@ -573,6 +575,7 @@ function OwnerChat({ session }: { session: Session }) {
           session={session}
           transcript={transcript}
           initialText={composerDraft.current}
+          failedMessages={failures.messages}
           sentDraft={sentDraft}
           autoFocus={restartFocus.current === true}
         />
@@ -584,6 +587,7 @@ function OwnerChat({ session }: { session: Session }) {
           historyLoaded={transcriptState.loaded}
           snapshotSession={transcriptState.snapshotSession}
           draftRef={composerDraft}
+          failures={failures}
           onDraftSent={setSentDraft}
           runSessionAction={runSessionAction}
           runDirectAction={runDirectAction}
@@ -999,6 +1003,55 @@ function useComposerHeight(ref: RefObject<HTMLElement | null>) {
 interface FailedMessage {
   readonly text: string;
   readonly error: unknown;
+  readonly inDraft: boolean;
+}
+
+function useSendFailures() {
+  const [messages, setMessages] = useState<readonly FailedMessage[]>([]);
+  return {
+    messages,
+    clearDraftError() {
+      if (messages.some((failed) => failed.inDraft)) {
+        setMessages((current) => current.filter((failed) => !failed.inDraft));
+      }
+    },
+    remove(text: string) {
+      setMessages((current) =>
+        current.filter((failed) => failed.text !== text),
+      );
+    },
+    record(message: FailedMessage) {
+      setMessages((current) => [
+        ...current.filter((failed) => failed.text !== message.text),
+        message,
+      ]);
+    },
+  };
+}
+
+function FailedMessageNotice({
+  failed,
+  children,
+}: {
+  failed: FailedMessage;
+  children?: ReactNode;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="notice notice-error" role="alert">
+      <div className="chat-failed-message">
+        <p>{errorMessageWithCode(failed.error, t)}</p>
+        <p className="muted">{t("chat.composer.failedMessage")}</p>
+        <p className="chat-failed-message-text">{failed.text}</p>
+      </div>
+      {failed.error instanceof ConnectError &&
+      failed.error.code === Code.Unauthenticated ? (
+        <SignInAction variant={ButtonVariant.Secondary} />
+      ) : (
+        children
+      )}
+    </div>
+  );
 }
 
 function userMessageText(item: ContentItem): string {
@@ -1049,6 +1102,7 @@ function Composer({
   historyLoaded,
   snapshotSession,
   draftRef,
+  failures,
   onDraftSent,
   runSessionAction,
   runDirectAction,
@@ -1060,6 +1114,7 @@ function Composer({
   snapshotSession: () => SessionSnapshot;
   /** Receives the text of the field, for the ended panel to start from. */
   draftRef: RefObject<string>;
+  failures: ReturnType<typeof useSendFailures>;
   /** Receives the text of a sent draft, also after the composer unmounted. */
   onDraftSent: (sent: { text: string }) => void;
   runSessionAction: (
@@ -1073,12 +1128,6 @@ function Composer({
   useComposerHeight(ref);
   const [text, setText] = useState("");
   const [error, setError] = useState<MessageKey>();
-  // Sends that failed after the draft changed while they were pending. Their
-  // text is no longer in the field, so each keeps its own recovery notice and
-  // retry action; editing the newer draft does not discard them.
-  const [failedMessages, setFailedMessages] = useState<
-    readonly FailedMessage[]
-  >([]);
   // The composer belongs to one mounted chat. Resolve against the whole
   // transcript because an input can start before its SendMessage reply.
   const [receiptInputIds, setReceiptInputIds] = useState<readonly string[]>([]);
@@ -1163,6 +1212,7 @@ function Composer({
   const deliver = async (message: string, fromDraft: boolean) => {
     if (!historyLoaded || send.isPending) return;
     setError(undefined);
+    failures.clearDraftError();
     const submittedRevision = draftRevision.current;
     const previous = unconfirmed.current.get(message);
     const retyped = previous?.submittedRevision !== submittedRevision;
@@ -1201,9 +1251,7 @@ function Composer({
         return response;
       }, since);
       unconfirmed.current.delete(message);
-      setFailedMessages((current) =>
-        current.filter((failed) => failed.text !== message),
-      );
+      failures.remove(message);
       // The textarea stays editable while the message sends; clear only the
       // submitted draft, and keep one the user entered after submitting it.
       if (fromDraft && draftRevision.current === submittedRevision) {
@@ -1212,23 +1260,12 @@ function Composer({
         setText("");
       }
     } catch (error) {
-      // The composer shows the mutation error and keeps the text. A failure
-      // that arrives after the draft changed belongs to the earlier message,
-      // which is no longer in the field: keep it recoverable on its own
-      // instead of showing the error as if it belonged to the newer draft.
-      if (!fromDraft || draftRevision.current !== submittedRevision) {
-        setFailedMessages((current) => [
-          ...current.filter((failed) => failed.text !== message),
-          { text: message, error },
-        ]);
-        // The recovery notice shows this error; keep the mutation error from
-        // also appearing as if it belonged to the newer draft.
-        send.reset();
-      } else {
-        setFailedMessages((current) =>
-          current.filter((failed) => failed.text !== message),
-        );
-      }
+      // An edit detaches the failed submission from the current draft.
+      failures.record({
+        text: message,
+        error,
+        inDraft: fromDraft && draftRevision.current === submittedRevision,
+      });
     }
   };
   const submit = async (event?: FormEvent) => {
@@ -1286,10 +1323,7 @@ function Composer({
             draftRef.current = v;
             setText(v);
             setError(undefined);
-            // A send error belongs to the failed draft; replacing it clears
-            // the notice. Do not reset a pending mutation, which would drop
-            // the request the form still waits on.
-            if (!send.isPending) send.reset();
+            failures.clearDraftError();
           }}
           onKeyDown={onKeyDown}
           error={error === undefined ? undefined : t(error)}
@@ -1302,17 +1336,11 @@ function Composer({
           {showReceipt ? t("chat.composer.accepted") : null}
         </div>
       </div>
-      {failedMessages.map((failed) => (
-        <div key={failed.text} className="notice notice-error" role="alert">
-          <div className="chat-failed-message">
-            <p>{errorMessageWithCode(failed.error, t)}</p>
-            <p className="muted">{t("chat.composer.failedMessage")}</p>
-            <p className="chat-failed-message-text">{failed.text}</p>
-          </div>
-          {failed.error instanceof ConnectError &&
-          failed.error.code === Code.Unauthenticated ? (
-            <SignInAction variant={ButtonVariant.Secondary} />
-          ) : (
+      {failures.messages.map((failed) =>
+        failed.inDraft ? (
+          <ErrorNotice key={failed.text} error={failed.error} />
+        ) : (
+          <FailedMessageNotice key={failed.text} failed={failed}>
             <Button
               type="button"
               variant={ButtonVariant.Secondary}
@@ -1322,10 +1350,9 @@ function Composer({
             >
               {t("chat.composer.retryFailed")}
             </Button>
-          )}
-        </div>
-      ))}
-      {send.error ? <ErrorNotice error={send.error} /> : null}
+          </FailedMessageNotice>
+        ),
+      )}
       <div className="composer-actions">
         {running ? (
           <Run.CancelButton
@@ -1361,6 +1388,7 @@ function EndedPanel({
   session,
   transcript,
   initialText,
+  failedMessages,
   sentDraft,
   autoFocus,
 }: {
@@ -1369,6 +1397,7 @@ function EndedPanel({
   transcript: Transcript;
   /** The first message at mount, for example the draft of the composer. */
   initialText: string;
+  failedMessages: readonly FailedMessage[];
   /**
    * The last draft that the composer sent. The send can finish after this
    * panel mounted with that text, which then is no longer a draft.
@@ -1462,6 +1491,9 @@ function EndedPanel({
         })}
       </p>
       {installFailed ? <p>{t("chat.ended.installFailed")}</p> : null}
+      {failedMessages.map((failed) => (
+        <FailedMessageNotice key={failed.text} failed={failed} />
+      ))}
       <form className="form" onSubmit={submit} noValidate>
         <Textarea
           label={t("chat.ended.firstMessage")}

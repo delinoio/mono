@@ -503,7 +503,7 @@
   "aliases.sampleInput": "ルーティングの判断を説明してください。",
   "aliases.aliases": "エイリアス ({count})",
   "aliases.simulatorAndCostEstimator": "シミュレーターとコスト見積もり",
-  "aliases.enterAVirtualKeyId": "仮想キーID、モデルエイリアス、入力テキストを入力してください。",
+  "aliases.enterAValueFor": "{field}に値を入力してください。",
   "aliases.aliasesValue": "エイリアス",
   "aliases.mapClientModelNamesTo": "クライアントのコードを変えずに、クライアントのモデル名を順序付きのプロバイダールートとフォールバックに対応付けます。",
   "aliases.aliasesViews": "エイリアスの表示切り替え",
