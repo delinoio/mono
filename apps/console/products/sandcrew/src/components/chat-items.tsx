@@ -127,6 +127,20 @@ function ContentBlockView({ block }: { block: ContentBlock }) {
   }
 }
 
+function MessageBlocks({ blocks }: { blocks: ContentBlock[] }) {
+  return (
+    <Markdown
+      text={blocks.map((block) =>
+        block.block.case === "text" ? (
+          block.block.value
+        ) : (
+          <ContentBlockView block={block} />
+        ),
+      )}
+    />
+  );
+}
+
 function DiffView({ diff }: { diff: Diff }) {
   const { t } = useI18n();
   const { oldText, newText } = diff;
@@ -516,9 +530,7 @@ export function ChatItemView({
           className="chat-message chat-user"
           aria-label={t("chat.userMessage")}
         >
-          {item.blocks.map((b, i) => (
-            <ContentBlockView key={i} block={b} />
-          ))}
+          <MessageBlocks blocks={item.blocks} />
         </article>
       );
     case ChatItemKind.AgentMessage:
@@ -528,18 +540,14 @@ export function ChatItemView({
           className="chat-message chat-agent"
           aria-label={t("chat.agentMessage")}
         >
-          {item.blocks.map((b, i) => (
-            <ContentBlockView key={i} block={b} />
-          ))}
+          <MessageBlocks blocks={item.blocks} />
         </article>
       );
     case ChatItemKind.AgentThought:
       return (
         <div {...chatRow} className="chat-thought">
           <Disclosure label={t("chat.thought")}>
-            {item.blocks.map((b, i) => (
-              <ContentBlockView key={i} block={b} />
-            ))}
+            <MessageBlocks blocks={item.blocks} />
           </Disclosure>
         </div>
       );
