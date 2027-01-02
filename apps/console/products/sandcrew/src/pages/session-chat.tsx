@@ -56,6 +56,7 @@ import { useAnswerRetryStore } from "../answer-retry.tsx";
 import { validChoiceId } from "../agent-choice-id.ts";
 import { agentChoiceLabels } from "../agent-choice-labels.ts";
 import { invalidateServices, uuidV7 } from "../api.ts";
+import { useChatSubmissions, useSubmission } from "../chat-submission.tsx";
 import { ChatItemView } from "../components/chat-items.tsx";
 import { useRemovedControlFocus } from "../components/focus.ts";
 import {
@@ -1146,6 +1147,21 @@ function Composer({
   // the count at submission, because a new draft can repeat the sent text.
   const draftRevision = useRef(0);
   const send = useMutation(SessionService.method.sendMessage);
+  const submission = useSubmission(
+    useChatSubmissions().send,
+    session,
+    ({ text, attempt }, error) => {
+      unconfirmed.current.set(text, attempt);
+      const untouched = draftRevision.current === 0;
+      if (untouched) {
+        draftRef.current = text;
+        setText(text);
+        setError(undefined);
+      }
+      failures.record({ text, error, inDraft: untouched });
+    },
+  );
+  const sending = send.isPending || submission.previous !== undefined;
   const cancel = useMutation(SessionService.method.cancelTurn);
   // A turn that waits for a permission answer is still running: the
   // session is WAITING_FOR_INPUT, and Stop cancels the suspended turn.
@@ -1188,7 +1204,7 @@ function Composer({
   }>(undefined);
 
   const deliver = async (message: string, fromDraft: boolean) => {
-    if (!historyLoaded || send.isPending) return;
+    if (!historyLoaded || sending) return;
     setError(undefined);
     failures.clearDraftError();
     const attempt = unconfirmed.current.get(message) ?? {
@@ -1199,7 +1215,7 @@ function Composer({
     unconfirmed.current.set(message, attempt);
     const submittedRevision = draftRevision.current;
     try {
-      await runSessionAction(async () => {
+      const result = runSessionAction(async () => {
         const response = await send.mutateAsync({
           organizationId,
           sessionId: session.sessionId,
@@ -1213,6 +1229,7 @@ function Composer({
         }
         return response;
       }, since);
+      await submission.track({ text: message, attempt, result });
       unconfirmed.current.delete(message);
       failures.remove(message);
       // The textarea stays editable while the message sends; clear only the
@@ -1233,7 +1250,7 @@ function Composer({
   };
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (!historyLoaded || send.isPending) return;
+    if (!historyLoaded || sending) return;
     // Send the entered text unchanged so indentation and trailing whitespace
     // reach the agent; only a message without non-whitespace is rejected.
     const message = text;
@@ -1319,7 +1336,7 @@ function Composer({
               type="button"
               variant={ButtonVariant.Secondary}
               pendingAnnouncement={t("common.loading")}
-              disabled={!historyLoaded || send.isPending}
+              disabled={!historyLoaded || sending}
               onClick={() => void deliver(failed.text, false)}
             >
               {t("chat.composer.retryFailed")}
@@ -1348,7 +1365,7 @@ function Composer({
             {t("chat.composer.stop")}
           </Run.CancelButton>
         ) : null}
-        <Button type="submit" disabled={!historyLoaded || send.isPending}>
+        <Button type="submit" disabled={!historyLoaded || sending}>
           {session.state === SessionState.PAUSED
             ? t("chat.composer.sendAndResume")
             : t("chat.composer.send")}
@@ -1416,13 +1433,24 @@ function EndedPanel({
     },
   );
   const requestIds = useCreationRequestIds();
+  const [restartError, setRestartError] = useState<unknown>();
+  const submission = useSubmission(
+    useChatSubmissions().restart,
+    session,
+    ({ request, clientRequestId }, error) => {
+      requestIds.remember(request, clientRequestId);
+      setText(request.firstMessage);
+      setRestartError(error);
+    },
+  );
+  const restarting = restart.isPending || submission.previous !== undefined;
   const installFailed =
     session.endReason === SessionEndReason.START_FAILED &&
     transcript.agentInstallFailed;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (restart.isPending) return;
+    if (restarting) return;
     // Keep the entered text unchanged so indentation and trailing whitespace
     // reach the agent; only a message without non-whitespace is rejected.
     const message = text;
@@ -1431,6 +1459,7 @@ function EndedPanel({
       return;
     }
     setIncompleteReply(false);
+    setRestartError(undefined);
     // The user can leave the chat while the new session starts; the redirect
     // then must not pull them away from the page they went to.
     const stillHere = isCurrentVisit;
@@ -1440,9 +1469,11 @@ function EndedPanel({
       firstMessage: message,
     };
     try {
-      const res = await restart.mutateAsync({
-        ...request,
-        clientRequestId: requestIds.idFor(request),
+      const clientRequestId = requestIds.idFor(request);
+      const res = await submission.track({
+        request,
+        clientRequestId,
+        result: restart.mutateAsync({ ...request, clientRequestId }),
       });
       if (!stillHere()) return;
       const sessionId = res.session?.sessionId;
@@ -1452,8 +1483,8 @@ function EndedPanel({
         return;
       }
       navigate(sessionPath(organizationId, sessionId));
-    } catch {
-      // The form shows the mutation error.
+    } catch (error) {
+      setRestartError(error);
     }
   };
 
@@ -1474,27 +1505,24 @@ function EndedPanel({
           label={t("chat.ended.firstMessage")}
           autoFocus={autoFocus}
           description={t("chat.ended.firstMessageHelp")}
-          value={text}
+          value={submission.previous?.request.firstMessage ?? text}
           onValueChange={(v: string) => {
             edited.current = true;
             setText(v);
             setError(undefined);
-            // A restart error belongs to the failed draft; editing the field
-            // clears the notice. Do not reset a pending restart, which would
-            // drop the request the form still waits on.
-            if (!restart.isPending) restart.reset();
+            setRestartError(undefined);
           }}
           error={error === undefined ? undefined : t(error)}
           // The pending restart carries the submitted text, and a successful
           // reply leaves this page for the new session. Lock the field so no
           // edit is accepted and then lost; a failed restart unlocks it.
-          readOnly={restart.isPending}
+          readOnly={restarting}
           rows={3}
         />
-        {restart.error ? <ErrorNotice error={restart.error} /> : null}
+        {restartError ? <ErrorNotice error={restartError} /> : null}
         {incompleteReply ? <IncompleteSessionReplyNotice /> : null}
         <div className="form-actions">
-          <Button type="submit" disabled={restart.isPending}>
+          <Button type="submit" disabled={restarting}>
             {t("chat.ended.restart")}
           </Button>
         </div>
