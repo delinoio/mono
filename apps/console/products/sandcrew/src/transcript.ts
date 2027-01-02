@@ -140,6 +140,8 @@ export interface Transcript {
   items: ChatItem[];
   /** Inbox IDs whose local receipt can be dismissed. */
   settledInputIds: ReadonlySet<string>;
+  /** Inbox IDs of prompts that the bridge reports queued and has not started or settled. */
+  queuedInputIds: ReadonlySet<string>;
   /** Inbox IDs whose old receipt is hidden until a bridge reports it queued again. */
   uncertainReceiptInputIds: ReadonlySet<string>;
   /** The latest activity that the bridge reported. */
@@ -247,6 +249,7 @@ export function buildTranscript(
   const result: Transcript = {
     items,
     settledInputIds,
+    queuedInputIds: queuedPromptIds,
     uncertainReceiptInputIds,
     activity: AgentActivity.UNSPECIFIED,
     currentModeId: "",
@@ -618,7 +621,12 @@ export function buildTranscript(
         break;
       case "inputAccepted":
         if (e.value.droppedQueuedPrompts) {
-          for (const id of queuedPromptIds) settleInput(id);
+          // An accepted cancellation drops every prompt waiting behind the
+          // active turn. Older bridges report only admission, so settle the
+          // admitted inputs as well as the explicitly queued prompts.
+          for (const id of new Set([...queuedPromptIds, ...admittedInputIds])) {
+            settleInput(id);
+          }
         } else {
           recordAdmission(e.value.inputId, event.sequence);
         }

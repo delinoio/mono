@@ -3362,7 +3362,12 @@ describe("chat view", () => {
       screen.getByText("Queued prompt", { exact: true }),
     ).toHaveCount(0);
 
-    await screen.getByRole("button", "Stop").tap();
+    await screen.getByRole("button", "Stop", { exact: true }).tap();
+    const confirm = screen.getByRole("alertdialog");
+    await expect(confirm).toContainText(
+      "1 queued message is waiting. Stopping the active turn discards it.",
+    );
+    await confirm.getByRole("button", { name: "Stop and discard" }).tap();
     await expect(screen.getByText("Turn stopped", { exact: true })).toHaveCount(
       1,
     );
