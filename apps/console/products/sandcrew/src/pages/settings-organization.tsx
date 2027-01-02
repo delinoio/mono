@@ -39,11 +39,11 @@ const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 3600_000;
 
 /** The pause delay range of the control plane, in minutes. */
-export const PAUSE_DELAY_MIN_MINUTES = 1;
-export const PAUSE_DELAY_MAX_MINUTES = 24 * 60;
+const PAUSE_DELAY_MIN_MINUTES = 1;
+const PAUSE_DELAY_MAX_MINUTES = 24 * 60;
 /** The paused-session retention range of the control plane, in days. */
-export const RETENTION_MIN_DAYS = 1;
-export const RETENTION_MAX_DAYS = 365;
+const RETENTION_MIN_DAYS = 1;
+const RETENTION_MAX_DAYS = 365;
 
 /** The retention choice of the form. */
 enum RetentionKind {
@@ -52,7 +52,7 @@ enum RetentionKind {
 }
 
 /** The editable values of the organization settings. */
-export interface SettingsDraft {
+interface SettingsDraft {
   allowedRunnerProfileIds: string[];
   pauseDelayMinutes: number | null;
   retention: RetentionKind;

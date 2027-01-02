@@ -13,7 +13,7 @@
 export const PENDING_INVITATION_KEY = "delino-accounts.pending-invitation";
 
 /** Fragment parameter that carries the token: `#token=<value>`. */
-export const TOKEN_PARAM = "token";
+const TOKEN_PARAM = "token";
 
 /** Reads the token from a fragment such as `#token=...`. */
 export function tokenFromFragment(hash: string): string | undefined {

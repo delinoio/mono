@@ -16,7 +16,13 @@ import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { CopyButton } from "delino-ui/copy-value";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { type ChangeEvent, type FormEvent, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  type FormEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { invalidateServices } from "../../api.ts";
 import { useAuth } from "../../auth.tsx";
 import {
@@ -126,6 +132,8 @@ export function ProfileSection() {
   const [submitError, setSubmitError] = useState<unknown>();
   const [saving, setSaving] = useState(false);
   const [readingPhoto, setReadingPhoto] = useState(false);
+  const [invalidSubmitCount, setInvalidSubmitCount] = useState(0);
+  const formRef = useRef<HTMLFormElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadPhotoRef = useRef<HTMLButtonElement>(null);
   const pendingPhotoRead = useRef<Promise<string> | undefined>(undefined);
@@ -172,6 +180,16 @@ export function ProfileSection() {
       lang,
     },
   );
+
+  useEffect(() => {
+    if (invalidSubmitCount === 0) return;
+    const invalidField = formRef.current?.querySelector<HTMLElement>(
+      '[aria-invalid="true"]',
+    );
+    if (!invalidField) return;
+    invalidField.scrollIntoView?.({ block: "center" });
+    invalidField.focus({ preventScroll: true });
+  }, [invalidSubmitCount]);
 
   const clearPhotoRead = () => {
     pendingPhotoRead.current = undefined;
@@ -232,7 +250,10 @@ export function ProfileSection() {
       trimmedUsername !== "" && !USERNAME_PATTERN.test(trimmedUsername);
     setRejectedName(checkedName.ok ? undefined : displayName);
     setUsernameRejected(invalidUsername);
-    if (!checkedName.ok || invalidUsername) return;
+    if (!checkedName.ok || invalidUsername) {
+      setInvalidSubmitCount((count) => count + 1);
+      return;
+    }
 
     setSaving(true);
     const savedPhotoVersion = photoChangeVersion.current;
@@ -285,6 +306,7 @@ export function ProfileSection() {
               {t("account.profile.publicTitle")}
             </h2>
             <form
+              ref={formRef}
               className="form"
               onSubmit={onSubmit}
               noValidate

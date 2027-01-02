@@ -18,7 +18,7 @@ import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { TERMINAL_REQUEST_STATES } from "./format.ts";
 
 /** The terminal result that a work mutation reports for one dev session. */
-export interface EndedDevSession {
+interface EndedDevSession {
   /** The ID of the dev session, which is the ID of its request. */
   devSessionId: string;
   state: RequestState;

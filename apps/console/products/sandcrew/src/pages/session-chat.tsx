@@ -625,7 +625,7 @@ function OwnerChat({ session }: { session: Session }) {
 }
 
 /** The banner of the states in which the agent cannot answer at once. */
-export function StateBanner({
+function StateBanner({
   session,
   onResume,
 }: {

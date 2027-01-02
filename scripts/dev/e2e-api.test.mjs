@@ -65,6 +65,32 @@ test("a reserved port can be released before the suite ends", async (context) =>
   await once(server, "listening");
 });
 
+test("a suite holds its listener until its siblings reserve their ports", async () => {
+  const firstReserved = Promise.withResolvers();
+  const origins = new Map();
+  await runSuites(["accounts", "sandrun"], async (app, waitForPorts) => {
+    await using resources = new AsyncDisposableStack();
+    if (app === "sandrun") {
+      const port = await firstReserved.promise;
+      // Give the first suite a chance to release its listener while this suite
+      // is still setting up. A new kernel allocation could take that port.
+      await new Promise(setImmediate);
+      const probe = resources.use(createServer());
+      probe.listen(port, "127.0.0.1");
+      await assert.rejects(once(probe, "listening"), { code: "EADDRINUSE" });
+    }
+    const reservation = await reservePort(resources);
+    origins.set(app, reservation.origin);
+    if (app === "accounts")
+      firstReserved.resolve(Number(new URL(reservation.origin).port));
+    await waitForPorts();
+    await reservation.release();
+  }).catch((error) => {
+    throw error.errors[0].cause;
+  });
+  assert.notEqual(origins.get("accounts"), origins.get("sandrun"));
+});
+
 test("a service failure interrupts the runner and fixtures receive EOF", async (context) => {
   const processes = new Processes();
   context.after(() => processes.resources.disposeAsync());
@@ -170,26 +196,31 @@ for (const { signal, repeat } of [
   );
 }
 
-test("API suites start together and report all failures after cleanup", async () => {
-  const gate = Promise.withResolvers();
-  const started = [];
-  let cleaned = false;
-  const run = runSuites(consoles, async (app) => {
-    started.push(app);
-    if (app === consoles[0]) throw new Error("first failure");
-    await gate.promise;
-    cleaned = true;
-    if (app === consoles[1]) throw new Error("second failure");
-  });
-  assert.deepEqual(started, consoles);
-  gate.resolve();
-  await assert.rejects(run, (error) => {
-    assert.ok(cleaned);
-    assert.ok(error instanceof AggregateError);
-    assert.deepEqual(
-      error.errors.map((failure) => failure.cause.message),
-      ["first failure", "second failure"],
-    );
-    return true;
-  });
-});
+test(
+  "API suites start together and report all failures after cleanup",
+  { timeout: 10_000 },
+  async () => {
+    const gate = Promise.withResolvers();
+    const started = [];
+    let cleaned = false;
+    const run = runSuites(consoles, async (app, waitForPorts) => {
+      started.push(app);
+      if (app === consoles[0]) throw new Error("first failure");
+      await gate.promise;
+      await waitForPorts();
+      cleaned = true;
+      if (app === consoles[1]) throw new Error("second failure");
+    });
+    assert.deepEqual(started, consoles);
+    gate.resolve();
+    await assert.rejects(run, (error) => {
+      assert.ok(cleaned);
+      assert.ok(error instanceof AggregateError);
+      assert.deepEqual(
+        error.errors.map((failure) => failure.cause.message),
+        ["first failure", "second failure"],
+      );
+      return true;
+    });
+  },
+);

@@ -1,26 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** Message type that the worker posts to a console tab to open a chat. */
-export const OPEN_CHAT_MESSAGE_TYPE = "open-chat";
+const OPEN_CHAT_MESSAGE_TYPE = "open-chat";
 
 /** How long the worker waits for a tab to confirm that it opened the chat. */
-export const OPEN_CHAT_ACK_TIMEOUT_MS = 1500;
+const OPEN_CHAT_ACK_TIMEOUT_MS = 1500;
 
 /** Both the tab and the worker must declare the claim-and-go protocol. */
 export const OPEN_CHAT_PROTOCOL = 2;
 
 /** Message that the worker posts on the channel to the tab it selected. */
-export interface OpenChatCommit {
+interface OpenChatCommit {
   commit: true;
   protocol: typeof OPEN_CHAT_PROTOCOL;
 }
 
 /** Message that the worker posts to a tab that answered `claimed`. */
-export interface OpenChatGo {
+interface OpenChatGo {
   go: true;
 }
 
-export interface OpenChatMessage {
+interface OpenChatMessage {
   type: typeof OPEN_CHAT_MESSAGE_TYPE;
   url: string;
 }

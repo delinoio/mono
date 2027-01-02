@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, expect, test } from "@rstest/core";
-import { createRouterTransport } from "@connectrpc/connect";
+import { describe, expect, rs, test } from "@rstest/core";
+import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
 import {
   act,
   fireEvent,
@@ -154,6 +154,34 @@ describe("invitation acceptance focus", () => {
       api.gates.delete(`AcceptInvitation:${INVITATION_TOKEN}`);
       held.resolve();
     }
+  });
+
+  test("reveals the focused accept button when a retryable failure inserts the alert", async () => {
+    const api = createFakeApi();
+    api.failNext.set(
+      "AcceptInvitation",
+      new ConnectError("down", Code.Unavailable),
+    );
+    renderApp(`${INVITATION_PATH}#token=${INVITATION_TOKEN}`, { api });
+    const accept = await screen.findByRole<HTMLButtonElement>("button", {
+      name: "Accept invitation",
+    });
+    const scrollIntoView = rs.fn();
+    accept.scrollIntoView = scrollIntoView;
+    await act(async () => accept.focus());
+    expect(document.activeElement).toBe(accept);
+
+    await act(async () => {
+      fireEvent.click(accept);
+    });
+
+    const main = within(screen.getByRole("main"));
+    const alert = await main.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "Delino Accounts is not available right now. Try again in a moment.",
+    );
+    expect(document.activeElement).toBe(accept);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
   });
 
   test("keeps focus on another control when an incomplete success arrives", async () => {

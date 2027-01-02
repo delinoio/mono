@@ -27,7 +27,7 @@ export function LanguageSelectionProvider({
   );
 }
 
-export interface LanguageMenuProps {
+interface LanguageMenuProps {
   /** The selected language. */
   lang: string;
   /** The registered languages, in menu order. */

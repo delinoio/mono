@@ -105,7 +105,7 @@ const CODEX_AUTH_JSON_MAX_BYTES = 64 * 1024;
  * Session secret limits of the control plane contract
  * (`servers-sandcrew-api-foundation.md#credentials-and-secrets`).
  */
-export const SESSION_SECRET_LIMITS = {
+const SESSION_SECRET_LIMITS = {
   /** Secrets per organization and user. */
   maxCount: 100,
   /** Bytes of one secret value. */
@@ -166,7 +166,7 @@ export const MOCK_IDS = {
 };
 
 /** The VAPID public key of the mock (an uncompressed P-256 point). */
-export const MOCK_VAPID_PUBLIC_KEY =
+const MOCK_VAPID_PUBLIC_KEY =
   "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
 
 // A 120-character ASCII filename without a break opportunity, used to check
@@ -343,7 +343,7 @@ export interface MockTransportOptions {
   manyToolCalls?: () => boolean;
   /**
    * Seeds the caller's running session with 88 paragraphs and lets browser
-   * tests append one paragraph and end the session with window events.
+   * tests append message chunks and end the session with window events.
    */
   longTranscript?: () => boolean;
   /** Seeds numbered Markdown lists in an agent message and a tool result. */
@@ -458,7 +458,7 @@ const DAY_MS = 24 * 3600_000;
  * control plane checks the limit before it accepts a prompt, so no accepted
  * prompt can end in that rejection.
  */
-export const MAX_BRIDGE_INPUT_BYTES = 1 << 20;
+const MAX_BRIDGE_INPUT_BYTES = 1 << 20;
 
 /** The guest path of the previous transcript of a restarted session. */
 const PREVIOUS_TRANSCRIPT_PATH = ".sandcrew/previous-session.md";
@@ -469,7 +469,7 @@ const PREVIOUS_TRANSCRIPT_PATH = ".sandcrew/previous-session.md";
  * the control plane contract; the mock uses it to measure the envelope of the
  * restart prompt.
  */
-export const restartPromptText = (message: string) =>
+const restartPromptText = (message: string) =>
   `The file ${PREVIOUS_TRANSCRIPT_PATH} holds the transcript of the previous session. The workspace is otherwise empty.\n\n${message}`;
 
 /**
@@ -480,7 +480,7 @@ export const restartPromptText = (message: string) =>
  * UTF-8 length of multi-byte text. Binary
  * protobuf under-counts JSON escaping.
  */
-export const promptInputBytes = (
+const promptInputBytes = (
   text: string,
   createTimeMs: number,
   attachmentPath?: string,
@@ -3700,10 +3700,14 @@ export function createMockTransport(
         closers.add(queue.close);
         const longTranscriptWatch =
           longTranscript && req.sessionId === MOCK_IDS.runningSession;
-        const appendLongParagraph = () => {
+        const appendLongParagraph = (event: Event) => {
           append(record, {
             case: "agentMessageChunk",
-            value: text("\n\nParagraph 89"),
+            value: text(
+              event instanceof CustomEvent && typeof event.detail === "string"
+                ? event.detail
+                : "\n\nParagraph 89",
+            ),
           });
         };
         const endLongTranscript = () => {

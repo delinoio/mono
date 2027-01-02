@@ -39,6 +39,8 @@ import {
   DeadlineValue,
   Empty,
   ErrorNotice,
+  ListNoun,
+  MorePagesNotice,
   PageHeader,
   QueryBoundary,
   SandboxStateBadge,
@@ -312,7 +314,20 @@ export function SandboxesPage() {
   // requested yet, failed or rejected) or a repeated token ended paging, a
   // missing match says nothing about the rest of the list.
   const searchPartial =
-    normalizedSearch !== "" && (list.hasNextPage || repeatedContinuation);
+    normalizedSearch !== "" &&
+    (list.hasNextPage || rejection !== null || repeatedContinuation);
+  // A rejected or repeated token leaves the loaded list incomplete after
+  // hiding **Show more**, until a restart from the first page succeeds.
+  const incompletePages = {
+    isIncomplete: rejectionShown || repeatedShown,
+    isLoadingMore: false,
+    loadMoreError: rejectionShown
+      ? rejectedContinuationError
+      : repeatedShown
+        ? repeatedContinuationError
+        : null,
+    retryLoadMore: restartRejectedList,
+  };
   const listRef = useRef<HTMLTableElement>(null);
   const paginationRef = useRef<HTMLDivElement>(null);
   const moreFocus = useShowMoreFocus({
@@ -555,15 +570,10 @@ export function SandboxesPage() {
               </TableRegion>
             )}
             <div ref={paginationRef}>
-              {rejectionShown ? (
-                <ErrorNotice
-                  error={rejectedContinuationError}
-                  onRetry={restartRejectedList}
-                />
-              ) : repeatedShown ? (
-                <ErrorNotice
-                  error={repeatedContinuationError}
-                  onRetry={restartRejectedList}
+              {rejectionShown || repeatedShown ? (
+                <MorePagesNotice
+                  noun={ListNoun.Sandboxes}
+                  pages={incompletePages}
                 />
               ) : nextPageFailed && !list.isFetchingNextPage ? (
                 <ErrorNotice error={list.error} onRetry={requestNextPage} />

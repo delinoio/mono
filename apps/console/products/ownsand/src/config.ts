@@ -12,7 +12,7 @@ export const API_RESOURCE = "https://ownsand.api.delino.io";
  * The API resource scope that the control plane requires in every user
  * access token. The console always requests it.
  */
-export const REQUIRED_API_SCOPE = "ownsand:use";
+const REQUIRED_API_SCOPE = "ownsand:use";
 
 /**
  * The production origin of Delino Accounts. The messages of the control plane
@@ -44,7 +44,7 @@ export function accountsUrl(hostname: string): string {
 export const ACCOUNTS_URL = accountsUrl(currentHostname());
 
 /** URLs of sibling Delino consoles for the shared app switcher. */
-export interface SuiteAppUrls {
+interface SuiteAppUrls {
   accounts: string;
   ownsand: string;
   sandrun: string;

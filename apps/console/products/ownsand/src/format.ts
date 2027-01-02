@@ -424,7 +424,7 @@ export interface DeadlineText {
 }
 
 /** The idle and maximum deadline texts of a sandbox. */
-export interface SandboxDeadlines {
+interface SandboxDeadlines {
   idle: DeadlineText;
   max: DeadlineText;
 }

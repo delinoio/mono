@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** One advertised agent choice that a select shows as one menu option. */
-export interface AdvertisedChoice {
+interface AdvertisedChoice {
   /** The value ID that the session request sends for this choice. */
   id: string;
   /** The display name that the agent advertises. */
@@ -57,7 +57,7 @@ export function agentChoiceLabels(
 }
 
 /** One advertised agent configuration option that a select shows as a field. */
-export interface AdvertisedOption {
+interface AdvertisedOption {
   /** The config option ID that the session request sends for this field. */
   id: string;
   /** The display name that the agent advertises. */

@@ -558,6 +558,15 @@ func TestConnAbandonedRepliesOverOSPipes(t *testing.T) {
 		}
 		return id
 	}
+	checkFollowUp := func(phase string) {
+		t.Helper()
+		var got struct{ OK bool }
+		go func() { result <- conn.Call(ctx, "session/set_mode", nil, &got) }()
+		sendReply(readID(), `,"result":{"OK":true}`)
+		if err := awaitResult(); err != nil || !got.OK {
+			t.Fatalf("follow-up call %s returned %v with result %v", phase, err, got)
+		}
+	}
 
 	id := cancelCall()
 	sendReply(id, "")
@@ -566,6 +575,9 @@ func TestConnAbandonedRepliesOverOSPipes(t *testing.T) {
 	sendReply(id, `,"error":null`)
 	sendReply(id, `,"result":null`)
 	sendReply(id, `,"result":null`)
+	// A pipe write can finish before the reader dispatches the reply. Wait
+	// for a later reply before more cancellations can evict the first ID.
+	checkFollowUp("before eviction")
 
 	const capacity = 256
 	ids := make([]string, capacity+1)
@@ -577,19 +589,14 @@ func TestConnAbandonedRepliesOverOSPipes(t *testing.T) {
 	sendReply(ids[capacity], `,"result":null`)
 	sendReply("9999", `,"result":null`)
 
-	var got struct{ OK bool }
-	go func() { result <- conn.Call(ctx, "session/set_mode", nil, &got) }()
-	sendReply(readID(), `,"result":{"OK":true}`)
-	if err := awaitResult(); err != nil || !got.OK {
-		t.Fatalf("follow-up call returned %v with result %v", err, got)
-	}
+	checkFollowUp("after eviction")
 
 	// Close clears retained IDs even while the reader can still drain input.
 	conn.Close()
 	sendReply(ids[2], `,"result":null`)
 	_ = connIn.Close()
 	select {
-	case <-conn.Done():
+	case <-conn.ReadDone():
 	case <-ctx.Done():
 		t.Fatal("connection reader did not stop")
 	}

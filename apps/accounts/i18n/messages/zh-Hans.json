@@ -339,7 +339,7 @@
   "account.profile.displayName": "显示名称",
   "account.profile.username": "用户名",
   "account.profile.usernameHint": "不能与其他账户的用户名重复。",
-  "account.profile.usernameInvalid": "请输入 3 至 32 个字符，仅限小写字母、数字、连字符或下划线，且必须以字母或数字开头和结尾。",
+  "account.profile.usernameInvalid": "请输入 3 至 32 个字符，仅限小写字母（a 至 z）、数字、连字符或下划线，且必须以字母或数字开头和结尾。",
   "account.profile.accountId": "账户 ID",
   "account.profile.copyAccountId": "复制账户 ID",
   "account.profile.accountIdCopied": "账户 ID 已复制。",

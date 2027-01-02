@@ -339,7 +339,7 @@
   "account.profile.displayName": "Nombre para mostrar",
   "account.profile.username": "Nombre de usuario",
   "account.profile.usernameHint": "Debe ser único.",
-  "account.profile.usernameInvalid": "Utilice entre 3 y 32 caracteres: letras minúsculas, dígitos, guiones o guiones bajos. El primer y el último carácter deben ser letras o dígitos.",
+  "account.profile.usernameInvalid": "Utilice entre 3 y 32 caracteres: letras minúsculas de la a a la z, dígitos, guiones o guiones bajos. El primer y el último carácter deben ser letras o dígitos.",
   "account.profile.accountId": "ID de cuenta",
   "account.profile.copyAccountId": "Copiar ID de cuenta",
   "account.profile.accountIdCopied": "ID de cuenta copiado.",

@@ -1012,7 +1012,7 @@ dependencies = [
  "rfd",
  "rustix",
  "rustls",
- "rustls-webpki",
+ "rustls-provider",
  "serde",
  "serde_json",
  "tauri",
@@ -2804,15 +2804,13 @@ dependencies = [
  "base64 0.22.1",
  "cc",
  "dirs 6.0.0",
- "getrandom 0.4.4",
  "gtk4",
  "native-session",
  "objc2-foundation",
  "reqwest",
  "rfd",
  "ring",
- "rustls",
- "rustls-webpki",
+ "rustls-provider",
  "security-framework",
  "semver",
  "serde",
@@ -4271,6 +4269,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eec689c0bc40ff2458a5977b6619cb718087084a18e02a131c599b62d05e1a5f"
 
 [[package]]
+name = "rustls-provider"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "rustls",
+ "rustls-webpki",
+]
+
+[[package]]
 name = "rustls-webpki"
 version = "0.103.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4317,8 +4324,7 @@ dependencies = [
  "protox",
  "regex",
  "reqwest",
- "rustls",
- "rustls-webpki",
+ "rustls-provider",
  "serde",
  "serde_json",
  "sha2 0.11.3",

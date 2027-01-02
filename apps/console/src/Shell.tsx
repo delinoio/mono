@@ -112,7 +112,7 @@ export function userInitials(userId: string): string {
   return "?";
 }
 
-export function ChevronDownIcon() {
+function ChevronDownIcon() {
   return <DelinoChevronDownIcon className="console-chevron" />;
 }
 
@@ -120,7 +120,7 @@ export function ExternalArrowIcon() {
   return <ExternalLinkIcon size={13} />;
 }
 
-export function OrgKindIcon({ kind }: { kind: OrganizationKind }) {
+function OrgKindIcon({ kind }: { kind: OrganizationKind }) {
   return kind === OrganizationKind.PERSONAL ? (
     <OrgPersonalIcon size={15} />
   ) : (
@@ -128,7 +128,7 @@ export function OrgKindIcon({ kind }: { kind: OrganizationKind }) {
   );
 }
 
-export function NavIcon({
+function NavIcon({
   kind,
 }: {
   kind: "overview" | "members" | "permissions" | "billing";
@@ -161,11 +161,11 @@ export function PlusIcon() {
   return <DelinoPlusIcon size={14} />;
 }
 
-export function MoreHorizontalIcon() {
+function MoreHorizontalIcon() {
   return <DelinoMoreHorizontalIcon />;
 }
 
-export function LanguageSelect({
+function LanguageSelect({
   showLabel = false,
   failedLanguage,
   onLanguageChange,
@@ -204,7 +204,7 @@ const CREATE_ORG_VALUE = "__create_organization__";
 const PRODUCT_OVERVIEW_VALUE = "__overview__";
 const PRODUCT_SETTINGS_VALUE = "__settings__";
 
-export interface ConsoleTopBarProps {
+interface ConsoleTopBarProps {
   onHomeClick?: typeof followConsoleLink;
   organizations?: readonly Organization[];
   currentOrg?: Organization;
@@ -652,7 +652,7 @@ export function ConsoleTopBar({
   );
 }
 
-export interface ConsoleSidebarProps {
+interface ConsoleSidebarProps {
   org: Organization;
   activeSection:
     | "overview"

@@ -21,7 +21,7 @@ import { useEffect } from "react";
 import { LIST_PAGE_SIZE } from "./api.ts";
 
 /** The page of a list RPC that this app reads completely. */
-export interface ListPage<Item> {
+interface ListPage<Item> {
   items: Item[];
   /** The continuation token; an empty string marks the last page. */
   nextPageToken: string;
@@ -99,7 +99,7 @@ export interface AllPages<Item> {
 type ListQuery = Pick<Query, "state">;
 
 /** Optional React Query behavior overrides for `useAllPages`. */
-export interface AllPagesOptions {
+interface AllPagesOptions {
   /**
    * Whether the list reads by itself. A gated list that waits for its retry
    * keeps its cached pages and retry action without reading when it enables.

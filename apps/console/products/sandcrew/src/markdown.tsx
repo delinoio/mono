@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  Component,
   createContext,
+  createRef,
   useContext,
   useId,
   useMemo,
   type ComponentProps,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import ReactMarkdown, {
   type Components,
@@ -285,6 +288,102 @@ const COMPONENTS: Components = {
   pre: CodeBlock,
 };
 
+interface MessageProps {
+  text: string;
+  children: ReactNode;
+}
+
+interface MessageSelection {
+  prefix: string;
+  start: number;
+  backwards: boolean;
+}
+
+// React can replace or split text nodes as Markdown grows. Read the selection
+// just before the DOM changes, while its live range still has the old offsets.
+class MessageBody extends Component<MessageProps, unknown, MessageSelection> {
+  private readonly body = createRef<HTMLDivElement>();
+
+  getSnapshotBeforeUpdate(previous: MessageProps): MessageSelection | null {
+    const body = this.body.current;
+    if (!body || this.props.text.length <= previous.text.length) return null;
+    const selection = body.ownerDocument.getSelection();
+    if (
+      !selection ||
+      selection.isCollapsed ||
+      selection.rangeCount !== 1 ||
+      !body.contains(selection.anchorNode) ||
+      !body.contains(selection.focusNode) ||
+      !this.props.text.startsWith(previous.text)
+    )
+      return null;
+
+    const range = selection.getRangeAt(0);
+    const length = range.toString().length;
+    if (!length) return null;
+    const prefix = range.cloneRange();
+    prefix.setStart(body, 0);
+    const text = prefix.toString();
+    return {
+      prefix: text,
+      start: text.length - length,
+      backwards:
+        selection.anchorNode === range.endContainer &&
+        selection.anchorOffset === range.endOffset,
+    };
+  }
+
+  componentDidUpdate(
+    _previous: MessageProps,
+    _state: unknown,
+    snapshot?: MessageSelection | null,
+  ) {
+    const body = this.body.current;
+    if (!body || !snapshot) return;
+    const { prefix, start, backwards } = snapshot;
+    const selection = body.ownerDocument.getSelection();
+    // Leave an intact selection alone. A closing Markdown delimiter can
+    // change earlier characters, so also check the text at the old offsets.
+    if (
+      selection?.rangeCount !== 1 ||
+      selection.getRangeAt(0).toString() === prefix.slice(start) ||
+      !body.textContent.startsWith(prefix)
+    )
+      return;
+    const end = prefix.length;
+    const walker = body.ownerDocument.createTreeWalker(
+      body,
+      NodeFilter.SHOW_TEXT,
+    );
+    let offset = 0;
+    let first: [Node, number] | undefined;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const next = offset + (node as Text).length;
+      if (!first && start < next) {
+        first = [node, start - offset];
+      }
+      if (first && end <= next) {
+        const lastOffset = end - offset;
+        if (backwards) {
+          selection.setBaseAndExtent(node, lastOffset, ...first);
+        } else {
+          selection.setBaseAndExtent(...first, node, lastOffset);
+        }
+        return;
+      }
+      offset = next;
+    }
+  }
+
+  render() {
+    return (
+      <div className="markdown" ref={this.body}>
+        {this.props.children}
+      </div>
+    );
+  }
+}
+
 /**
  * Renders a user or agent message as GitHub Flavored Markdown with
  * `react-markdown` and `remark-gfm`. Agent output is untrusted content:
@@ -313,7 +412,7 @@ export function Markdown({ text }: { text: string }) {
     [footnotePrefix, t],
   );
   return (
-    <div className="markdown">
+    <MessageBody text={text}>
       <FootnoteLabelIdContext.Provider value={`${footnotePrefix}label`}>
         <ReactMarkdown
           remarkPlugins={[remarkGfm, remarkUniqueFootnoteIdentifiers]}
@@ -326,6 +425,6 @@ export function Markdown({ text }: { text: string }) {
           {text}
         </ReactMarkdown>
       </FootnoteLabelIdContext.Provider>
-    </div>
+    </MessageBody>
   );
 }

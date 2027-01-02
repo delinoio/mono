@@ -624,6 +624,7 @@ test("files that package tasks read outside their package select workspace tasks
     "Cargo.lock",
     "rust-toolchain",
     "crates/native-session/Cargo.toml",
+    "crates/rustls-provider/src/lib.rs",
     "scripts/dev/e2e-api/config.ts",
     "scripts/dev/e2e-api/session.ts",
     "scripts/dev/rspress-e2e/rspress-bin.ts",

@@ -134,7 +134,7 @@ function githubJobReference(r: Request): string {
 }
 
 /** The source of a request, for display. */
-export function requestSource(r: Request): string {
+function requestSource(r: Request): string {
   const label = githubJobLabel(r);
   if (label !== undefined) return label;
   if (r.kind === WorkloadKind.DEV_SESSION) {

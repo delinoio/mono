@@ -388,7 +388,7 @@ function seedAccount(): FakeAccount {
  * opened the transaction of the selected account or of another account. The
  * transaction suffix has the same length as a Paddle ID.
  */
-export function checkoutTransactionId(accountId: string): string {
+function checkoutTransactionId(accountId: string): string {
   return `txn_${accountId.replaceAll("-", "").slice(-26)}`;
 }
 

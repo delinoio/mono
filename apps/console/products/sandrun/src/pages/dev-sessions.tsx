@@ -114,7 +114,7 @@ function pauseResumeActionFor(
 }
 
 /** Owner filter of the dev session list. */
-export enum OwnerFilter {
+enum OwnerFilter {
   Everyone = "everyone",
   Mine = "mine",
 }

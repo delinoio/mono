@@ -304,7 +304,7 @@
   "common.column.request": "Anfrage",
   "common.column.priority": "Priorität",
   "requests.title": "Anfragen",
-  "requests.description": "Jede Anfrage entspricht genau einem GitHub Actions-Job oder einer Entwicklungssitzung. Aktive Anfragen werden zuerst nach Priorität (höchste zuerst) und dann nach dem Eintritt in die Warteschlange (älteste zuerst) sortiert. Wenn beendete Anfragen angezeigt werden, folgen sie danach, mit den zuletzt beendeten zuerst. Eine Anfrage, die sich während des Ladens weiterer Seiten ändert, auch wenn sie endet, behält ihre geladene Position, bis die Liste neu geladen wird.",
+  "requests.description": "Die Liste zeigt GitHub Actions-Jobs, Entwicklungssitzungen und historische Anfragen von zurückgezogenen Workload-Typen. Aktive Anfragen werden zuerst nach Priorität (höchste zuerst) und dann nach dem Eintritt in die Warteschlange (älteste zuerst) sortiert. Wenn beendete Anfragen angezeigt werden, folgen sie danach, mit den zuletzt beendeten zuerst. Eine Anfrage, die sich während des Ladens weiterer Seiten ändert, auch wenn sie endet, behält ihre geladene Position, bis die Liste neu geladen wird.",
   "requests.filter.allKinds": "Alle Typen",
   "requests.filter.showEnded": "Beendete Anfragen anzeigen",
   "requests.loading": "Anfragen werden geladen",

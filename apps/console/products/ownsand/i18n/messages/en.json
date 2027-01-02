@@ -181,6 +181,8 @@
   "morePages.snapshots.loading": "Loading more snapshots",
   "morePages.templates.notShown": "Some templates are not shown yet.",
   "morePages.templates.loading": "Loading more templates",
+  "morePages.sandboxes.notShown": "Some sandboxes are not shown yet.",
+  "morePages.sandboxes.loading": "Loading more sandboxes",
   "secret.copied": "Copied",
   "secret.copyFailed": "Copy failed. Select the text and copy it.",
   "secret.description": "This is shown only once, so copy it now and keep it somewhere safe. OwnSand cannot show it again.",

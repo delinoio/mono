@@ -11,6 +11,7 @@ import {
 } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { toast } from "delino-ui/toast";
+import french from "../i18n/messages/fr.json";
 import korean from "../i18n/messages/ko.json";
 import {
   SessionBrowser,
@@ -94,6 +95,49 @@ describe("account management pages", () => {
       expect(api.accountProfile.username).toBe("alice");
     });
     expect(screen.queryByText(/Use 3 to 32 lowercase letters/i)).toBeNull();
+  });
+
+  test("Profile: explains the a through z letter range for usernames in English and French", async () => {
+    const api = createFakeApi();
+    await renderAppWithI18n("/account", { api });
+
+    const usernameInput = (await screen.findByLabelText(
+      "Username",
+    )) as HTMLInputElement;
+    fireEvent.change(usernameInput, { target: { value: "renée" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(
+      await screen.findByText(/lowercase letters from a through z/i),
+    ).toBeTruthy();
+    expect(usernameInput.getAttribute("aria-invalid")).toBe("true");
+    expect(
+      api.calls.filter(({ method }) => method === "UpdateProfile"),
+    ).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Français" }));
+    expect(
+      await screen.findByText(french["account.profile.usernameInvalid"]),
+    ).toBeTruthy();
+    expect(french["account.profile.usernameInvalid"]).toContain("de a à z");
+    expect(
+      api.calls.filter(({ method }) => method === "UpdateProfile"),
+    ).toHaveLength(0);
+
+    fireEvent.change(usernameInput, { target: { value: "renee" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: french["account.profile.save"] }),
+    );
+    await waitFor(() => {
+      expect(api.accountProfile.username).toBe("renee");
+    });
+    expect(
+      api.calls.filter(({ method }) => method === "UpdateProfile"),
+    ).toHaveLength(1);
+    expect(
+      screen.queryByText(french["account.profile.usernameInvalid"]),
+    ).toBeNull();
   });
 
   test("Profile: rejects avatars whose base64 data URI exceeds the 512 KiB API limit", async () => {
@@ -478,6 +522,49 @@ describe("account management pages", () => {
     await settle();
     expect(api.accountProfile.displayName).toBe("New name");
     expect(nameInput.value).toBe("New name");
+  });
+
+  test("Profile: brings the first rejected field into view and focuses it without saving", async () => {
+    const api = createFakeApi();
+    renderApp("/account", { api });
+
+    const nameInput = (await screen.findByLabelText(
+      "Display name",
+    )) as HTMLInputElement;
+    const nameScroll = rs.fn();
+    nameInput.scrollIntoView = nameScroll;
+    fireEvent.change(nameInput, { target: { value: "   " } });
+    const save = screen.getByRole("button", { name: "Save changes" });
+    fireEvent.click(save);
+
+    expect(await screen.findByText("Enter a name.")).toBeTruthy();
+    expect(nameInput.getAttribute("aria-invalid")).toBe("true");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(nameInput);
+    });
+    expect(nameScroll).toHaveBeenCalledWith({ block: "center" });
+
+    fireEvent.change(nameInput, { target: { value: "Alex Kim" } });
+    const usernameInput = (await screen.findByLabelText(
+      "Username",
+    )) as HTMLInputElement;
+    const usernameScroll = rs.fn();
+    usernameInput.scrollIntoView = usernameScroll;
+    fireEvent.change(usernameInput, { target: { value: "Bad Name!" } });
+    fireEvent.click(save);
+
+    expect(
+      await screen.findByText(/Use 3 to 32 lowercase letters/i),
+    ).toBeTruthy();
+    expect(usernameInput.getAttribute("aria-invalid")).toBe("true");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(usernameInput);
+    });
+    expect(usernameScroll).toHaveBeenCalledWith({ block: "center" });
+    expect(nameScroll).toHaveBeenCalledTimes(1);
+    expect(
+      api.calls.filter(({ method }) => method === "UpdateProfile"),
+    ).toHaveLength(0);
   });
 
   test("Profile: visible field errors change language without a new submission and clear on edit", async () => {
