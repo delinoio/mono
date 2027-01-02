@@ -81,12 +81,12 @@ No [Delino Console](https://console.delino.io), escolha uma organização e alte
 
 ## Licenciamento
 
-Todo o código-fonte está em [delinoio/mono](https://github.com/delinoio/mono).
+O código-fonte publicado está em [delinoio/mono](https://github.com/delinoio/mono).
 
-| Componente                                                                                      | Licença                                    |
-| ----------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| Delino Gateway com hospedagem própria, DeliDev, Delino CLI, SDKs, BYOA e consoles web           | Licença Apache 2.0                         |
-| Planos de controle hospedados, agente de dispositivo e auxiliar do sistema convidado do OwnSand | Functional Source License (`FSL-1.1-ALv2`) |
+| Componente                                                                            | Licença                                    |
+| ------------------------------------------------------------------------------------- | ------------------------------------------ |
+| Delino Gateway com hospedagem própria, DeliDev, Delino CLI, SDKs, BYOA e consoles web | Licença Apache 2.0                         |
+| Agente de dispositivo e auxiliar do sistema convidado do OwnSand                      | Functional Source License (`FSL-1.1-ALv2`) |
 
 Cada versão lançada sob a licença `FSL-1.1-ALv2` passa a usar a Licença Apache 2.0 dois anos após o lançamento.
 

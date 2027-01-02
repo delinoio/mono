@@ -23,7 +23,7 @@ Delino는 사용자가 제어권을 유지하면서 AI 도구를 편리하게 �
 
 ## 오픈 소스 및 소스 공개 코드
 
-Delino는 [github.com/delinoio/mono](https://github.com/delinoio/mono)에 모노레포를 공개합니다. 클라이언트 애플리케이션, Delino CLI, SDK, BYOA, 웹 콘솔, 자체 호스팅 방식의 Delino Gateway에는 **Apache License 2.0**이 적용됩니다. 호스팅 서비스, OwnSand 기기 에이전트 및 게스트 도우미에는 **Functional Source License(`FSL-1.1-ALv2`)**가 적용되며, 각 버전의 출시일로부터 2년 후에 Apache 2.0으로 전환됩니다.
+Delino는 [github.com/delinoio/mono](https://github.com/delinoio/mono)에 모노레포를 공개합니다. 클라이언트 애플리케이션, Delino CLI, SDK, BYOA, 웹 콘솔, 자체 호스팅 방식의 Delino Gateway에는 **Apache License 2.0**이 적용됩니다. OwnSand 기기 에이전트 및 게스트 도우미에는 **Functional Source License(`FSL-1.1-ALv2`)**가 적용되며, 각 버전의 출시일로부터 2년 후에 Apache 2.0으로 전환됩니다.
 
 ## 지원
 

@@ -92,7 +92,6 @@ Delino 托管控制平面，负责为每个沙箱选择设备并控制访问权�
 | Delino CLI 和各 SDK                            | Apache License 2.0                         |
 | BYOA                                           | Apache License 2.0                         |
 | Web 控制台、DeliDev 和 Lino 应用               | Apache License 2.0                         |
-| 托管服务端程序                                 | Functional Source License (`FSL-1.1-ALv2`) |
 | OwnSand 设备代理程序及其在沙箱内运行的辅助程序 | Functional Source License (`FSL-1.1-ALv2`) |
 
 对于采用 Functional Source License 的每个版本，自 Delino 发布该版本之日起两年后，其许可证将变更为 Apache License 2.0。完整条款请参阅各版本中的许可证文件。

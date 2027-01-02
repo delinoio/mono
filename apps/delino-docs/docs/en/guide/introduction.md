@@ -92,7 +92,6 @@ The source code is in the [delinoio/mono](https://github.com/delinoio/mono) repo
 | Delino CLI and the SDKs                                  | Apache License 2.0                         |
 | BYOA                                                     | Apache License 2.0                         |
 | Web consoles, DeliDev and Lino apps                      | Apache License 2.0                         |
-| Hosted servers                                           | Functional Source License (`FSL-1.1-ALv2`) |
 | OwnSand device agent and its helper program in a sandbox | Functional Source License (`FSL-1.1-ALv2`) |
 
 Each version under the Functional Source License changes to the Apache License 2.0 two years after Delino makes that version available. The license file in each release contains the full terms.

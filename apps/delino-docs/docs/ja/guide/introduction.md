@@ -92,7 +92,6 @@ Codex や Claude Code などのコーディングエージェントを実行す�
 | Delino CLI と各種 SDK                                                | Apache License 2.0                         |
 | BYOA                                                                 | Apache License 2.0                         |
 | Web コンソール、DeliDev アプリ、Lino アプリ                          | Apache License 2.0                         |
-| ホスト型サーバー                                                     | Functional Source License (`FSL-1.1-ALv2`) |
 | OwnSand のデバイスエージェントとサンドボックス内のヘルパープログラム | Functional Source License (`FSL-1.1-ALv2`) |
 
 Functional Source License が適用される各バージョンのライセンスは、Delino がそのバージョンを公開してから 2 年後に Apache License 2.0 に切り替わります。各リリースのライセンスファイルにすべての条項が記載されています。

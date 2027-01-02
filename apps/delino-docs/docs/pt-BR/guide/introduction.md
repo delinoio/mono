@@ -92,7 +92,6 @@ O código-fonte está no repositório [delinoio/mono](https://github.com/delinoi
 | Delino CLI e os SDKs                                                | Apache License 2.0                         |
 | BYOA                                                                | Apache License 2.0                         |
 | Consoles web e aplicativos DeliDev e Lino                           | Apache License 2.0                         |
-| Servidores hospedados                                               | Functional Source License (`FSL-1.1-ALv2`) |
 | Agente de dispositivo do OwnSand e seu programa auxiliar no sandbox | Functional Source License (`FSL-1.1-ALv2`) |
 
 Cada versão sob a Functional Source License passa a ser licenciada sob a Apache License 2.0 dois anos após o Delino disponibilizar essa versão. O arquivo de licença de cada versão contém os termos completos.

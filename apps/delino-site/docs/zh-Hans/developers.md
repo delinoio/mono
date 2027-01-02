@@ -81,12 +81,12 @@ outline: false
 
 ## 许可协议
 
-所有源代码均托管在 [delinoio/mono](https://github.com/delinoio/mono)。
+公开的源代码托管在 [delinoio/mono](https://github.com/delinoio/mono)。
 
 | 组件                                                                | 许可证                                      |
 | ------------------------------------------------------------------- | ------------------------------------------- |
 | 自托管 Delino Gateway、DeliDev、Delino CLI、SDK、BYOA 和 Web 控制台 | Apache License 2.0                          |
-| 托管控制平面、OwnSand 设备代理程序和客户机辅助程序                  | Functional Source License（`FSL-1.1-ALv2`） |
+| OwnSand 设备代理程序和客户机辅助程序                                | Functional Source License（`FSL-1.1-ALv2`） |
 
 根据 `FSL-1.1-ALv2` 发布的每个版本都会在发布两年后转为采用 Apache License 2.0。
 

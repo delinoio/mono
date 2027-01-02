@@ -92,7 +92,6 @@ Codex나 Claude Code 같은 코딩 에이전트를 실행해야 하는 데스크
 | Delino CLI 및 SDK                                  | Apache License 2.0                         |
 | BYOA                                               | Apache License 2.0                         |
 | 웹 콘솔, DeliDev 및 Lino 앱                        | Apache License 2.0                         |
-| 호스팅 서버                                        | Functional Source License (`FSL-1.1-ALv2`) |
 | OwnSand 기기 에이전트 및 샌드박스 내 보조 프로그램 | Functional Source License (`FSL-1.1-ALv2`) |
 
 Functional Source License가 적용되는 각 버전의 라이선스는 Delino가 해당 버전을 공개한 날로부터 2년 후에 Apache License 2.0으로 변경됩니다. 전체 약관은 각 릴리스의 라이선스 파일에 있습니다.
