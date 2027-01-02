@@ -54,6 +54,8 @@
   "search": "Search revisions",
   "searchTooLong": "The search is longer than 512 bytes. Shorten it and search again.",
   "empty": "No revisions found.",
+  "revisionsFound.one": "{count} revision found",
+  "revisionsFound.other": "{count} revisions found",
   "changed": "A newer revision is available. Copy your changes before discarding this draft.",
   "savedNotRefreshed": "Your change was saved, but the revision history could not be refreshed.",
   "conflictNotRefreshed": "This memory changed elsewhere, but the current revision could not be loaded. Retry to load the current revision. Your draft is kept.",
