@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,6 +16,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/relay"
 )
 
 // Default new-organization resource quota values.
@@ -292,13 +294,207 @@ func (s *Service) readRelayEgressUsage(ctx context.Context, q db.Querier, orgID 
 	return ct, total, nil
 }
 
+// orgRelayEgressDay tracks one new organization's in-flight and locally
+// recorded relay egress bytes for one UTC day on this instance.
+//
+// Invariant: every local relay egress write increments recorded before calling
+// s.Usage.Add for the same bytes, so any authoritative DB+Recorder read total
+// satisfies total <= external + recorded and externalOffset = max(externalOffset, total-recorded)
+// never double-counts local writes while remaining at least total.
+type orgRelayEgressDay struct {
+	externalOffset int64
+	recorded       int64
+	reserved       int64
+}
+
+func (d *orgRelayEgressDay) effectiveUsed() int64 {
+	return saturatingAddInt64(saturatingAddInt64(d.externalOffset, d.recorded), d.reserved)
+}
+
+type orgRelayEgressKey struct {
+	orgID    string
+	dayStart int64 // UTC day start in Unix seconds
+}
+
+// relayEgressTracker coordinates per-organization UTC-day relay egress budgets
+// across concurrent relay calls on this instance. Its zero value is ready to
+// use.
+type relayEgressTracker struct {
+	mu      sync.Mutex
+	days    map[orgRelayEgressKey]*orgRelayEgressDay
+	lastDay int64
+}
+
+func (t *relayEgressTracker) getOrCreateLocked(orgID string, dayUnix int64) *orgRelayEgressDay {
+	if t.days == nil {
+		t.days = make(map[orgRelayEgressKey]*orgRelayEgressDay)
+	}
+	if dayUnix > t.lastDay {
+		t.lastDay = dayUnix
+		for k, d := range t.days {
+			if k.dayStart < dayUnix && d.reserved == 0 {
+				delete(t.days, k)
+			}
+		}
+	}
+	k := orgRelayEgressKey{orgID: orgID, dayStart: dayUnix}
+	d := t.days[k]
+	if d == nil {
+		d = &orgRelayEgressDay{}
+		t.days[k] = d
+	}
+	return d
+}
+
+func (t *relayEgressTracker) releaseLocked(orgID string, dayUnix, n int64) {
+	if n <= 0 || t.days == nil {
+		return
+	}
+	k := orgRelayEgressKey{orgID: orgID, dayStart: dayUnix}
+	d := t.days[k]
+	if d == nil {
+		return
+	}
+	if n >= d.reserved {
+		d.reserved = 0
+	} else {
+		d.reserved -= n
+	}
+	if k.dayStart < t.lastDay && d.reserved == 0 {
+		delete(t.days, k)
+	}
+}
+
+func (t *relayEgressTracker) syncAndCheck(orgID string, dayStart time.Time, limit, dbAndPending int64) (int64, bool) {
+	dayUnix := dayStart.UTC().Unix()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	d := t.getOrCreateLocked(orgID, dayUnix)
+	if ext := dbAndPending - d.recorded; ext > d.externalOffset {
+		d.externalOffset = ext
+	}
+	used := d.effectiveUsed()
+	return used, used < limit
+}
+
+func (t *relayEgressTracker) tryReserve(orgID string, dayStart time.Time, limit, n int64) (int64, bool) {
+	dayUnix := dayStart.UTC().Unix()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	d := t.getOrCreateLocked(orgID, dayUnix)
+	used := d.effectiveUsed()
+	if used >= limit || (n > 0 && n > limit-used) {
+		return used, false
+	}
+	if n > 0 {
+		d.reserved = saturatingAddInt64(d.reserved, n)
+	}
+	return used, true
+}
+
+func (t *relayEgressTracker) releaseReservation(orgID string, dayStart time.Time, n int64) {
+	if n <= 0 {
+		return
+	}
+	dayUnix := dayStart.UTC().Unix()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.releaseLocked(orgID, dayUnix, n)
+}
+
+func (t *relayEgressTracker) commitSingle(orgID string, reserveDay time.Time, reserved int64, at time.Time, actual int64) {
+	reserveUnix := reserveDay.UTC().Unix()
+	writeUnix := utcDayStart(at).Unix()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.releaseLocked(orgID, reserveUnix, reserved)
+	if actual > 0 {
+		d := t.getOrCreateLocked(orgID, writeUnix)
+		d.recorded = saturatingAddInt64(d.recorded, actual)
+	}
+}
+
+func (t *relayEgressTracker) commitWrites(orgID string, reserveDay time.Time, reserved int64, writes []relay.WireWrite) {
+	reserveUnix := reserveDay.UTC().Unix()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.releaseLocked(orgID, reserveUnix, reserved)
+	for _, w := range writes {
+		if w.Bytes <= 0 {
+			continue
+		}
+		d := t.getOrCreateLocked(orgID, utcDayStart(w.At).Unix())
+		d.recorded = saturatingAddInt64(d.recorded, w.Bytes)
+	}
+}
+
+func (t *relayEgressTracker) recordIfTracked(orgID string, at time.Time, n int64) {
+	if n <= 0 {
+		return
+	}
+	k := orgRelayEgressKey{orgID: orgID, dayStart: utcDayStart(at).Unix()}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if d := t.days[k]; d != nil {
+		d.recorded = saturatingAddInt64(d.recorded, n)
+	}
+}
+
+// relayEgressBudget is the per-call handle to an organization's shared
+// UTC-day relay egress quota. A nil handle means the organization is
+// established or the quota is disabled.
+type relayEgressBudget struct {
+	s          *Service
+	orgID      string
+	createTime time.Time
+}
+
+func (b *relayEgressBudget) reserve(n int64) (dayStart time.Time, used int64, limit int64, ok bool) {
+	if b == nil {
+		return time.Time{}, 0, 0, true
+	}
+	quotas := b.s.NewOrgQuotas
+	if quotas.Age <= 0 || quotas.DailyRelayEgressBytes <= 0 {
+		return time.Time{}, 0, 0, true
+	}
+	now := b.s.now()
+	if now.Sub(b.createTime) >= quotas.Age {
+		return time.Time{}, 0, 0, true
+	}
+	dayStart = utcDayStart(now)
+	used, ok = b.s.relayEgress.tryReserve(b.orgID, dayStart, quotas.DailyRelayEgressBytes, n)
+	return dayStart, used, quotas.DailyRelayEgressBytes, ok
+}
+
+func (b *relayEgressBudget) release(dayStart time.Time, n int64) {
+	if b == nil || dayStart.IsZero() || n <= 0 {
+		return
+	}
+	b.s.relayEgress.releaseReservation(b.orgID, dayStart, n)
+}
+
+func (b *relayEgressBudget) commit(dayStart time.Time, reserved int64, at time.Time, actual int64) {
+	if b == nil || dayStart.IsZero() {
+		return
+	}
+	b.s.relayEgress.commitSingle(b.orgID, dayStart, reserved, at, actual)
+}
+
+func (b *relayEgressBudget) commitWrites(dayStart time.Time, reserved int64, writes []relay.WireWrite) {
+	if b == nil || dayStart.IsZero() {
+		return
+	}
+	b.s.relayEgress.commitWrites(b.orgID, dayStart, reserved, writes)
+}
+
 // checkRelayEgressQuota verifies that orgID has remaining UTC-day relay egress
-// quota. It returns the remaining byte allowance (> 0) for a new organization,
-// or -1 when the organization is established or the quota is disabled.
-func (s *Service) checkRelayEgressQuota(ctx context.Context, q db.Querier, orgID string) (int64, error) {
+// quota and synchronizes the organization's shared daily egress tracker. It
+// returns a shared budget handle for a new organization, or nil when the
+// organization is established or the quota is disabled.
+func (s *Service) checkRelayEgressQuota(ctx context.Context, q db.Querier, orgID string) (*relayEgressBudget, error) {
 	quotas := s.NewOrgQuotas
 	if quotas.Age <= 0 || quotas.DailyRelayEgressBytes <= 0 {
-		return -1, nil
+		return nil, nil
 	}
 	now := s.now()
 	dayStart := utcDayStart(now)
@@ -307,20 +503,21 @@ func (s *Service) checkRelayEgressQuota(ctx context.Context, q db.Querier, orgID
 	// organization near the Age boundary; Go performs the exact comparison.
 	sqlCutoff := now.Add(-quotas.Age).Add(-time.Second)
 
-	createTime, used, err := s.readRelayEgressUsage(ctx, q, orgID, now, dayStart, sqlCutoff, quotas.Age)
+	createTime, dbAndPending, err := s.readRelayEgressUsage(ctx, q, orgID, now, dayStart, sqlCutoff, quotas.Age)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	if now.Sub(createTime) >= quotas.Age {
-		return -1, nil
+		return nil, nil
 	}
-	if used >= quotas.DailyRelayEgressBytes {
+	used, ok := s.relayEgress.syncAndCheck(orgID, dayStart, quotas.DailyRelayEgressBytes, dbAndPending)
+	if !ok {
 		s.Logger.WarnContext(ctx, "relay_egress_quota_exceeded",
 			slog.String("organization_id", orgID),
 			slog.Int64("used_bytes", used),
 			slog.Int64("daily_limit_bytes", quotas.DailyRelayEgressBytes),
 			slog.Time("day_start", dayStart))
-		return 0, errRelayEgressQuotaExceeded()
+		return nil, errRelayEgressQuotaExceeded()
 	}
-	return quotas.DailyRelayEgressBytes - used, nil
+	return &relayEgressBudget{s: s, orgID: orgID, createTime: createTime}, nil
 }

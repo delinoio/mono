@@ -5,6 +5,8 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"strings"
 	"sync"
@@ -22,6 +24,17 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
+
+func incompressibleBytes(n int) []byte {
+	out := make([]byte, n)
+	var block [8]byte
+	for i := 0; i < n; i += sha256.Size {
+		binary.BigEndian.PutUint64(block[:], uint64(i/sha256.Size))
+		sum := sha256.Sum256(block[:])
+		copy(out[i:], sum[:])
+	}
+	return out
+}
 
 func withNewOrgQuotas(q api.NewOrgQuotas) testenv.Option {
 	return func(o *app.Options) {
@@ -281,7 +294,9 @@ func TestNewOrgRelayEgressQuotaMidStreamAndWriteFile(t *testing.T) {
 	// Part A: server-streaming Exec cuts off mid-stream when exceeding allowance.
 	org1, agent1, sandbox1 := runningSandbox(t, env)
 	key1 := env.Clients(org1.APIKey)
-	chunk := bytes.Repeat([]byte("a"), 400)
+	// Use incompressible bytes so gzip response compression does not shrink
+	// three 400-byte chunks below the 1024-byte wire egress cap.
+	chunk := incompressibleBytes(400)
 	relay1 := agent1.ConnectRelay(func(s *testenv.RelayStream, f *ownsandv1.DataFrame) {
 		req := f.GetExecRequest()
 		if req == nil {
@@ -639,5 +654,162 @@ func TestNewOrgRelayEgressQuotaConcurrentFlushConsistency(t *testing.T) {
 	case err := <-errCh:
 		t.Fatalf("concurrent flush consistency failure: %v", err)
 	default:
+	}
+}
+
+func TestNewOrgRelayEgressQuotaSharedAcrossConcurrentStreams(t *testing.T) {
+	t.Parallel()
+	quotas := api.DefaultNewOrgQuotas()
+	quotas.DailyRelayEgressBytes = 1000
+	env := testenv.New(t, withNewOrgQuotas(quotas))
+	ctx := context.Background()
+	org, agent, sandboxID := runningSandbox(t, env)
+	key := env.Clients(org.APIKey)
+
+	chunk := incompressibleBytes(600)
+	var acceptedCount atomic.Int32
+	bothAccepted := make(chan struct{})
+	var closeOnce sync.Once
+
+	relayConn := agent.ConnectRelay(func(s *testenv.RelayStream, f *ownsandv1.DataFrame) {
+		req := f.GetExecRequest()
+		if req == nil {
+			return
+		}
+		s.Send(&ownsandv1.RequestAccepted{})
+		if acceptedCount.Add(1) == 2 {
+			closeOnce.Do(func() { close(bothAccepted) })
+		}
+		<-bothAccepted
+		s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Started{Started: &ownsandv1.ExecStarted{ExecId: req.GetExecId()}}})
+		s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Offset: 0, Data: chunk}}})
+		s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}}}})
+	})
+	relayConn.WaitFrame("supported frame kinds", func(f *ownsandv1.DataFrame) bool { return f.GetSupportedFrameKinds() != nil })
+
+	// Pre-authorize two Exec grants while usage is still 0 so both streams are
+	// admitted concurrently before either emits payload bytes.
+	req1 := newExec(org.ID, sandboxID)
+	grant1, err := authorizeExec(t, key, req1)
+	if err != nil {
+		t.Fatalf("authorize exec 1: %v", err)
+	}
+	req2 := newExec(org.ID, sandboxID)
+	grant2, err := authorizeExec(t, key, req2)
+	if err != nil {
+		t.Fatalf("authorize exec 2: %v", err)
+	}
+
+	type result struct {
+		stdoutChunks int
+		err          error
+	}
+	results := make([]result, 2)
+	var wg sync.WaitGroup
+	runStream := func(idx int, req *ownsandv1.ExecRequest, grantID string) {
+		defer wg.Done()
+		stream, err := env.ClientsWith(org.APIKey, grantHeader(grantID)).Relay.Exec(ctx, connect.NewRequest(req))
+		if err != nil {
+			results[idx] = result{err: err}
+			return
+		}
+		events, err := collectExec(t, stream)
+		chunks := 0
+		for _, ev := range events {
+			if ev.GetStdout() != nil {
+				chunks++
+			}
+		}
+		results[idx] = result{stdoutChunks: chunks, err: err}
+	}
+	wg.Add(2)
+	go runStream(0, req1, grant1.GetGrantId())
+	go runStream(1, req2, grant2.GetGrantId())
+	wg.Wait()
+
+	totalChunks := results[0].stdoutChunks + results[1].stdoutChunks
+	if totalChunks != 1 {
+		t.Fatalf("total stdout chunks across 2 concurrent streams = %d (results=%+v), want 1 so combined egress stays within 1000-byte cap", totalChunks, results)
+	}
+	quotaErrs := 0
+	for i, r := range results {
+		if r.err != nil {
+			assertQuotaExhausted(t, "concurrent stream quota cutoff", r.err)
+			quotaErrs++
+		} else if r.stdoutChunks != 1 {
+			t.Fatalf("stream %d succeeded with %d stdout chunks, want 1", i, r.stdoutChunks)
+		}
+	}
+	if quotaErrs != 1 {
+		t.Fatalf("quota-exhausted streams = %d (results=%+v), want 1", quotaErrs, results)
+	}
+}
+
+func TestNewOrgRelayEgressQuotaSharedAcrossConcurrentWriteFiles(t *testing.T) {
+	t.Parallel()
+	quotas := api.DefaultNewOrgQuotas()
+	quotas.DailyRelayEgressBytes = 1000
+	env := testenv.New(t, withNewOrgQuotas(quotas))
+	ctx := context.Background()
+	org, agent, sandboxID := runningSandbox(t, env)
+	key := env.Clients(org.APIKey)
+
+	var agentWrites atomic.Int32
+	relayConn := agent.ConnectRelay(func(s *testenv.RelayStream, f *ownsandv1.DataFrame) {
+		if wr := f.GetFileWriteChunk(); wr != nil {
+			agentWrites.Add(1)
+			s.Send(&ownsandv1.WriteFileResponse{WriteId: wr.GetWriteId(), Offset: wr.GetOffset(), Length: int64(len(wr.GetData()))})
+		}
+	})
+	relayConn.WaitFrame("supported frame kinds", func(f *ownsandv1.DataFrame) bool { return f.GetSupportedFrameKinds() != nil })
+
+	// Pre-authorize four 600-byte WriteFile grants while usage is 0, then fire
+	// them concurrently. Exactly one must fit in the 1000-byte shared budget.
+	const n = 4
+	reqs := make([]*ownsandv1.WriteFileRequest, n)
+	grants := make([]string, n)
+	for i := range n {
+		writeID, _ := uuidv7.NewString()
+		salt, _ := relaybinding.NewSalt()
+		reqs[i] = &ownsandv1.WriteFileRequest{
+			OrganizationId: org.ID,
+			SandboxId:      sandboxID,
+			WriteId:        writeID,
+			Path:           "/tmp/shared.bin",
+			Data:           bytes.Repeat([]byte("w"), 600),
+			BindingSalt:    salt,
+		}
+		grants[i] = authorize(t, key, org.ID, sandboxID, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE, writeID, relaybinding.WriteFileDigest(reqs[i]))
+	}
+
+	start := make(chan struct{})
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			_, errs[idx] = env.ClientsWith(org.APIKey, grantHeader(grants[idx])).Relay.WriteFile(ctx, connect.NewRequest(reqs[idx]))
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	succeeded := 0
+	quotaErrs := 0
+	for _, err := range errs {
+		if err == nil {
+			succeeded++
+			continue
+		}
+		assertQuotaExhausted(t, "concurrent WriteFile quota rejection", err)
+		quotaErrs++
+	}
+	if succeeded != 1 || quotaErrs != n-1 {
+		t.Fatalf("concurrent WriteFile outcomes: succeeded=%d quotaErrs=%d errs=%v, want succeeded=1 quotaErrs=%d", succeeded, quotaErrs, errs, n-1)
+	}
+	if got := agentWrites.Load(); got != 1 {
+		t.Fatalf("agent received %d WriteFile frames, want 1", got)
 	}
 }

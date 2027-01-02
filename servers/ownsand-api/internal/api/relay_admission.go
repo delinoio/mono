@@ -38,11 +38,10 @@ type relayCall struct {
 	start     time.Time
 	frames    int
 	bytes     int64
-	// egressAllowance is the positive remaining UTC-day relay egress byte
-	// allowance for a new organization sampled at stream admission. Values <= 0
-	// mean unlimited (-1 for established organizations or disabled quotas; 0
-	// for zero-value calls constructed directly in internal unit tests).
-	egressAllowance int64
+	// egressBudget is the shared organization-wide UTC-day relay egress quota
+	// handle for a new organization, or nil when the organization is
+	// established or the quota is disabled.
+	egressBudget *relayEgressBudget
 }
 
 // relayGate is the state that the relay request gate hands to the handler of
@@ -295,7 +294,7 @@ func (p *DataPlane) open(ctx context.Context, procedure string, header http.Head
 	if err := p.S.checkBilling(ctx, p.S.DB.Pool, g.OrgID, restrictWhenSuspended); err != nil {
 		return nil, err
 	}
-	allowance, err := p.S.checkRelayEgressQuota(ctx, p.S.DB.Pool, g.OrgID)
+	budget, err := p.S.checkRelayEgressQuota(ctx, p.S.DB.Pool, g.OrgID)
 	if err != nil {
 		return nil, err
 	}
@@ -331,7 +330,7 @@ func (p *DataPlane) open(ctx context.Context, procedure string, header http.Head
 			return err
 		}
 		var qerr error
-		allowance, qerr = p.S.checkRelayEgressQuota(ctx, p.S.DB.Pool, g.OrgID)
+		budget, qerr = p.S.checkRelayEgressQuota(ctx, p.S.DB.Pool, g.OrgID)
 		return qerr
 	}))
 	if errors.Is(err, relay.ErrTooManyStreams) {
@@ -355,7 +354,7 @@ func (p *DataPlane) open(ctx context.Context, procedure string, header http.Head
 		}
 		return nil, errUnavailable("the relay connection closed")
 	}
-	return &relayCall{procedure: procedure, grant: g, stream: s, start: time.Now(), egressAllowance: allowance}, nil
+	return &relayCall{procedure: procedure, grant: g, stream: s, start: time.Now(), egressBudget: budget}, nil
 }
 
 // admissionContextError maps the end of the RPC context during relay

@@ -123,6 +123,17 @@ func (s *Service) recordUsage(orgID string, meter ownsandv1.BillingMeter, quanti
 	}
 }
 
+// recordRelayEgress records relay egress bytes in the shared new-organization
+// egress tracker before forwarding them to s.Usage, preserving the tracker's
+// invariant that local writes are reflected in recorded before Usage.Add.
+func (s *Service) recordRelayEgress(orgID string, quantity int64) {
+	now := s.now()
+	s.relayEgress.recordIfTracked(orgID, now, quantity)
+	if s.Usage != nil {
+		s.Usage.Add(orgID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, now, quantity)
+	}
+}
+
 // meterInterceptor counts each billed RPC that ends with an OK status once
 // for its organization, in the class of the billing classification. It runs
 // inside the logging interceptor, whose RPC fields carry the principal that
@@ -377,7 +388,7 @@ func (w *egressWriter) Write(p []byte) (int, error) {
 	n, err := w.ResponseWriter.Write(p)
 	if n > 0 {
 		if org := w.meter.org.Load(); org != nil {
-			w.meter.s.recordUsage(*org, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, int64(n))
+			w.meter.s.recordRelayEgress(*org, int64(n))
 		}
 	}
 	// Keep the call count after the byte count, so the bytes of the final
