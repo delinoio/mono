@@ -388,6 +388,8 @@
   "accounts.thisIsMyOwnAccount": "This is my own account, and the provider's terms allow this use",
   "accounts.anAccountWithThisName": "An account with this name already exists. Choose a new name.",
   "accounts.anAccountWithThisNameReconnect": "An account with this name already exists. Choose a new name, or close this form and use “Reconnect” to replace its key.",
+  "accounts.nameLimit": "At most 512 bytes in UTF-8. Characters such as accented letters or emoji use more than one byte.",
+  "accounts.nameTooLong": "{field} is too long. Use at most 512 bytes in UTF-8. Characters such as accented letters or emoji use more than one byte.",
   "accounts.enterANewKeyFor": "Enter a new {serviceName} key for {account}. The pool and the plan stay the same.",
   "accounts.chooseYourSubscription": "Choose your subscription",
   "accounts.servicesUnavailable": "Services unavailable",

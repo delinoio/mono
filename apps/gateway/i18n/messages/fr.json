@@ -387,6 +387,8 @@
   "accounts.thisIsMyOwnAccount": "Il s’agit de mon propre compte et les conditions du fournisseur autorisent cet usage",
   "accounts.anAccountWithThisName": "Un compte portant ce nom existe déjà. Choisissez un autre nom.",
   "accounts.anAccountWithThisNameReconnect": "Un compte portant ce nom existe déjà. Choisissez un autre nom, ou fermez ce formulaire et utilisez « Reconnecter » pour remplacer sa clé.",
+  "accounts.nameLimit": "512 octets au maximum en UTF-8. Les caractères tels que les lettres accentuées ou les émojis occupent plusieurs octets.",
+  "accounts.nameTooLong": "Le champ {field} est trop long. Utilisez un nom de 512 octets au maximum en UTF-8. Les caractères tels que les lettres accentuées ou les émojis occupent plusieurs octets.",
   "accounts.enterANewKeyFor": "Saisissez une nouvelle clé {serviceName} pour {account}. Le pool et le forfait restent les mêmes.",
   "accounts.chooseYourSubscription": "Choisissez votre abonnement",
   "accounts.servicesUnavailable": "Services indisponibles",

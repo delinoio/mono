@@ -387,6 +387,8 @@
   "accounts.thisIsMyOwnAccount": "Esta es mi propia cuenta y los términos del proveedor permiten este uso",
   "accounts.anAccountWithThisName": "Ya existe una cuenta con este nombre. Elija otro nombre.",
   "accounts.anAccountWithThisNameReconnect": "Ya existe una cuenta con este nombre. Elija otro nombre o cierre este formulario y use “Volver a conectar” para reemplazar su clave.",
+  "accounts.nameLimit": "Máximo 512 bytes en UTF-8. Los caracteres como las letras con tilde o los emojis ocupan más de un byte.",
+  "accounts.nameTooLong": "{field} es demasiado largo. Use un nombre de 512 bytes como máximo en UTF-8. Los caracteres como las letras con tilde o los emojis ocupan más de un byte.",
   "accounts.enterANewKeyFor": "Introduzca una nueva clave de {serviceName} para {account}. El grupo y el plan no cambian.",
   "accounts.chooseYourSubscription": "Elija su suscripción",
   "accounts.servicesUnavailable": "Servicios no disponibles",

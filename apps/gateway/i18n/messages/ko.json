@@ -387,6 +387,8 @@
   "accounts.thisIsMyOwnAccount": "본인 계정이며, 제공업체 약관에서 이러한 사용을 허용합니다",
   "accounts.anAccountWithThisName": "같은 이름의 계정이 있습니다. 새 이름을 선택해 주세요.",
   "accounts.anAccountWithThisNameReconnect": "같은 이름의 계정이 있습니다. 새 이름을 선택하거나, 이 양식을 닫고 “다시 연결”을 사용해 키를 교체해 주세요.",
+  "accounts.nameLimit": "UTF-8 기준 최대 512바이트입니다. 한글이나 이모지 같은 문자는 2바이트 이상을 차지합니다.",
+  "accounts.nameTooLong": "{field}이 너무 깁니다. UTF-8 기준 최대 512바이트를 사용해 주세요. 한글이나 이모지 같은 문자는 2바이트 이상을 차지합니다.",
   "accounts.enterANewKeyFor": "{account}에 사용할 새 {serviceName} 키를 입력해 주세요. 풀과 요금제는 그대로 유지됩니다.",
   "accounts.chooseYourSubscription": "구독 선택",
   "accounts.servicesUnavailable": "서비스를 사용할 수 없음",
