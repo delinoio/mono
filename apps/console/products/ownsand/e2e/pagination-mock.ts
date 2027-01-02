@@ -82,6 +82,7 @@ import { revokeCollisionTransport } from "../src/mock/revoke-collision-fixture.t
 import {
   DEVICE_METER_FIXTURE,
   withEmptyVcpuMeter,
+  withSmallNonzeroMeter,
 } from "./device-meter-fixture.ts";
 import { organizationUuidTransport } from "./organization-uuid-fixture.ts";
 import {
@@ -874,8 +875,15 @@ export function createMockTransport(): Transport {
   return {
     ...base,
     async unary(method, signal, timeout, header, input, contextValues) {
+      const meterMode = sessionStorage.getItem(DEVICE_METER_FIXTURE);
+      const meterTransform =
+        meterMode === "empty-vcpu"
+          ? withEmptyVcpuMeter
+          : meterMode === "small-nonzero"
+            ? withSmallNonzeroMeter
+            : undefined;
       if (
-        sessionStorage.getItem(DEVICE_METER_FIXTURE) === "empty-vcpu" &&
+        meterTransform !== undefined &&
         (method.name === "GetDevice" || method.name === "ListDevices")
       ) {
         const response = await base.unary(
@@ -893,7 +901,7 @@ export function createMockTransport(): Transport {
             ...response,
             message: {
               ...response.message,
-              device: withEmptyVcpuMeter(device),
+              device: meterTransform(device),
             },
           } as typeof response;
         }
@@ -904,7 +912,7 @@ export function createMockTransport(): Transport {
             ...response.message,
             devices: devices.map((device) =>
               device.deviceId === MOCK_IDS.buildBox
-                ? withEmptyVcpuMeter(device)
+                ? meterTransform(device)
                 : device,
             ),
           },
