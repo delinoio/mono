@@ -390,6 +390,8 @@
   "accounts.enterANewKeyFor": "请为 {account} 输入新的 {serviceName} 密钥。账号池和套餐保持不变。",
   "accounts.chooseYourSubscription": "选择您的订阅",
   "accounts.servicesUnavailable": "服务不可用",
+  "accounts.noSupportedServices": "没有可用的受支持服务",
+  "accounts.noSupportedServicesHelp": "没有可连接的受支持服务。",
   "accounts.loadingServices": "正在加载服务…",
   "accounts.retry": "重试",
   "accounts.createAKeyAt": "在 {name} 创建密钥",
