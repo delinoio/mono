@@ -1025,7 +1025,8 @@ test("Estimate cost copies the Playground alias and prompt, not its token", asyn
 
   const estimate = within(screen.getByRole("dialog"));
   expect(
-    (estimate.getByLabelText("Model alias") as HTMLInputElement).value,
+    (estimate.getByLabelText("Model alias (optional)") as HTMLInputElement)
+      .value,
   ).toBe("coding-primary");
   expect((estimate.getByLabelText("Input") as HTMLTextAreaElement).value).toBe(
     "Explain this example",
