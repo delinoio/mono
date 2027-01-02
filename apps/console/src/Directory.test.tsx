@@ -1467,6 +1467,103 @@ test.each([
   expect(acceptInvitation).toHaveBeenCalledTimes(2);
 });
 
+test("announces an offline queued acceptance through reconnect", async () => {
+  const accepted: unknown[] = [];
+  let rejectAcceptance!: (error: Error) => void;
+  mount(`/invite/${invitationId}`, {
+    acceptOrganizationInvitation: (request) => {
+      accepted.push(request);
+      return new Promise((_resolve, reject) => {
+        rejectAcceptance = reject;
+      });
+    },
+  });
+
+  const accept = await screen.findByRole<HTMLButtonElement>("button", {
+    name: messages.accept,
+  });
+  await act(async () => onlineManager.setOnline(false));
+  await act(async () => {
+    accept.focus();
+    expect(document.activeElement).toBe(accept);
+    // A click event is what Enter produces on a native button.
+    fireEvent.keyDown(accept, { key: "Enter" });
+    fireEvent.click(accept);
+  });
+
+  const queued = await screen.findByRole<HTMLButtonElement>("button", {
+    name: messages.accept,
+  });
+  expect(queued.getAttribute("aria-busy")).toBe("true");
+  expect(queued.getAttribute("aria-disabled")).toBe("true");
+  expect(queued.hasAttribute("disabled")).toBe(false);
+  expect(document.activeElement).toBe(queued);
+  expect(accepted).toStrictEqual([]);
+  expect(
+    screen.getByText(messages.changeQueuedOffline).closest('[role="status"]'),
+  ).toBeTruthy();
+
+  await act(async () => onlineManager.setOnline(true));
+  await waitFor(() => expect(accepted).toHaveLength(1));
+  const sending = await screen.findByRole<HTMLButtonElement>("button", {
+    name: messages.accept,
+  });
+  expect(sending.getAttribute("aria-busy")).toBe("true");
+  expect(sending.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(sending);
+  expect(screen.queryByText(messages.changeQueuedOffline)).toBeNull();
+  expect(
+    screen.getByText(messages.inviteAccepting).closest('[role="status"]'),
+  ).toBeTruthy();
+
+  await act(async () =>
+    rejectAcceptance(new ConnectError("internal failure", Code.Internal)),
+  );
+  expect(
+    (await screen.findByText(messages.failed)).closest('[role="alert"]'),
+  ).toBeTruthy();
+  const restored = screen.getByRole<HTMLButtonElement>("button", {
+    name: messages.accept,
+  });
+  expect(restored.getAttribute("aria-busy")).toBeNull();
+  expect(restored.getAttribute("aria-disabled")).toBeNull();
+  expect(restored.disabled).toBe(false);
+  expect(document.activeElement).toBe(restored);
+  expect(screen.queryByText(messages.inviteAccepting)).toBeNull();
+});
+
+test("discards a queued offline invitation acceptance when cancelled", async () => {
+  const accepted: unknown[] = [];
+  mount(`/invite/${invitationId}`, {
+    acceptOrganizationInvitation: (request) => {
+      accepted.push(request);
+      return { organization: team };
+    },
+  });
+
+  const accept = await screen.findByRole("button", { name: messages.accept });
+  await act(async () => onlineManager.setOnline(false));
+  await act(async () => {
+    fireEvent.click(accept);
+  });
+  expect(await screen.findByText(messages.changeQueuedOffline)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: messages.cancel }));
+
+  await waitFor(() =>
+    expect(screen.queryByText(messages.changeQueuedOffline)).toBeNull(),
+  );
+  const restored = screen.getByRole<HTMLButtonElement>("button", {
+    name: messages.accept,
+  });
+  expect(restored.getAttribute("aria-busy")).toBeNull();
+  expect(restored.getAttribute("aria-disabled")).toBeNull();
+  expect(screen.queryByText(messages.failed)).toBeNull();
+
+  await act(async () => onlineManager.setOnline(true));
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(accepted).toStrictEqual([]);
+});
+
 test("shows a general invitation error while account deletion is in progress", async () => {
   mount(`/invite/${invitationId}`, {
     acceptOrganizationInvitation: () => {

@@ -146,6 +146,7 @@
   "inviteConsent": "Se você aceitar, sua conta se tornará membro da organização. Você pode sair de organizações de equipe a qualquer momento nas Configurações.",
   "inviteVerifyPrimaryEmail": "Verifique seu endereço de e-mail principal e tente aceitar o convite novamente.",
   "inviteUnavailable": "Este convite não está disponível. Ele pode ter expirado ou já ter sido usado. Volte às suas organizações ou solicite um novo convite.",
+  "inviteAccepting": "Aceitando o convite…",
   "signInTitle": "Entrar no Delino Console",
   "signInSubtitle": "Acesse em um só lugar suas organizações, OwnSand, SandRun, SandCrew, SandFlow e Gateway Cloud.",
   "sessionEnded": "Sua sessão foi encerrada. Entre novamente para continuar.",
