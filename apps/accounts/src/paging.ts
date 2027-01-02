@@ -68,6 +68,12 @@ export interface AllPages<Item> {
    */
   updatedAt: number;
   /**
+   * When the loaded page that supplied each item key last loaded, in
+   * milliseconds since the epoch. An unloaded item key is absent. Loading a
+   * later page does not advance the time of items from earlier pages.
+   */
+  itemUpdatedAt: ReadonlyMap<string, number>;
+  /**
    * The first request failed, so no item has loaded. Retrying it reads the
    * list again from the first page.
    */
@@ -206,6 +212,10 @@ function canRefetchListOnLifecycle(
 // cannot outlive that entry or appear in a different list.
 const recoveryPages = new WeakMap<ListQuery, InfiniteData<unknown>>();
 
+// Keep read times for as long as the cache or a recovery snapshot holds the
+// page. Adding a timestamp to the response would break structural sharing.
+const pageReadTimes = new WeakMap<object, number>();
+
 function keepRecoveryPages<Page>(
   cache: QueryCache,
   query: ListQuery,
@@ -297,6 +307,28 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   );
   const query = useInfiniteQuery({
     ...listOptions,
+    queryFn: async (context) => {
+      const page = await listOptions.queryFn(context);
+      pageReadTimes.set(page, Date.now());
+      return page;
+    },
+    structuralSharing: (previous, incoming) => {
+      const shared = listOptions.structuralSharing(
+        previous,
+        incoming,
+      ) as InfiniteData<MessageShape<O>>;
+      // Connect can reuse an identical page or share only some of its rows.
+      // Transfer the response time to the page actually kept by the cache.
+      // A continuation carries earlier pages through with their original times.
+      const { pages } = incoming as InfiniteData<MessageShape<O>>;
+      shared.pages.forEach((page, index) => {
+        const response = pages[index]!;
+        if (page === response) return;
+        const time = pageReadTimes.get(response);
+        if (time !== undefined) pageReadTimes.set(page, time);
+      });
+      return shared;
+    },
     enabled: options?.enabled === undefined ? enabled : enabledWhenReady,
     ...(options?.staleTime !== undefined
       ? { staleTime: options.staleTime }
@@ -331,8 +363,8 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   // start after render, so the continuation call must preserve that fetch.
   // A fast response can update the data without a render in the fetching state.
   // A refresh that cancels an active continuation can also settle with a page
-  // identical to the cached one. Structural sharing then keeps `data` and every
-  // other input unchanged, so `dataUpdatedAt` reruns the effect to resume the
+  // identical to the cached one. If structural sharing keeps `data` and every
+  // other input unchanged, `dataUpdatedAt` reruns the effect to resume the
   // continuation from the token that the refresh returned. Failures set
   // `isRefetchError` or `isFetchNextPageError`, which stop the loop, so this
   // input cannot start a retry loop.
@@ -366,17 +398,21 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   const shown = recovery ?? data;
   const seen = new Set<string>();
   const items: Item[] = [];
+  const itemTimes = new Map<string, number>();
   for (const page of shown?.pages ?? []) {
+    const pageTime = pageReadTimes.get(page) ?? 0;
     for (const item of read(page).items) {
       const id = itemKey(item);
       if (!seen.has(id)) {
         seen.add(id);
         items.push(item);
+        itemTimes.set(id, pageTime);
       }
     }
   }
   return {
     items,
+    itemUpdatedAt: itemTimes,
     // A recovery still shows the rows of the failed chain, whose end the
     // server has not reported.
     isExhausted:

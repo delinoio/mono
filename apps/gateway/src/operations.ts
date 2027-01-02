@@ -104,10 +104,14 @@ function renderedLabel(label: string): string {
  * such as the `Default` workspace of every team or names that differ only in
  * whitespace, also name their team, and their ID if the team does not tell
  * them apart. A label that still repeats after its ID is added, such as a
- * workspace or team name that matches it, gets a further disambiguator until
- * each workspace has its own rendered label.
+ * workspace or team name that matches it, or a workspace that matches a
+ * reserved option label such as the unselected prompt, gets a further
+ * disambiguator until every option has its own rendered label.
  */
-export function workspaceLabels(directory: Directory) {
+export function workspaceLabels(
+  directory: Directory,
+  reservedLabels: readonly string[] = [],
+) {
   const workspaces = directory.Workspaces ?? [];
   const count = (values: string[]) =>
     values.reduce(
@@ -126,7 +130,10 @@ export function workspaceLabels(directory: Directory) {
     named: false,
   }));
   for (;;) {
-    const labels = count(labeled.map((item) => renderedLabel(item.label)));
+    const labels = count([
+      ...labeled.map((item) => renderedLabel(item.label)),
+      ...reservedLabels.map(renderedLabel),
+    ]);
     const repeated = labeled.filter(
       (item) => labels.get(renderedLabel(item.label))! > 1,
     );

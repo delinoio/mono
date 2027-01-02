@@ -390,6 +390,8 @@
   "accounts.enterANewKeyFor": "Saisissez une nouvelle clé {serviceName} pour {account}. Le pool et le forfait restent les mêmes.",
   "accounts.chooseYourSubscription": "Choisissez votre abonnement",
   "accounts.servicesUnavailable": "Services indisponibles",
+  "accounts.noSupportedServices": "Aucun service pris en charge disponible",
+  "accounts.noSupportedServicesHelp": "Aucun service pris en charge n’est disponible pour la connexion.",
   "accounts.loadingServices": "Chargement des services…",
   "accounts.retry": "Réessayer",
   "accounts.createAKeyAt": "Créer une clé chez {name}",

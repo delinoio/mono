@@ -391,6 +391,8 @@
   "accounts.enterANewKeyFor": "Enter a new {serviceName} key for {account}. The pool and the plan stay the same.",
   "accounts.chooseYourSubscription": "Choose your subscription",
   "accounts.servicesUnavailable": "Services unavailable",
+  "accounts.noSupportedServices": "No supported services available",
+  "accounts.noSupportedServicesHelp": "No supported service is available to connect.",
   "accounts.loadingServices": "Loading services…",
   "accounts.retry": "Retry",
   "accounts.createAKeyAt": "Create a key at {name}",

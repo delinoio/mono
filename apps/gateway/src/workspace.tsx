@@ -599,6 +599,9 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
 
   const directory = snapshot?.directory;
   const workspace = snapshot?.session.Workspace ?? "";
+  // Reserve the prompt label even while the prompt is hidden, so a workspace
+  // with that name never looks like the unselected state when it is closed.
+  const workspacePrompt = t("workspace.selectAWorkspace");
   const listedAccounts =
     page === "Accounts" && snapshot
       ? asRecord(snapshot.data).Accounts
@@ -608,7 +611,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
   // while the directory has no workspace for them.
   const workspaceUnavailable = method !== "identity.list" && !workspace;
   const permissions = directory?.Permissions?.[workspace] ?? [];
-  const labels = directory && workspaceLabels(directory);
+  const labels = directory && workspaceLabels(directory, [workspacePrompt]);
   const noWorkspace =
     !loading &&
     !problem &&
@@ -630,7 +633,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
         ? ""
         : noWorkspace
           ? selectionLost
-            ? t("workspace.selectAWorkspace")
+            ? workspacePrompt
             : t("workspace.noWorkspaceSelectedOpenAccess")
           : snapshot?.updated
             ? t("workspace.updatedAt", {
@@ -664,7 +667,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
       >
         {selectionLost && (
           <option value="" disabled>
-            {t("workspace.selectAWorkspace")}
+            {workspacePrompt}
           </option>
         )}
         {directory?.Workspaces?.map((w) => (
@@ -856,7 +859,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
                 </div>
                 {selectionLost ? (
                   <EmptyState
-                    title={t("workspace.selectAWorkspace")}
+                    title={workspacePrompt}
                     description={t("workspace.selectedWorkspaceUnavailable")}
                   />
                 ) : (

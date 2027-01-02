@@ -390,6 +390,8 @@
   "accounts.enterANewKeyFor": "Informe uma nova chave de {serviceName} para {account}. O pool e o plano continuam os mesmos.",
   "accounts.chooseYourSubscription": "Escolha sua assinatura",
   "accounts.servicesUnavailable": "Serviços indisponíveis",
+  "accounts.noSupportedServices": "Nenhum serviço compatível disponível",
+  "accounts.noSupportedServicesHelp": "Nenhum serviço compatível está disponível para conexão.",
   "accounts.loadingServices": "Carregando serviços…",
   "accounts.retry": "Tentar novamente",
   "accounts.createAKeyAt": "Criar uma chave em {name}",
