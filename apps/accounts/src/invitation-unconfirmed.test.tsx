@@ -137,7 +137,8 @@ test("names the submitted address after an unconfirmed send and unlocks the draf
   const send = screen.getByRole<HTMLButtonElement>("button", {
     name: "Send invitation",
   });
-  expect(send.disabled).toBe(true);
+  expect(send.disabled).toBe(false);
+  expect(send.getAttribute("aria-disabled")).toBe("true");
   const field = screen.getByRole<HTMLInputElement>("textbox", {
     name: "Email",
   });
@@ -149,6 +150,7 @@ test("names the submitted address after an unconfirmed send and unlocks the draf
   expect(field.value).toBe(submittedDraft);
   expect(field.disabled).toBe(false);
   expect(send.disabled).toBe(false);
+  expect(send.getAttribute("aria-disabled")).toBeNull();
   await typeEmail(draft);
   expect(field.value).toBe(draft);
   expect(dialogAlert()).toBe(unconfirmedNotice(submitted));
@@ -167,6 +169,123 @@ test("names the submitted address after an unconfirmed send and unlocks the draf
     ).toBeTruthy();
   }
 });
+
+const TABBABLE_SELECTOR = [
+  "a[href]",
+  "button",
+  "input:not([type='hidden'])",
+  "select",
+  "textarea",
+  "summary",
+  "[tabindex]",
+].join(",");
+
+function tabbableElements() {
+  return Array.from(
+    document.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR),
+  ).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.hasAttribute("disabled") &&
+      !element.closest("[hidden], [inert], [aria-hidden='true']"),
+  );
+}
+
+async function pressTab() {
+  const before = document.activeElement;
+  await act(async () => {
+    fireEvent.keyDown(before ?? document.body, { key: "Tab" });
+  });
+  const after = document.activeElement;
+  if (after !== before) return after;
+  const elements = tabbableElements();
+  const index = before instanceof HTMLElement ? elements.indexOf(before) : -1;
+  const next = elements[(index + 1) % elements.length] ?? document.body;
+  await act(async () => {
+    next.focus();
+  });
+  return next;
+}
+
+/** A browser moves focus to the page body when a focused control becomes disabled. */
+async function dropFocusWhenDisabled(element: HTMLElement) {
+  if (!("disabled" in element) || !(element as HTMLButtonElement).disabled) {
+    return;
+  }
+  await act(async () => {
+    const other = document.createElement("button");
+    document.body.append(other);
+    other.focus();
+    other.remove();
+  });
+}
+
+test.each([
+  ["the Send invitation button", "button"],
+  ["Enter in the Email field", "email"],
+] as const)(
+  "keeps keyboard focus inside the invitation dialog after an unconfirmed send submitted with %s",
+  async (_name, submittedWith) => {
+    const api = createFakeApi();
+    await openMembers(api);
+    const held = deferrals.deferNextCall(api, "CreateInvitation");
+    api.nextInvitationFault = unavailable();
+    const submitter = "focus@example.test";
+
+    await click(screen.getByRole("button", { name: "Invite by email" }));
+    const dialog = screen.getByRole("dialog", { name: "Invite by email" });
+    const email = within(dialog).getByRole<HTMLInputElement>("textbox", {
+      name: "Email",
+    });
+    const role = within(dialog).getByRole("combobox", { name: "Role" });
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    const send = within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: "Send invitation",
+    });
+    await typeEmail(submitter);
+
+    if (submittedWith === "button") {
+      expect(document.activeElement).toBe(email);
+      expect(await pressTab()).toBe(role);
+      expect(await pressTab()).toBe(cancel);
+      expect(await pressTab()).toBe(send);
+      await act(async () => {
+        fireEvent.keyDown(send, { key: "Enter" });
+        fireEvent.click(send);
+      });
+    } else {
+      expect(document.activeElement).toBe(email);
+      await act(async () => {
+        fireEvent.keyDown(email, { key: "Enter" });
+        fireEvent.submit(email.form!);
+      });
+    }
+    await settle();
+    expect(
+      api.calls.filter(({ method }) => method === "CreateInvitation"),
+    ).toHaveLength(1);
+    expect(send.disabled).toBe(false);
+    expect(send.getAttribute("aria-disabled")).toBe("true");
+    await dropFocusWhenDisabled(email);
+    await dropFocusWhenDisabled(send);
+
+    held.release();
+    await settle(60);
+    expect(dialogAlert()).toContain(unconfirmedNotice(submitter));
+    expect(send.disabled).toBe(false);
+    expect(send.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(send);
+
+    for (let index = 0; index < 8; index += 1) {
+      await pressTab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).not.toBe(document.body);
+    }
+
+    await closeDialog();
+    expect(within(pendingList()).getByText(submitter)).toBeTruthy();
+  },
+);
 
 test("shows the pending invitation that rejects a repeated address", async () => {
   const api = createFakeApi();

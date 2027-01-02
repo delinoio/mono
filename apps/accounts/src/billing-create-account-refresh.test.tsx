@@ -235,7 +235,8 @@ describe("billing account creation", () => {
         expect(calls(api, "CreateBillingAccount")).toEqual([
           expect.objectContaining({ name: "New account" }),
         ]);
-        expect(create.disabled).toBe(true);
+        expect(create.disabled).toBe(false);
+        expect(create.getAttribute("aria-disabled")).toBe("true");
         expect(input.readOnly).toBe(true);
         expect(input.value).toBe("New account");
 
