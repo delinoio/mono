@@ -440,17 +440,20 @@ function SubscriptionCard() {
   const canCancel = canPay && current && sub?.cancelAtPeriodEnd === false;
   const cancelOpen = canCancel && canceling;
   if (canceling && !cancelOpen) setCanceling(false);
-  const paidPeriodEndMs =
-    current &&
-    sub?.currentPeriodEnd !== undefined &&
-    (status === SubscriptionStatus.PAST_DUE || sub?.cancelAtPeriodEnd === true)
+  const periodEndMs =
+    current && sub?.currentPeriodEnd !== undefined
       ? timestampMs(sub.currentPeriodEnd)
       : undefined;
-  // A scheduled cancellation stays stored as ACTIVE until the server records
-  // the cancellation event, but billing stops counting it as active at the
-  // period end. Show that effective end and disable resuming it.
-  const { ended: paidPeriodEnded, recheck: recheckPaidPeriodEnd } =
-    usePaidPeriodEnded(paidPeriodEndMs);
+  // An elapsed recorded period stays historical even while the stored status
+  // is ACTIVE and the next period update is still pending. A scheduled
+  // cancellation also stays stored as ACTIVE until the server records the
+  // cancellation event, but billing stops counting it as active at the period
+  // end.
+  const { ended: periodEnded, recheck: recheckPeriodEnd } =
+    usePaidPeriodEnded(periodEndMs);
+  const paidPeriodEnded =
+    periodEnded &&
+    (status === SubscriptionStatus.PAST_DUE || sub?.cancelAtPeriodEnd === true);
 
   // End the checkout lifetime as soon as a committed view loses payment
   // access, changes accounts, or unmounts. Keep the guard in the scope so
@@ -599,7 +602,7 @@ function SubscriptionCard() {
         <>
           <p>
             {t(
-              paidPeriodEnded
+              periodEnded
                 ? "subscription.paidPeriodEndedOn"
                 : sub.cancelAtPeriodEnd
                   ? "subscription.endsOn"
@@ -649,7 +652,7 @@ function SubscriptionCard() {
               pendingAnnouncement={t("common.loading")}
               disabled={paidPeriodEnded}
               onClick={async () => {
-                if (recheckPaidPeriodEnd()) return;
+                if (recheckPeriodEnd()) return;
                 try {
                   const resumed = await resume.mutateAsync({
                     billingAccountId,
