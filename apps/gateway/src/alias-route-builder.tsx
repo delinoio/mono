@@ -174,12 +174,39 @@ const providerFields = [
   "Weight",
 ];
 
-/** An integer from a field: null when it is empty, undefined when it is not one. */
+/**
+ * An integer from a field: null when it is empty, undefined when it is not
+ * one. Check the decimal text before conversion because `Number` rounds a
+ * fraction such as `3.00000000000000001` to a whole number.
+ */
 function wholeNumber(value: string): number | null | undefined {
   const text = value.trim();
   if (!text) return null;
-  const number = Number(text);
-  return Number.isSafeInteger(number) ? number : undefined;
+  const match = /^([+-]?)(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (!match) return undefined;
+  const [, sign, integerPart, fraction = "", exponent = "0"] = match;
+  let magnitude = BigInt(`${integerPart}${fraction}`);
+  const exponentValue = Number(exponent);
+  if (!Number.isSafeInteger(exponentValue)) return undefined;
+  const scale = exponentValue - fraction.length;
+  if (scale < 0) {
+    const zeros = -scale;
+    if (zeros > integerPart.length + fraction.length) {
+      if (magnitude !== 0n) return undefined;
+    } else {
+      const divisor = 10n ** BigInt(zeros);
+      if (magnitude % divisor !== 0n) return undefined;
+      magnitude /= divisor;
+    }
+  } else if (scale > 0) {
+    if (magnitude === 0n) return 0;
+    // The largest safe integer has 16 digits.
+    if (scale > 16) return undefined;
+    magnitude *= 10n ** BigInt(scale);
+  }
+  if (magnitude > BigInt(Number.MAX_SAFE_INTEGER)) return undefined;
+  const number = Number(magnitude);
+  return sign === "-" ? -number : number;
 }
 
 /**

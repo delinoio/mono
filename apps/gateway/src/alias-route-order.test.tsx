@@ -271,3 +271,41 @@ test("a Priority that is not a whole number is not submitted", async () => {
   );
   expect(saved).toHaveLength(0);
 });
+
+test("a Priority fraction below number precision is not submitted and keeps the value", async () => {
+  const { dialog, saved } = await editLabels([route("a"), route("b")]);
+  const priority = dialog.getAllByLabelText(
+    "Priority, lower runs first (optional)",
+  )[1] as HTMLInputElement;
+  const value = "3.00000000000000001";
+  fireEvent.change(priority, { target: { value } });
+  fireEvent.click(dialog.getByRole("button", { name: "Bind alias" }));
+  expect(dialog.getByRole("alert").textContent).toBe(
+    "Enter a whole number for Priority in route 2.",
+  );
+  expect(priority.value).toBe(value);
+  expect(saved).toHaveLength(0);
+
+  // Correcting the value allows the submission.
+  fireEvent.change(priority, { target: { value: "3" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Bind alias" }));
+  await waitFor(() => expect(saved).toHaveLength(1));
+  expect((saved[0].Routes as Values[]).map((route) => route.Priority)).toEqual([
+    0, 3,
+  ]);
+});
+
+test("a Key priority fraction below number precision is not submitted and keeps the value", async () => {
+  const { dialog, saved } = await editLabels([route("a"), route("b")]);
+  const keyPriority = dialog.getAllByLabelText(
+    "Key priority, lower runs first (optional)",
+  )[1] as HTMLInputElement;
+  const value = "3.00000000000000001";
+  fireEvent.change(keyPriority, { target: { value } });
+  fireEvent.click(dialog.getByRole("button", { name: "Bind alias" }));
+  expect(dialog.getByRole("alert").textContent).toBe(
+    "Enter a whole number for Key priority in route 2.",
+  );
+  expect(keyPriority.value).toBe(value);
+  expect(saved).toHaveLength(0);
+});
