@@ -300,6 +300,7 @@ function CredentialDialog({
   const [value, setValue] = useState("");
   const [file, setFile] = useState<CredentialFile>();
   const [error, setError] = useState<MessageKey>();
+  const selectedFileId = useId();
   const fileErrorId = useId();
   // Counts file selections and resets. A file read applies only when no
   // newer selection, kind change or dismissal happened while it ran.
@@ -307,6 +308,10 @@ function CredentialDialog({
   const selected = kind !== undefined && kinds.includes(kind) ? kind : kinds[0];
   const isFile = selected === VendorCredentialKind.CODEX_AUTH_JSON;
   const fileError = file?.status === "failed" ? file.error : error;
+  const fileDescriptionIds = [
+    ...(file?.status === "ready" ? [selectedFileId] : []),
+    ...(fileError === undefined ? [] : [fileErrorId]),
+  ];
 
   const reset = () => {
     fileReads.current++;
@@ -411,7 +416,11 @@ function CredentialDialog({
             type="file"
             accept="application/json,.json"
             aria-invalid={fileError === undefined ? undefined : true}
-            aria-describedby={fileError === undefined ? undefined : fileErrorId}
+            aria-describedby={
+              fileDescriptionIds.length === 0
+                ? undefined
+                : fileDescriptionIds.join(" ")
+            }
             // Takes focus when this field replaces the kind select's focus
             // after a kind change. Focusing a file input never opens the
             // native picker.
@@ -453,7 +462,7 @@ function CredentialDialog({
             }}
           />
           {file?.status === "ready" ? (
-            <p className="muted">
+            <p id={selectedFileId} className="muted" role="status">
               {t("credentials.selectedFile", { name: file.name })}
             </p>
           ) : null}

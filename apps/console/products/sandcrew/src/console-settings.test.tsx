@@ -600,9 +600,91 @@ describe("settings", () => {
     await act(async () =>
       fireEvent.change(input, { target: { files: [file] } }),
     );
-    expect(await form.findByText("Selected: auth.json")).toBeTruthy();
+    const selectedFile = await form.findByRole("status");
+    expect(selectedFile.textContent).toBe("Selected: auth.json");
     expect(input.getAttribute("aria-invalid")).toBeNull();
-    expect(input.getAttribute("aria-describedby")).toBeNull();
+    expect(input.getAttribute("aria-describedby")).toBe(selectedFile.id);
+
+    const malformed = new File(["[1]"], "invalid.json", {
+      type: "application/json",
+    });
+    await act(async () =>
+      fireEvent.change(input, { target: { files: [malformed] } }),
+    );
+    await waitFor(() =>
+      expect(form.getByRole("status").textContent).toBe(
+        "Selected: invalid.json",
+      ),
+    );
+    const invalidSelectedFile = form.getByRole("status");
+    await click(form.getByRole("button", { name: "Save credential" }));
+    const invalidFileError = await form.findByRole("alert");
+    expect(invalidFileError.textContent).toBe("The file is not a JSON object.");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(input.getAttribute("aria-describedby")).toBe(
+      `${invalidSelectedFile.id} ${invalidFileError.id}`,
+    );
+  });
+
+  test("describes the selected auth.json after resetting the native file input", async () => {
+    const { transport, calls } = recording(createMockTransport());
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
+    await click(
+      await screen.findByRole("button", {
+        name: "Set the OpenAI Codex credential",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const form = within(dialog);
+    await choose(
+      form.getByRole("combobox", { name: "Kind" }),
+      "Codex auth.json",
+    );
+    const input = form.getByLabelText("auth.json file") as HTMLInputElement;
+
+    await click(form.getByRole("button", { name: "Save credential" }));
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(form.queryByRole("status")).toBeNull();
+    const missingFileError = document.getElementById(
+      input.getAttribute("aria-describedby") ?? "",
+    );
+    expect(missingFileError?.textContent).toBe("Choose the auth.json file.");
+
+    const file = new File(["{}"], "read.json", {
+      type: "application/json",
+    });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const read = file.arrayBuffer.bind(file);
+    file.arrayBuffer = async () => {
+      await held;
+      return read();
+    };
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [file] } });
+    });
+    await act(async () => release());
+
+    const status = await form.findByRole("status");
+    expect(status.textContent).toBe("Selected: read.json");
+    expect(form.getByText("Selected: read.json")).toBe(status);
+    expect(input.value).toBe("");
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    const describedBy = input.getAttribute("aria-describedby");
+    expect(describedBy).toBe(status.id);
+    expect(document.getElementById(describedBy ?? "")).toBe(status);
+
+    await click(form.getByRole("button", { name: "Save credential" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const writes = calls.filter((c) => c.method === "SetVendorCredential");
+    expect(writes).toHaveLength(1);
+    expect(
+      new TextDecoder().decode(
+        (writes[0]!.input as { value: Uint8Array }).value,
+      ),
+    ).toBe("{}");
   });
 
   test("drops a credential file read that ends after the dialog closes", async () => {
