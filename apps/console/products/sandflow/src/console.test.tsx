@@ -5993,6 +5993,86 @@ test("closes the compact navigation drawer for New and for a workflow", async ()
   expect(screen.getByRole("heading", { name: "Old check" })).toBeTruthy();
 });
 
+test.each([messages.edit, messages.memory])(
+  "focuses a rejected workflow save after the compact navigation drawer closes from %s",
+  async (view) => {
+    stubMatchMedia((query) => query === "(max-width: 900px)");
+    let finish: (() => void) | undefined;
+    mount(
+      <AppShellNavProvider>
+        <AppTopBar />
+        <Workflows organizationId="studio" />
+      </AppShellNavProvider>,
+      {
+        listWorkflows: () => ({ workflows: [savedWorkflow("one", "Check")] }),
+        listRunnerProfiles: () => ({
+          profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+        }),
+        listRuns: () => ({ runs: [] }),
+        listMemory: () => ({
+          memories: [{ workflowId: "one", revision: 1, markdown: "Notes" }],
+        }),
+        saveWorkflow: async () => {
+          await new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+          throw new ConnectError("invalid workflow text", Code.InvalidArgument);
+        },
+      },
+    );
+    await screen.findByRole("heading", { name: "Check" });
+    tab(messages.edit);
+    await screen.findByLabelText(messages.name);
+    enter(messages.name, "Release check");
+    const save = screen.getByRole("button", {
+      name: messages.save,
+    }) as HTMLButtonElement;
+    save.focus();
+    fireEvent.click(save);
+    await waitFor(() => expect(finish).toBeDefined());
+    await waitFor(() => expect(save.disabled).toBe(true));
+    if (view === messages.memory) tab(messages.memory);
+
+    const trigger = screen.getByRole("button", {
+      name: "Open navigation menu",
+    });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const drawer = await screen.findByRole("dialog", {
+      name: messages.workflows,
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByLabelText(messages.name).closest("[inert]"),
+      ).not.toBeNull(),
+    );
+
+    await act(async () => finish?.());
+    await screen.findByText(/invalid workflow text/);
+    const errorArea = screen
+      .getByText(/invalid workflow text/)
+      .closest("div[tabindex='-1']") as HTMLElement;
+    expect(errorArea).not.toBeNull();
+    expect(drawer.contains(document.activeElement)).toBe(true);
+
+    await act(async () => {
+      fireEvent.keyDown(drawer, { key: "Escape" });
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: messages.workflows }),
+      ).toBeNull(),
+    );
+    if (view === messages.edit) {
+      await waitFor(() => expect(document.activeElement).toBe(errorArea));
+    } else {
+      expect(document.activeElement).not.toBe(errorArea);
+      tab(messages.edit);
+      await waitFor(() => expect(document.activeElement).toBe(errorArea));
+    }
+  },
+);
+
 test("shows the heading and name field of the new workflow editor from a scrolled compact Memory view", async () => {
   stubMatchMedia((query) => query === "(max-width: 900px)");
   const markdown = Array.from(
