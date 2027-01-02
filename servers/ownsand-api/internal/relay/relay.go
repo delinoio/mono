@@ -133,6 +133,11 @@ type Conn struct {
 	sendInterrupt func() error
 	// meterWireWrites is set by SetWireWriteMeter before Run starts.
 	meterWireWrites func(send func() error, onWritten func([]WireWrite)) error
+	// wireEnvelopeSize computes the encoded wire envelope size of an outbound
+	// frame on this connection's transport (codec, compression, and envelope
+	// prefix). Stored atomically because RelayService handlers may call
+	// WireEnvelopeSize concurrently with serveRelayConn setup.
+	wireEnvelopeSize atomic.Pointer[func(*ownsandv1.DataFrame) (int64, error)]
 
 	// clk supplies monotonic readings for deadlines and wall timestamps
 	// for observers.
@@ -324,6 +329,28 @@ type WireWrite struct {
 // plus the envelope prefix. Call it before Run.
 func (c *Conn) SetWireWriteMeter(meter func(send func() error, onWritten func([]WireWrite)) error) {
 	c.meterWireWrites = meter
+}
+
+// SetWireSizeEstimator registers the transport's function for computing the
+// exact encoded wire envelope size of an outbound frame (including the outer
+// ConnectResponse wrapper, negotiated codec, response compression, and 5-byte
+// envelope prefix). Without it, WireEnvelopeSize falls back to the
+// uncompressed protobuf ConnectResponse size plus envelopePrefix.
+func (c *Conn) SetWireSizeEstimator(estimate func(*ownsandv1.DataFrame) (int64, error)) {
+	if estimate == nil {
+		c.wireEnvelopeSize.Store(nil)
+		return
+	}
+	c.wireEnvelopeSize.Store(&estimate)
+}
+
+// WireEnvelopeSize returns the encoded wire envelope size in bytes that the
+// connection transport will write for f.
+func (c *Conn) WireEnvelopeSize(f *ownsandv1.DataFrame) (int64, error) {
+	if fn := c.wireEnvelopeSize.Load(); fn != nil {
+		return (*fn)(f)
+	}
+	return int64(proto.Size(&ownsandv1.ConnectResponse{Frame: f})) + envelopePrefix, nil
 }
 
 // envelopePrefix is the size of the Connect and gRPC message envelope
@@ -945,6 +972,12 @@ func (s *Stream) Send(ctx context.Context, f *ownsandv1.DataFrame) error {
 // the send settles if the frame wrote any bytes.
 func (s *Stream) SendMetered(ctx context.Context, f *ownsandv1.DataFrame, onWritten func([]WireWrite)) error {
 	return s.sendFrame(ctx, outFrame{frame: f, onWritten: onWritten})
+}
+
+// WireEnvelopeSize returns the encoded wire envelope size in bytes that the
+// stream's relay connection transport will write for f.
+func (s *Stream) WireEnvelopeSize(f *ownsandv1.DataFrame) (int64, error) {
+	return s.conn.WireEnvelopeSize(f)
 }
 
 func (s *Stream) sendFrame(ctx context.Context, of outFrame) error {
