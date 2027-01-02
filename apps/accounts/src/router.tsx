@@ -73,7 +73,7 @@ export type Route =
   | { id: RouteId.NotFound };
 
 /** Route argument accepted by `routePath` (`section` defaults to `Overview` or `Profile`). */
-export type RouteTarget =
+type RouteTarget =
   | Exclude<Route, { id: RouteId.BillingAccount } | { id: RouteId.Account }>
   | {
       id: RouteId.Account;

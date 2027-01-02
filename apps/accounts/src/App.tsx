@@ -66,7 +66,7 @@ import {
  * Deletes a pending invitation token when the user navigates inside the app
  * away from the invitation flow. The sign-in callback is part of the flow.
  */
-export function clearInvitationOnLeave(_from: Route, to: Route): void {
+function clearInvitationOnLeave(_from: Route, to: Route): void {
   if (!isInvitationFlowRoute(to)) {
     pendingInvitation.clear();
   }
@@ -79,7 +79,7 @@ export function clearInvitationOnLeave(_from: Route, to: Route): void {
  * of a non-invitation route would otherwise keep the token for the tab's
  * lifetime.
  */
-export function clearInvitationOnStart(route: Route): void {
+function clearInvitationOnStart(route: Route): void {
   if (!isInvitationFlowRoute(route)) {
     pendingInvitation.clear();
   }
