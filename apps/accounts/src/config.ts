@@ -4,7 +4,7 @@ import { UserScope } from "@logto/react";
 /** Production origin of accounts-api. */
 export const DEFAULT_ACCOUNTS_API_ORIGIN = "https://accounts.api.delino.io";
 
-export interface SuiteAppUrls {
+interface SuiteAppUrls {
   accounts: string;
   console: string;
   ownsand: string;
@@ -59,12 +59,12 @@ export const LOGTO_ACCOUNT_SCOPES: readonly string[] = [
 ];
 
 /** Build-time environment that carries `PUBLIC_API_ORIGIN`. */
-export interface AccountsBuildEnv {
+interface AccountsBuildEnv {
   readonly PUBLIC_API_ORIGIN?: string;
 }
 
 /** Every build-time variable of the web app. All are public. */
-export interface AccountsAppBuildEnv extends AccountsBuildEnv {
+interface AccountsAppBuildEnv extends AccountsBuildEnv {
   readonly PUBLIC_LOGTO_ENDPOINT?: string;
   readonly PUBLIC_LOGTO_APP_ID?: string;
   readonly PUBLIC_PADDLE_CLIENT_TOKEN?: string;
