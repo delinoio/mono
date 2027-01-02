@@ -6995,6 +6995,52 @@ test("keeps retry available until both memory reads recover after deletion", asy
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+test("clears a deleted memory draft before the active search refresh finishes", async () => {
+  let head = { revision: 1, markdown: "Current notes" };
+  let releaseSearch: (() => void) | undefined;
+  let holdSearch = false;
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: async ({ query }) => {
+      if (query && holdSearch) {
+        holdSearch = false;
+        await new Promise<void>((resolve) => {
+          releaseSearch = resolve;
+        });
+      }
+      return { memories: query ? (head.markdown ? [head] : []) : [head] };
+    },
+    saveMemory: (request) => {
+      head = { revision: head.revision + 1, markdown: request.markdown };
+      holdSearch = true;
+      return { memory: head };
+    },
+  });
+  await screen.findByDisplayValue("Current notes");
+  enter(messages.search, "Current");
+  fireEvent.click(screen.getByRole("button", { name: messages.search }));
+  await screen.findByText("Current notes", { selector: "pre" });
+  enter("Markdown", "Unsaved draft");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: messages.delete }));
+  });
+  await act(async () => {
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: messages.delete,
+      }),
+    );
+  });
+  await waitFor(() => expect(releaseSearch).toBeDefined());
+  const editor = screen.getByLabelText("Markdown") as HTMLTextAreaElement;
+  expect(editor.value).toBe("");
+  expect(screen.queryByText(messages.changed)).toBeNull();
+  expect(screen.queryByText(messages.savedRevisionUnavailable)).toBeNull();
+  await act(async () => releaseSearch?.());
+  await screen.findByText(messages.empty);
+  expect(editor.value).toBe("");
+  expect(screen.queryByText(messages.changed)).toBeNull();
+});
+
 test("keeps the memory deletion prompt closed after its document disappears and returns", async () => {
   let head = { revision: 1, markdown: "Notes" };
   mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {

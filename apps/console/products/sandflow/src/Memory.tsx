@@ -318,6 +318,11 @@ export function MemoryPanel({
           queryKey,
           (data) => data && withRevision(data, memory),
         );
+        // Clear the confirmed draft before waiting for the active search. Its
+        // deletion marker makes an older draft stale, which would report the
+        // owner's own deletion as a concurrent edit while the search runs.
+        setUnreturnedRevision(undefined);
+        edit(undefined);
         // A deletion removes every earlier revision. Invalidation keeps the
         // data of an inactive search, which would show the deleted revisions
         // again when the owner repeats that search before its read finishes.
@@ -326,8 +331,6 @@ export function MemoryPanel({
             ...memoryQueries,
             predicate: (query) => isMemorySearch(query.queryKey),
           });
-        setUnreturnedRevision(undefined);
-        edit(undefined);
       } else if (request.markdown) {
         // The response omitted the saved revision. Keep the submitted draft
         // until a read verifies the new document.
