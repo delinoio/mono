@@ -50,6 +50,10 @@ export function InvitationPage({ configured }: { configured: boolean }) {
   );
   const signingIn = useRef(false);
   const mounted = useRef(false);
+  const acceptButtonRef = useRef<HTMLButtonElement>(null);
+  const recoveryHeadingRef = useRef<HTMLHeadingElement>(null);
+  const focusReplacedButton = useRef(false);
+  const focusRecovery = useRef(false);
 
   useLayoutEffect(() => {
     mounted.current = true;
@@ -57,6 +61,22 @@ export function InvitationPage({ configured }: { configured: boolean }) {
       mounted.current = false;
     };
   }, []);
+
+  // Another invitation replaces the button that may hold focus. Move focus to
+  // the new button after it renders, unless the user is on another control.
+  useLayoutEffect(() => {
+    if (!focusReplacedButton.current) return;
+    focusReplacedButton.current = false;
+    acceptButtonRef.current?.focus({ preventScroll: true });
+  }, [token]);
+
+  // An incomplete success replaces the acceptance button with the recovery
+  // view. Move focus to the recovery heading when the button had it.
+  useLayoutEffect(() => {
+    if (!needsRecovery || !focusRecovery.current) return;
+    focusRecovery.current = false;
+    recoveryHeadingRef.current?.focus({ preventScroll: true });
+  }, [needsRecovery]);
 
   useEffect(() => {
     if (auth.signInFailed) {
@@ -72,6 +92,8 @@ export function InvitationPage({ configured }: { configured: boolean }) {
       }
       if (next === activeToken.current) return;
 
+      focusReplacedButton.current =
+        document.activeElement === acceptButtonRef.current;
       activeToken.current = next;
       setToken(next);
       setAcceptError(undefined);
@@ -152,6 +174,8 @@ export function InvitationPage({ configured }: { configured: boolean }) {
     const billingAccountId =
       result.response.billingAccount?.billingAccountId.trim();
     if (!billingAccountId) {
+      focusRecovery.current =
+        document.activeElement === acceptButtonRef.current;
       setNeedsRecovery(true);
       return;
     }
@@ -177,7 +201,10 @@ export function InvitationPage({ configured }: { configured: boolean }) {
   if (needsRecovery) {
     return (
       <Page narrow>
-        <PageHeader title={t("invitation.join.title")} />
+        <PageHeader
+          title={t("invitation.join.title")}
+          headingRef={recoveryHeadingRef}
+        />
         <div className="notice">
           <p role="alert">{t("invitation.mayHaveJoined")}</p>
           <Link to={routePath({ id: RouteId.Billing })}>
@@ -258,6 +285,7 @@ export function InvitationPage({ configured }: { configured: boolean }) {
         <div className="actions">
           <Button
             key={token}
+            ref={acceptButtonRef}
             disabled={isPending}
             focusableWhenDisabled
             aria-busy={isPending || undefined}
