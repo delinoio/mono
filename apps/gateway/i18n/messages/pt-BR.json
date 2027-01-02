@@ -1156,6 +1156,9 @@
   "result.maximumCost": "Custo máximo",
   "result.storeThisTokenSecurelyYou": "Guarde este token em segurança. Não será possível recuperá-lo depois de fechar esta caixa de diálogo.",
   "result.couldNotCopyAutomaticallySelect": "Não foi possível copiar automaticamente. Selecione e copie o token manualmente.",
+  "result.pricing": "Preços",
+  "result.tiered": "Por faixas",
+  "result.cached1m": "Em cache / 1M",
   "action.providerSetHostedHelp": "Escolha um novo nome e um endereço HTTPS aprovado por este serviço. Todo provedor precisa de uma chave de provedor.",
   "action.credentialSetHostedHelp": "Use o mesmo nome para rotacionar uma chave.",
   "action.providerDelete": "Excluir provedor",
@@ -1354,5 +1357,8 @@
   "browser.open": "Abrir no navegador",
   "browser.continue": "Continuar aqui",
   "browser.help": "Se a página não abrir, selecione “Abrir no navegador” no menu do aplicativo.",
-  "form.tooManyPasswordAttempts": "Muitas tentativas. Aguarde um pouco e tente novamente."
+  "form.tooManyPasswordAttempts": "Muitas tentativas. Aguarde um pouco e tente novamente.",
+  "access.teamCreated": "Equipe criada",
+  "access.workspaceCreated": "Espaço de trabalho criado",
+  "access.directoryRefreshFailed": "Não foi possível atualizar o diretório. Selecione Atualizar para ver a nova entrada. Você não precisa criá-la novamente."
 }

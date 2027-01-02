@@ -854,6 +854,65 @@ test("a failed policy read on reopening does not expose the cached editor", asyn
   expect(screen.queryByRole("button", { name: "Publish policy" })).toBeNull();
 });
 
+test("a refresh that confirms revocation keeps the open policy draft for copying only", async () => {
+  let finishRefresh!: () => void;
+  const refresh = new Promise<void>((resolve) => {
+    finishRefresh = resolve;
+  });
+  let lists = 0;
+  const publishPolicy = rs.fn(() => ({ version: 5n }));
+  open({
+    listInstallations: async () => {
+      if (++lists === 1) return { installations: [installation()] };
+      await refresh;
+      return {
+        installations: lists === 2 ? [installation({ revoked: true })] : [],
+      };
+    },
+    getInstallation: () => ({
+      installation: installation(),
+      configurationJson: '{"initial":{}}',
+    }),
+    publishPolicy,
+  });
+  await screen.findByText("Serving");
+  click("Refresh");
+  await waitFor(() => expect(lists).toBe(2));
+  click("Publish policy edge-seoul");
+  const dialog = within(screen.getByRole("dialog"));
+  const editor = await dialog.findByRole<HTMLTextAreaElement>("textbox");
+  const draft = '{"unsaved":{}}';
+  fireEvent.change(editor, { target: { value: draft } });
+  const confirm = dialog.getByRole<HTMLInputElement>("checkbox");
+  fireEvent.click(confirm);
+  expect(confirm.checked).toBe(true);
+
+  finishRefresh();
+  await within(screen.getByText("edge-seoul").closest("tr")!).findByText(
+    "Revoked",
+  );
+  expect(dialog.getByRole("alert").textContent).toMatch(/revoked/i);
+  expect(dialog.getByRole("textbox")).toBe(editor);
+  expect(editor.value).toBe(draft);
+  expect(editor.readOnly).toBe(true);
+  expect(editor.disabled).toBe(false);
+  expect(confirm.disabled).toBe(true);
+  const submit = dialog.getByRole<HTMLButtonElement>("button", {
+    name: "Publish policy",
+  });
+  expect(submit.disabled).toBe(true);
+  await act(async () => {
+    fireEvent.submit(submit.form!);
+  });
+  expect(publishPolicy).not.toHaveBeenCalled();
+
+  click("Refresh");
+  await waitFor(() => expect(screen.queryByText("edge-seoul")).toBeNull());
+  expect(editor.value).toBe(draft);
+  expect(editor.readOnly).toBe(true);
+  expect(submit.disabled).toBe(true);
+});
+
 test("a revoked installation reported by the policy read does not offer publication", async () => {
   const published: unknown[] = [];
   open({

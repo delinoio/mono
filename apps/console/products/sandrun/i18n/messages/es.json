@@ -476,6 +476,7 @@
   "profiles.item.maxQueueWait": "espera máxima en cola: {duration}",
   "profiles.item.noMaxTtl": "sin duración máxima",
   "profiles.item.windowsUnsupported": "Aún no se admiten perfiles de ejecutor de Windows, por lo que este perfil no puede ejecutar tareas. Edítelo para usar Linux o macOS, o elimínelo.",
+  "profiles.item.windowsUnsupportedMember": "Aún no se admiten perfiles de ejecutor de Windows, por lo que este perfil no puede ejecutar tareas. Pida a un administrador que lo edite para usar Linux o macOS.",
   "profiles.item.runsOnLabel": "etiqueta runs-on: {name}",
   "profiles.item.workspace": "Espacio de trabajo: {path}",
   "profiles.action.copyId": "Copiar el ID de {name}",

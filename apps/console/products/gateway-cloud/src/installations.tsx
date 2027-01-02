@@ -314,7 +314,8 @@ export function InstallationsPage({
   const currentDialog = dialogs.current;
   const currentState = currentDialog?.state;
   const dialogState =
-    currentState?.kind === DialogKind.Details
+    currentState?.kind === DialogKind.Details ||
+    currentState?.kind === DialogKind.Publish
       ? {
           ...currentState,
           installation:
@@ -929,6 +930,9 @@ function PublishPolicy({
   const editor = useRef<HTMLTextAreaElement>(null);
   // Confirmation applies to the exact policy text the user reviewed.
   const [confirmed, setConfirmed] = useState(false);
+  // Revocation is permanent, even if a later list omits this installation.
+  const [revoked, setRevoked] = useState(installation.revoked);
+  if (installation.revoked && !revoked) setRevoked(true);
   // Read on every opening, then keep that revision as the base of this draft.
   const { data, error, fetchStatus, isFetchedAfterMount } = useQuery(
     CloudService.method.getInstallation,
@@ -963,10 +967,10 @@ function PublishPolicy({
       </p>
     );
   const {
-    installation: { version, revoked },
+    installation: { version },
     configurationJson,
   } = data;
-  if (revoked)
+  if (data.installation.revoked)
     return (
       <p className="notice" role="alert">
         {t("cloud.installationRevoked")}
@@ -977,6 +981,7 @@ function PublishPolicy({
     <DialogForm
       submit={t("cloud.publishPolicy")}
       help={t("cloud.publishHelp")}
+      disabled={revoked}
       onCancel={onCancel}
       onSubmit={(form) =>
         onPublish(checkPolicy(String(form.get("policy"))), version)
@@ -984,6 +989,11 @@ function PublishPolicy({
     >
       {(pending) => (
         <>
+          {revoked && (
+            <p className="notice" role="alert">
+              {installation.name} · {t("common.revoked")}
+            </p>
+          )}
           <label>
             <span>
               {version === 0n
@@ -995,6 +1005,7 @@ function PublishPolicy({
               name="policy"
               className="code-input"
               required
+              readOnly={revoked}
               disabled={pending}
               rows={14}
               spellCheck={false}
@@ -1006,7 +1017,7 @@ function PublishPolicy({
             />
           </label>
           <Confirm
-            disabled={pending}
+            disabled={pending || revoked}
             checked={confirmed}
             onChange={setConfirmed}
           >

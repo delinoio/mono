@@ -18,6 +18,7 @@ import {
   ListSessionSecretsResponseSchema,
   ListVendorCredentialsResponseSchema,
   SessionSecretSchema,
+  SessionSecretWriteMode,
   VendorCredentialSchema,
 } from "@delino/sandcrew-protos/v1/credential_pb";
 import {
@@ -2000,6 +2001,273 @@ describe("settings", () => {
     expect(
       calls.filter((call) => call.method === "DeleteVendorCredential"),
     ).toHaveLength(1);
+  });
+
+  test("clears a stale duplicate-name error when a visibility refresh removes the secret", async () => {
+    const base = createMockTransport();
+    let pageState: "two-pages" | "empty" = "two-pages";
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessionSecrets") {
+          const input = rest[3] as { pageToken?: string };
+          const response = await base.unary(method, ...rest);
+          const page =
+            pageState === "empty"
+              ? { secrets: [], nextPageToken: "" }
+              : input.pageToken === ""
+                ? {
+                    secrets: [
+                      create(SessionSecretSchema, {
+                        sessionSecretId: "first-page",
+                        name: "GITHUB_TOKEN",
+                        valueSetAt: create(TimestampSchema, { seconds: 1n }),
+                      }),
+                    ],
+                    nextPageToken: "second-page",
+                  }
+                : {
+                    secrets: [
+                      create(SessionSecretSchema, {
+                        sessionSecretId: "second-page",
+                        name: "OTHER_TOKEN",
+                        valueSetAt: create(TimestampSchema, { seconds: 1n }),
+                      }),
+                    ],
+                    nextPageToken: "",
+                  };
+          return {
+            ...response,
+            message: create(ListSessionSecretsResponseSchema, page),
+          } as never;
+        }
+        if (method.name === "SetSessionSecret") {
+          throw new ConnectError(
+            "a session secret with this name already exists",
+            Code.AlreadyExists,
+          );
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    renderConsole(`/orgs/${ACME}/settings?tab=secrets`, {
+      transport: recorded,
+    });
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    await within(list).findByText("GITHUB_TOKEN");
+    expect(within(list).getByText("OTHER_TOKEN")).toBeTruthy();
+    await click(screen.getByRole("button", { name: "Add secret" }));
+    const dialog = await screen.findByRole("dialog");
+    const name = within(dialog).getByRole("textbox", { name: "Name" });
+    await type(name, "GITHUB_TOKEN");
+    await type(within(dialog).getByLabelText("Value"), "inert-value");
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    expect(
+      await within(dialog).findByText(
+        "This name is already in use. Use Replace on that secret to change its value.",
+      ),
+    ).toBeTruthy();
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(0);
+
+    pageState = "empty";
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(await screen.findByText("No session secrets")).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        within(dialog).queryByText(
+          "This name is already in use. Use Replace on that secret to change its value.",
+        ),
+      ).toBeNull(),
+    );
+
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.method === "SetSessionSecret"),
+      ).toHaveLength(1),
+    );
+    expect(
+      calls.find((call) => call.method === "SetSessionSecret")!.input,
+    ).toEqual(
+      expect.objectContaining({
+        name: "GITHUB_TOKEN",
+        value: "inert-value",
+        writeMode: SessionSecretWriteMode.CREATE,
+      }),
+    );
+    // The local transport rejects the addition with already_exists, and its
+    // refresh still has no matching row, so the stale instruction clears again.
+    await waitFor(() =>
+      expect(
+        within(dialog).queryByText(
+          "This name is already in use. Use Replace on that secret to change its value.",
+        ),
+      ).toBeNull(),
+    );
+  });
+
+  test("keeps a server duplicate-name error until a successful refresh confirms the name is gone", async () => {
+    const base = createMockTransport();
+    let mode: "initial" | "fail" | "listed" | "empty" = "initial";
+    const refreshHeld = holdResponse();
+    let refreshStarted = false;
+    const duplicateError =
+      "This name is already in use. Use Replace on that secret to change its value.";
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessionSecrets") {
+          const response = await base.unary(method, ...rest);
+          if (mode === "fail") {
+            refreshStarted = true;
+            await refreshHeld.promise;
+            throw new ConnectError("list unavailable", Code.Unavailable);
+          }
+          if (mode === "listed" || mode === "empty") {
+            return {
+              ...response,
+              message: create(ListSessionSecretsResponseSchema, {
+                secrets:
+                  mode === "empty"
+                    ? []
+                    : [
+                        create(SessionSecretSchema, {
+                          sessionSecretId: "second-view-secret",
+                          name: "NPM_TOKEN",
+                          valueSetAt: create(TimestampSchema, { seconds: 1n }),
+                        }),
+                      ],
+                nextPageToken: "",
+              }),
+            } as never;
+          }
+          return response;
+        }
+        if (method.name === "SetSessionSecret") {
+          throw new ConnectError(
+            "a session secret with this name already exists",
+            Code.AlreadyExists,
+          );
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport: recorded } = recording(transport);
+    renderConsole(`/orgs/${ACME}/settings?tab=secrets`, {
+      transport: recorded,
+    });
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    await within(list).findByText("GITHUB_TOKEN");
+    await click(screen.getByRole("button", { name: "Add secret" }));
+    const dialog = await screen.findByRole("dialog");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      "NPM_TOKEN",
+    );
+    await type(within(dialog).getByLabelText("Value"), "inert-value");
+
+    mode = "fail";
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    await waitFor(() => expect(refreshStarted).toBe(true));
+    expect(await within(dialog).findByText(duplicateError)).toBeTruthy();
+    await act(async () => refreshHeld.resolve());
+    await settle();
+    // The failed refresh leaves the cached list in place, so the server
+    // conflict explanation stays visible.
+    expect(within(dialog).getByText(duplicateError)).toBeTruthy();
+
+    mode = "listed";
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() =>
+      expect(within(list).getByText("NPM_TOKEN")).toBeTruthy(),
+    );
+    expect(within(dialog).getByText(duplicateError)).toBeTruthy();
+
+    mode = "empty";
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(await screen.findByText("No session secrets")).toBeTruthy();
+    await waitFor(() =>
+      expect(within(dialog).queryByText(duplicateError)).toBeNull(),
+    );
+  });
+
+  test("keeps a server duplicate-name error after a visibility refresh during the save", async () => {
+    const base = createMockTransport();
+    const otherTab = createClient(CredentialService, base);
+    const saveHeld = holdResponse();
+    let failList = false;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "SetSessionSecret") await saveHeld.promise;
+        if (method.name === "ListSessionSecrets" && failList) {
+          throw new ConnectError("list unavailable", Code.Unavailable);
+        }
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(`/orgs/${ACME}/settings?tab=secrets`, { transport });
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    await within(list).findByText("GITHUB_TOKEN");
+    await click(screen.getByRole("button", { name: "Add secret" }));
+    const dialog = await screen.findByRole("dialog");
+    const name = within(dialog).getByRole("textbox", { name: "Name" });
+    await type(name, "NPM_TOKEN");
+    await type(within(dialog).getByLabelText("Value"), "inert-value");
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    await waitFor(() =>
+      expect(calls.some((call) => call.method === "SetSessionSecret")).toBe(
+        true,
+      ),
+    );
+
+    // The refreshed list reaches the page before the other tab claims the name.
+    await otherTab.setSessionSecret({
+      organizationId: ACME,
+      name: "OTHER_TOKEN",
+      value: "other",
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await within(list).findByText("OTHER_TOKEN");
+    const { secret } = await otherTab.setSessionSecret({
+      organizationId: ACME,
+      name: "NPM_TOKEN",
+      value: "kept",
+    });
+    failList = true;
+    await act(async () => saveHeld.resolve());
+    await screen.findByText(/The last refresh failed/);
+    await settle();
+    const duplicateError =
+      "This name is already in use. Use Replace on that secret to change its value.";
+    expect(within(dialog).getByText(duplicateError)).toBeTruthy();
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+
+    await otherTab.deleteSessionSecret({
+      organizationId: ACME,
+      sessionSecretId: secret!.sessionSecretId,
+    });
+    failList = false;
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() =>
+      expect(screen.queryByText(/The last refresh failed/)).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(within(dialog).queryByText(duplicateError)).toBeNull(),
+    );
   });
 
   test("keeps a secret that another view created after the list was read", async () => {
