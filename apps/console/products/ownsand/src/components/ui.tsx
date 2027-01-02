@@ -693,7 +693,17 @@ function revealFocusedControl(event: FocusEvent<HTMLDivElement>) {
   // Sequential focus controls have a non-negative tab index. A container
   // focused with `tabIndex={-1}` has its own reveal rule, such as the sandbox
   // create explanation that scrolls to the start of the panel.
-  if (target instanceof HTMLElement && target.tabIndex >= 0) {
+  if (!(target instanceof HTMLElement) || target.tabIndex < 0) return;
+  // A control already inside the visible panel needs no scroll. In particular,
+  // a pointer press focuses a visible control before release, and recentering
+  // it here could move it away from the pointer and cancel the click.
+  const panel = event.currentTarget.getBoundingClientRect();
+  const control = target.getBoundingClientRect();
+  const visible =
+    control.height > 0 &&
+    control.top >= panel.top &&
+    control.bottom <= panel.bottom;
+  if (!visible) {
     target.scrollIntoView({ block: "center" });
   }
 }

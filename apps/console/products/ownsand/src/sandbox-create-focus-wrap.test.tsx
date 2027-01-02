@@ -160,4 +160,41 @@ describe("Create a sandbox dialog focus wrap", () => {
     },
     TEST_TIMEOUT_MS,
   );
+
+  test(
+    "does not recenter a visible control during pointer focus",
+    async () => {
+      const { transport } = emptySandboxTransport();
+      const { dialog } = await openCreateDialog(transport);
+      const checkbox = within(dialog).getByRole("checkbox", {
+        name: "No maximum TTL",
+      });
+      const originalPanelRect = dialog.getBoundingClientRect;
+      const originalCheckboxRect = checkbox.getBoundingClientRect;
+      dialog.getBoundingClientRect = () => new DOMRect(40, 16, 240, 438);
+      checkbox.getBoundingClientRect = () => new DOMRect(64, 300, 20, 20);
+
+      const scrolls: Array<{ target: Element; options: unknown }> = [];
+      const originalScrollIntoView = Element.prototype.scrollIntoView;
+      Element.prototype.scrollIntoView = function (options) {
+        scrolls.push({ target: this, options });
+      };
+      try {
+        await act(async () => {
+          fireEvent.pointerDown(checkbox);
+          fireEvent.mouseDown(checkbox);
+          checkbox.focus();
+          fireEvent.pointerUp(checkbox);
+          fireEvent.mouseUp(checkbox);
+        });
+        expect(document.activeElement).toBe(checkbox);
+        expect(scrolls).toEqual([]);
+      } finally {
+        dialog.getBoundingClientRect = originalPanelRect;
+        checkbox.getBoundingClientRect = originalCheckboxRect;
+        Element.prototype.scrollIntoView = originalScrollIntoView;
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
 });
