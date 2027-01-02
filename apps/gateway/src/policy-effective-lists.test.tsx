@@ -177,6 +177,11 @@ test.each([
     budget: "$5.00",
   },
   {
+    name: "the largest safe lifetime budget",
+    Limits: [{ Budget: 9_007_199_254_740_991 }],
+    budget: "$9,007,199,254.740991",
+  },
+  {
     name: "a blocking daily budget without a lifetime budget",
     Limits: [{ Windows: [daily] }],
     budget: "$2.00 Daily",

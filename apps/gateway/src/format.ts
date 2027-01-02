@@ -79,6 +79,11 @@ export function formatMicroUSD(value: unknown): string {
       .padEnd(2, "0");
     return formatExactUSD(`${negative ? "-" : ""}${whole}`, fraction);
   }
+  // Dividing a large safe integer by 1,000,000 rounds in floating point and can
+  // change the last micro-USD digit, so format exact integers as BigInt.
+  if (typeof value === "number" && Number.isSafeInteger(value)) {
+    return formatMicroUSD(BigInt(value));
+  }
   if (typeof value !== "number" || Number.isNaN(value)) return "—";
   return formatUSD(value / 1_000_000, {
     minimumFractionDigits: 2,
