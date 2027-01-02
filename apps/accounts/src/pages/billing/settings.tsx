@@ -75,6 +75,7 @@ import {
 import { can, Permission } from "../../roles.ts";
 import { parseRoute, RouteId, routePath, useRouter } from "../../router.tsx";
 import { sameBillingAccountId } from "../../uuid.ts";
+import type { AccountRead } from "../billing-account.tsx";
 
 const autoTopUpMutationKey = ["accounts", "updateAutoTopUpSettings"] as const;
 const updateNameMutationKey = ["accounts", "updateBillingAccountName"] as const;
@@ -298,7 +299,7 @@ function SettingsForm({
 }
 
 function NameSettings() {
-  const { billingAccountId, name, role, queryKey, readVersion } =
+  const { billingAccountId, name, role, queryKey, confirmedName } =
     useBillingAccount();
   const queryClient = useQueryClient();
   const mutationKey = [...updateNameMutationKey, billingAccountId];
@@ -312,10 +313,6 @@ function NameSettings() {
   const currentI18n = useCurrentI18n(i18n);
   const { t } = i18n;
   const [draft, setDraft] = useState<{ value: string }>();
-  const [savedName, setSavedName] = useState<{
-    value: string;
-    readVersion: number;
-  }>();
   const [saving, setSaving] = useState(false);
   const [invalidSubmission, setInvalidSubmission] = useState<string>();
   const mounted = useRef(true);
@@ -336,12 +333,7 @@ function NameSettings() {
     pendingSaves.length > 0 ||
     queryClient.isMutating({ mutationKey, exact: true }) > 0;
   const editable = can(role, Permission.ManageMembers);
-  const awaitingRead =
-    savedName !== undefined && readVersion <= savedName.readVersion;
-  if (savedName !== undefined && !awaitingRead) {
-    setSavedName(undefined);
-  }
-  const savedValue = awaitingRead ? savedName.value : name;
+  const savedValue = confirmedName ?? name;
   // A caller who lost the editor role sees the saved name, not the unsaved
   // draft. The draft stays in state, so an editor who regains the role finds
   // the unsaved input again.
@@ -370,14 +362,14 @@ function NameSettings() {
             billingAccountId,
             name: checked.value,
           });
-          // Snapshot the cache after the mutation, before invalidation replaces
-          // any in-flight read. A failed read does not advance the count.
-          setSavedName({
-            value: checked.value,
-            readVersion:
-              queryClient.getQueryState(queryKey)?.dataUpdateCount ??
-              readVersion,
-          });
+          // A read started before the save must not clear the confirmation,
+          // even if the user left Settings and the query is now inactive.
+          await queryClient.cancelQueries({ queryKey, exact: true });
+          queryClient.setQueryData<AccountRead>(queryKey, (previous) =>
+            previous === undefined || "gone" in previous
+              ? undefined
+              : { ...previous, confirmedName: checked.value },
+          );
           // Each edit creates a new draft, even if the user types the same text.
           setDraft((latest) => (latest === draft ? undefined : latest));
           // Replace a pending first billing account list read so a response
@@ -415,7 +407,9 @@ function NameSettings() {
           // During a save or its refresh, matching the fetched name can
           // still be a new edit because the fetched name may be stale.
           setDraft(
-            !saving && !awaitingRead && value === name ? undefined : { value },
+            !saving && confirmedName === undefined && value === name
+              ? undefined
+              : { value },
           );
         }}
         error={validation?.ok === false ? validation.error : undefined}
@@ -769,12 +763,12 @@ function AutoTopUpForm({
 
 interface AlertSettingsData {
   settings: AlertSettings;
+  awaitingRead?: boolean;
 }
 
 function AlertSection() {
   const { billingAccountId } = useBillingAccount();
   const transport = useTransport();
-  const queryClient = useQueryClient();
   const alertQuery = createQueryOptions(
     CreditService.method.getAlertSettings,
     { billingAccountId },
@@ -793,8 +787,6 @@ function AlertSection() {
       }
       return { settings: responseSettings };
     },
-    // Observe fetch completion when the threshold and timestamp stay the same.
-    notifyOnChangeProps: "all",
   });
   const { t } = useI18n();
   return settings.isPending ? (
@@ -814,11 +806,8 @@ function AlertSection() {
     // The notice stays inside the named section, above the form; see
     // AutoTopUpSection.
     <AlertForm
-      fetchedThreshold={settings.data.settings.lowBalanceThresholdUsdMicros}
+      data={settings.data}
       queryKey={alertQuery.queryKey}
-      readVersion={
-        queryClient.getQueryState(alertQuery.queryKey)?.dataUpdateCount ?? 0
-      }
       notice={
         <RefetchNotice
           error={settings.isRefetchError ? settings.error : undefined}
@@ -832,51 +821,25 @@ function AlertSection() {
 }
 
 function AlertForm({
-  fetchedThreshold,
+  data,
   queryKey,
-  readVersion,
   notice,
 }: {
-  fetchedThreshold: bigint;
+  data: AlertSettingsData;
   queryKey: QueryKey;
-  readVersion: number;
   notice?: ReactNode;
 }) {
   const { billingAccountId, role } = useBillingAccount();
   const queryClient = useQueryClient();
-  const update = useMutation(CreditService.method.updateAlertSettings, {
-    onSuccess: (response) => {
-      const savedSettings = response.settings;
-      if (savedSettings === undefined) return;
-      // The response holds the confirmed threshold. Store it before a failed
-      // follow-up read or a later revisit can keep the threshold from before
-      // the save.
-      queryClient.setQueryData<AlertSettingsData>(queryKey, (previous) =>
-        previous === undefined
-          ? previous
-          : { ...previous, settings: savedSettings },
-      );
-    },
-  });
+  const update = useMutation(CreditService.method.updateAlertSettings);
   const i18n = useI18n();
   const currentI18n = useCurrentI18n(i18n);
   const { t } = i18n;
   const editable = can(role, Permission.ManagePayments);
   const [draft, setDraft] = useState<{ value: string }>();
-  const [savedThreshold, setSavedThreshold] = useState<{
-    value: bigint;
-    readVersion: number;
-  }>();
   const [saving, setSaving] = useState(false);
   const [invalidSubmission, setInvalidSubmission] = useState<string>();
-  const awaitingRead =
-    savedThreshold !== undefined && readVersion <= savedThreshold.readVersion;
-  if (savedThreshold !== undefined && !awaitingRead) {
-    setSavedThreshold(undefined);
-  }
-  const savedText = toAmountInput(
-    awaitingRead ? savedThreshold.value : fetchedThreshold,
-  );
+  const savedText = toAmountInput(data.settings.lowBalanceThresholdUsdMicros);
   // A caller who lost the editor role sees the saved threshold, not the
   // unsaved draft. The draft stays in state, so an editor who regains the role
   // finds the unsaved input again.
@@ -905,14 +868,16 @@ function AlertForm({
             billingAccountId,
             settings: { lowBalanceThresholdUsdMicros: checked.value },
           });
-          // Snapshot the cache version after the confirmed save before starting
-          // confirmation.
-          setSavedThreshold({
-            value:
-              saved.settings?.lowBalanceThresholdUsdMicros ?? checked.value,
-            readVersion:
-              queryClient.getQueryState(queryKey)?.dataUpdateCount ??
-              readVersion,
+          await queryClient.cancelQueries({ queryKey, exact: true });
+          queryClient.setQueryData<AlertSettingsData>(queryKey, (previous) => {
+            if (previous === undefined) return undefined;
+            return {
+              settings: saved.settings ?? {
+                ...previous.settings,
+                lowBalanceThresholdUsdMicros: checked.value,
+              },
+              awaitingRead: true,
+            };
           });
           // Each edit creates a separate draft, even if its text is the same.
           setDraft((latest) => (latest === draft ? undefined : latest));
@@ -939,7 +904,7 @@ function AlertForm({
           // During a save or its refresh, matching the fetched threshold can
           // still be a new edit because the fetched threshold may be stale.
           setDraft(
-            !saving && !awaitingRead && value === savedText
+            !saving && !data.awaitingRead && value === savedText
               ? undefined
               : { value },
           );

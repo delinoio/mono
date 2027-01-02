@@ -659,7 +659,7 @@ interface BillingAccountContextValue {
   /** The role of the signed-in user in the billing account. */
   role: BillingAccountRole;
   queryKey: QueryKey;
-  readVersion: number;
+  confirmedName: string | undefined;
 }
 
 const BillingAccountContext = createContext<

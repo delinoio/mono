@@ -186,9 +186,8 @@ export interface FakeApi {
    */
   failContinuation: Map<string, ConnectError>;
   /**
-   * Makes the next `GetAutoTopUpSettings` or `GetAlertSettings` call of each
-   * listed method answer without its settings record once, like an
-   * incomplete read.
+   * Omit the next settings record for each listed method. Updates still
+   * commit the submitted values.
    */
   omitNextSettings: Set<string>;
   /** Omit the next reply's record. Updates still commit the submitted values. */
@@ -1575,6 +1574,7 @@ export function createFakeApi({
         await awaitDeferredCall(api, "UpdateAlertSettings");
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
         account.alertThreshold = req.settings!.lowBalanceThresholdUsdMicros;
+        if (api.omitNextSettings.delete("UpdateAlertSettings")) return {};
         return {
           settings: { lowBalanceThresholdUsdMicros: account.alertThreshold },
         };

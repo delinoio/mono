@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
 import { createQueryOptions, useTransport } from "@connectrpc/connect-query";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   type BillingAccount,
   BillingAccountService,
@@ -51,7 +51,6 @@ export function BillingAccountPage({
   section: BillingSection;
 }) {
   const transport = useTransport();
-  const queryClient = useQueryClient();
   const { t } = useI18n();
   const accountQuery = createQueryOptions(
     BillingAccountService.method.getBillingAccount,
@@ -60,6 +59,9 @@ export function BillingAccountPage({
   );
   const account = useQuery({
     ...accountQuery,
+    // Compare the entire cache entry. Protobuf equality ignores changes to
+    // confirmedName, including its removal when a read returns the old name.
+    structuralSharing: true,
     queryFn: async (context): Promise<AccountRead> => {
       try {
         const response = await accountQuery.queryFn(context);
@@ -78,8 +80,6 @@ export function BillingAccountPage({
         throw error;
       }
     },
-    // Observe fetch completion even when data and its timestamp stay the same.
-    notifyOnChangeProps: "all",
   });
   const retryAccount = () => account.refetch({ cancelRefetch: false });
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -167,9 +167,7 @@ export function BillingAccountPage({
           name: billingAccount.name,
           role: billingAccount.callerRole,
           queryKey: accountQuery.queryKey,
-          readVersion:
-            queryClient.getQueryState(accountQuery.queryKey)?.dataUpdateCount ??
-            0,
+          confirmedName: account.data.confirmedName,
         }}
       >
         <RefetchNotice
@@ -189,8 +187,12 @@ export function BillingAccountPage({
 }
 
 /** The loaded account, or the error of a read that says it is gone. */
-type AccountRead =
-  | (GetBillingAccountResponse & { billingAccount: BillingAccount })
+export type AccountRead =
+  | (GetBillingAccountResponse & {
+      billingAccount: BillingAccount;
+      /** Only Settings uses this name until the next account read replaces it. */
+      confirmedName?: string;
+    })
   | { gone: ConnectError };
 
 /**
