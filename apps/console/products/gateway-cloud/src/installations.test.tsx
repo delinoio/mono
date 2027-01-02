@@ -913,6 +913,34 @@ test("a refresh that confirms revocation keeps the open policy draft for copying
   expect(submit.disabled).toBe(true);
 });
 
+test("revocation in Details removes policy editing even after a stale list refresh", async () => {
+  let listed = installation();
+  open({
+    listInstallations: () => ({ installations: [listed] }),
+    getInstallation: () => ({
+      installation: installation({ revoked: true, reportedUnix: now - 1n }),
+    }),
+  });
+  await screen.findByText("Serving");
+  click("Details edge-seoul");
+  await within(screen.getByRole("dialog")).findByText("Revoked");
+  click("Close");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  const row = within(screen.getByText("edge-seoul").closest("tr")!);
+  expect(row.getByText("Revoked")).toBeTruthy();
+  expect(row.queryByText("Serving")).toBeNull();
+  expect(row.getAllByRole("button")).toEqual([
+    row.getByRole("button", { name: "Details edge-seoul" }),
+  ]);
+
+  listed = installation({ version: 5n });
+  click("Refresh");
+  await row.findByText("v5");
+  expect(row.getByText("Revoked")).toBeTruthy();
+  expect(row.queryByRole("button", { name: /Publish policy/ })).toBeNull();
+});
+
 test("a revoked installation reported by the policy read does not offer publication", async () => {
   const published: unknown[] = [];
   open({
@@ -938,6 +966,10 @@ test("a revoked installation reported by the policy read does not offer publicat
   expect(dialog.queryByLabelText(/Replace the policy/)).toBeNull();
   expect(dialog.queryByRole("button", { name: "Publish policy" })).toBeNull();
   expect(published).toEqual([]);
+  click("Close");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByText("Revoked")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Publish policy/ })).toBeNull();
 });
 
 test.each([

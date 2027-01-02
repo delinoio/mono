@@ -218,7 +218,8 @@ export function InstallationsPage({
   const { data, dataUpdatedAt, error, fetchStatus, refetch } = useQuery(
     CloudService.method.listInstallations,
   );
-  // Revocation is confirmed by the write, so keep it when the list read fails.
+  // A stale or failed list refresh cannot undo a revocation confirmed by
+  // a detail read or a successful write.
   const [confirmedRevoked, setConfirmedRevoked] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -253,12 +254,11 @@ export function InstallationsPage({
     refreshDirectory();
     void refetch({ cancelRefetch: false });
   }
-  function recordRevocation(installationId: string) {
+  const recordRevocation = useCallback((installationId: string) => {
     setConfirmedRevoked((ids) =>
       ids.has(installationId) ? ids : new Set(ids).add(installationId),
     );
-    void refetch();
-  }
+  }, []);
   function showDialog(state: DialogState) {
     const entry: DialogEntry = { key: ++nextDialogKey.current, state };
     setDialogs(({ waiting }) => ({ current: entry, waiting }));
@@ -668,6 +668,7 @@ function InstallationDialog({
               try {
                 await client.revokeInstallation({ installationId });
                 onRevoked(installationId);
+                onChanged();
                 close();
               } finally {
                 endRevocation(installationId);
@@ -684,6 +685,7 @@ function InstallationDialog({
         return (
           <PublishPolicy
             installation={state.installation}
+            onRevoked={onRevoked}
             onCancel={close}
             onEditorReady={focusIfUntouched}
             onPublish={async (configurationJson, expectedVersion) => {
@@ -698,7 +700,9 @@ function InstallationDialog({
           />
         );
       case DialogKind.Details:
-        return <Details installation={state.installation} />;
+        return (
+          <Details installation={state.installation} onRevoked={onRevoked} />
+        );
       case DialogKind.Credentials:
         return (
           <Credentials
@@ -917,11 +921,13 @@ function fitsPolicyLimit(text: string): boolean {
 
 function PublishPolicy({
   installation,
+  onRevoked,
   onCancel,
   onEditorReady,
   onPublish,
 }: {
   installation: Installation;
+  onRevoked: (installationId: string) => void;
   onCancel: () => void;
   onEditorReady: (editor: HTMLElement | null) => void;
   onPublish: (configuration: string, version: bigint) => Promise<void>;
@@ -940,6 +946,9 @@ function PublishPolicy({
     { staleTime: Infinity, refetchOnMount: "always" },
   );
   const loading = fetchStatus !== "idle" || !isFetchedAfterMount;
+  useEffect(() => {
+    if (data?.installation?.revoked) onRevoked(installation.installationId);
+  }, [data?.installation?.revoked, installation.installationId, onRevoked]);
   const ready =
     !loading &&
     !error &&
@@ -1042,7 +1051,13 @@ function formatPolicy(json: string): string {
   }
 }
 
-function Details({ installation }: { installation: Installation }) {
+function Details({
+  installation,
+  onRevoked,
+}: {
+  installation: Installation;
+  onRevoked: (installationId: string) => void;
+}) {
   const { lang, t } = useI18n();
   const formatUsageHour = useMemo(
     () =>
@@ -1100,6 +1115,9 @@ function Details({ installation }: { installation: Installation }) {
   if (known.report.reportedUnix > report.reportedUnix) report = known.report;
   if (report !== known.report || revoked !== known.revoked)
     setKnown({ report, revoked });
+  useEffect(() => {
+    if (revoked) onRevoked(installation.installationId);
+  }, [revoked, installation.installationId, onRevoked]);
   useLeaseExpiry([report]);
   const { status, reportedUnix } = report;
   const usage = data?.pages.flatMap((page) => page.usage) ?? [];
