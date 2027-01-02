@@ -659,6 +659,45 @@ describe("composer follow-up after a timed-out reply", () => {
     expect(chat.operations).toHaveLength(2);
   });
 
+  test("preserves the follow-up attempt when a failed send recovers after leaving the chat", async () => {
+    const chat = await followUpChat("timeout");
+    await submit(chat.field, message);
+    await waitFor(() => expect(chat.requests).toHaveLength(1));
+    const firstInputId = inboxId(chat.requests[0]!.clientMessageId);
+
+    await click(screen.getByRole("link", { name: "Settings" }));
+    expect(window.location.pathname).toBe(`/orgs/${MOCK_IDS.acme}/settings`);
+    await act(async () => {
+      window.history.back();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message",
+    });
+    await waitFor(() => expect(field.disabled).toBe(false));
+
+    await chat.reply();
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          "Something went wrong. Try again. (deadline_exceeded)",
+        ),
+      ).toBeTruthy(),
+    );
+    await finishFirstTurn(chat.publish, firstInputId);
+    await type(field, "");
+    await type(field, message);
+
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(field.value).toBe(""));
+
+    expect(chat.requests).toHaveLength(2);
+    expect(chat.operations).toHaveLength(2);
+    expect(chat.requests[1]!.clientMessageId).not.toBe(
+      chat.requests[0]!.clientMessageId,
+    );
+  });
+
   test("reuses the operation ID for an unchanged retry without a streamed receipt", async () => {
     const chat = await followUpChat("timeout");
     await submit(chat.field, message);
