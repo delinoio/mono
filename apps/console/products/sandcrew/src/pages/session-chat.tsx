@@ -1110,6 +1110,13 @@ function Composer({
   const turn = run.running === running ? run.turn : run.turn + 1;
   if (run.running !== running) setRun({ running, turn });
   const [cancellingTurn, setCancellingTurn] = useState<number>();
+  // Retry identity of the cancellation for a turn. Stop repeats the ID after
+  // an unconfirmed reply, so the API returns the first result instead of
+  // queuing a second cancellation for the same turn; the next turn gets a
+  // new ID.
+  const cancelAttempt = useRef<{ turn: number; clientMessageId: string }>(
+    undefined,
+  );
 
   const deliver = async (message: string, fromDraft: boolean) => {
     if (!historyLoaded || send.isPending) return;
@@ -1182,12 +1189,17 @@ function Composer({
   const stop = async () => {
     const stoppedTurn = turn;
     setCancellingTurn(stoppedTurn);
+    const attempt =
+      cancelAttempt.current?.turn === stoppedTurn
+        ? cancelAttempt.current
+        : { turn: stoppedTurn, clientMessageId: uuidV7() };
+    cancelAttempt.current = attempt;
     try {
       await runDirectAction(() =>
         cancel.mutateAsync({
           organizationId,
           sessionId: session.sessionId,
-          clientMessageId: uuidV7(),
+          clientMessageId: attempt.clientMessageId,
         }),
       );
     } finally {
