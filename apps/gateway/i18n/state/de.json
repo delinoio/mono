@@ -379,6 +379,7 @@
   "messages/accounts.fieldKey": "99a52df3ff3d499488e2fa28150c4106a2cb5e928891a830a9aa3922b2d32160",
   "messages/accounts.thisIsMyOwnAccount": "84b9daeb738917562573051d0352541bbd4087b3bac93637c0a257f7fd79dec3",
   "messages/accounts.anAccountWithThisName": "6bbcb0a55e03912b18a7478c2634c3976cfa6a12c91b1d10276ba6c169f4d73f",
+  "messages/accounts.anAccountWithThisNameReconnect": "75bdf72efafb64c520f6d1ed05238cc55f1a7e0d79caa8e74a95d97343f5bdae",
   "messages/accounts.nameLimit": "c72bd121c3a217c57df97391b4376c5ee4d73071918c1b8433302d33ca07d57e",
   "messages/accounts.nameTooLong": "070129e911d0872c216365dd7d274e4a4f710e1dbad86c5fb5f6c48c8cc4266f",
   "messages/accounts.enterANewKeyFor": "69253ae05f32ed195507ea347bd66aae8554727e417a181caa6ae8f6fcb9d328",

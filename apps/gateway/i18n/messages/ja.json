@@ -386,6 +386,7 @@
   "accounts.fieldKey": "キー",
   "accounts.thisIsMyOwnAccount": "これは自分自身のアカウントであり、プロバイダーの規約でこの利用が認められています",
   "accounts.anAccountWithThisName": "この名前のアカウントはすでに存在します。別の名前を指定してください。",
+  "accounts.anAccountWithThisNameReconnect": "この名前のアカウントはすでに存在します。別の名前を指定するか、このフォームを閉じて「再接続」からキーを置き換えてください。",
   "accounts.nameLimit": "UTF-8で最大512バイトです。日本語の文字や絵文字などは1文字で2バイト以上になります。",
   "accounts.nameTooLong": "{field}が長すぎます。UTF-8で最大512バイトの名前を使ってください。日本語の文字や絵文字などは1文字で2バイト以上になります。",
   "accounts.enterANewKeyFor": "{account}の新しい{serviceName}キーを入力してください。プールとプランは変わりません。",

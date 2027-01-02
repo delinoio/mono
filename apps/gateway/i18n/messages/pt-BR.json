@@ -386,6 +386,7 @@
   "accounts.fieldKey": "Chave",
   "accounts.thisIsMyOwnAccount": "Esta conta é minha e os termos do provedor permitem este uso",
   "accounts.anAccountWithThisName": "Já existe uma conta com este nome. Escolha um novo nome.",
+  "accounts.anAccountWithThisNameReconnect": "Já existe uma conta com este nome. Escolha um novo nome ou feche este formulário e use “Reconectar” para substituir a chave.",
   "accounts.nameLimit": "No máximo 512 bytes em UTF-8. Caracteres como letras acentuadas ou emojis ocupam mais de um byte.",
   "accounts.nameTooLong": "O campo {field} é longo demais. Use um nome com no máximo 512 bytes em UTF-8. Caracteres como letras acentuadas ou emojis ocupam mais de um byte.",
   "accounts.enterANewKeyFor": "Informe uma nova chave de {serviceName} para {account}. O pool e o plano continuam os mesmos.",

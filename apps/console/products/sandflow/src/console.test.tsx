@@ -8030,6 +8030,71 @@ test("brings a rejected memory save into view and keeps focus on its error while
   }
 });
 
+test("returns focus to the memory editor after saving or discarding a draft and focuses a rejected save error", async () => {
+  let head = { revision: 1, markdown: "Revision 1" };
+  let finishSave: (() => void) | undefined;
+  let reject = false;
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: () => ({ memories: [head] }),
+    saveMemory: async ({ markdown }) => {
+      if (reject) {
+        reject = false;
+        throw new ConnectError("invalid memory document", Code.InvalidArgument);
+      }
+      await new Promise<void>((resolve) => {
+        finishSave = resolve;
+      });
+      head = { revision: head.revision + 1, markdown };
+      return { memory: head };
+    },
+  });
+  await screen.findByDisplayValue("Revision 1");
+  const editor = screen.getByLabelText("Markdown") as HTMLTextAreaElement;
+  const activate = async (name: string) => {
+    const button = screen.getByRole("button", { name }) as HTMLButtonElement;
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    await act(async () => {
+      fireEvent.keyDown(button, { key: "Enter" });
+      fireEvent.click(button);
+    });
+    return button;
+  };
+
+  // Discarding a draft removes Discard changes and returns focus to the editor.
+  enter("Markdown", "Discard me");
+  await activate(messages.discard);
+  await screen.findByDisplayValue("Revision 1");
+  await waitFor(() => expect(document.activeElement).toBe(editor));
+
+  // Saving disables Save and the editor while pending. Once the save settles,
+  // the editor has focus again although Save stays disabled and Discard is gone.
+  enter("Markdown", "Saved draft");
+  const save = await activate(messages.save);
+  await waitFor(() => expect(finishSave).toBeDefined());
+  await waitFor(() => expect(save.disabled).toBe(true));
+  document.body.focus();
+  expect(document.activeElement).toBe(document.body);
+  await act(async () => finishSave?.());
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: messages.discard })).toBeNull(),
+  );
+  await screen.findByText("Saved draft", { selector: "pre" });
+  await waitFor(() => expect(document.activeElement).toBe(editor));
+  expect(editor.value).toBe("Saved draft");
+
+  // A rejected save keeps the draft and focuses its error.
+  reject = true;
+  enter("Markdown", "Rejected draft");
+  await activate(messages.save);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("invalid memory document");
+  const errorArea = alert.closest("div[tabindex='-1']");
+  expect(errorArea).not.toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(errorArea));
+  expect(editor.value).toBe("Rejected draft");
+});
+
 test("discarding a conflicting memory draft shows the newer revision and saves against it", async () => {
   let head = { revision: 1, markdown: "revision A" };
   const revisions: number[] = [];
