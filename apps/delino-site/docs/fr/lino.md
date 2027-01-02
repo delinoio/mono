@@ -53,3 +53,5 @@ Les applications Lino ne sont pas encore proposées en téléchargement public :
 4. Pour les tâches en arrière-plan, choisissez dans [Delino Console](https://console.delino.io) une organisation ayant accès à OwnSand, SandRun et SandCrew, puis connectez votre fournisseur d’IA dans SandCrew. Les vérifications peuvent se poursuivre après la fermeture de Lino Desktop tant qu’un appareil de cette organisation reste en ligne avec le service OwnSand.
 
 Vous souhaitez savoir comment Delino gère vos fichiers, vos appareils et vos autorisations ? Consultez la page [Confidentialité et matériel](/fr/privacy) ou explorez les [Outils de développement](/fr/developers) si vous recherchez des passerelles, des bacs à sable et des exécuteurs d’intégration continue.
+
+Vous devez signaler un problème ou demander de l’aide ? Envoyez un e-mail à [support@delino.io](mailto:support@delino.io).
