@@ -418,7 +418,8 @@ func (h *Handler) ReadDevSessionFile(ctx context.Context, req *connect.Request[s
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		log.WarnContext(ctx, "dev_session_read_failed", slog.String("code", connectcode.Name(err)), slog.Int64("bytes", w.bytes))
+		log.WarnContext(ctx, "dev_session_read_failed", slog.String("code", connectcode.Name(err)), slog.Int64("bytes", w.bytes),
+			slog.Int64("duration_ms", time.Since(start).Milliseconds()))
 		return fileTransferError(err)
 	}
 	if rotationDue(ctx, streamCtx) {
@@ -803,7 +804,8 @@ func (h *Handler) WriteDevSessionFile(ctx context.Context, req *connect.Request[
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		log.WarnContext(ctx, "dev_session_write_failed", slog.String("code", connectcode.Name(err)), slog.Int("size", len(m.GetData())))
+		log.WarnContext(ctx, "dev_session_write_failed", slog.String("code", connectcode.Name(err)), slog.Int("size", len(m.GetData())),
+			slog.Int64("duration_ms", time.Since(start).Milliseconds()))
 		return nil, fileTransferError(err)
 	}
 	log.InfoContext(ctx, "dev_session_file_write", slog.Int("size", len(m.GetData())), slog.Bool("final", m.GetFinal()), slog.Int64("duration_ms", time.Since(start).Milliseconds()))

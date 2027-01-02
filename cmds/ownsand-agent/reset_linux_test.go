@@ -20,6 +20,27 @@ import (
 // the boot ID that writeStaleLaunchRecord records, so the record is stale.
 const fixtureBootID = "fixture-boot"
 
+func TestResetDanglingStateParentSkipsHostCleanup(t *testing.T) {
+	clearAgentEnv(t)
+	t.Setenv(config.EnvRuntime, "firecracker")
+	parent := filepath.Join(t.TempDir(), "dangling")
+	if err := os.Symlink("missing", parent); err != nil {
+		t.Fatal(err)
+	}
+	calls := stubCleanupHost(t, nil)
+	var out, errb bytes.Buffer
+	code := run([]string{"reset", "--yes", "--state-dir", filepath.Join(parent, "state")}, nil, &out, &errb)
+	if code != exitError || !strings.Contains(errb.String(), "resolve state directory:") {
+		t.Errorf("reset: %d, stderr %q, want exit 1 with a resolution error", code, errb.String())
+	}
+	if *calls != 0 {
+		t.Errorf("host clean-up ran %d times, want 0", *calls)
+	}
+	if out.Len() != 0 {
+		t.Errorf("unexpected reset confirmation: %q", out.String())
+	}
+}
+
 // stubStopForReset points the launch record check of reset at a fixture
 // process tree below procRoot instead of the /proc of the host, so that the
 // result does not depend on whether the host exposes a readable boot ID. It
