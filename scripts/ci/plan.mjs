@@ -55,8 +55,8 @@ const fixtureInputs = new Set([
 ]);
 
 // Inputs of validate-changesets.sh and the deploy planner it invokes.
-// Workspace manifests, pending changesets and declared release files are
-// discovered separately. A tooling test change alone needs no release dry run.
+// Workspace manifests, pending changesets, native version files and declared
+// release files are selected separately.
 const changesetInputs = new Set([
   ".github/workflows/ci-changesets.yml",
   ".github/workflows/deploy.yml",
@@ -66,13 +66,12 @@ const changesetInputs = new Set([
   "scripts/ci/native-version.mjs",
   "scripts/ci/workspace-node.mjs",
   "scripts/ci/workspace-packages.mjs",
-  // `deploy-plan.mjs --check` reads the app identifier of a native app.
-  "apps/delidev/src-tauri/tauri.conf.json",
 ]);
 
 // Files that select fixed tooling tests in addition to what the rules of
 // `planFixtures` select, because those tests read them.
 const workspaceNodeTest = "scripts/ci/workspace-node.test.mjs";
+const turboEnvTest = "scripts/ci/turbo-env.test.mjs";
 // The planner tests compare the hand-written input lists of this module with
 // the files that they mirror, so a change to one of those files runs them.
 const plannerTest = "scripts/ci/plan.test.mjs";
@@ -145,12 +144,7 @@ const fixtureTestInputs = new Map([
       "scripts/ci/delidev-release.test.mjs",
       "scripts/ci/deploy-plan-cli.test.mjs",
       "scripts/ci/deploy-plan-packages.test.mjs",
-      "scripts/ci/native-version.test.mjs",
     ],
-  ],
-  [
-    "apps/lino/src-tauri/tauri.conf.json",
-    ["scripts/ci/native-version.test.mjs"],
   ],
   // The Node.js version guard test runs these entry points.
   ["scripts/ci/imported-skills.mjs", [workspaceNodeTest]],
@@ -161,7 +155,7 @@ const fixtureTestInputs = new Map([
   // The Node.js version guard test does not run this launcher.
   ["servers/sandcrew-api/scripts/dev.mjs", [plannerTest]],
   ["servers/sandflow-api/scripts/worker.mjs", launcherTests],
-  ["apps/delidev/third-party-licenses.mjs", launcherTests],
+  ["apps/delidev/third-party-licenses.mjs", [...launcherTests, turboEnvTest]],
   ["servers/ownsand-api/scripts/dev.mjs", launcherTests],
   ["servers/sandrun-api/scripts/dev.mjs", launcherTests],
   // The modules that the Go server entry points import.
@@ -179,6 +173,14 @@ const fixtureTestInputs = new Map([
     "apps/delidev/src-tauri/entitlements/helper.plist",
     ["scripts/ci/delidev-release.test.mjs"],
   ],
+  // The Turbo fixture checks that these external dependencies are task inputs.
+  ["apps/delidev/tauri-arguments.mjs", [turboEnvTest]],
+  ["docs/servers-delino-gateway-contract.md", [turboEnvTest]],
+  ["oss-servers/gateway/OPERATIONS.md", [turboEnvTest]],
+  ["oss-servers/gateway/managed.go", [turboEnvTest]],
+  // The Turbo fixture follows the real API suites' relative imports.
+  ["apps/console/products/ownsand/e2e/dialog-exit.ts", [turboEnvTest]],
+  ["apps/console/products/sandrun/e2e/dialog-exit.ts", [turboEnvTest]],
   // The mobile QA tests import the native command mocks.
   ["apps/console/e2e/mobile/delidev.mjs", ["scripts/dev/qa-mobile.test.mjs"]],
   ["apps/console/e2e/mobile/lino.mjs", ["scripts/dev/qa-mobile.test.mjs"]],
@@ -194,10 +196,10 @@ const fixtureTestInputs = new Map([
   ],
 ]);
 
-// The files of a Tauri app, besides `package.json` and `tauri.conf.json`, that
-// hold its version. The native version test compares them in this repository.
+// The files that native-version.mjs reads and syncs after changeset version.
+// The frozen pnpm install already selects the workspace package manifests.
 const nativeVersionInput =
-  /^(?:Cargo\.lock|apps\/[^/]+\/src-tauri\/(?:Cargo\.toml|gen\/apple\/(?:project\.yml|[^/]+\/Info\.plist)))$/;
+  /^(?:Cargo\.lock|apps\/[^/]+\/src-tauri\/(?:Cargo\.toml|tauri\.conf\.json|gen\/apple\/(?:project\.yml|[^/]+\/Info\.plist)))$/;
 
 // The real API suites. A Turbo fixture checks that the TypeScript tasks of
 // their package declare the files that they import from outside it.
@@ -371,8 +373,13 @@ function planFixtures(paths, existingSkillTests, root) {
     // `plan-checks.test.mjs` reads the Go sources of the SandFlow API.
     if (path.startsWith(sandflowApiDirectory) && path.endsWith(".go"))
       tests.add(checksTest);
-    if (realApiSuiteInput.test(path) || envLoaderInput.test(path))
-      tests.add("scripts/ci/turbo-env.test.mjs");
+    if (
+      realApiSuiteInput.test(path) ||
+      envLoaderInput.test(path) ||
+      path.startsWith("apps/delidev/license-texts/") ||
+      path.startsWith("apps/console/products/sandcrew/i18n/messages/")
+    )
+      tests.add(turboEnvTest);
     if (realApiSuiteInput.test(path))
       tests.add("scripts/dev/check-changed.test.mjs");
     if (
@@ -404,11 +411,12 @@ function planFixtures(paths, existingSkillTests, root) {
       tests.add("scripts/ci/deploy-signing-budget.test.mjs");
       tests.add("scripts/ci/deploy-workflow.test.mjs");
     } else if (isTurboConfigInput(path)) {
-      // The planner tests check that the planner selects the files that a
-      // `turbo.json` names outside its package.
-      tests.add("scripts/ci/plan.test.mjs");
-      tests.add("scripts/ci/turbo-env.test.mjs");
+      // The planner tests check declared inputs, and the Node.js version
+      // guard test runs an unfiltered root dev dry run.
+      tests.add(plannerTest);
+      tests.add(turboEnvTest);
       tests.add("scripts/ci/turbo-node-pin.test.mjs");
+      tests.add(workspaceNodeTest);
     } else if (
       fixtureInputs.has(path) ||
       path.startsWith("scripts/ci/") ||
@@ -444,7 +452,11 @@ function planFixtures(paths, existingSkillTests, root) {
   return { fixtures: tests.size > 0, fixtureTests: [...tests].sort() };
 }
 
-const e2eInputs = new Set([".github/workflows/ci-e2e.yml", "turbo.json"]);
+const e2eInputs = new Set([
+  ".github/workflows/ci-e2e.yml",
+  "turbo.json",
+  "turbo.jsonc",
+]);
 
 // The app e2e suites render sources from these workspace dependencies, direct
 // and transitive, in a browser. A change inside one of these packages changes
@@ -515,13 +527,11 @@ const rspressE2eSupport = "scripts/dev/rspress-e2e/";
 // workspace dependent. Their manifests and Turbo configurations stay inputs:
 // every browser job installs the workspace and loads its task graph.
 export const e2eExcludedApps = ["apps/delidev/", "apps/lino/"];
-const appConfiguration = /^apps\/[^/]+\/(?:package\.json|turbo\.jsonc?)$/;
 
 function isE2eAppInput(path) {
   return (
     /^apps\/[^/]+\//.test(path) &&
-    (appConfiguration.test(path) ||
-      !e2eExcludedApps.some((app) => path.startsWith(app)))
+    !e2eExcludedApps.some((app) => path.startsWith(app))
   );
 }
 
@@ -535,26 +545,19 @@ export const e2eExcludedPackages = [
   "packages/byoa-tauri/",
   "protos/delino/lino/",
 ];
-const packageConfiguration = /^turbo\.jsonc?$/;
-
-function isE2eExcludedPackageConfiguration(path) {
-  const prefix = e2eExcludedPackages.find((pkg) => path.startsWith(pkg));
-  return (
-    prefix !== undefined && packageConfiguration.test(path.slice(prefix.length))
-  );
-}
 
 // Paths inside an app package (except the sources of an excluded app), inside
-// a workspace package that an app depends on, or the configuration of an
-// excluded workspace package select the app e2e suites.
+// a workspace package that an app depends on, or the workspace task
+// configuration select the app e2e suites. The `other` matrix group asks Turbo
+// to resolve packages even when they have no browser tasks of their own.
 export function isE2eInput(path) {
   return (
     e2eInputs.has(path) ||
     isPnpmJobInput(path) ||
+    isTurboConfigInput(path) ||
     isSiteLogoInput(path) ||
     path.startsWith(rspressE2eSupport) ||
     isE2eAppInput(path) ||
-    isE2eExcludedPackageConfiguration(path) ||
     e2eWorkspacePackages.some((prefix) => path.startsWith(prefix))
   );
 }
@@ -604,14 +607,15 @@ function isWorkspacePackageFile(path, file) {
   return workspacePackageDirs.some((dir) => path === `${dir}/${file}`);
 }
 
-// Only the root `turbo.json` and the `turbo.json` placed directly inside a
-// workspace package configure the tasks that the Turbo fixtures inspect. Turbo
-// ignores a `turbo.json` at any other depth, so it does not select fixtures.
+// Turbo reads task configuration at the root and directly inside workspace
+// packages. A configuration at any other depth has no effect on the graph.
 export function isTurboConfigInput(path) {
+  const file = posix.basename(path);
   return (
-    path === "turbo.json" ||
-    isWorkspacePackageFile(path, "turbo.json") ||
-    new RegExp(`^(${workspaceRoots.join("|")})/[^/]+/turbo\\.json$`).test(path)
+    /^turbo\.jsonc?$/.test(file) &&
+    (path === file ||
+      isWorkspacePackageFile(path, file) ||
+      workspaceRoots.includes(posix.dirname(posix.dirname(path))))
   );
 }
 
@@ -637,7 +641,6 @@ const workspaceTaskInputs = new Set([
   ".github/workflows/ci-workspace.yml",
   "go.mod",
   "go.sum",
-  "turbo.json",
 ]);
 
 // Files outside every workspace package that the tasks of a package read.
@@ -703,11 +706,12 @@ function isWorkspaceGoDependency(path) {
 // tasks of every workspace package (except the Go checks of the server
 // packages, which the `go` output selects), because `turbo run --affected`
 // selects no package when only a root input such as `package.json`, `turbo.json` or `go.mod`
-// changes (checked with turbo 2.11.11). A release-only package has no tasks, so
-// only its manifest is an input.
+// changes (checked with turbo 2.11.11). Turbo still resolves the task
+// configuration of release-only packages.
 export function isWorkspaceInput(path) {
   return (
     workspaceTaskInputs.has(path) ||
+    isTurboConfigInput(path) ||
     // The `servers/sandflow-api` build runs `cargo build --locked -p
     // sandflow-worker` through `scripts/worker.mjs`, so the shared provider and
     // the Rust workspace manifests, lockfile and toolchain are build inputs.
@@ -1331,6 +1335,7 @@ export function plan(
   const changesets = selects(
     (path) =>
       changesetInputs.has(path) ||
+      nativeVersionInput.test(path) ||
       path.startsWith(".changeset/") ||
       isPnpmJobInput(path) ||
       releaseInputs.has(path) ||

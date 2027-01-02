@@ -773,6 +773,71 @@ describe("focus after browser Back and Forward", () => {
 
     expect(document.activeElement).toBe(account);
   });
+
+  test.each([
+    {
+      name: "standalone",
+      mount: undefined,
+      prefix: `/orgs/${ACME}`,
+    },
+    {
+      name: "mounted",
+      mount: { organizationPath: "/orgs/acme", organizationId: ACME },
+      prefix: "/orgs/acme/sandcrew",
+    },
+  ])(
+    "moves off the Settings link when Back restores a session secrets category in the $name console",
+    async ({ mount, prefix }) => {
+      const path = `${prefix}/sessions/new`;
+      const transport = createMockTransport({
+        agentStepMs: 5,
+        removedSessionSecret: () => "GITHUB_TOKEN",
+      });
+      if (mount === undefined) renderConsole(path, { transport });
+      else renderMountedOrganization(path, mount, transport);
+      const secrets = await screen.findByRole("link", {
+        name: "Add one in your settings",
+      });
+      act(() => secrets.focus());
+      await click(secrets);
+      expect(window.location.pathname + window.location.search).toBe(
+        `${prefix}/settings?tab=secrets`,
+      );
+      await screen.findByRole("heading", { name: "Settings" });
+
+      await follow("Settings");
+      expect(window.location.pathname + window.location.search).toBe(
+        `${prefix}/settings`,
+      );
+      expect(
+        screen
+          .getByRole("radio", { name: "Session secrets" })
+          .getAttribute("aria-checked"),
+      ).toBe("false");
+      expect(document.activeElement).toBe(await sidebarLink("Settings"));
+
+      await traverse("back");
+
+      expect(window.location.pathname + window.location.search).toBe(
+        `${prefix}/settings?tab=secrets`,
+      );
+      const heading = screen.getByRole("heading", {
+        level: 1,
+        name: "Settings",
+      });
+      expect(document.activeElement).toBe(heading);
+      // Activating the focused element must not undo the history traversal.
+      await click(heading);
+      expect(window.location.pathname + window.location.search).toBe(
+        `${prefix}/settings?tab=secrets`,
+      );
+      expect(
+        screen
+          .getByRole("radio", { name: "Session secrets" })
+          .getAttribute("aria-checked"),
+      ).toBe("true");
+    },
+  );
 });
 
 describe("focus after in-console navigation", () => {

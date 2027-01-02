@@ -440,6 +440,28 @@ test("app paths and shared workspace inputs select e2e suites", async (t) => {
   assert.equal(plan(f.cwd, f.base, f.commit()).e2e, false);
 });
 
+test("Turbo configuration selects jobs that resolve the full package scope", (t) => {
+  const f = fixture(t);
+  const paths = [
+    "packages/ownsand-sdk/turbo.json",
+    "packages/ownsand-sdk/turbo.jsonc",
+    "cmds/delino/turbo.json",
+    "turbo.jsonc",
+  ];
+  let base = f.base;
+  for (const path of paths) {
+    f.write(path);
+    const head = f.commit();
+    const result = plan(f.cwd, base, head);
+    assert.equal(result.e2e, true, path);
+    assert.equal(result.workspace, true, path);
+    assert.equal(result.e2eApi, path === "turbo.jsonc", path);
+    base = head;
+  }
+  f.git("rm", paths[0]);
+  assert.equal(plan(f.cwd, base, f.commit()).e2e, true);
+});
+
 test("console, control plane and agent paths select the real API suite", () => {
   for (const path of [
     "apps/console/products/ownsand/src/App.tsx",

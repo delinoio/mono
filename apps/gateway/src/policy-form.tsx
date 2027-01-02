@@ -78,6 +78,63 @@ function hasUnsafeLimit(value: unknown): boolean {
   );
 }
 
+/** Whether a JSON number token denotes an exact safe integer. */
+function isSafeIntegerToken(token: string): boolean {
+  const match = /^-?(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(token);
+  if (!match) return false;
+  const [, integerPart, fraction = "", exponent = "0"] = match;
+  let value = BigInt(`${integerPart}${fraction}`);
+  const exponentValue = Number(exponent);
+  if (!Number.isSafeInteger(exponentValue)) return false;
+  const scale = exponentValue - fraction.length;
+  if (scale < 0) {
+    const zeros = -scale;
+    if (zeros > integerPart.length + fraction.length) {
+      if (value !== 0n) return false;
+    } else {
+      const divisor = 10n ** BigInt(zeros);
+      if (value % divisor !== 0n) return false;
+      value /= divisor;
+    }
+  } else if (scale > 0) {
+    if (value === 0n) return true;
+    // The largest safe integer has 16 digits.
+    if (scale > 16) return false;
+    value *= 10n ** BigInt(scale);
+  }
+  return value <= BigInt(Number.MAX_SAFE_INTEGER);
+}
+
+/** Checks every number token of JSON text before JSON.parse can round it. */
+function hasUnsafeJsonNumber(text: string): boolean {
+  const numberToken = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+  let at = 0;
+  while (at < text.length) {
+    const char = text[at];
+    if (char === '"') {
+      at++;
+      while (at < text.length) {
+        const inner = text[at];
+        at++;
+        if (inner === "\\") at++;
+        else if (inner === '"') break;
+      }
+      continue;
+    }
+    if (char === "-" || (char !== undefined && char >= "0" && char <= "9")) {
+      numberToken.lastIndex = at;
+      const match = numberToken.exec(text);
+      if (match) {
+        if (!isSafeIntegerToken(match[0])) return true;
+        at = numberToken.lastIndex;
+        continue;
+      }
+    }
+    at++;
+  }
+  return false;
+}
+
 function parsePolicyObject(
   field: keyof typeof policyObjectLabels,
   json: string,
@@ -92,7 +149,10 @@ function parsePolicyObject(
   const label = t(policyObjectLabels[field]);
   if (record !== value)
     throw Error(t("policyForm.enterAJsonObjectFor", { label }));
-  if (field === "Limits" && hasUnsafeLimit(record)) {
+  if (
+    field === "Limits" &&
+    (hasUnsafeLimit(record) || hasUnsafeJsonNumber(json))
+  ) {
     throw Error(
       t("policyForm.enterSafeIntegersIn", {
         label,

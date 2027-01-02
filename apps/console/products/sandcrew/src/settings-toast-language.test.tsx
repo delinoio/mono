@@ -10,19 +10,14 @@ import {
 import { Role } from "@delino/sandcrew-protos/v1/common_pb";
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { ToastRegion } from "delino-ui/toast";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { LanguageSelect } from "./components/language-select.tsx";
 import { OrgContextProvider } from "./components/shell.tsx";
 import { AuthMode } from "./config.ts";
+import { click, settle } from "./console-test-support.tsx";
 import { I18nProvider } from "./i18n.ts";
 import source from "../i18n/messages/en.json";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
@@ -51,19 +46,6 @@ afterEach(() => {
   cleanup();
   window.localStorage.clear();
 });
-
-async function settle(ms = 40) {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
-  });
-}
-
-async function click(element: HTMLElement) {
-  await act(async () => {
-    fireEvent.click(element);
-  });
-  await settle();
-}
 
 /** Selects Korean in the language menu while a request is still pending. */
 async function switchToKorean() {

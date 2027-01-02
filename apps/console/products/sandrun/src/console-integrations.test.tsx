@@ -578,6 +578,54 @@ describe("integrations", () => {
         }
       });
 
+      test("keeps the connection pending across a tab change and opens one destination", async () => {
+        const destinations = ["#fixture-1", "#fixture-2"];
+        const assigned: string[] = [];
+        const original = externalNavigation.assign;
+        externalNavigation.assign = (url) => assigned.push(url);
+        const mock = createMockTransport();
+        const calls: { settle(destination: string): void }[] = [];
+        const transport: Transport = {
+          ...mock,
+          async unary(method, ...args) {
+            if (
+              method.name === GitHubService.method.createGitHubInstallUrl.name
+            ) {
+              const response = await mock.unary(method, ...args);
+              const destination = await new Promise<string>((settle) => {
+                calls.push({ settle });
+              });
+              Object.assign(response.message, { url: destination });
+              return response;
+            }
+            return mock.unary(method, ...args);
+          },
+        };
+        try {
+          renderConsole(integrationsPath, { transport, mount });
+          await click(
+            await screen.findByRole("button", { name: "Connect GitHub" }),
+          );
+          expect(calls).toHaveLength(1);
+
+          await selectTab(deviceTab);
+          await selectTab("GitHub");
+          const again = await screen.findByRole("button", {
+            name: "Connect GitHub",
+          });
+          expect(again.hasAttribute("disabled")).toBe(true);
+          await click(again);
+          expect(calls).toHaveLength(1);
+
+          await act(async () => calls[0].settle(destinations[0]!));
+          expect(assigned).toEqual([destinations[0]]);
+          expect(window.location.pathname).toBe(integrationsPath);
+          expect(calls).toHaveLength(1);
+        } finally {
+          externalNavigation.assign = original;
+        }
+      });
+
       test("shows the action toast for a failure after the tab changes", async () => {
         const notify = rs
           .spyOn(toast, "error")

@@ -14,6 +14,7 @@ import {
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
+import { type } from "./console-test-support.tsx";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
 import { QueryClientTracker } from "./testing/query-client-teardown.ts";
 
@@ -81,12 +82,6 @@ function recording(transport: Transport) {
     },
   };
   return { transport: recorded, calls };
-}
-
-async function type(element: HTMLElement, value: string) {
-  await act(async () => {
-    fireEvent.input(element, { target: { value } });
-  });
 }
 
 async function click(element: HTMLElement) {
