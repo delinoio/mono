@@ -24,6 +24,7 @@ import {
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  invalidateOrganizationCapacity,
   invalidateOrganizationDevSessions,
   refreshAuditEventsAfterWrite,
   resetWorkLists,
@@ -219,6 +220,11 @@ export function ProfilesPage() {
           deletedId: runnerProfileId,
         }),
         resetWorkLists(queryClient, issuingTransport, organizationId),
+        invalidateOrganizationCapacity(
+          queryClient,
+          issuingTransport,
+          organizationId,
+        ),
         refreshAuditEventsAfterWrite(
           queryClient,
           issuingTransport,

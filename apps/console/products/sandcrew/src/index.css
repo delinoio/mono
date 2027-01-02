@@ -793,6 +793,7 @@ h2 {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .file-field label {
@@ -801,6 +802,14 @@ h2 {
 
 .file-field input {
   max-width: 100%;
+}
+
+/* A selected file name can be long with no break opportunity. Wrap it inside
+   the dialog so the panel stays within its width at compact viewports. */
+.file-field .muted {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .field-error {

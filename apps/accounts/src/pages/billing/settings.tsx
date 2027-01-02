@@ -867,6 +867,7 @@ function AlertForm({
     value: bigint;
     readVersion: number;
   }>();
+  const [saving, setSaving] = useState(false);
   const [invalidSubmission, setInvalidSubmission] = useState<string>();
   const awaitingRead =
     savedThreshold !== undefined && readVersion <= savedThreshold.readVersion;
@@ -898,21 +899,28 @@ function AlertForm({
           return;
         }
         setInvalidSubmission(undefined);
-        const saved = await update.mutateAsync({
-          billingAccountId,
-          settings: { lowBalanceThresholdUsdMicros: checked.value },
-        });
-        // Snapshot the cache version after the confirmed save before starting
-        // confirmation.
-        setSavedThreshold({
-          value: saved.settings?.lowBalanceThresholdUsdMicros ?? checked.value,
-          readVersion:
-            queryClient.getQueryState(queryKey)?.dataUpdateCount ?? readVersion,
-        });
-        // Each edit creates a separate draft, even if its text is the same.
-        setDraft((latest) => (latest === draft ? undefined : latest));
-        await invalidateServices(queryClient, CreditService);
-        toast.success(currentI18n.current.t("alert.saved"));
+        setSaving(true);
+        try {
+          const saved = await update.mutateAsync({
+            billingAccountId,
+            settings: { lowBalanceThresholdUsdMicros: checked.value },
+          });
+          // Snapshot the cache version after the confirmed save before starting
+          // confirmation.
+          setSavedThreshold({
+            value:
+              saved.settings?.lowBalanceThresholdUsdMicros ?? checked.value,
+            readVersion:
+              queryClient.getQueryState(queryKey)?.dataUpdateCount ??
+              readVersion,
+          });
+          // Each edit creates a separate draft, even if its text is the same.
+          setDraft((latest) => (latest === draft ? undefined : latest));
+          await invalidateServices(queryClient, CreditService);
+          toast.success(currentI18n.current.t("alert.saved"));
+        } finally {
+          setSaving(false);
+        }
       }}
     >
       <TextField
@@ -926,7 +934,16 @@ function AlertForm({
           i18n,
         )}
         value={threshold}
-        onChange={(event) => setDraft({ value: event.target.value })}
+        onChange={(event) => {
+          const value = event.target.value;
+          // During a save or its refresh, matching the fetched threshold can
+          // still be a new edit because the fetched threshold may be stale.
+          setDraft(
+            !saving && !awaitingRead && value === savedText
+              ? undefined
+              : { value },
+          );
+        }}
         error={validation?.ok === false ? validation.error : undefined}
         disabled={!editable}
         inputMode="numeric"
