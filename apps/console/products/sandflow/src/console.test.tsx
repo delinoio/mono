@@ -613,6 +613,46 @@ test.each([
   },
 );
 
+test.each(["", "   "])(
+  "keeps the missing async default export explanation when the TypeScript source becomes %j",
+  async (blank) => {
+    const saves: string[] = [];
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [savedWorkflow("one", "Check")] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listRuns: () => ({ runs: [] }),
+      saveWorkflow: ({ workflow }) => {
+        saves.push(workflow?.source ?? "");
+        throw new ConnectError("not saved", Code.Unavailable);
+      },
+    });
+    await screen.findByRole("heading", { name: "Check" });
+    fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+    await screen.findByText("Linux dev");
+    enter(messages.mode, String(Mode.TYPESCRIPT));
+    const source = screen.getByRole("textbox", { name: "TypeScript" });
+    fireEvent.change(source, { target: { value: "const draft = 1;" } });
+    expect(screen.getByText(messages.entryMissing)).toBeTruthy();
+
+    fireEvent.change(source, { target: { value: blank } });
+    const message = screen.getByText(messages.entryMissing);
+    expect(source.getAttribute("aria-invalid")).toBe("true");
+    expect(source.getAttribute("aria-describedby")).toBe(message.id);
+    expect(document.getElementById(message.id)?.textContent).toBe(
+      messages.entryMissing,
+    );
+    const save = screen.getByRole("button", {
+      name: messages.save,
+    }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.submit(save.closest("form") as HTMLFormElement);
+    await act(async () => {});
+    expect(saves).toEqual([]);
+  },
+);
+
 test("shows a first-operation-safe options example and explains parent on a later call", async () => {
   mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({ workflows: [] }),
@@ -8278,6 +8318,76 @@ test("shows every field of a step result instead of only its compact shape", asy
   const extraAgent = screen.getByText(/"score": "A\+"/);
   expect(extraAgent.textContent).toContain('"sessionId": "s2"');
   expect(extraAgent.textContent).toContain('"text": "reviewed"');
+});
+
+test("keeps stored numeric tokens verbatim in event results", async () => {
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.SUCCEEDED,
+        steps: [
+          {
+            stepId: "big-exit-code",
+            kind: Kind.EVENT,
+            name: "Big exit code",
+            status: Status.SUCCEEDED,
+            resultJson:
+              '{"exitCode":9007199254740993,"stdout":"QAo","stderr":"QAe"}',
+          },
+          {
+            stepId: "extra-key",
+            kind: Kind.EVENT,
+            name: "Extra key",
+            status: Status.SUCCEEDED,
+            resultJson:
+              '{"exitCode":9007199254740993,"stdout":"QAo","stderr":"QAe","extra":true}',
+          },
+          {
+            stepId: "infinite-exit-code",
+            kind: Kind.EVENT,
+            name: "Infinite exit code",
+            status: Status.SUCCEEDED,
+            resultJson: '{"exitCode":1e400,"stdout":"QAo","stderr":"QAe"}',
+          },
+          {
+            stepId: "decimal-exit-code",
+            kind: Kind.EVENT,
+            name: "Decimal exit code",
+            status: Status.SUCCEEDED,
+            resultJson: '{"exitCode":1.0,"stdout":"QAo","stderr":"QAe"}',
+          },
+          {
+            stepId: "negative-zero-exit-code",
+            kind: Kind.EVENT,
+            name: "Negative zero exit code",
+            status: Status.SUCCEEDED,
+            resultJson: '{"exitCode":-0,"stdout":"QAo","stderr":"QAe"}',
+          },
+        ],
+      },
+    }),
+  });
+  const outputOf = async (name: RegExp) => {
+    const article = await screen.findByRole("article", { name });
+    fireEvent.click(article.querySelector("summary")!);
+    return article.querySelector("pre")?.textContent ?? "";
+  };
+  const big = await outputOf(/Big exit code Event Succeeded$/);
+  expect(big).toContain('"exitCode": 9007199254740993');
+  expect(big).not.toContain("9007199254740992");
+  expect(await outputOf(/Extra key Event Succeeded$/)).toContain(
+    '"extra": true',
+  );
+  const infinite = await outputOf(/Infinite exit code Event Succeeded$/);
+  expect(infinite).toContain('"exitCode": 1e400');
+  expect(infinite).not.toContain("Infinity");
+  expect(await outputOf(/Decimal exit code Event Succeeded$/)).toContain(
+    "exitCode 1.0\nstdout\nQAo\nstderr\nQAe",
+  );
+  expect(await outputOf(/Negative zero exit code Event Succeeded$/)).toContain(
+    "exitCode -0\nstdout\nQAo\nstderr\nQAe",
+  );
 });
 
 test("retains a failed attempt output when the final result repeats it", async () => {

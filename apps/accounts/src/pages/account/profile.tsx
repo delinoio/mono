@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  createConnectQueryKey,
-  useMutation,
-  useTransport,
-} from "@connectrpc/connect-query";
+import { useMutation, useTransport } from "@connectrpc/connect-query";
 import {
   AccountService,
   type GetProfileResponse,
@@ -96,24 +92,29 @@ export function ProfileSection() {
   const { lang, t } = i18n;
 
   const transport = useTransport();
-  const query = useQuery(accountProfileQueryOptions(transport));
+  const profileQuery = accountProfileQueryOptions(transport);
+  const query = useQuery(profileQuery);
   const update = useMutation(AccountService.method.updateProfile, {
     mutationKey: updateProfileMutationKey,
-    // The response holds the confirmed profile. Store it before the page drops
-    // the draft, so a failed confirmation read cannot bring back the values
-    // from before the save.
-    onSuccess: (response) => {
+    onSuccess: async (response, submitted) => {
+      // A read from a later visit may still contain the pre-save profile.
+      const { queryKey } = profileQuery;
+      await queryClient.cancelQueries({ queryKey, exact: true });
       queryClient.setQueryData(
-        createConnectQueryKey({
-          schema: AccountService.method.getProfile,
-          transport,
-          input: {},
-          cardinality: "finite",
-        }),
-        (previous: GetProfileResponse | undefined) =>
-          previous === undefined || response.profile === undefined
-            ? previous
-            : { ...previous, profile: response.profile },
+        queryKey,
+        (previous: GetProfileResponse | undefined) => {
+          if (!previous?.profile) return undefined;
+          // Keep read-only fields when the save succeeds without a record.
+          return {
+            ...previous,
+            profile: response.profile ?? {
+              ...previous.profile,
+              displayName: submitted.displayName ?? "",
+              username: submitted.username ?? "",
+              avatarUrl: submitted.avatarUrl ?? "",
+            },
+          };
+        },
       );
     },
   });
@@ -248,6 +249,13 @@ export function ProfileSection() {
       return;
     // Never send a replacement update without the stored profile record.
     if (profile === undefined) return;
+    if (
+      !queryClient.getQueryData<GetProfileResponse>(profileQuery.queryKey)
+        ?.profile
+    ) {
+      await query.refetch();
+      return;
+    }
     setSubmitError(undefined);
     const checkedName = checkAccountName(displayName, i18n);
     const trimmedUsername = trimGoSpace(username);

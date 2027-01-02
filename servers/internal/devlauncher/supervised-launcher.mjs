@@ -28,6 +28,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { CoordinateFlag, coordinate, runCoordinator } from "./coordinator.mjs";
+import { writeDiagnostic } from "./diagnostics.mjs";
 import { isUnset } from "./env.mjs";
 import { StopGraceMs } from "./group.mjs";
 import {
@@ -59,9 +60,7 @@ function requestStop(signal) {
 function installSignalHandlers({ eventPrefix }) {
   return Object.values(ForwardedSignal).map((signal) => {
     const handler = () => {
-      console.error(
-        JSON.stringify({ event: `${eventPrefix}_dev_signal`, signal }),
-      );
+      writeDiagnostic({ event: `${eventPrefix}_dev_signal`, signal });
       requestStop(signal);
     };
     process.on(signal, handler);
@@ -284,27 +283,23 @@ const stoppedStatus = () => signalExitCode(received);
 async function main(options) {
   const { scriptPath, packageDir, eventPrefix, resolveChildEnv } = options;
   if (isUnset(process.env.DATABASE_URL)) {
-    console.error(
-      JSON.stringify({
-        event: `${eventPrefix}_dev_skipped`,
-        reason: "DATABASE_URL is not set",
-      }),
-    );
+    writeDiagnostic({
+      event: `${eventPrefix}_dev_skipped`,
+      reason: "DATABASE_URL is not set",
+    });
     return 0;
   }
   if (useSupervisor) {
     // Fail before any build output or phase exists, with one diagnostic.
     const problem = processInspectionProblem();
     if (problem) {
-      console.error(
-        JSON.stringify({
-          event: `${eventPrefix}_dev_prerequisite_missing`,
-          prerequisite: "ps",
-          reason: problem,
-          action:
-            "Install a POSIX `ps` that supports `-A -o pid= -o pgid= -o stat=` (for example the procps package) and make it available on PATH, then start the launcher again. The launcher needs it to confirm that no build or server descendant outlives its phase.",
-        }),
-      );
+      writeDiagnostic({
+        event: `${eventPrefix}_dev_prerequisite_missing`,
+        prerequisite: "ps",
+        reason: problem,
+        action:
+          "Install a POSIX `ps` that supports `-A -o pid= -o pgid= -o stat=` (for example the procps package) and make it available on PATH, then start the launcher again. The launcher needs it to confirm that no build or server descendant outlives its phase.",
+      });
       return 1;
     }
   }
@@ -361,16 +356,14 @@ async function runPhases(options, env, launcherAllowsPhase, launcherLifetime) {
     if (!(error instanceof GroupNotStoppedError)) throw error;
     // Report a failure instead of the stop status: the phase did not stop.
     keepBuildDir = true;
-    console.error(
-      JSON.stringify({
-        event: `${eventPrefix}_${error.report.event}`,
-        phase: error.phase,
-        processGroupId: error.groupId,
-        buildDir,
-        reason: String(error),
-        action: error.report.action,
-      }),
-    );
+    writeDiagnostic({
+      event: `${eventPrefix}_${error.report.event}`,
+      phase: error.phase,
+      processGroupId: error.groupId,
+      buildDir,
+      reason: String(error),
+      action: error.report.action,
+    });
     return 1;
   } finally {
     if (!keepBuildDir) await rm(buildDir, { recursive: true, force: true });

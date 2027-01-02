@@ -23,6 +23,7 @@ import {
   observeExit,
   recordedPids,
   runningPids,
+  stripAnsi,
 } from "../../internal/devlauncher/common-test-fixtures.mjs";
 import {
   CleanupTimeout,
@@ -44,6 +45,7 @@ const Timeout = 120_000;
 // The tests that put a fake `go` first on PATH run a POSIX shell script, so
 // Windows is skipped like the accounts-api launcher tests.
 const skip = process.platform === "win32";
+const ANSI_SGR = /\x1b\[[0-9;]*m/;
 const ProductionOrigin = "https://console.delino.io";
 const DefaultCorsOrigins = [
   ProductionOrigin,
@@ -146,6 +148,27 @@ test("skips without DATABASE_URL", { timeout: Timeout }, async (t) => {
   assert.equal(code, 0);
   assert.match(run.output(), /sandcrew_api_dev_skipped/);
 });
+
+for (const [label, noColor, expectColor] of [
+  ["colors the skipped diagnostic by default", undefined, true],
+  ["honors NO_COLOR for the skipped diagnostic", "1", false],
+]) {
+  test(label, { timeout: Timeout }, async (t) => {
+    const env = { ...process.env };
+    for (const key of Object.keys(env)) {
+      const name = process.platform === "win32" ? key.toUpperCase() : key;
+      if (name === "DATABASE_URL" || name === "NO_COLOR") delete env[key];
+    }
+    if (noColor !== undefined) env.NO_COLOR = noColor;
+    const run = start(t, env);
+    const { code } = await run.closed;
+    assert.equal(code, 0);
+    const stderr = run.stderr();
+    assert.match(stderr, /sandcrew_api_dev_skipped/);
+    if (expectColor) assert.match(stderr, ANSI_SGR);
+    else assert.doesNotMatch(stderr, ANSI_SGR);
+  });
+}
 
 // Asserts that the observation verified every recorded process as exited.
 function assertExited({ running, unverified }, what) {
@@ -887,7 +910,7 @@ test(
       .split("\n")
       .filter((line) => line.includes("sandcrew_api_dev_prerequisite_missing"));
     assert.equal(records.length, 1, output);
-    const record = JSON.parse(records[0]);
+    const record = JSON.parse(stripAnsi(records[0]));
     assert.equal(record.prerequisite, "ps");
     assert.match(record.reason, /not found on PATH/);
     assert.match(record.action, /Install a POSIX `ps`/);
@@ -998,7 +1021,7 @@ test(
     assert.equal(code, 1, output);
     const records = liveGroupRecords(output);
     assert.equal(records.length, 1, output);
-    const record = JSON.parse(records[0]);
+    const record = JSON.parse(stripAnsi(records[0]));
     assert.equal(record.phase, "build");
     assert.equal(
       record.processGroupId,

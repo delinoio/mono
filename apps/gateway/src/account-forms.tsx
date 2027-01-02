@@ -31,6 +31,39 @@ interface FormProps {
 }
 
 const maxPoolMembers = 64;
+const maxPoolTier = 100;
+
+/**
+ * Reads a tier as an exact whole number from 0 to 100 without rounding.
+ * `Number` turns a tiny fraction such as `1e-400` into zero, which would move
+ * the member ahead of lower tiers.
+ */
+function tierNumber(text: string): number | undefined {
+  const match = /^\+?(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text.trim());
+  if (!match) return undefined;
+  const [, integerPart, fraction = "", exponent = "0"] = match;
+  let value = BigInt(`${integerPart}${fraction}`);
+  const exponentValue = Number(exponent);
+  if (!Number.isSafeInteger(exponentValue)) return undefined;
+  const scale = exponentValue - fraction.length;
+  if (scale < 0) {
+    const zeros = -scale;
+    if (zeros > integerPart.length + fraction.length) {
+      if (value !== 0n) return undefined;
+    } else {
+      const divisor = 10n ** BigInt(zeros);
+      if (value % divisor !== 0n) return undefined;
+      value /= divisor;
+    }
+  } else if (scale > 0) {
+    if (value === 0n) return 0;
+    // A nonzero value scaled by three or more places is above 100.
+    if (scale > 2) return undefined;
+    value *= 10n ** BigInt(scale);
+  }
+  if (value > BigInt(maxPoolTier)) return undefined;
+  return Number(value);
+}
 
 /**
  * The decimal pattern of the fee field for the selected language. A period
@@ -346,6 +379,7 @@ export function PoolForm({
   onDelete,
 }: FormProps & { onDelete?: (name: string) => void }) {
   const [stored] = useState<Pool>(() => JSON.parse(initial!.Pool));
+  const [localError, setLocalError] = useState("");
   const [strategy, setStrategy] = useState(
     stored.Strategy ?? PoolStrategy.ResetSoonest,
   );
@@ -381,6 +415,7 @@ export function PoolForm({
 
   function change(index: number, patch: Partial<(typeof choices)[number]>) {
     if (pending) return;
+    setLocalError("");
     setChoices((current) =>
       current.map((item, i) => (i === index ? { ...item, ...patch } : item)),
     );
@@ -399,9 +434,22 @@ export function PoolForm({
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending || blocked || selectedCount > maxPoolMembers) return;
-    const Members: PoolMember[] = choices
-      .filter((choice) => choice.selected)
-      .map(({ Key, Tier }) => ({ Key, Tier: Number(Tier) }));
+    setLocalError("");
+    const Members: PoolMember[] = [];
+    for (const choice of choices) {
+      if (!choice.selected) continue;
+      const Tier = tierNumber(choice.Tier);
+      if (Tier === undefined) {
+        setLocalError(
+          t("form.enterAWholeNumberInRange", {
+            label: t("accounts.tierOf", { key: choice.Key }),
+            max: String(maxPoolTier),
+          }),
+        );
+        return;
+      }
+      Members.push({ Key: choice.Key, Tier });
+    }
     const params: Values = { Name: stored.Name, Strategy: strategy, Members };
     // This form does not show the model names of a pool. Keep them.
     if (stored.Models) params.Models = stored.Models;
@@ -409,7 +457,7 @@ export function PoolForm({
   }
 
   return (
-    <form autoComplete="off" onSubmit={handleSubmit}>
+    <form autoComplete="off" noValidate onSubmit={handleSubmit}>
       <label>
         <span>{t("accounts.orderOfTheAccounts")}</span>
         <select
@@ -513,6 +561,11 @@ export function PoolForm({
           );
         })}
       </fieldset>
+      {localError && (
+        <p className="notice" role="alert">
+          {localError}
+        </p>
+      )}
       {statusFeedback}
       <div className="dialog-footer">
         {onDelete && (

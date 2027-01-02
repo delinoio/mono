@@ -24,7 +24,7 @@ import {
   SegmentedControlItem,
 } from "./segmented-control.tsx";
 import { Slider } from "./slider.tsx";
-import { findRuleBlock } from "./stylesheet-source.ts";
+import { block, findRuleBlock } from "./stylesheet-source.ts";
 
 /** Every id that an `aria-describedby` attribute in the container references. */
 function describedByIds(container: HTMLElement) {
@@ -1257,6 +1257,16 @@ describe("Slider", () => {
 });
 
 describe("NumberInput", () => {
+  test("keeps the group from being stretched by a flex or grid parent", () => {
+    // happy-dom computes no layout, so the stylesheet text is checked. Without
+    // `align-self`, the SDK's flex column root stretches the group across the
+    // field. Without `justify-self`, a grid root with the default `justify-items`
+    // does the same on the inline axis.
+    const group = block(".dui-number-input-group");
+    expect(group).toContain("align-self: flex-start");
+    expect(group).toContain("justify-self: flex-start");
+  });
+
   test("steps the value with its buttons", async () => {
     const values: (number | null)[] = [];
     render(

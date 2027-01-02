@@ -191,12 +191,10 @@ export interface FakeApi {
    * incomplete read.
    */
   omitNextSettings: Set<string>;
-  /**
-   * Makes the next `GetProfile` or `GetPreferences` call of each listed method
-   * answer without its profile or preferences record once, like an
-   * incomplete read.
-   */
-  omitNextAccountRecords: Set<"GetProfile" | "GetPreferences">;
+  /** Omit the next reply's record. Updates still commit the submitted values. */
+  omitNextAccountRecords: Set<
+    "GetProfile" | "GetPreferences" | "UpdateProfile" | "UpdatePreferences"
+  >;
   /**
    * Replaces the `next_page_token` of a `ListBillingAccounts` response, so
    * that a test can serve a chain whose tokens repeat. It receives the token
@@ -845,7 +843,7 @@ export function createFakeApi({
     failNext: new Map<string, ConnectError>(),
     failContinuation: new Map<string, ConnectError>(),
     omitNextSettings: new Set<string>(),
-    omitNextAccountRecords: new Set<"GetProfile" | "GetPreferences">(),
+    omitNextAccountRecords: new Set(),
     billingAccountsNextToken: undefined,
     listNextToken: new Map(),
     gates: new Map<string, Promise<unknown>>(),
@@ -976,17 +974,19 @@ export function createFakeApi({
     service(AccountService, {
       async getProfile(req) {
         record("GetProfile", req);
+        await awaitDeferredCall(api, "GetProfile");
         if (api.omitNextAccountRecords.delete("GetProfile")) return {};
-        return {
+        return deliverReply(api, "GetProfile", {
           profile: {
             ...api.accountProfile,
             userId: api.userId,
           },
-        };
+        });
       },
       async updateProfile(req) {
         record("UpdateProfile", req);
         await api.gates.get("UpdateProfile");
+        await awaitDeferredCall(api, "UpdateProfile");
         api.accountProfile = {
           ...api.accountProfile,
           userId: api.userId,
@@ -995,11 +995,15 @@ export function createFakeApi({
           avatarUrl: req.avatarUrl.trim(),
           updateTime: ts(),
         };
-        return { profile: api.accountProfile };
+        if (api.omitNextAccountRecords.delete("UpdateProfile")) return {};
+        return deliverReply(api, "UpdateProfile", {
+          profile: api.accountProfile,
+        });
       },
       async getPreferences(req) {
         record("GetPreferences", req);
         await api.gates.get("GetPreferences");
+        await awaitDeferredCall(api, "GetPreferences");
         if (api.omitNextAccountRecords.delete("GetPreferences")) return {};
         return deliverReply(api, "GetPreferences", {
           preferences: api.accountPreferences,
@@ -1017,7 +1021,10 @@ export function createFakeApi({
           productUpdatesEnabled: req.productUpdatesEnabled,
           updateTime: ts(),
         };
-        return { preferences: api.accountPreferences };
+        if (api.omitNextAccountRecords.delete("UpdatePreferences")) return {};
+        return deliverReply(api, "UpdatePreferences", {
+          preferences: api.accountPreferences,
+        });
       },
       async getAccountDeletionStatus(req) {
         record("GetAccountDeletionStatus", req);
