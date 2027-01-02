@@ -24,6 +24,7 @@ import {
   LogtoAccountApiError,
   type LogtoPasskey,
   PasskeyKind,
+  passkeyDisplayName,
   useLogtoAccountClient,
 } from "../../logto-account.tsx";
 import { AccountSection, RouteId, routePath } from "../../router.tsx";
@@ -234,7 +235,9 @@ export function SecuritySection() {
                           <PasskeyIcon kind={passkey.kind} />
                           <div className="list-main">
                             <div className="list-title-row">
-                              <span className="list-title">{passkey.name}</span>
+                              <span className="list-title">
+                                {passkeyDisplayName(passkey, i18n)}
+                              </span>
                               <Badge variant={BadgeVariant.Neutral}>
                                 {passkey.kind === PasskeyKind.SecurityKey
                                   ? t(
@@ -263,7 +266,7 @@ export function SecuritySection() {
                             size={ButtonSize.Small}
                             onClick={() => {
                               setRenaming(passkey);
-                              setRenameDraft(passkey.name);
+                              setRenameDraft(passkeyDisplayName(passkey, i18n));
                               setRenameError(undefined);
                             }}
                           >
@@ -517,7 +520,7 @@ export function SecuritySection() {
         }}
         target={removing?.id}
         title={t("account.security.passkeys.removeTitle", {
-          name: removing?.name ?? "",
+          name: removing ? passkeyDisplayName(removing, i18n) : "",
         })}
         description={t("account.security.passkeys.removeDescription")}
         confirmLabel={t("account.security.passkeys.removeConfirm")}
