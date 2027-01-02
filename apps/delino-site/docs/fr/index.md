@@ -35,7 +35,7 @@ features:
     details: Reprenez vos sessions avec les agents, consultez la file d’attente et gérez vos bacs à sable depuis une seule application de bureau. Les versions mobiles sont en test interne.
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
-    details: Gérez vos bacs à sable OwnSand, vos sessions SandCrew, vos workflows SandFlow et le serveur MCP partagé depuis votre terminal à l’aide de clés API propres à chaque service.
+    details: Gérez vos bacs à sable OwnSand et exécutez le serveur MCP partagé depuis votre terminal à l’aide de clés API, ainsi que vos sessions SandCrew et vos workflows SandFlow lorsque la connexion CLI est configurée.
     link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
     details: Intégrez des agents de développement à vos applications de bureau pour que chaque utilisateur puisse exécuter l’agent avec ses propres identifiants et son propre forfait.

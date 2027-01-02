@@ -49,7 +49,7 @@ The Lino apps have no public download yet, so you need access to a Lino build to
 
 1. Create or manage your account and balance in [Delino Accounts](https://accounts.delino.io).
 2. Install Lino Desktop on macOS, Windows or Linux and sign in through your browser.
-3. On macOS or Windows, choose **Chat only** to save and search memories without installing OwnSand. To run tasks, choose **My computer** and follow the setup steps. You need an active subscription and a positive balance in Delino Accounts.
+3. On macOS or Windows, open **My computer** and choose **Chat only** to save and search memories without installing OwnSand. To run tasks, choose **Chat and run tasks** or **Run tasks only** and follow the setup steps. You need an active subscription and a positive balance in Delino Accounts.
 4. For background work, choose an organization in [Delino Console](https://console.delino.io) with access to OwnSand, SandRun, and SandCrew, and connect your AI provider in SandCrew. Checks can keep running after you close Lino Desktop while a device in that organization stays online with the OwnSand service.
 
 Want to see how Delino handles your files, devices, and permissions? Read [Privacy and hardware](/privacy), or explore [Developer tools](/developers) if you are looking for gateways, sandboxes, and CI runners.

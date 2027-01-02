@@ -19,7 +19,7 @@ Delino 希望让您在享受 AI 工具带来的便利的同时，始终掌握主
 
 ## 团队协作方式
 
-使用 [Delino Console](https://console.delino.io) 在同一组织内切换产品并查看 SandRun 作业。您可以在 [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) 中继续智能体会话，也可以使用 [Delino CLI](https://docs.delino.io/guide/getting-started/downloads) 在终端中管理 OwnSand 沙箱、SandCrew 会话和 SandFlow 工作流。
+使用 [Delino Console](https://console.delino.io) 在同一组织内切换产品并查看 SandRun 作业。您可以在 [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) 中继续智能体会话，也可以在终端中使用 [Delino CLI](https://docs.delino.io/guide/getting-started/downloads) 管理 OwnSand 沙箱并运行共享 MCP 服务器；在已配置 CLI 登录的环境中，还可管理 SandCrew 会话和 SandFlow 工作流。
 
 ## 开源代码与源码可用代码
 

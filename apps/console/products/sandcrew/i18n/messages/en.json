@@ -370,7 +370,7 @@
   "notifications.turnOn": "Turn on notifications on this browser",
   "notifications.browsers": "Browsers with notifications",
   "notifications.loading": "Loading notification subscriptions",
-  "notifications.empty": "No browser gets notifications",
+  "notifications.empty": "No browsers receive notifications",
   "notifications.list": "Notification subscriptions",
   "notifications.browser": "Browser",
   "notifications.added": "Added {time}",

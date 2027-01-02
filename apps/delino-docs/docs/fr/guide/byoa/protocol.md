@@ -2,7 +2,7 @@
 
 `byoa serve --stdio` communique avec une application via l’entrée et la sortie standard. Utilisez directement le protocole si vous n’utilisez pas Tauri, par exemple dans Electron, dans une extension d’éditeur ou dans un programme écrit dans un autre langage.
 
-La version du protocole est `1.1`. `byoa` 0.2.6 et les versions antérieures utilisent `1.0`. Le nom du paquet des messages est `delino.byoa.v1`. Les [définitions des messages](https://github.com/delinoio/mono/tree/byoa%400.3.1/protos/delino/byoa/v1) sont des fichiers Protocol Buffers.
+La version du protocole est `1.1`. `byoa` 0.2.6 et les versions antérieures utilisent `1.0`. Le nom du paquet des messages est `delino.byoa.v1`. Les [définitions des messages](https://github.com/delinoio/mono/tree/byoa%400.3.2/protos/delino/byoa/v1) sont des fichiers Protocol Buffers.
 
 ## Démarrer le serveur
 
@@ -12,6 +12,7 @@ byoa serve --stdio --allow-dir /home/user/project
 
 - `--allow-dir` autorise les exécutions dans un répertoire et ses sous-répertoires. Le chemin doit être absolu et le répertoire doit exister. Répétez l’option pour autoriser d’autres répertoires. Sans cette option, aucune exécution ne peut démarrer.
 - `--allow-auto-approve` autorise les exécutions avec approbation automatique.
+- `--allow-codex-persistent-rules` propose des options d’approbation permanente des préfixes de commandes Codex.
 - `--agent-path <agent>=<path>` sélectionne l’exécutable d’un agent.
 
 Ces arguments définissent la politique. Aucun message ne peut les modifier. Ne laissez jamais du code non fiable les choisir.
@@ -53,7 +54,7 @@ Ces lignes démarrent une exécution et autorisent une commande. `>` indique une
 
 ```text
 > {"id":"1","hello":{"protocolVersion":{"major":1,"minor":0},"clientName":"my-app"}}
-< {"requestId":"1","hello":{"protocolVersion":{"major":1,"minor":1},"byoaVersion":"0.3.1"}}
+< {"requestId":"1","hello":{"protocolVersion":{"major":1,"minor":1},"byoaVersion":"0.3.2"}}
 > {"id":"2","startRun":{"agent":"AGENT_CLAUDE_CODE","prompt":"Run the tests","workingDirectory":"/home/user/project","permissionMode":"PERMISSION_MODE_ASK"}}
 < {"requestId":"2","runEvent":{"sequence":1,"time":"2026-12-25T03:34:19.862807Z","started":{"sessionId":"3f0c2b1e-7a55-4c1d-9b52-0d5f7f6d9a10","model":"claude-sonnet"}}}
 < {"requestId":"2","runEvent":{"sequence":2,"time":"2026-12-25T03:34:19.863Z","messageChunk":{"textId":"m1#0","text":"I will run the tests."}}}

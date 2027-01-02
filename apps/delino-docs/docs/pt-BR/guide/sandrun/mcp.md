@@ -94,7 +94,7 @@ No Windows, use o caminho completo para `delino.exe` se o agente não encontrar 
 | Opção               | Efeito                                                                                                                                                                                                             |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `--org <id>`        | ID da organização para os serviços Sand selecionados. Sem ele, cada serviço usa sua própria variável de organização (`OWNSAND_ORG`, `SANDCREW_ORG`, `SANDFLOW_ORG` ou `SANDRUN_ORG`) e depois a organização salva. |
-| `--service <name>`  | Restringe o servidor a serviços específicos (`gateway`, `ownsand`, `sandcrew`, `sandflow` ou `sandrun`). Você pode repetir a opção.                                                                                |
+| `--service <name>`  | Restringe o servidor a um único serviço (`gateway`, `ownsand`, `sandcrew`, `sandflow` ou `sandrun`), ou `all` (padrão).                                                                                            |
 | `--pass-env <name>` | Passa uma variável de ambiente do servidor para cada comando em uma sessão do SandRun. Você pode usar a opção mais de uma vez.                                                                                     |
 | `--verbose`         | Grava mais logs na saída de erro padrão.                                                                                                                                                                           |
 

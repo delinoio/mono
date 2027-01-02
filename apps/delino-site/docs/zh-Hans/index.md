@@ -35,7 +35,7 @@ features:
     details: 在同一个桌面应用中继续智能体会话、查看队列和管理沙箱。移动版目前处于内部测试阶段。
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
-    details: 使用按服务划分的 API 密钥，在终端中管理 OwnSand 沙箱、SandCrew 会话、SandFlow 工作流以及共享 MCP 服务器。
+    details: 使用 API 密钥在终端中管理 OwnSand 沙箱并运行共享 MCP 服务器；在已配置 CLI 登录的环境中，还可管理 SandCrew 会话和 SandFlow 工作流。
     link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
     details: 将编程智能体集成到桌面应用中，让每位用户都能使用自己的登录账户和套餐运行智能体。

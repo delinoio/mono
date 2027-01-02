@@ -90,6 +90,6 @@ SandRun이 세 번 시도했습니다. 콘솔은 자세한 원인을 보여 주�
 | `exec`가 `missing_env`에 변수 이름을 반환함      | 서버 환경에 `--pass-env`로 지정한 변수가 설정되어 있지 않습니다.                                                                                                                 |
 | `transfer_status`가 `not_found`를 반환함         | 서버가 다시 시작되었거나 전송이 너무 오래되었습니다. `sync` 또는 `download`를 다시 시작하세요.                                                                                   |
 
-## 도움받기
+## 도움 받기
 
 문제가 계속되면 [GitHub의 Delino 저장소](https://github.com/delinoio/mono/issues)에 이슈를 등록하세요. CLI 버전, 요청이나 러너의 ID, 발생 시각을 적어 주세요. **러너** 페이지와 `delino sandrun session get`에서 ID를 확인할 수 있습니다. 키나 시크릿이 포함된 출력은 넣지 마세요.

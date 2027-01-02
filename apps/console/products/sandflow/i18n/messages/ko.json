@@ -19,7 +19,7 @@
   "constraintsTooLong": "제약 조건이 UTF-8 기준 16,384바이트를 초과했습니다. 저장하려면 줄이세요.",
   "delegate": "매니저가 내 승인 없이 명령을 실행하고 에이전트에게 작업을 맡기도록 허용",
   "sdk": "사용 가능한 함수",
-  "replay": "복구 시 기록된 결과를 재생합니다. 실행 순서가 바뀌지 않도록 시계, 난수, 모듈 가져오기를 사용하지 마세요.",
+  "replay": "복구 시 기록된 결과를 재생합니다. 실행 순서가 바뀌지 않도록 시스템 시각, 난수, 모듈 가져오기를 사용하지 마세요.",
   "runtime": "실행 환경",
   "profile": "Linux 러너 프로필",
   "profileRequired": "저장하려면 Linux 러너 프로필을 선택하세요.",
@@ -108,7 +108,7 @@
   "resolveAgentShape": "에이전트 결과에는 sessionId와 text만 포함되어야 합니다.",
   "resolveAgentSessionId": "에이전트 결과에는 빈 sessionId가 필요합니다.",
   "resolveAgentText": "에이전트 결과에는 비어 있지 않은 text가 필요합니다.",
-  "resolveNewAttempt": "새로운 시도가 있습니다. 이 결과를 제출하기 전에 시도 {attempt} 항목을 검토하십시오.",
+  "resolveNewAttempt": "새로운 시도가 있습니다. 이 결과를 제출하기 전에 시도 {attempt} 항목을 검토하세요.",
   "resolveReviewAttempt": "시도 {attempt} 항목을 검토했습니다",
   "close": "닫기"
 }

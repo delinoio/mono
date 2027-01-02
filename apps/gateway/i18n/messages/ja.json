@@ -386,7 +386,7 @@
   "accounts.readTheTermsOf": "{name}の規約を読む",
   "accounts.connectAccount": "アカウントを接続",
   "accounts.orderOfTheAccounts": "アカウントの順序",
-  "accounts.anAccountOfAHigher": "上位の階層のアカウントは、下位の階層のどのアカウントも処理できない場合にのみ使用されます。",
+  "accounts.anAccountOfAHigher": "階層番号が大きいアカウントは、より小さい階層番号のアカウントがリクエストを処理できない場合にのみ使用されます。",
   "accounts.youHaveNoAccountsTo": "追加できるアカウントはありません。",
   "accounts.tier": "階層",
   "accounts.tierOf": "{key}の階層",

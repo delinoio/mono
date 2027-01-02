@@ -2,6 +2,13 @@
 //
 // Reads the links and anchors of a Markdown document for the repository rules.
 
+// Use the same block parsing as link checks so examples in code stay literal.
+export function markdownTaskLines(text) {
+  const taskLines = [];
+  stripLiteralBlocks(text, { taskLines });
+  return taskLines;
+}
+
 // Relative Markdown link targets of a document: the destinations of inline
 // links and of link reference definitions, without code spans and code blocks.
 export function markdownLinks(text) {
@@ -106,7 +113,7 @@ function setextTitle(lines) {
 // container markers.
 function stripLiteralBlocks(
   text,
-  { paragraphs = [], setextAsAtx = true } = {},
+  { paragraphs = [], setextAsAtx = true, taskLines } = {},
 ) {
   const kept = [];
   // The open containers, outermost first: 0 for a blockquote, otherwise the
@@ -174,6 +181,7 @@ function stripLiteralBlocks(
       kept.push(` ${line}`);
       continue;
     }
+    let listItem = false;
     // Containers that start on this line, in any order of nesting.
     for (;;) {
       const quote = blockquoteMarker.exec(rest);
@@ -183,6 +191,7 @@ function stripLiteralBlocks(
       } else {
         const item = !thematicBreak.test(rest) && listMarker.exec(rest);
         if (!item) break;
+        listItem = true;
         const [prefix, number] = item;
         const empty = prefix.length === rest.length;
         // Neither an empty item nor a list from another number than 1 can
@@ -216,6 +225,13 @@ function stripLiteralBlocks(
       paragraph = false;
       kept.push(line);
       continue;
+    }
+    if (
+      taskLines &&
+      ((listItem && /^ {0,3}\[ \](?: |$)/.test(rest)) ||
+        /^ {0,3}(?:#{1,6} +)?(?:TODOs?|FIXME)(?:\s*:|\s*$)/i.test(rest))
+    ) {
+      taskLines.push(index + 1);
     }
     if (!paragraph) {
       title = [];

@@ -49,7 +49,7 @@ Für die Lino-Apps gibt es noch keinen öffentlichen Download. Um sie zu nutzen,
 
 1. Erstellen oder verwalten Sie Ihr Konto und Ihr Guthaben in [Delino Accounts](https://accounts.delino.io).
 2. Installieren Sie Lino Desktop auf macOS, Windows oder Linux und melden Sie sich über Ihren Browser an.
-3. Wählen Sie unter macOS oder Windows **Nur chatten**, um Erinnerungen zu speichern und zu durchsuchen, ohne OwnSand zu installieren. Um Aufgaben auszuführen, wählen Sie **Mein Computer** und folgen Sie den Einrichtungsschritten. Sie benötigen ein aktives Abonnement und ein positives Guthaben in Delino Accounts.
+3. Öffnen Sie unter macOS oder Windows **Mein Computer** und wählen Sie **Nur chatten**, um Erinnerungen zu speichern und zu durchsuchen, ohne OwnSand zu installieren. Um Aufgaben auszuführen, wählen Sie **Chatten und Aufgaben ausführen** oder **Nur Aufgaben ausführen** und folgen Sie den Einrichtungsschritten. Sie benötigen ein aktives Abonnement und ein positives Guthaben in Delino Accounts.
 4. Wählen Sie für Hintergrundaufgaben in [Delino Console](https://console.delino.io) eine Organisation mit Zugriff auf OwnSand, SandRun und SandCrew aus und verbinden Sie Ihren KI-Anbieter in SandCrew. Prüfungen können auch nach dem Schließen von Lino Desktop weiterlaufen, solange ein Gerät dieser Organisation mit dem OwnSand-Dienst online bleibt.
 
 Möchten Sie erfahren, wie Delino mit Ihren Dateien, Geräten und Berechtigungen umgeht? Lesen Sie [Datenschutz und Hardware](/de/privacy) oder erkunden Sie die [Entwicklertools](/de/developers), wenn Sie nach Gateways, Sandboxes und CI-Runnern suchen.

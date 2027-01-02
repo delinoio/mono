@@ -35,7 +35,7 @@ features:
     details: Setzen Sie Agentensitzungen fort, prüfen Sie die Warteschlange und verwalten Sie Sandboxes – alles in einer einzigen Desktop-App. Die mobilen Versionen befinden sich im internen Test.
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
-    details: Verwalten Sie OwnSand-Sandboxes, SandCrew-Sitzungen, SandFlow-Workflows und den gemeinsamen MCP-Server mit dienstspezifischen API-Schlüsseln über Ihr Terminal.
+    details: Verwalten Sie OwnSand-Sandboxes und betreiben Sie den gemeinsamen MCP-Server mit API-Schlüsseln über Ihr Terminal sowie SandCrew-Sitzungen und SandFlow-Workflows, sofern die CLI-Anmeldung konfiguriert ist.
     link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
     details: Integrieren Sie Coding-Agenten in Desktop-Anwendungen, sodass jeder Nutzer den Agenten mit seinen eigenen Zugangsdaten und seinem eigenen Tarif ausführt.
