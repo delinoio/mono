@@ -221,7 +221,12 @@ function InvitationLink({
 }) {
   const { t, lang } = useI18n();
   const link = useRef<HTMLInputElement>(null);
-  const [clipboardStatus, setClipboardStatus] = useState<ClipboardStatus>();
+  const copyAttempt = useRef(0);
+  const [clipboard, setClipboard] = useState<{
+    status: ClipboardStatus;
+    attempt: number;
+  }>();
+  const clipboardStatus = clipboard?.status;
   const url = `${window.location.origin}/invite/${invitation.invitationId}`;
   const expireMs = invitation.expireTime
     ? timestampMs(invitation.expireTime)
@@ -235,13 +240,17 @@ function InvitationLink({
   const expiry = formatDateTime(invitation.expireTime, lang);
 
   useEffect(() => {
-    if (clipboardStatus !== ClipboardStatus.Copied) return;
+    if (clipboard?.status !== ClipboardStatus.Copied) return;
+    const attempt = clipboard.attempt;
     const timeout = window.setTimeout(
-      () => setClipboardStatus(undefined),
+      () =>
+        setClipboard((current) =>
+          current?.attempt === attempt ? undefined : current,
+        ),
       2000,
     );
     return () => window.clearTimeout(timeout);
-  }, [clipboardStatus]);
+  }, [clipboard]);
 
   async function copy() {
     if (
@@ -251,8 +260,12 @@ function InvitationLink({
     ) {
       return;
     }
+    const attempt = ++copyAttempt.current;
     try {
       await navigator.clipboard.writeText(url);
+      // A newer copy attempt on the same invitation supersedes this one, so
+      // its result must not replace the latest result or reset its timer.
+      if (copyAttempt.current !== attempt) return;
       // The invitation can expire, start revoking or disappear while the copy
       // completes.
       if (
@@ -262,15 +275,16 @@ function InvitationLink({
       ) {
         return;
       }
-      setClipboardStatus(ClipboardStatus.Copied);
+      setClipboard({ status: ClipboardStatus.Copied, attempt });
       toast({ title: t("inviteLinkCopied") });
     } catch {
+      if (copyAttempt.current !== attempt) return;
       if (
         link.current &&
         !isRevocationPending() &&
         (expiryFloor === null || expiryFloor > Date.now())
       ) {
-        setClipboardStatus(ClipboardStatus.Failed);
+        setClipboard({ status: ClipboardStatus.Failed, attempt });
       }
     }
   }

@@ -3644,6 +3644,87 @@ test("shows no stale email error after a successful invitation", async () => {
   );
 });
 
+test("ignores a rejected copy attempt superseded by a later successful copy", async () => {
+  const pending: {
+    resolve: () => void;
+    reject: (reason: Error) => void;
+  }[] = [];
+  using write = rs.spyOn(navigator.clipboard, "writeText").mockImplementation(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        pending.push({ resolve, reject });
+      }),
+  );
+  mount("/orgs/studio/settings/members", invitationFixture());
+  fireEvent.change(await screen.findByLabelText(messages.email), {
+    target: { value: "qa@example.test" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: messages.inviteMember }));
+  const copy = await screen.findByRole("button", { name: messages.copyLink });
+
+  fireEvent.click(copy);
+  fireEvent.click(copy);
+  expect(pending).toHaveLength(2);
+  await act(async () => pending[1]!.resolve());
+  expect(screen.getByRole("button", { name: messages.copied })).toBeTruthy();
+
+  await act(async () =>
+    pending[0]!.reject(new DOMException("denied", "NotAllowedError")),
+  );
+  expect(screen.getByRole("button", { name: messages.copied })).toBeTruthy();
+  expect(screen.queryByText(messages.copyLinkFailed)).toBeNull();
+  expect(write).toHaveBeenCalledTimes(2);
+});
+
+test("restarts the copied marker timer for a later successful copy", async () => {
+  rs.useFakeTimers({
+    toFake: ["Date", "setTimeout", "clearTimeout"],
+    shouldAdvanceTime: true,
+  });
+  try {
+    using write = rs
+      .spyOn(navigator.clipboard, "writeText")
+      .mockResolvedValue();
+    mount("/orgs/studio/settings/members", invitationFixture());
+    fireEvent.change(await screen.findByLabelText(messages.email), {
+      target: { value: "qa@example.test" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: messages.inviteMember }),
+    );
+    const copy = await screen.findByRole("button", {
+      name: messages.copyLink,
+    });
+
+    fireEvent.click(copy);
+    const copied = await screen.findByRole("button", {
+      name: messages.copied,
+    });
+    await act(async () => {
+      await rs.advanceTimersByTimeAsync(1760);
+    });
+    fireEvent.click(copied);
+    await act(async () => {});
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: messages.copied })).toBeTruthy();
+
+    await act(async () => {
+      await rs.advanceTimersByTimeAsync(400);
+    });
+    expect(screen.getByRole("button", { name: messages.copied })).toBeTruthy();
+
+    await act(async () => {
+      await rs.advanceTimersByTimeAsync(1600);
+    });
+    expect(screen.queryByRole("button", { name: messages.copied })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: messages.copyLink }),
+    ).toBeTruthy();
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
 test("says how to copy the invitation link when the clipboard refuses", async () => {
   using write = rs
     .spyOn(navigator.clipboard, "writeText")
