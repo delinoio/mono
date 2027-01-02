@@ -34,6 +34,7 @@ import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
+import { gatedTransport } from "./test-support.tsx";
 
 let queryClient: QueryClient | undefined;
 let success: ReturnType<typeof rs.spyOn>;
@@ -179,6 +180,41 @@ describe("runner profile deletion confirmation", () => {
 
     await click(within(dialog).getByRole("button", { name: "Delete profile" }));
     expect(fixture.deleted).toEqual([fixture.profileId]);
+  });
+
+  test("keeps a reopened delete confirmation disabled while deletion is pending", async () => {
+    const { transport, calls } = gatedTransport("DeleteRunnerProfile");
+    renderProfiles(transport);
+    const row = (
+      await screen.findByLabelText("runs-on label of linux-build")
+    ).closest("li")!;
+    const openDelete = () =>
+      click(within(row).getByRole("button", { name: "Delete linux-build" }));
+    await openDelete();
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Delete linux-build?",
+    });
+    await click(within(dialog).getByRole("button", { name: "Delete profile" }));
+    expect(calls).toHaveLength(1);
+
+    await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await openDelete();
+    const reopened = await screen.findByRole("alertdialog", {
+      name: "Delete linux-build?",
+    });
+    const confirm = within(reopened).getByRole<HTMLButtonElement>("button", {
+      name: "Delete profile",
+    });
+    expect(confirm.disabled).toBe(true);
+    await click(confirm);
+    expect(calls).toHaveLength(1);
+
+    await act(async () => calls[0].settle());
+    await waitFor(() =>
+      expect(screen.queryByText(/^linux-build · /)).toBeNull(),
+    );
+    expect(calls).toHaveLength(1);
   });
 
   test("closes when the refreshed list no longer has the profile", async () => {
