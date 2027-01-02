@@ -14,7 +14,7 @@
     "dev:app": "rspress dev",
     "preview": "node ../../scripts/dev/rspress-preview.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "delino-i18n check && node --test privacy.test.mjs",
+    "test": "delino-i18n check && node --test",
     "test:e2e": "e2e run",
     "test:e2e:site": "e2e run",
     "i18n:check": "delino-i18n check",

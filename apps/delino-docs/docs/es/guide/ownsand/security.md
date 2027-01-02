@@ -82,7 +82,7 @@ La CLI y el SDK utilizan la licencia Apache 2.0. El agente del dispositivo y el 
 
 ## Notificar un problema de seguridad
 
-No abra una incidencia pública. [Envíe un informe privado en GitHub](https://github.com/delinoio/mono/security/advisories/new).
+No informe de un problema de seguridad en público. [Envíe un informe privado en GitHub](https://github.com/delinoio/mono/security/advisories/new).
 
 ## Próximos pasos
 

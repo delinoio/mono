@@ -20,3 +20,7 @@ Si Lino signale un trop grand nombre de requêtes, patientez un instant avant de
 - [Suivez une condition](/fr/guide/lino/tasks), examinez les éléments de preuve et limitez les tâches en arrière-plan.
 
 Lino ne peut pas prendre le contrôle de votre ordinateur, envoyer un message ni effectuer un paiement à votre place. Si vous cherchez un agent de programmation capable de modifier des fichiers dans un bac à sable, utilisez [SandCrew](/fr/guide/sandcrew).
+
+## Obtenir de l’aide
+
+Pour signaler un problème, envoyez un e-mail à [support@delino.io](mailto:support@delino.io). Indiquez la plateforme, ce qui s’est produit ainsi que tout message d’erreur. N’incluez pas de notes privées, de fichiers ni d’identifiants. Consultez [Obtenir de l’aide](/fr/guide/getting-started#get-help) pour les recommandations générales.

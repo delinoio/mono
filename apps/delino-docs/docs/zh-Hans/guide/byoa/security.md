@@ -85,4 +85,4 @@ npm 包包含来源证明信息，可通过 `npm audit signatures` 进行验证�
 
 ## 报告安全问题
 
-请勿创建公开的议题。[在 GitHub 上提交私密报告](https://github.com/delinoio/mono/security/advisories/new)。
+请勿公开报告安全问题。[在 GitHub 上提交私密报告](https://github.com/delinoio/mono/security/advisories/new)。

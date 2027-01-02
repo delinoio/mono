@@ -84,7 +84,7 @@ Si `MASTER_KEY` y una copia de la base de datos quedan expuestas al mismo tiempo
 
 ## Informar de un problema de seguridad
 
-No abra una incidencia pública. [Envíe un informe privado en GitHub](https://github.com/delinoio/mono/security/advisories/new).
+No informe de un problema de seguridad en público. [Envíe un informe privado en GitHub](https://github.com/delinoio/mono/security/advisories/new).
 
 ## Próximos pasos
 

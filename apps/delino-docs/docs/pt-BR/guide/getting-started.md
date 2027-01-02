@@ -79,7 +79,7 @@ A página [Downloads](/pt-BR/guide/getting-started/downloads) lista os arquivos 
 
 ## Obtenha ajuda {#get-help}
 
-Para relatar um problema, [abra uma issue no GitHub](https://github.com/delinoio/mono/issues/new). As issues do GitHub são públicas. Inclua estas informações:
+Para relatar um problema ou pedir ajuda, envie um e-mail para [support@delino.io](mailto:support@delino.io). Inclua estas informações:
 
 - O produto e sua versão ou o nome do console.
 - O sistema operacional e a arquitetura do processador, se você usa uma ferramenta de linha de comando ou um agente.
@@ -88,4 +88,4 @@ Para relatar um problema, [abra uma issue no GitHub](https://github.com/delinoio
 
 Não inclua chaves de API, tokens, links de convite, faturas nem outros dados privados.
 
-Não abra uma issue pública para relatar um problema de segurança. Em vez disso, [envie um relatório privado pelo GitHub](https://github.com/delinoio/mono/security/advisories/new).
+Não relate um problema de segurança em público nem pelo e-mail comum de suporte. Em vez disso, [envie um relatório privado pelo GitHub](https://github.com/delinoio/mono/security/advisories/new).

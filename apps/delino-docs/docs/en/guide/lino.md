@@ -20,3 +20,7 @@ If Lino reports too many requests, wait a moment before trying again.
 - [Track a condition](/guide/lino/tasks), inspect evidence and limit background work.
 
 Lino cannot operate your desktop, send a message or make a payment for you. For a coding agent that can change files in a sandbox, use [SandCrew](/guide/sandcrew).
+
+## Get help
+
+To report a problem, email [support@delino.io](mailto:support@delino.io). Include the platform, what happened and any error message. Do not include private notes, files or credentials. See [Get help](/guide/getting-started#get-help) for general reporting guidance.
