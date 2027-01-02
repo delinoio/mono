@@ -1556,6 +1556,42 @@ describe("subscription checkout launch", () => {
     });
   }
 
+  test("discards a delayed checkout after polling confirms activation", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(`${FIXTURE}?owner&checkout=response&pending`);
+    const continuation = screen.getByRole("button", "Continue checkout");
+    const topUp = screen.getByRole("button", "Top up", { exact: true });
+    await continuation.click();
+    await browser.evaluate(async () => {
+      const fixture = window.billingConfirmations;
+      await fixture.waitForStartResponse();
+      fixture.activateOnNextPoll();
+      return null;
+    });
+    await expect(continuation).toBeHidden();
+    await expect(topUp).toBeEnabled();
+
+    // The successful start still refreshes the subscription. Wait for that
+    // read before checking that the held response did not open checkout.
+    const readState = () =>
+      browser.evaluate(() => window.billingConfirmations.checkoutState());
+    const before = await readState();
+    await browser.evaluate(() => {
+      window.billingConfirmations.releaseStartResponse();
+      return null;
+    });
+    await expect
+      .poll(async () => (await readState()).subscriptionReads)
+      .toBeGreaterThan(before.subscriptionReads);
+    const after = await readState();
+    expect(after.openedCheckouts).toEqual([]);
+    expect(after.rememberedCheckout).toBe(false);
+    await expect(topUp).toBeEnabled();
+  });
+
   test("allows another launch after a request or the checkout fails", async ({
     app,
     browser,

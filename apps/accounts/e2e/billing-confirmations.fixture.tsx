@@ -17,7 +17,11 @@ import { createQueryClient, invalidateServices } from "../src/api.ts";
 import { Accounts } from "../src/App.tsx";
 import { AuthContextProvider, NOT_CONFIGURED } from "../src/auth.tsx";
 import { ACCOUNTS_CONFIG } from "../src/build-config.ts";
-import { type Checkout, hostedCheckout } from "../src/checkout.tsx";
+import {
+  type Checkout,
+  hasOpenedCheckout,
+  hostedCheckout,
+} from "../src/checkout.tsx";
 import { I18nProvider, loadInitialLanguage } from "../src/i18n.ts";
 import {
   ACCOUNT_ID,
@@ -314,6 +318,10 @@ const fixture = {
     return {
       openedCheckouts,
       openedLocales,
+      rememberedCheckout: hasOpenedCheckout(ACCOUNT_ID),
+      subscriptionReads: api.calls.filter(
+        ({ method }) => method === "GetSubscription",
+      ).length,
       balanceReads: api.calls.filter(({ method }) => method === "GetBalance")
         .length,
     };
@@ -345,6 +353,10 @@ const fixture = {
   setSubscription(next: Pick<Subscription, "status" | "cancelAtPeriodEnd">) {
     Object.assign(api.accounts.get(ACCOUNT_ID)!.subscription, next);
     return queryClient.refetchQueries({ queryKey: subscriptionQueryKey });
+  },
+  activateOnNextPoll() {
+    api.accounts.get(ACCOUNT_ID)!.subscription.status =
+      SubscriptionStatus.ACTIVE;
   },
   failSubscriptionRefresh() {
     api.failNext.set(
