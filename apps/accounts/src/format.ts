@@ -344,10 +344,20 @@ export function isInvalidInvitationError(error: unknown): boolean {
 }
 
 /**
+ * A server message when it has readable content, or the localized fallback
+ * when it is empty or contains only white space. A readable message stays
+ * as received, including its surrounding white space.
+ */
+function readableServerMessage(message: string, fallback: string): string {
+  return message.trim() === "" ? fallback : message;
+}
+
+/**
  * A short, plain message for an RPC error. It never includes request data
  * or credentials, only the server's message for validation errors. A server
- * message is shown as received, untranslated. `fallback` replaces the generic
- * sentence when the error has no more specific message.
+ * message with readable content is shown as received, untranslated; one that
+ * is empty or only white space uses the localized fallback. `fallback`
+ * replaces the generic sentence when the error has no more specific message.
  */
 export function errorMessage(
   error: unknown,
@@ -361,11 +371,17 @@ export function errorMessage(
     case Code.Unauthenticated:
       return text.t("errors.sessionEnded");
     case Code.PermissionDenied:
-      return error.rawMessage || text.t("errors.permissionDenied");
+      return readableServerMessage(
+        error.rawMessage,
+        text.t("errors.permissionDenied"),
+      );
     case Code.NotFound:
       return text.t("errors.notFound");
     case Code.AlreadyExists:
-      return error.rawMessage || text.t("errors.alreadyExists");
+      return readableServerMessage(
+        error.rawMessage,
+        text.t("errors.alreadyExists"),
+      );
     case Code.Unavailable:
       return text.t("errors.unavailable");
     case Code.ResourceExhausted:
@@ -377,7 +393,10 @@ export function errorMessage(
         : text.t("errors.tooManyRequests");
     case Code.InvalidArgument:
     case Code.FailedPrecondition:
-      return error.rawMessage || text.t("errors.invalidRequest");
+      return readableServerMessage(
+        error.rawMessage,
+        text.t("errors.invalidRequest"),
+      );
     default:
       return fallback ?? text.t("errors.generic");
   }
