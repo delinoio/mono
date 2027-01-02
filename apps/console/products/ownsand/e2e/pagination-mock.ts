@@ -1268,10 +1268,10 @@ export function createMockTransport(): Transport {
         sessionStorage.setItem(deviceReadback, "released");
       }
       if (method.name === "GetDevice") {
-        const diskFixture = sessionStorage.getItem(
-          "ownsand-e2e-device-disk-limit",
+        const resourceLimits = sessionStorage.getItem(
+          "ownsand-e2e-device-resource-limits",
         );
-        if (diskFixture !== null) {
+        if (resourceLimits !== null) {
           const response = await base.unary(
             method,
             signal,
@@ -1300,8 +1300,8 @@ export function createMockTransport(): Transport {
                   limits: {
                     ...device.limits,
                     vcpuCount: 8,
-                    memoryMib: 4096n,
-                    diskGib: diskFixture === "max" ? MAX_INT64 : 100n,
+                    memoryMib: resourceLimits === "max" ? MAX_INT64 : 4096n,
+                    diskGib: resourceLimits === "max" ? MAX_INT64 : 100n,
                     vcpuOvercommitPercent: 100,
                   },
                   effectiveVcpuLimitCount: 8n,

@@ -5,8 +5,8 @@ import { useModuleFixture } from "../mock/module.ts";
 
 const ACME = "0193a000-0000-7000-8000-000000000001";
 const BUILD_BOX = "0193a000-0000-7000-8000-0000000000d1";
-const DISK_LIMIT_FIXTURE = "ownsand-e2e-device-disk-limit";
-const MAX_DISK_LIMIT = "9223372036854775807";
+const RESOURCE_LIMITS_FIXTURE = "ownsand-e2e-device-resource-limits";
+const MAX_LIMIT = "9223372036854775807";
 
 interface MeterLayout {
   documentScrollsSideways: boolean;
@@ -42,44 +42,56 @@ function meterLayout(browser: Browser): Promise<MeterLayout> {
   });
 }
 
+async function expectMetersContained(browser: Browser, label: string) {
+  for (const width of [901, 320, 1024]) {
+    await browser.setViewport({ width, height: 844 });
+    const layout = await meterLayout(browser);
+    expect(layout, `${label} at ${width} px`).toEqual({
+      documentScrollsSideways: false,
+      valueOverflowsCard: false,
+      valueOutsideCard: false,
+      cardOutsideViewport: false,
+    });
+  }
+}
+
 describe("device allocation meters", () => {
   useModuleFixture("ownsand");
-  test("contain the int64 maximum disk limit at narrow and intermediate widths", async ({
+  test("contain the int64 maximum memory and disk limits at narrow and intermediate widths", async ({
     app,
     screen,
     browser,
   }) => {
     await app.open("/");
+    await browser.setViewport({ width: 901, height: 844 });
     await browser.evaluate((key) => {
-      sessionStorage.setItem(key, "100");
+      sessionStorage.setItem(key, "normal");
       return true;
-    }, DISK_LIMIT_FIXTURE);
+    }, RESOURCE_LIMITS_FIXTURE);
     await screen.getByRole("button", { name: "Sign in with Delino" }).tap();
     await app.open(`/orgs/${ACME}/devices/${BUILD_BOX}`);
     await expect(
+      screen.getByText("4 GiB / 4 GiB", { exact: true }),
+    ).toBeVisible();
+    await expect(
       screen.getByText("0 of 100 GiB", { exact: true }),
     ).toBeVisible();
+    await expectMetersContained(browser, "normal limits");
 
     await browser.evaluate((key) => {
       sessionStorage.setItem(key, "max");
       return true;
-    }, DISK_LIMIT_FIXTURE);
+    }, RESOURCE_LIMITS_FIXTURE);
     await browser.reload();
 
-    const diskValue = screen.getByText(`0 of ${MAX_DISK_LIMIT} GiB`, {
+    const memoryValue = screen.getByText(`4 GiB / 9007199254740992.0 GiB`, {
       exact: true,
     });
+    const diskValue = screen.getByText(`0 of ${MAX_LIMIT} GiB`, {
+      exact: true,
+    });
+    await expect(memoryValue).toBeVisible();
     await expect(diskValue).toBeVisible();
-    for (const width of [320, 901, 1024]) {
-      await browser.setViewport({ width, height: 844 });
-      await expect(diskValue).toBeVisible();
-      const layout = await meterLayout(browser);
-      expect(layout, `allocation meters at ${width} px`).toEqual({
-        documentScrollsSideways: false,
-        valueOverflowsCard: false,
-        valueOutsideCard: false,
-        cardOutsideViewport: false,
-      });
-    }
+    await expectMetersContained(browser, "maximum limits");
   });
 });
