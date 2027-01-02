@@ -44,6 +44,11 @@ async function switchAccount(name: string) {
 async function expectRecoveryIdentity(account: FakeAccount) {
   await screen.findByText(GENERIC_ERROR);
   expect(screen.getByRole("heading", { name: "Usage", level: 1 })).toBeTruthy();
+  expect(
+    screen
+      .getByRole("link", { name: "Usage", current: "page" })
+      .getAttribute("href"),
+  ).toBe(`/billing/${account.id}/usage`);
   expect(screen.getByRole("link", { name: account.name })).toBeTruthy();
   expect(
     screen.getByRole("button", {
