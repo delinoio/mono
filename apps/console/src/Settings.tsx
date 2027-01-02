@@ -373,6 +373,20 @@ function permissionControlFor(element: Element | null) {
     : null;
 }
 
+function revealPermissionControl(combobox: HTMLElement, region: HTMLElement) {
+  const view = region.getBoundingClientRect();
+  const item = combobox.getBoundingClientRect();
+  // Reveal the whole control in the horizontal matrix scroller without
+  // changing the page's vertical anchor. The browser scrolls a focused control
+  // into view only when it is fully outside the scroller, so a partially
+  // clipped control remains cut off during keyboard navigation.
+  const horizontalDelta = Math.min(
+    item.left - view.left,
+    Math.max(0, item.right - view.right),
+  );
+  if (horizontalDelta !== 0) region.scrollLeft += horizontalDelta;
+}
+
 export function Settings({
   api,
   org,
@@ -393,6 +407,8 @@ export function Settings({
     const productPath = wrapper.dataset.permissionProduct;
     const combobox = wrapper.querySelector<HTMLElement>('[role="combobox"]');
     if (!memberId || !productPath || !combobox) return;
+    const region = combobox.closest<HTMLElement>(".console-permissions-region");
+    if (region) revealPermissionControl(combobox, region);
     permissionControlFocus.current = {
       memberId,
       productPath,
@@ -448,15 +464,9 @@ export function Settings({
         ".console-permissions-region",
       );
       if (region) {
-        const view = region.getBoundingClientRect();
-        const item = combobox.getBoundingClientRect();
         // Reveal the restored selector in the horizontal matrix scroller
         // without changing the page's vertical anchor.
-        const horizontalDelta = Math.min(
-          item.left - view.left,
-          Math.max(0, item.right - view.right),
-        );
-        if (horizontalDelta !== 0) region.scrollLeft += horizontalDelta;
+        revealPermissionControl(combobox, region);
       }
       const delta = combobox.getBoundingClientRect().top - target.viewportTop;
       if (delta !== 0) window.scrollBy(0, delta);
