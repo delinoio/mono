@@ -140,10 +140,7 @@ export function Editor({
   organizationId: string;
   visible?: boolean;
   saved(workflow: Workflow): void;
-  reload(rejected?: {
-    workflowId?: string;
-    revision?: number;
-  }): Promise<boolean>;
+  reload(rejected?: { workflowId?: string; revision?: number }): Promise<void>;
   retryUnresolvedConflict?(): void;
   conflictNotRefreshed?: boolean;
   drafting?(): void;
@@ -292,7 +289,6 @@ export function Editor({
     },
     onError: (error, request) => {
       setCreatePending?.(false);
-      // A conflict means that the cached revision is stale. Read the newer one,
       // A conflict means that the cached revision is stale. Read the newer one,
       // so that the next editor starts from it. Report the rejection without
       // waiting for background reads such as the runner profile list; the

@@ -87,35 +87,46 @@ export function Workflows({
     pagination,
   );
   const [selected, select] = useState<Workflow>();
-  // A conflict whose following read fails keeps the rejected revision blocked
-  // until the current revision loads, also after the owner leaves Edit.
-  const [unresolvedConflict, setUnresolvedConflict] = useState<{
-    workflowId: string;
-    revision: number;
-  }>();
+  // Editors remount when the owner switches workflows. Keep each rejected
+  // revision blocked until the library supplies a newer one for that workflow.
+  const [rejectedRevisions, setRejectedRevisions] = useState(
+    () => new Map<string, number>(),
+  );
+  function reloadConflict(rejected?: {
+    workflowId?: string;
+    revision?: number;
+  }) {
+    const workflowId = rejected?.workflowId;
+    if (workflowId) {
+      // Record the rejection before starting the read. A late rejection from
+      // an older editor must not lower the revision already blocked.
+      const revision = rejected.revision ?? 0;
+      setRejectedRevisions((current) =>
+        new Map(current).set(
+          workflowId,
+          Math.max(current.get(workflowId) ?? 0, revision),
+        ),
+      );
+    }
+    return refreshSelected(workflowId);
+  }
   // A refresh can move the open workflow to a later page when another
   // workflow arrives before it. Read the following pages until the open
   // workflow is loaded again, so Edit reopens on its saved revision.
-  async function refreshSelected(rejected?: {
-    workflowId?: string;
-    revision?: number;
-  }): Promise<boolean> {
+  async function refreshSelected(workflowId = selected?.workflowId) {
     await refresh();
-    const workflowId = rejected?.workflowId ?? selected?.workflowId;
-    if (!workflowId) return true;
+    if (!workflowId) return;
     for (;;) {
-      if (client.getQueryState(listKey)?.status !== "success") return false;
+      if (client.getQueryState(listKey)?.status !== "success") return;
       const data =
         client.getQueryData<InfiniteData<ListWorkflowsResponse>>(listKey);
-      if (!data) return false;
-      const current = data.pages
-        .flatMap((page) => page.workflows)
-        .find((workflow) => workflow.workflowId === workflowId);
-      if (current)
-        return (
-          rejected?.revision === undefined ||
-          current.revision > rejected.revision
-        );
+      if (
+        !data ||
+        data.pages.some((page) =>
+          page.workflows.some((workflow) => workflow.workflowId === workflowId),
+        )
+      )
+        return;
       const last = data.pages.at(-1);
       if (
         !last ||
@@ -126,37 +137,11 @@ export function Workflows({
           data.pageParams,
         )
       )
-        return false;
+        return;
       const loaded = data.pages.length;
       const result = await list.fetchNextPage();
-      if (result.isError || (result.data?.pages.length ?? 0) <= loaded)
-        return false;
+      if (result.isError || (result.data?.pages.length ?? 0) <= loaded) return;
     }
-  }
-  async function reloadConflict(rejected?: {
-    workflowId?: string;
-    revision?: number;
-  }) {
-    const target = rejected?.workflowId
-      ? { workflowId: rejected.workflowId, revision: rejected.revision ?? 0 }
-      : undefined;
-    // Block the rejected revision before the read starts, so Save stays
-    // disabled if the owner leaves Edit while the recovery read is pending.
-    if (target) setUnresolvedConflict(target);
-    const loaded = await refreshSelected(target);
-    if (loaded && target)
-      setUnresolvedConflict((current) =>
-        current?.workflowId === target.workflowId &&
-        current.revision <= target.revision
-          ? undefined
-          : current,
-      );
-    return loaded;
-  }
-  async function retryUnresolvedConflict() {
-    if (!unresolvedConflict) return;
-    const loaded = await refreshSelected(unresolvedConflict);
-    if (loaded) setUnresolvedConflict(undefined);
   }
   const [creating, setCreating] = useState(false);
   // Whether the editor of a new workflow holds edits that starting another New
@@ -277,19 +262,28 @@ export function Workflows({
     if (active && (!selected || active.revision > selected.revision))
       select(active);
   }, [active, selected]);
+  const rejectedRevision = active && rejectedRevisions.get(active.workflowId);
   const conflictNotRefreshed = Boolean(
-    unresolvedConflict &&
-    active?.workflowId === unresolvedConflict.workflowId &&
-    active.revision <= unresolvedConflict.revision,
+    active &&
+    rejectedRevision !== undefined &&
+    active.revision <= rejectedRevision,
   );
+  // Resolve against the revision actually shown, whether it came from Retry,
+  // the original recovery read or another refresh of the workflow list.
   useEffect(() => {
     if (
-      unresolvedConflict &&
-      active?.workflowId === unresolvedConflict.workflowId &&
-      active.revision > unresolvedConflict.revision
+      !active ||
+      rejectedRevision === undefined ||
+      active.revision <= rejectedRevision
     )
-      setUnresolvedConflict(undefined);
-  }, [active, unresolvedConflict]);
+      return;
+    setRejectedRevisions((current) => {
+      if (current.get(active.workflowId) !== rejectedRevision) return current;
+      const next = new Map(current);
+      next.delete(active.workflowId);
+      return next;
+    });
+  }, [active, rejectedRevision]);
   const newWorkflowShown = !active && (creating || Boolean(list.data));
   // New starts a clean draft. When the new-workflow editor holds edits, ask
   // before discarding them instead of keeping the old draft or losing it.
@@ -480,7 +474,9 @@ export function Workflows({
                         initial={active}
                         saved={stored}
                         reload={reloadConflict}
-                        retryUnresolvedConflict={retryUnresolvedConflict}
+                        retryUnresolvedConflict={() =>
+                          refreshSelected(active.workflowId)
+                        }
                         conflictNotRefreshed={conflictNotRefreshed}
                         visible={visible}
                         organizationId={organizationId}

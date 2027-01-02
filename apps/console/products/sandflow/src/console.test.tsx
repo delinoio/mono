@@ -1994,6 +1994,70 @@ test.each([
   },
 );
 
+test("keeps failed conflict recovery separate for each workflow", async () => {
+  let first = savedWorkflow("one", "First");
+  let second = savedWorkflow("two", "Second");
+  let offline = false;
+  const saves: string[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => {
+      if (offline) throw new ConnectError("list unavailable", Code.Unavailable);
+      return { workflows: [first, second] };
+    },
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      saves.push(workflow.workflowId);
+      offline = true;
+      throw new ConnectError("workflow changed", Code.Aborted);
+    },
+  });
+  await screen.findByRole("heading", { name: "First" });
+  for (const id of ["one", "two"]) {
+    fireEvent.click(screen.getByTitle(id));
+    tab(messages.edit);
+    tab(messages.save);
+    await screen.findByText(messages.saveConflict);
+    tab(messages.runs);
+    await screen.findByText(/list unavailable/);
+  }
+
+  const reopenConflict = async (id: string) => {
+    fireEvent.click(screen.getByTitle(id));
+    tab(messages.edit);
+    expect(
+      screen.getByText(messages.workflowConflictNotRefreshed),
+    ).toBeTruthy();
+    const save = screen.getByRole("button", {
+      name: messages.save,
+    }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.submit(save.closest("form") as HTMLFormElement);
+    await act(async () => {});
+    expect(saves).toEqual(["one", "two"]);
+  };
+  await reopenConflict("one");
+
+  // A successful read only recovers workflows with a newer revision.
+  offline = false;
+  first = create(WorkflowSchema, { ...first, revision: 2, name: "First v2" });
+  tab(messages.retry);
+  await screen.findByDisplayValue("First v2");
+  expect(screen.queryByText(messages.workflowConflictNotRefreshed)).toBeNull();
+  await reopenConflict("two");
+  second = create(WorkflowSchema, {
+    ...second,
+    revision: 2,
+    name: "Second v2",
+  });
+  tab(messages.retry);
+  await screen.findByDisplayValue("Second v2");
+  expect(screen.queryByText(messages.workflowConflictNotRefreshed)).toBeNull();
+});
+
 test("blocks a stale save while conflict recovery is still pending", async () => {
   let head = create(WorkflowSchema, {
     workflowId: "one",
