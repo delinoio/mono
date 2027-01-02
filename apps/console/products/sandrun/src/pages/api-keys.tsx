@@ -28,7 +28,7 @@ import {
   type ListApiKeysResponse,
 } from "@delino/sandrun-protos/v1/api_key_pb";
 import { ApiKeyState } from "@delino/sandrun-protos/v1/common_pb";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { PAGE_SIZE, refreshAuditEventsAfterWrite } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -148,9 +148,10 @@ function loadedApiKeys(data: InfiniteData<ListApiKeysResponse> | undefined) {
 }
 
 /**
- * Finds the mounted Revoke action of the next revocable key after
- * `revokedKeyId` in the order the visible list had when the confirmation
- * opened, so focus stays in the key list when the opener disappears.
+ * Finds the mounted Revoke action to focus after the action of `revokedKeyId`
+ * disappears. Search the next revocable keys in the order the visible list had
+ * when the confirmation opened, wrapping to the closest earlier keys when none
+ * follows, so focus stays in the list while any Revoke action remains.
  */
 function nextRevokeAction(
   order: readonly string[],
@@ -162,7 +163,10 @@ function nextRevokeAction(
   const actions = Array.from(
     document.querySelectorAll<HTMLElement>("[data-revoke-key-id]"),
   );
-  for (const keyId of order.slice(index + 1)) {
+  for (const keyId of [
+    ...order.slice(index + 1),
+    ...order.slice(0, index).reverse(),
+  ]) {
     const action = actions.find(
       (element) => element.dataset.revokeKeyId === keyId,
     );
@@ -335,7 +339,6 @@ export function ApiKeysPage() {
   const revokeOpenerRef = useRef<HTMLElement | null>(null);
   const revokeTargetRef = useRef<string | undefined>(undefined);
   const revokeOrderRef = useRef<readonly string[]>([]);
-  const wasRevokeOpen = useRef(false);
   const keys = loadedApiKeys(usableQueryData(list));
   const now = useExpiryClock(
     keys.flatMap((k) =>
@@ -349,39 +352,6 @@ export function ApiKeysPage() {
   if (revokingId !== undefined && !revokeOpen) {
     setRevokingId(undefined);
   }
-  useEffect(() => {
-    if (revokeOpen) {
-      wasRevokeOpen.current = true;
-      return;
-    }
-    if (!wasRevokeOpen.current) return;
-    wasRevokeOpen.current = false;
-    const opener = revokeOpenerRef.current;
-    const revokedKeyId = revokeTargetRef.current;
-    const order = revokeOrderRef.current;
-    revokeOpenerRef.current = null;
-    revokeTargetRef.current = undefined;
-    revokeOrderRef.current = [];
-    // Restore after the dialog layer of the unmounted dialog is gone.
-    const frame = requestAnimationFrame(() => {
-      const active = document.activeElement;
-      if (active && active !== document.body && active.isConnected) return;
-      if (opener?.isConnected) {
-        opener.focus();
-        return;
-      }
-      const nextAction = nextRevokeAction(order, revokedKeyId);
-      if (nextAction !== undefined) {
-        nextAction.scrollIntoView?.({ block: "nearest" });
-        nextAction.focus({ preventScroll: true });
-        return;
-      }
-      const heading = document.querySelector<HTMLElement>("main h1");
-      heading?.scrollIntoView?.({ block: "nearest" });
-      heading?.focus({ preventScroll: true });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [revokeOpen]);
   const visibleKeys =
     filter === ApiKeyFilter.Active
       ? keys.filter((k) => effectiveKeyState(k, now) === ApiKeyState.ACTIVE)
@@ -630,6 +600,21 @@ export function ApiKeysPage() {
         }
         description={t("apiKeys.revokeDialog.description")}
         confirmLabel={t("apiKeys.revokeDialog.confirm")}
+        finalFocus={() => {
+          const opener = revokeOpenerRef.current;
+          if (opener?.isConnected) return opener;
+          const nextAction = nextRevokeAction(
+            revokeOrderRef.current,
+            revokeTargetRef.current,
+          );
+          if (nextAction !== undefined) {
+            nextAction.scrollIntoView?.({ block: "nearest" });
+            return nextAction;
+          }
+          const heading = document.querySelector<HTMLElement>("main h1");
+          heading?.scrollIntoView?.({ block: "nearest" });
+          return heading ?? undefined;
+        }}
         onConfirm={async () => {
           if (revokingId === undefined) return false;
           const current = cachedApiKey(
