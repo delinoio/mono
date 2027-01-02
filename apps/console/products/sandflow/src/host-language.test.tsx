@@ -19,13 +19,19 @@ import * as actual from "delino-i18n/react" with { rstest: "importActual" };
 import SandFlow from "./embed.tsx";
 
 // Catalog downloads fail while the network is down.
-const network = rs.hoisted(() => ({ offline: false }));
+const network = rs.hoisted(() => ({
+  offline: false,
+  hold: null as { lang: string; promise: Promise<void> } | null,
+}));
 rs.mock("delino-i18n/react", () => ({
   ...actual,
   createI18n: (options: Parameters<typeof actual.createI18n>[0]) =>
     actual.createI18n({
       ...options,
       load: async (lang) => {
+        if (network.offline) throw new TypeError("Failed to fetch");
+        const hold = network.hold;
+        if (hold?.lang === lang) await hold.promise;
         if (network.offline) throw new TypeError("Failed to fetch");
         return options.load(lang);
       },
@@ -37,6 +43,7 @@ const clients = new Set<QueryClient>();
 beforeEach(() => {
   localStorage.clear();
   network.offline = true;
+  network.hold = null;
 });
 
 afterEach(() => {
@@ -137,6 +144,43 @@ test("a failed SandFlow translation keeps the English workflow controls and can 
   expect(screen.getByText("워크플로")).toBeTruthy();
   expect(screen.getByRole("button", { name: "+ 새로 만들기" })).toBeTruthy();
 });
+
+for (const lang of ["ko", "fr"]) {
+  test(`shows loading while the initial ${lang} catalog is pending`, async () => {
+    rs.spyOn(console, "error").mockImplementation(() => {});
+    localStorage.setItem(
+      "delino.language.selection",
+      JSON.stringify({ lang, generation: 1 }),
+    );
+    let release: () => void = () => {};
+    // Workaround: the console tsconfig lib is ES2023, which lacks
+    // Promise.withResolvers. Remove this wrapper when the lib includes ES2024.
+    network.hold = {
+      lang,
+      promise: new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    };
+    network.offline = false;
+    render(page(lang));
+
+    const status = await screen.findByRole("status", { name: "Loading…" });
+    expect(status.getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryByText("Workflows")).toBeNull();
+
+    network.offline = true;
+    network.hold = null;
+    release();
+    expect(
+      await screen.findByText("The language could not be loaded.", {
+        exact: false,
+      }),
+    ).toBeTruthy();
+    expect(screen.getByText("Workflows")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "+ New" })).toBeTruthy();
+    expect(screen.queryByRole("status", { name: "Loading…" })).toBeNull();
+  });
+}
 
 for (const {
   lang,
