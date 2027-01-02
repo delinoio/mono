@@ -100,6 +100,17 @@ const fixture = {
     api.failNext.set(readMethod, new ConnectError("failed", Code.Internal));
     return null;
   },
+  failPageRefresh() {
+    api.failNext.set(
+      "GetBillingAccount",
+      new ConnectError("failed", Code.Internal),
+    );
+    return this.failSettingsReads();
+  },
+  accountReadCount() {
+    return api.calls.filter(({ method }) => method === "GetBillingAccount")
+      .length;
+  },
   holdSettingsRead(section: "autoTopUp" | "alert") {
     if (section === "autoTopUp") {
       heldTopUpRead = deferNextCall(api, "GetAutoTopUpSettings");

@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, expect, rs, test } from "@rstest/core";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { type Directory, workspaceLabels } from "./operations";
 import { Workspace } from "./workspace";
 
@@ -118,6 +125,57 @@ test("Access keeps team names without IDs when the team names are distinct", asy
   expect(workspaces.getByText("Team · Research")).toBeTruthy();
   expect(workspaces.getByText("Team · Support")).toBeTruthy();
   expect(optionLabels()).toEqual(["Default · Research", "Default · Support"]);
+});
+
+test("the picker names the team when workspace names differ only in collapsed whitespace", async () => {
+  directory = {
+    Actor: "alice",
+    Teams: [
+      { ID: "team-dev", Name: "Dev" },
+      { ID: "team-support", Name: "Support" },
+    ],
+    Workspaces: [
+      { ID: "wa", Name: "Design Studio", Team: "team-dev" },
+      { ID: "wb", Name: "Design  Studio", Team: "team-support" },
+    ],
+    Permissions: { wa: ["view"], wb: ["view"] },
+  };
+  await open();
+
+  const picker = screen.getByRole("combobox", { name: "Workspace" });
+  expect(optionLabels()).toEqual([
+    "Design Studio · Dev",
+    "Design  Studio · Support",
+  ]);
+  expect(
+    within(picker).getByRole("option", { name: "Design Studio · Dev" }),
+  ).toBeTruthy();
+  expect(
+    within(picker).getByRole("option", { name: "Design Studio · Support" }),
+  ).toBeTruthy();
+
+  fireEvent.change(picker, { target: { value: "wb" } });
+  await waitFor(() => expect((picker as HTMLSelectElement).value).toBe("wb"));
+  expect(
+    (picker as HTMLSelectElement).options[
+      (picker as HTMLSelectElement).selectedIndex
+    ]?.textContent,
+  ).toBe("Design  Studio · Support");
+
+  directory = {
+    ...directory,
+    Workspaces: [
+      { ID: "wa", Name: "Design Studio", Team: "team-dev" },
+      { ID: "wb", Name: "Design Studio", Team: "team-support" },
+    ],
+  };
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() =>
+    expect(optionLabels()).toEqual([
+      "Design Studio · Dev",
+      "Design Studio · Support",
+    ]),
+  );
 });
 
 test("workspace labels stay distinct when team names repeat or are hidden", () => {

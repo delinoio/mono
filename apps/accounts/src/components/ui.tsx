@@ -83,6 +83,8 @@ export function Loading({ label }: { label?: string }) {
  */
 export function ErrorNotice({
   error,
+  announce = true,
+  retryPending = false,
   title,
   message,
   onRetry,
@@ -93,6 +95,10 @@ export function ErrorNotice({
   focusable = false,
 }: {
   error: unknown;
+  /** Set to false when another notice already announces the same error. */
+  announce?: boolean;
+  /** A retry can also start from another view of the same query. */
+  retryPending?: boolean;
   /** Names the failed content before the error text. */
   title?: string;
   /** Replaces the default text of the error. */
@@ -119,7 +125,7 @@ export function ErrorNotice({
     <div
       ref={noticeRef}
       className="notice notice-error"
-      role="alert"
+      role={announce ? "alert" : undefined}
       tabIndex={focusable ? -1 : undefined}
     >
       <p>{text}</p>
@@ -129,6 +135,9 @@ export function ErrorNotice({
         <Button
           ref={retryRef}
           variant={ButtonVariant.Secondary}
+          disabled={retryPending}
+          focusableWhenDisabled
+          aria-busy={retryPending || undefined}
           aria-label={retryLabel}
           pendingAnnouncement={i18n.t("common.loading")}
           onClick={onRetry}
