@@ -476,6 +476,7 @@
   "models.checking": "Prüfung läuft…",
   "models.noSyncedProvidersYet": "Noch keine synchronisierten Anbieter",
   "models.useCheckProviderOrSync": "Wählen Sie „Modelle synchronisieren“, um die Modellliste eines Anbieters zu importieren. „Anbieter prüfen“ zeigt den Status seiner letzten Synchronisierung.",
+  "models.useCheckProviderWhenCannotSync": "Wählen Sie „Anbieter prüfen“, um den Status der letzten Synchronisierung eines Anbieters zu sehen. Ein Arbeitsbereichsadministrator kann Modelle synchronisieren.",
   "models.lastSyncFailed": "Letzte Synchronisierung fehlgeschlagen",
   "models.synced": "Synchronisiert",
   "models.neverSynced": "Noch nie synchronisiert",

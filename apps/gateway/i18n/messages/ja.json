@@ -476,6 +476,7 @@
   "models.checking": "確認中…",
   "models.noSyncedProvidersYet": "同期済みのプロバイダーはまだありません",
   "models.useCheckProviderOrSync": "「モデルを同期」を選択して、プロバイダーのモデル一覧を取り込んでください。「プロバイダーを確認」では、直近の同期の状態を確認できます。",
+  "models.useCheckProviderWhenCannotSync": "「プロバイダーを確認」を選択して、プロバイダーの最後の同期の状態を確認してください。ワークスペースの管理者はモデルを同期できます。",
   "models.lastSyncFailed": "前回の同期に失敗",
   "models.synced": "同期済み",
   "models.neverSynced": "同期実績なし",

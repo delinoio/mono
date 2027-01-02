@@ -791,7 +791,11 @@ export function ModelsPage({
             {providers.length === 0 ? (
               <EmptyState
                 title={t("models.noSyncedProvidersYet")}
-                description={t("models.useCheckProviderOrSync")}
+                description={
+                  canOperate("model.sync", permissions)
+                    ? t("models.useCheckProviderOrSync")
+                    : t("models.useCheckProviderWhenCannotSync")
+                }
               />
             ) : (
               <div className="inset-list">
