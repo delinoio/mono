@@ -57,6 +57,8 @@ Le compte de facturation s’ouvre. Si vous vous êtes connecté avec un compte 
 
 Dans **Membres**, les propriétaires et les administrateurs peuvent sélectionner **Administrateur** ou **Lecteur** pour chacun des autres membres. La modification prend effet immédiatement. Pour retirer une personne, sélectionnez **Retirer**, puis **Retirer le membre**.
 
+Le retrait d’un membre (y compris lorsqu’il quitte le compte) ou le changement du rôle d’un administrateur en **Lecteur** révoque également les invitations en attente et non expirées de ce membre dans le compte de facturation. Une promotion ultérieure ne restaure pas les invitations révoquées.
+
 Les changements apportés à la liste des membres n’ont aucune incidence sur les organisations associées. Elles restent associées, même si la personne qui les a associées quitte le compte.
 
 Personne ne peut modifier le rôle du propriétaire ni le retirer du compte.

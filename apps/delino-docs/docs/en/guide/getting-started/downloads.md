@@ -153,7 +153,7 @@ read -rs -p 'API key: ' OWNSAND_API_KEY
 export OWNSAND_API_KEY
 ```
 
-The CLI also has the command `delino login`, which signs you in to every service at once, but it does not work in the released files yet. It stops with an error that starts with `logto: the tenant endpoint and the application ID are required`. Use an API key, or do the task in the console.
+The CLI also has the command `delino login`, which signs you in to every service at once. Released binaries ship without built-in Logto settings, so `delino login` stops with `logto: the tenant endpoint and the application ID are required` unless `DELINO_LOGTO_ENDPOINT` and `DELINO_LOGTO_APP_ID` are set for a registered tenant and application. Otherwise, use an API key or do the task in the console.
 
 ## Update {#update}
 

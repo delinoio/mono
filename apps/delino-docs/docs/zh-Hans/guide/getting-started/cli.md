@@ -17,7 +17,7 @@ delino sandrun help
 - [SandRun 命令](/zh-Hans/guide/sandrun/cli)使用 `SANDRUN_API_KEY` 中的个人密钥来访问开发会话。请将 `SANDRUN_ORG` 设为组织 ID。运行 `delino sandrun session profiles` 进行测试。请使用控制台执行管理操作。
 - [SandCrew 命令](/zh-Hans/guide/sandcrew)使用 `SANDCREW_API_KEY` 和 `SANDCREW_ORG`。
 - [SandFlow 命令](/zh-Hans/guide/sandflow)使用 `SANDFLOW_API_KEY` 和 `SANDFLOW_ORG`。
-- [Delino MCP 服务器](/zh-Hans/guide/sandrun/mcp)（`delino mcp`）使用各项已启用服务的 API 密钥。
+- [Delino MCP 服务器](/zh-Hans/guide/sandrun/mcp)（`delino mcp`）提供 Gateway（默认只读）及已配置的 Sand 服务。它使用各服务的 API 密钥（或对 Sand 服务使用 `delino login`，对 Gateway 使用 Gateway 凭据），并支持通过 `delino mcp install` 注册受支持的客户端。
 
 请勿将密钥粘贴到命令行中。请[在不回显的情况下读取密钥](/zh-Hans/guide/getting-started/downloads#access)，或通过自动化系统的机密存储提供密钥。一个产品的密钥不能用于授权访问其他产品。
 

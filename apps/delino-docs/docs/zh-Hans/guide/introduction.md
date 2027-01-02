@@ -12,7 +12,7 @@
 | [SandCrew](/zh-Hans/guide/sandcrew)           | 在沙箱中与编程智能体协作，并在聊天中审查更改。                                   |
 | [SandFlow](/zh-Hans/guide/sandflow)           | 将命令、智能体和审批组合成可重复执行的工作流。                                   |
 | [DeliDev](/zh-Hans/guide/delidev)             | 从桌面管理会话、运行和环境。                                                     |
-| [Lino](/zh-Hans/guide/lino)                   | 如果您有权访问 Lino，可以保存记忆并跟踪任务。                                    |
+| [Lino](/zh-Hans/guide/lino)                   | 存储记忆并跟踪任务（仅限有权访问 Lino 的用户）。                                 |
 | [BYOA](/zh-Hans/guide/byoa)                   | 为桌面应用程序添加编程智能体。智能体使用用户的登录身份和套餐运行。               |
 | [账户与结算](/zh-Hans/guide/accounts-billing) | 使用同一个账户访问各项托管服务，并用预付余额支付使用费。                         |
 
@@ -49,7 +49,7 @@ Delino 托管控制平面，负责为每个沙箱选择设备并控制访问权�
 - Delino Gateway 可以独立使用。自行托管的网关不需要 Delino 账户。
 - OwnSand 也可以独立使用。您需要一个 Delino 账户、一个组织、一个结算账户和至少一台设备。
 - SandRun 使用 OwnSand。所有工作共用一个队列，因此 CI 作业和开发会话可以使用同一批设备。
-- SandCrew 使用 SandRun 开发会话。SandFlow 既可以请求 SandRun 执行命令，也可以请求 SandCrew 调用智能体。要查看工作进度，请打开最初发起该工作的产品。
+- SandCrew 在 OwnSand 沙箱或 SandRun 开发会话中运行。SandFlow 可以在 OwnSand 上或通过 SandRun 运行命令和脚本，并请求 SandCrew 智能体。要查看工作进度，请打开最初发起该工作的产品。
 - [Delino Console](/zh-Hans/guide/getting-started/console) 用于管理团队访问权限。[Delino CLI](/zh-Hans/guide/getting-started/cli) 让脚本可以访问 OwnSand、SandRun、SandCrew、SandFlow 以及共享的 MCP 服务器。
 - BYOA 可以独立使用，不需要 Delino 账户。
 
@@ -79,7 +79,7 @@ Delino 托管控制平面，负责为每个沙箱选择设备并控制访问权�
 | SandCrew 对话和聊天中显示的文件更改               | 沙箱结束后，SandCrew 会保留[对话记录](/zh-Hans/guide/sandcrew/sessions)。智能体还会将上下文发送给模型提供商。      |
 | SandFlow 工作流定义、记忆和步骤结果               | SandFlow 为工作流所有者保留[运行历史记录](/zh-Hans/guide/sandflow/runs)。                                          |
 | Lino 原始资料和生成的文档                         | Lino 将这些内容存储在您的账户中。每轮模型交互都可能将[摘录](/zh-Hans/guide/lino/memories)发送给提供商。            |
-| 组织、成员、设备和沙箱列表                        | Delino Accounts、OwnSand、SandRun                                                                                  |
+| 组织、成员、设备和沙箱列表                        | Delino Accounts 以及您使用的产品服务（OwnSand、SandRun、SandCrew、SandFlow、Gateway Cloud）                        |
 | 结算账户、用量、余额和发票                        | Delino Accounts。Paddle 负责处理付款并保存付款详情。                                                               |
 
 ## 源代码和许可证
