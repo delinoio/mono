@@ -2,11 +2,16 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "@rstest/core";
 import { screen, within } from "@testing-library/react";
+import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import {
   LedgerEntryKind,
   SubscriptionStatus,
 } from "@delino/accounts-protos/v1/credit_pb";
-import { renderAccount, setupBillingTest } from "./testing/billing-harness.ts";
+import {
+  openTab,
+  renderAccount,
+  setupBillingTest,
+} from "./testing/billing-harness.ts";
 import { ACCOUNT_ID, createFakeApi, OWNER } from "./testing/fake-api.ts";
 
 setupBillingTest();
@@ -127,5 +132,89 @@ describe("credit grant progress", () => {
 
     const fill = forcedColorsDeclarations(".grant-bar-fill");
     expect(fill).toContain("background: Highlight;");
+  });
+
+  test("distinguishes same-day manual grants by their times and transaction references", async () => {
+    const previousZone = process.env.TZ;
+    try {
+      process.env.TZ = "UTC";
+      const api = createFakeApi();
+      const account = api.accounts.get(ACCOUNT_ID)!;
+      const [, manual] = account.grants;
+      const firstCreate = new Date("2026-11-01T12:00:00Z");
+      const secondCreate = new Date(firstCreate.getTime() + 60_000);
+      const firstExpire = new Date("2027-11-01T12:00:00Z");
+      const secondExpire = new Date(firstExpire.getTime() + 60_000);
+      account.grants = [
+        {
+          ...manual!,
+          creditGrantId: "0193a1b2-0000-7000-8000-0000000000gd",
+          source: LedgerEntryKind.MANUAL_TOP_UP,
+          originalUsdMicros: 25_000_000n,
+          remainingUsdMicros: 25_000_000n,
+          paddleTransactionId: "txn_same_day_1",
+          createTime: timestampFromDate(firstCreate),
+          expireTime: timestampFromDate(firstExpire),
+        },
+        {
+          ...manual!,
+          creditGrantId: "0193a1b2-0000-7000-8000-0000000000ge",
+          source: LedgerEntryKind.MANUAL_TOP_UP,
+          originalUsdMicros: 25_000_000n,
+          remainingUsdMicros: 25_000_000n,
+          paddleTransactionId: "txn_same_day_2",
+          createTime: timestampFromDate(secondCreate),
+          expireTime: timestampFromDate(secondExpire),
+        },
+      ];
+      account.invoices = [
+        {
+          paddleTransactionId: "txn_same_day_1",
+          kind: LedgerEntryKind.MANUAL_TOP_UP,
+          amountUsdMicros: 25_000_000n,
+          createTime: timestampFromDate(firstCreate),
+        },
+        {
+          paddleTransactionId: "txn_same_day_2",
+          kind: LedgerEntryKind.MANUAL_TOP_UP,
+          amountUsdMicros: 25_000_000n,
+          createTime: timestampFromDate(secondCreate),
+        },
+      ];
+
+      await renderAccount(OWNER, { api });
+      const grantList = screen.getByRole("list", { name: "Credit grants" });
+      const grantRows = within(grantList).getAllByRole("listitem");
+      expect(grantRows).toHaveLength(2);
+      expect(grantRows[0]!.textContent).toContain(
+        "Credit added Nov 1, 2026, 12:00 PM UTC · Expires Nov 1, 2027, 12:00 PM UTC · txn_same_day_1",
+      );
+      expect(grantRows[1]!.textContent).toContain(
+        "Credit added Nov 1, 2026, 12:01 PM UTC · Expires Nov 1, 2027, 12:01 PM UTC · txn_same_day_2",
+      );
+      expect(grantRows[0]!.textContent).not.toBe(grantRows[1]!.textContent);
+
+      await openTab("Invoices");
+      const invoiceList = await screen.findByRole("list", {
+        name: "Invoices",
+      });
+      const invoiceRows = within(invoiceList).getAllByRole("listitem");
+      expect(invoiceRows).toHaveLength(2);
+      expect(new Set(invoiceRows.map((row) => row.textContent)).size).toBe(2);
+      for (const transactionId of ["txn_same_day_1", "txn_same_day_2"]) {
+        expect(
+          grantRows.filter((row) => row.textContent?.includes(transactionId)),
+        ).toHaveLength(1);
+        expect(
+          invoiceRows.filter((row) => row.textContent?.includes(transactionId)),
+        ).toHaveLength(1);
+      }
+      expect(
+        api.calls.filter((call) => call.method === "GetInvoiceUrl"),
+      ).toHaveLength(0);
+    } finally {
+      if (previousZone === undefined) delete process.env.TZ;
+      else process.env.TZ = previousZone;
+    }
   });
 });
