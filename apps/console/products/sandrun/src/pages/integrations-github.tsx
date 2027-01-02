@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
+  createConnectQueryKey,
   createInfiniteQueryOptions,
   createQueryOptions,
   useMutation,
@@ -10,6 +11,7 @@ import {
 import {
   type InfiniteData,
   useInfiniteQuery,
+  useIsMutating,
   useQueryClient,
 } from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
@@ -77,7 +79,20 @@ export function GitHubSection({
     },
   );
   const list = useInfiniteQuery(listOptions);
-  const installUrl = useMutation(GitHubService.method.createGitHubInstallUrl);
+  // The mutation cache outlives the section, which the Integrations tab filter
+  // unmounts. Match only connection attempts for this organization on the
+  // current transport so the button stays pending across tab changes.
+  const connectMutationKey = createConnectQueryKey({
+    schema: GitHubService.method.createGitHubInstallUrl,
+    input: { organizationId },
+    transport,
+    cardinality: "finite",
+  });
+  const connectFilter = { mutationKey: connectMutationKey, exact: true };
+  const connecting = useIsMutating(connectFilter) > 0;
+  const installUrl = useMutation(GitHubService.method.createGitHubInstallUrl, {
+    mutationKey: connectMutationKey,
+  });
   const unlink = useMutation(GitHubService.method.unlinkGitHubInstallation, {
     onMutate: () => ({ transport, queryKey: listOptions.queryKey }),
     onSuccess: async (
@@ -170,6 +185,7 @@ export function GitHubSection({
     );
 
   const connect = async () => {
+    if (queryClient.isMutating(connectFilter) > 0) return;
     // Only the route visit decides whether the outcome still counts. A tab
     // change on the same visit unmounts this section but does not end it.
     try {
@@ -194,7 +210,7 @@ export function GitHubSection({
           <Button
             variant={ButtonVariant.Secondary}
             onClick={() => void connect()}
-            disabled={installUrl.isPending}
+            disabled={connecting}
           >
             {t("integrations.github.connect")}
           </Button>
