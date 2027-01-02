@@ -114,5 +114,7 @@
   "discardNew": "Abandonner ce brouillon ?",
   "discardNewConfirm": "Démarrer un nouveau flux de travail abandonne le brouillon actuel ainsi que toute erreur d’enregistrement. Continuez la modification pour conserver le brouillon.",
   "discardNewAction": "Abandonner et recommencer",
-  "continueEditing": "Continuer la modification"
+  "continueEditing": "Continuer la modification",
+  "requestQueued": "Hors connexion. La demande reste en attente jusqu’à la reconnexion.",
+  "decisionChanged": "L’exécution a changé. Vérifiez-la à nouveau. La demande en attente n’a pas été envoyée."
 }
