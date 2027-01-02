@@ -38,7 +38,7 @@ import {
   deletedRunnerDevSession,
   endCachedDevSession,
 } from "../dev-session-cache.ts";
-import { updateCachedRunner } from "../work-list-cache.ts";
+import { updateCachedRequest, updateCachedRunner } from "../work-list-cache.ts";
 import { SetupEmpty } from "../components/setup.tsx";
 import {
   RunnerProfileFilter,
@@ -228,23 +228,20 @@ export function RunnersPage() {
   const list = useInfiniteQuery(listOptions);
   const remove = useMutation(WorkService.method.deleteRunner, {
     onSuccess: async (response) => {
-      // Show the confirmed deletion in the cached Runners lists before they
-      // refetch, so a failed read cannot keep the Delete action of the row.
-      await updateCachedRunner(
-        queryClient,
-        transport,
-        organizationId,
-        response.runner,
-      );
-      // Hide the dev session of the deleted runner in the cached Dev Sessions
-      // lists before they refetch, so a pending or failed read cannot show it
-      // as active.
-      await endCachedDevSession(
-        queryClient,
-        transport,
-        organizationId,
-        deletedRunnerDevSession(response.runner),
-      );
+      // Show the confirmed deletion in the cached Runners lists and retire the
+      // paired dev session and its request before the lists refetch, so a
+      // failed read cannot keep the actions or count the ended work as active.
+      const ended = deletedRunnerDevSession(response.runner);
+      await Promise.all([
+        updateCachedRunner(
+          queryClient,
+          transport,
+          organizationId,
+          response.runner,
+        ),
+        updateCachedRequest(queryClient, transport, organizationId, ended),
+        endCachedDevSession(queryClient, transport, organizationId, ended),
+      ]);
       await Promise.all([
         invalidateServices(queryClient, WorkService, DevSessionService),
         refreshAuditEventsAfterWrite(queryClient, transport, organizationId),

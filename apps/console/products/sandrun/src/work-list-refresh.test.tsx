@@ -9,6 +9,7 @@ import {
 import {
   type DeleteRunnerResponse,
   DeleteRunnerResponseSchema,
+  type Request,
 } from "@delino/sandrun-protos/v1/work_pb";
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { QueryClient } from "@tanstack/react-query";
@@ -58,16 +59,16 @@ function renderPage(
   mutation: string,
   list: string,
   mock = createMockTransport(),
+  listError = mutation === "DeleteDevSession"
+    ? Code.Internal
+    : Code.Unavailable,
 ) {
   let mutated = false;
   const transport: Transport = {
     ...mock,
     async unary(method, ...args) {
       if (method.name === list && mutated) {
-        throw new ConnectError(
-          "Fixture rejected the read.",
-          mutation === "DeleteDevSession" ? Code.Internal : Code.Unavailable,
-        );
+        throw new ConnectError("Fixture rejected the read.", listError);
       }
       const response = await mock.unary(method, ...args);
       if (method.name === mutation) mutated = true;
@@ -192,6 +193,119 @@ describe("confirmed work mutations with a failed list refresh", () => {
       updated.queryByRole("button", { name: /^Delete runner / }),
     ).toBeNull();
   });
+
+  test.each([
+    {
+      initial: RequestState.QUEUED,
+      badge: "Queued",
+      summaryLabel: "Queued requests",
+      before: "Queued requests3",
+      after: "Queued requests2",
+    },
+    {
+      initial: RequestState.RUNNING,
+      badge: "Running",
+      summaryLabel: "Running requests",
+      before: "Running requests2",
+      after: "Running requests1",
+    },
+  ])(
+    "retires a $badge dev session request after deleting its busy runner and a failed Requests refresh",
+    async ({ initial, badge, summaryLabel, before, after }) => {
+      const requestId = "0193b000-0000-7000-8000-0000000000e9";
+      const runnerId = "0193b000-0000-7000-8000-0000000000f9";
+      let requests: Request[] = [];
+      const mock = createMockTransport({
+        onSeededRequests(organizationId, rows) {
+          if (organizationId === MOCK_IDS.acme) requests = rows;
+        },
+        workFixtures: [
+          {
+            organizationId: MOCK_IDS.acme,
+            requests: [
+              {
+                requestId,
+                runnerId,
+                runnerProfileId: MOCK_IDS.devProfile,
+                kind: WorkloadKind.DEV_SESSION,
+                ownerUserId: MOCK_USER,
+                state: initial,
+              },
+            ],
+            runners: [
+              {
+                runnerId,
+                runnerProfileId: MOCK_IDS.devProfile,
+                kind: WorkloadKind.DEV_SESSION,
+                requestId,
+                state: RunnerState.BUSY,
+              },
+            ],
+            devSessions: [
+              {
+                devSessionId: requestId,
+                runnerId,
+                runnerProfileId: MOCK_IDS.devProfile,
+                ownerUserId: MOCK_USER,
+                label: "dev build",
+                state: initial,
+              },
+            ],
+          },
+        ],
+      });
+      renderPage(
+        "requests",
+        "DeleteRunner",
+        "ListRequests",
+        mock,
+        Code.Internal,
+      );
+      const row = await screen.findByRole("row", { name: /00e9/ });
+      expect(within(row).getByText(badge)).toBeTruthy();
+      expect(
+        within(row).queryByRole("button", { name: /^Cancel request / }) !==
+          null,
+      ).toBe(initial === RequestState.QUEUED);
+      const summary = () =>
+        screen.getByText(summaryLabel).closest(".dui-stat-card")?.textContent;
+      expect(summary()).toBe(before);
+
+      // The cached Requests list was read before Runners opened. A queued
+      // session starts on the busy runner before the deletion.
+      const request = requests.find(
+        (candidate) => candidate.requestId === requestId,
+      );
+      if (request === undefined) throw new Error("Missing fixture request");
+      request.state = RequestState.RUNNING;
+
+      const nav = screen.getByRole("navigation", { name: "Organization" });
+      await click(within(nav).getByRole("link", { name: "Runners" }));
+      const runner = await screen.findByRole("row", { name: /00f9/ });
+      expect(within(runner).getByText("Busy")).toBeTruthy();
+      await click(
+        within(runner).getByRole("button", { name: /^Delete runner / }),
+      );
+      const dialog = await screen.findByRole("alertdialog", {
+        name: "Delete this runner?",
+      });
+      await click(
+        within(dialog).getByRole("button", { name: "Delete runner" }),
+      );
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      await waitFor(() => expect(queryClient?.isMutating()).toBe(0));
+
+      await act(async () => window.history.back());
+      await screen.findByText(/The last refresh failed/);
+      const updated = within(screen.getByRole("row", { name: /00e9/ }));
+      expect(updated.getByText("Ended")).toBeTruthy();
+      expect(updated.getByText("Session deleted")).toBeTruthy();
+      expect(
+        updated.queryByRole("button", { name: /^Cancel request / }),
+      ).toBeNull();
+      expect(summary()).toBe(after);
+    },
+  );
 
   test("shows a deleted runner as deleting and hides its Delete action", async () => {
     renderPage("runners", "DeleteRunner", "ListRunners");

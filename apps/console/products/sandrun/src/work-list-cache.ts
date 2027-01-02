@@ -14,18 +14,21 @@ import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { TERMINAL_REQUEST_STATES, TERMINAL_RUNNER_STATES } from "./format.ts";
 
 /**
- * Applies a canceled request or a deleted dev session to the cached
- * Requests lists of an organization, before the lists refetch, so the row shows
- * the new state and no Cancel action even when the replacement read fails. A
- * row that already ended stays as it is. Other rows, filters and pages do not
- * change, and a list that holds no matching row keeps its data, error and
- * timestamp.
+ * Applies a canceled request or the terminal result of a dev session to the
+ * cached Requests lists of an organization, before the lists refetch, so the
+ * row shows the new state and no Cancel action even when the replacement read
+ * fails. A row that already ended stays as it is. Other rows, filters and
+ * pages do not change, and a list that holds no matching row keeps its data,
+ * error and timestamp.
  */
 export async function updateCachedRequest(
   queryClient: QueryClient,
   transport: Transport,
   organizationId: string,
-  updated: Request | DevSession | undefined,
+  updated:
+    | Request
+    | Pick<DevSession, "devSessionId" | "state" | "endReason" | "endedAt">
+    | undefined,
 ): Promise<void> {
   if (updated === undefined) return;
   const queryKey = createConnectQueryKey({
