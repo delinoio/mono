@@ -104,7 +104,10 @@ describe.each(SCENARIOS)("$name confirmation", (scenario) => {
 
     await click(launch);
     await screen.findByRole("alertdialog");
-    expect(confirmButton(confirmName).disabled).toBe(true);
+    expect(confirmButton(confirmName).disabled).toBe(false);
+    expect(confirmButton(confirmName).getAttribute("aria-disabled")).toBe(
+      "true",
+    );
     await click(confirmButton(confirmName));
     expect(calls(api, scenario.method)).toHaveLength(1);
 
@@ -113,6 +116,7 @@ describe.each(SCENARIOS)("$name confirmation", (scenario) => {
     });
     await settle(60);
     expect(confirmButton(confirmName).disabled).toBe(false);
+    expect(confirmButton(confirmName).getAttribute("aria-disabled")).toBeNull();
     expect(calls(api, scenario.method)).toHaveLength(1);
   });
 });
