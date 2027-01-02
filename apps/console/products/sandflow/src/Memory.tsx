@@ -182,7 +182,7 @@ export function MemoryPanel({
   mode: Mode;
   visible?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, plural } = useI18n();
   const [autoFocus] = useState(shouldAutoFocus);
   // The revision that the owner reviewed when the deletion prompt opened. The
   // confirmation deletes only that revision.
@@ -251,7 +251,7 @@ export function MemoryPanel({
   const searchForm = useRef<HTMLFormElement>(null);
   const errorArea = useRef<HTMLDivElement>(null);
   const revealedSaveError = useRef<Error>(null);
-  const revealedDeletion = useRef<SaveMemoryResponse>(null);
+  const revealedSaveResult = useRef<SaveMemoryResponse>(null);
   const continuationErrorArea = useRef<HTMLParagraphElement>(null);
   const revealedContinuationError = useRef<Error>(null);
   const latest = current.data?.pages[0]?.memories[0];
@@ -387,21 +387,23 @@ export function MemoryPanel({
     continuationErrorArea.current.focus({ preventScroll: true });
     continuationErrorArea.current.scrollIntoView({ block: "nearest" });
   }, [visible, continuationError]);
-  // A confirmed deletion disables the editor and removes the Delete control
-  // once it succeeds, so the dialog cannot restore focus to its opener. When a
-  // deletion succeeds, focus the editor so the next Tab continues through the
-  // memory controls instead of skipping them.
+  // A pending save disables Save and the editor, so the browser drops focus to
+  // the body. A confirmed deletion also removes the Delete control and closes
+  // the dialog that cannot restore focus to its opener. When a save or deletion
+  // succeeds, focus the editor so the owner stays in the editing context
+  // instead of continuing from the page body.
   useEffect(() => {
     if (
       !visible ||
       !save.isSuccess ||
-      save.variables?.markdown !== "" ||
-      revealedDeletion.current === save.data
+      save.isPending ||
+      save.variables === undefined ||
+      revealedSaveResult.current === save.data
     )
       return;
-    revealedDeletion.current = save.data;
+    revealedSaveResult.current = save.data;
     editor.current?.focus();
-  }, [visible, save.isSuccess, save.data, save.variables]);
+  }, [visible, save.isSuccess, save.isPending, save.data, save.variables]);
   function submit(markdown: string, baseRevision = revision) {
     if (!save.isPending)
       save.mutate({ workflowId, revision: baseRevision, markdown });
@@ -414,6 +416,8 @@ export function MemoryPanel({
   function discard() {
     setUnreturnedRevision(undefined);
     clearDraft();
+    // Discard changes disappears with the draft, so return focus to the editor.
+    editor.current?.focus();
     // The draft can hide a revision that another client saved.
     refreshRevisions();
   }
@@ -625,18 +629,32 @@ export function MemoryPanel({
               {t("retry")}
             </Button>
           )}
-          {revisions.isPending ? (
-            <p role="status">{t("loading")}</p>
-          ) : history.length ? (
+          {/* A failed read has no result, so it is not an empty result. */}
+          <p
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            className={
+              revisions.isSuccess && history.length ? "dui-sr-only" : undefined
+            }
+          >
+            {revisions.isPending ? (
+              t("loading")
+            ) : revisions.isSuccess ? (
+              history.length ? (
+                plural("revisionsFound", history.length)
+              ) : (
+                <small>{t("empty")}</small>
+              )
+            ) : null}
+          </p>
+          {!revisions.isPending && history.length ? (
             <RevisionHistory
               key={search}
               history={history}
               hasNextPage={revisions.hasNextPage}
             />
-          ) : (
-            // A failed read has no result, so it is not an empty result.
-            revisions.isSuccess && <small>{t("empty")}</small>
-          )}
+          ) : null}
           <div className="row">
             <More list={revisions} />
             {continuationError && (

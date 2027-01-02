@@ -117,13 +117,14 @@ export function OwnAccountCheck({ disabled }: { disabled?: boolean }) {
  */
 export function ConnectAccountForm({
   session,
+  accounts,
   initial,
   pending,
   blocked,
   statusFeedback,
   onCancel,
   onSubmitParams,
-}: FormProps & { session: Session }) {
+}: FormProps & { session: Session; accounts?: readonly Values[] }) {
   const reconnect = initial?.Reconnect;
   const poolList = useId();
   const [services, setServices] = useState<Preset[]>();
@@ -131,6 +132,8 @@ export function ConnectAccountForm({
   const [attempt, setAttempt] = useState(0);
   const [service, setService] = useState(initial?.Service ?? "");
   const [localError, setLocalError] = useState("");
+  const serviceSelect = useRef<HTMLSelectElement>(null);
+  const focusServiceAfterRetry = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -146,6 +149,12 @@ export function ConnectAccountForm({
     );
     return () => controller.abort();
   }, [attempt]);
+
+  useLayoutEffect(() => {
+    if (!focusServiceAfterRetry.current || services === undefined) return;
+    focusServiceAfterRetry.current = false;
+    serviceSelect.current?.focus();
+  }, [services]);
 
   const preset = services?.find((item) => item.ID === service);
   const tiers = preset?.Plans ?? [];
@@ -171,8 +180,23 @@ export function ConnectAccountForm({
     ] as const)
       if (!field)
         return setLocalError(t("accounts.checkField", { field: t(label) }));
-    if (!reconnect && names(initial?.Names).includes(Name))
-      return setLocalError(t("accounts.anAccountWithThisName"));
+    if (!reconnect) {
+      const listed = accounts
+        ? accounts.map((account) => String(account.Key ?? ""))
+        : names(initial?.Names);
+      if (listed.includes(Name)) {
+        const existing = accounts?.find(
+          (account) => String(account.Key ?? "") === Name,
+        );
+        return setLocalError(
+          t(
+            existing?.Details
+              ? "accounts.anAccountWithThisNameReconnect"
+              : "accounts.anAccountWithThisName",
+          ),
+        );
+      }
+    }
     const renewal = value("Renewal");
     if (renewal && (renewal < minRenewalDate || renewal > maxRenewalDate))
       return setLocalError(
@@ -211,6 +235,7 @@ export function ConnectAccountForm({
           <label>
             <span>{t("accounts.fieldService")}</span>
             <select
+              ref={serviceSelect}
               name="Service"
               required
               disabled={pending}
@@ -272,7 +297,10 @@ export function ConnectAccountForm({
             type="button"
             className="small mt-sm"
             disabled={pending}
-            onClick={() => setAttempt((n) => n + 1)}
+            onClick={() => {
+              focusServiceAfterRetry.current = !reconnect;
+              setAttempt((n) => n + 1);
+            }}
           >
             {t("accounts.retry")}
           </button>

@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import { OperationDialog, type DialogView } from "./dialog";
-import { asArray } from "./format";
+import { asArray, asRecord } from "./format";
 import { language, type MessageKey, t, useLanguage } from "./i18n";
 import { LanguageSelect } from "./language";
 import { pageDefinition, pageLabel, type Page } from "./navigation";
@@ -599,6 +599,10 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
 
   const directory = snapshot?.directory;
   const workspace = snapshot?.session.Workspace ?? "";
+  const listedAccounts =
+    page === "Accounts" && snapshot
+      ? asRecord(snapshot.data).Accounts
+      : undefined;
   // Access and host installations stay available without a workspace. Any
   // other page needs the selected workspace, so its dialogs must not submit
   // while the directory has no workspace for them.
@@ -991,6 +995,11 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
           }
           providers={
             page === "Providers" ? asArray<Values>(snapshot.data) : undefined
+          }
+          accounts={
+            Array.isArray(listedAccounts)
+              ? asArray<Values>(listedAccounts)
+              : undefined
           }
           permissions={permissions}
           onOpen={setDialog}

@@ -163,6 +163,19 @@ const row = (name: string) =>
   screen.getByRole("heading", { name }).closest("li")!;
 const sent = (calls: { action: string; input: Values }[], action: string) =>
   calls.filter((call) => call.action === action).map((call) => call.input);
+/** Moves focus to the next tab stop, as a browser handles the Tab key. */
+function pressTab() {
+  const focusable = Array.from(
+    document.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ),
+  ).filter((element) => element.tabIndex >= 0);
+  const index = focusable.indexOf(document.activeElement as HTMLElement);
+  expect(index).toBeGreaterThan(-1);
+  const next = focusable[index + 1];
+  expect(next).toBeTruthy();
+  next.focus();
+}
 
 // The plan cycle dates of these accounts must stay in the future. The console
 // shows "now" for a past reset and a weekday for one in the next six days, so
@@ -916,7 +929,7 @@ test("connecting an account sends the key once and clears its input", async () =
   const form = secret.closest("form")!;
   fireEvent.submit(form);
   screen.getByText(
-    "An account with this name already exists. Choose a new name.",
+    "An account with this name already exists. Choose a new name, or close this form and use “Reconnect” to replace its key.",
   );
   expect(sent(calls, "account.connect")).toEqual([]);
 
@@ -948,6 +961,49 @@ test("connecting an account sends the key once and clears its input", async () =
   expect(document.body.innerHTML).not.toContain("private-key");
   expect(JSON.stringify({ ...sessionStorage })).not.toContain("private-key");
   await waitFor(() => expect(sent(calls, "account.usage")).toHaveLength(2));
+});
+
+test("connecting an account rechecks names when a refresh adds an existing account", async () => {
+  let releaseAccounts!: (value: unknown) => void;
+  // Workaround: the gateway tsconfig lib is ES2023, which lacks Promise.withResolvers.
+  const heldAccounts = new Promise<unknown>((resolve) => {
+    releaseAccounts = resolve;
+  });
+  const { calls, results } = openAccounts({
+    "account.usage": {
+      Accounts: [account("red"), account("blue")],
+      Pools: [pool],
+    },
+    "account.connect": { Replaced: false },
+  });
+  await screen.findByRole("heading", { name: "red" });
+  results["account.usage"] = heldAccounts as unknown as Values;
+  fireEvent.click(button("Refresh"));
+  await waitFor(() => expect(sent(calls, "account.usage")).toHaveLength(2));
+
+  fireEvent.click(button("+ Connect account"));
+  await screen.findByRole("option", { name: "OpenCode Go" });
+  enter("Service", "opencode-go");
+  enter("Account name", "third");
+  enter("Key", "inert-placeholder");
+  fireEvent.click(
+    screen.getByLabelText(
+      "This is my own account, and the provider's terms allow this use",
+    ),
+  );
+
+  releaseAccounts({
+    Accounts: [account("third"), account("red"), account("blue")],
+    Pools: [pool],
+  });
+  await screen.findByRole("heading", { name: "third" });
+  fireEvent.submit(screen.getByLabelText("Key").closest("form")!);
+  expect(
+    within(screen.getByRole("dialog")).getByRole("alert").textContent,
+  ).toBe(
+    "An account with this name already exists. Choose a new name, or close this form and use “Reconnect” to replace its key.",
+  );
+  expect(sent(calls, "account.connect")).toEqual([]);
 });
 
 test("Connect account limits the renewal date to years 2000 through 2200", async () => {
@@ -1064,6 +1120,25 @@ test("the dialog reports a failed service list and tries again", async () => {
   fireEvent.click(retry);
   await screen.findByRole("option", { name: "OpenCode Go" });
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+test("a successful service retry returns focus to the Service selector", async () => {
+  const { results } = openAccounts({
+    "account.usage": { Accounts: [], Pools: [] },
+    "catalog.search": Response.json({ code: "unavailable" }, { status: 503 }),
+  });
+  await screen.findByRole("heading", { name: "No accounts yet" });
+  fireEvent.click(button("+ Connect account"));
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  retry.focus();
+  results["catalog.search"] = [presets[0]];
+  fireEvent.click(retry);
+  const service = await screen.findByLabelText("Service");
+  await screen.findByRole("option", { name: "OpenCode Go" });
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(document.activeElement).toBe(service);
+  pressTab();
+  expect(document.activeElement).toBe(screen.getByLabelText("Account name"));
 });
 
 test("Reconnect asks only for the new key", async () => {

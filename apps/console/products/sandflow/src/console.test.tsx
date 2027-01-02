@@ -8030,6 +8030,71 @@ test("brings a rejected memory save into view and keeps focus on its error while
   }
 });
 
+test("returns focus to the memory editor after saving or discarding a draft and focuses a rejected save error", async () => {
+  let head = { revision: 1, markdown: "Revision 1" };
+  let finishSave: (() => void) | undefined;
+  let reject = false;
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: () => ({ memories: [head] }),
+    saveMemory: async ({ markdown }) => {
+      if (reject) {
+        reject = false;
+        throw new ConnectError("invalid memory document", Code.InvalidArgument);
+      }
+      await new Promise<void>((resolve) => {
+        finishSave = resolve;
+      });
+      head = { revision: head.revision + 1, markdown };
+      return { memory: head };
+    },
+  });
+  await screen.findByDisplayValue("Revision 1");
+  const editor = screen.getByLabelText("Markdown") as HTMLTextAreaElement;
+  const activate = async (name: string) => {
+    const button = screen.getByRole("button", { name }) as HTMLButtonElement;
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    await act(async () => {
+      fireEvent.keyDown(button, { key: "Enter" });
+      fireEvent.click(button);
+    });
+    return button;
+  };
+
+  // Discarding a draft removes Discard changes and returns focus to the editor.
+  enter("Markdown", "Discard me");
+  await activate(messages.discard);
+  await screen.findByDisplayValue("Revision 1");
+  await waitFor(() => expect(document.activeElement).toBe(editor));
+
+  // Saving disables Save and the editor while pending. Once the save settles,
+  // the editor has focus again although Save stays disabled and Discard is gone.
+  enter("Markdown", "Saved draft");
+  const save = await activate(messages.save);
+  await waitFor(() => expect(finishSave).toBeDefined());
+  await waitFor(() => expect(save.disabled).toBe(true));
+  document.body.focus();
+  expect(document.activeElement).toBe(document.body);
+  await act(async () => finishSave?.());
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: messages.discard })).toBeNull(),
+  );
+  await screen.findByText("Saved draft", { selector: "pre" });
+  await waitFor(() => expect(document.activeElement).toBe(editor));
+  expect(editor.value).toBe("Saved draft");
+
+  // A rejected save keeps the draft and focuses its error.
+  reject = true;
+  enter("Markdown", "Rejected draft");
+  await activate(messages.save);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("invalid memory document");
+  const errorArea = alert.closest("div[tabindex='-1']");
+  expect(errorArea).not.toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(errorArea));
+  expect(editor.value).toBe("Rejected draft");
+});
+
 test("discarding a conflicting memory draft shows the newer revision and saves against it", async () => {
   let head = { revision: 1, markdown: "revision A" };
   const revisions: number[] = [];
@@ -8488,6 +8553,56 @@ test("retries a failed memory search when the owner submits the same query again
   expect(queries).toEqual(["Prior", "Prior", "Absent"]);
 });
 
+test("announces an empty revision search and a match count without moving focus", async () => {
+  const held: { query: string; release: () => void }[] = [];
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: async ({ query }) => {
+      if (!query) return { memories: [{ revision: 1, markdown: "Notes" }] };
+      await new Promise<void>((resolve) => {
+        held.push({ query, release: resolve });
+      });
+      return {
+        memories: query === "notes" ? [{ revision: 1, markdown: "Notes" }] : [],
+      };
+    },
+  });
+  await screen.findByDisplayValue("Notes");
+  const input = screen.getByLabelText(messages.search) as HTMLInputElement;
+  input.focus();
+  const submit = (value: string) => {
+    fireEvent.change(input, { target: { value } });
+    fireEvent.submit(input.closest("form")!);
+  };
+
+  submit("absent");
+  await waitFor(() => expect(held).toHaveLength(1));
+  expect(held[0]?.query).toBe("absent");
+  expect(document.activeElement).toBe(input);
+  expect(screen.getByRole("status").textContent).toBe(messages.loading);
+  await act(async () => held[0]?.release());
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toBe(messages.empty),
+  );
+  expect(screen.queryByText("Notes", { selector: "pre" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(document.activeElement).toBe(input);
+
+  submit("notes");
+  await waitFor(() => expect(held).toHaveLength(2));
+  expect(held[1]?.query).toBe("notes");
+  expect(document.activeElement).toBe(input);
+  expect(screen.getByRole("status").textContent).toBe(messages.loading);
+  await act(async () => held[1]?.release());
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toBe(
+      messages["revisionsFound.one"].replace("{count}", "1"),
+    ),
+  );
+  expect(screen.getByText("Notes", { selector: "pre" })).toBeTruthy();
+  expect(screen.queryByText(messages.empty)).toBeNull();
+  expect(document.activeElement).toBe(input);
+});
+
 test.each(["unfiltered", "search"])(
   "shows a failed memory continuation beside Load more and retries that page (%s)",
   async (scenario) => {
@@ -8532,7 +8647,11 @@ test.each(["unfiltered", "search"])(
             ),
           ).toBe(true),
         );
-        await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+        await waitFor(() =>
+          expect(screen.getByRole("status").textContent).toBe(
+            messages["revisionsFound.other"].replace("{count}", "20"),
+          ),
+        );
       }
       await waitFor(() =>
         expect(document.querySelectorAll("details")).toHaveLength(20),

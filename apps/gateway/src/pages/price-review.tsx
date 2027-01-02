@@ -3,6 +3,8 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -242,6 +244,18 @@ export function PriceReviewCard({
   const canDecide = canOperate("model.resolve", permissions);
   const loadingReviews =
     lastLoad?.revision !== revision || lastLoad.data !== data;
+  const decisionAlert = useRef<HTMLParagraphElement>(null);
+  // A decision error can be far below the page's viewport. Bring its notice
+  // into view once per error, including after a replacement reload puts the
+  // affected row back, without taking focus from the chosen decision button.
+  const shownProblem = useRef<DecisionProblem>(undefined);
+  useLayoutEffect(() => {
+    if (!problem) return;
+    const target = decisionAlert.current;
+    if (!target || shownProblem.current === problem) return;
+    shownProblem.current = problem;
+    target.scrollIntoView?.({ block: "nearest" });
+  }, [problem, reviews]);
 
   useEffect(() => {
     // A list started before a decision finishes can still contain its proposal.
@@ -324,11 +338,6 @@ export function PriceReviewCard({
           {t("priceReview.loadFailed", { reason: friendly(loadProblem.error) })}
         </p>
       )}
-      {problem && reviews.some((item) => describesProposal(problem, item)) && (
-        <p className="notice" role="alert">
-          {friendly(problem.error)}
-        </p>
-      )}
       <p className="notice notice-info" role="status" hidden={!pendingDecision}>
         {pendingDecision &&
           t(
@@ -407,6 +416,20 @@ export function PriceReviewCard({
             <tbody>
               {reviews.map((review) => {
                 const { Provider, Model, Current, Proposed } = review;
+                const error =
+                  problem && describesProposal(problem, review)
+                    ? problem
+                    : undefined;
+                const errorNotice = error && (
+                  <p
+                    ref={decisionAlert}
+                    className="notice price-review-decision-error"
+                    role="alert"
+                    tabIndex={-1}
+                  >
+                    {friendly(error.error)}
+                  </p>
+                );
                 const rowPending =
                   pendingDecision !== undefined &&
                   sameProposal(pendingDecision, review);
@@ -438,6 +461,7 @@ export function PriceReviewCard({
                           </Badge>
                         </span>
                         <Price rates={Proposed} other={Current} />
+                        {!canDecide && errorNotice}
                       </div>
                     </td>
                     {canDecide && (
@@ -480,6 +504,7 @@ export function PriceReviewCard({
                               : t("priceReview.accept")}
                           </button>
                         </div>
+                        {errorNotice}
                       </td>
                     )}
                   </tr>
