@@ -188,11 +188,7 @@ describe("Acme Robotics", { serial: true, session: "alice" }, () => {
         ).toBeVisible();
       }
       if (product === "sandflow") {
-        const editor = screen.getByRole("heading", "New workflow");
-        if (!(await editor.isVisible())) {
-          await screen.getByRole("button", "+ New").tap();
-        }
-        await expect(editor).toBeVisible();
+        await expect(screen.getByRole("heading", "New workflow")).toBeVisible();
         await expect(
           browser.locator("select option").filter({ hasText: profileName }),
         ).toHaveCount(1);

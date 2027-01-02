@@ -236,7 +236,7 @@
   "newSession.error.secrets": "无法加载会话机密。",
   "newSession.retry.credentials": "重新加载智能体凭据",
   "newSession.retry.secrets": "重新加载会话机密",
-  "newSession.error.incompleteReply": "服务返回的响应中没有新会话。请查看会话列表，然后重试。",
+  "newSession.error.incompleteReply": "服务返回的响应中没有新会话。如果会话列表中列出了新会话，请在那里打开它。再次从恢复的表单启动可能会创建另一个会话。",
   "newSession.mode": "模式",
   "newSession.label": "标签（可选）",
   "newSession.labelHelp": "方便您在列表中找到此会话。",

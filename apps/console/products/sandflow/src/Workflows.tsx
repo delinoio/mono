@@ -768,9 +768,9 @@ function Editor({
   const profileUnavailableId = useId();
   const profileEmptyId = useId();
   // A TypeScript module without the async default export cannot start a run,
-  // so the editor flags it before Save presents the workflow as runnable.
-  const entryMissing =
-    !goal && !sourceBlank && !typescriptEntry.test(draft.source);
+  // including a blank or whitespace-only source, so the editor flags it before
+  // Save presents the workflow as runnable.
+  const entryMissing = !goal && !typescriptEntry.test(draft.source);
   const entryMissingId = useId();
   const sourceTooLongId = useId();
   const constraintsTooLongId = useId();
@@ -921,12 +921,12 @@ function Editor({
           rejectName((count) => count + 1);
           return;
         }
+        if (entryMissing) return;
         if (sourceBlank) {
           save.reset();
           rejectSource((count) => count + 1);
           return;
         }
-        if (entryMissing) return;
         if (eventNameTooLong) {
           save.reset();
           rejectEventName((count) => count + 1);
@@ -995,10 +995,10 @@ function Editor({
               aria-describedby={
                 sourceTooLong
                   ? sourceTooLongId
-                  : sourceRejections && sourceBlank
-                    ? sourceRequiredId
-                    : entryMissing
-                      ? entryMissingId
+                  : entryMissing
+                    ? entryMissingId
+                    : sourceRejections && sourceBlank
+                      ? sourceRequiredId
                       : undefined
               }
               value={draft.source}
@@ -1009,16 +1009,15 @@ function Editor({
             <small id={sourceTooLongId} className="field-error" role="status">
               {t("sourceTooLong")}
             </small>
+          ) : entryMissing ? (
+            <small id={entryMissingId} className="field-error" role="status">
+              {t("entryMissing")}
+            </small>
           ) : sourceRejections && sourceBlank ? (
             <small id={sourceRequiredId} className="field-error" role="status">
               {t("sourceRequired")}
             </small>
           ) : null}
-          {entryMissing && draft.source.trim() && (
-            <small id={entryMissingId} className="field-error" role="status">
-              {t("entryMissing")}
-            </small>
-          )}
         </div>
         {goal ? (
           <>

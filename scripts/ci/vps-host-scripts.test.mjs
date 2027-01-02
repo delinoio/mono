@@ -1974,7 +1974,7 @@ test(
       [
         "route",
         { STUB_RELOAD: "1" },
-        /route of api was not switched; the previous containers were started again/,
+        /route of api was not switched for the replacement api-\S+; the previous containers were started again/,
       ],
     ]) {
       const result = runVps(t, udpArgs, {
@@ -1985,6 +1985,16 @@ test(
       });
       assert.equal(result.status, 1, label);
       assert.match(result.stderr, message, label);
+      if (label === "route") {
+        const replacement = result.calls
+          .find((call) => call.startsWith("docker create "))
+          .match(/--name (\S+)/)[1];
+        const finalError = result.stderr.trimEnd().split("\n").at(-1);
+        assert.equal(
+          finalError,
+          `::error::the route of api was not switched for the replacement ${replacement}; the previous containers were started again.`,
+        );
+      }
       const tail = result.calls.slice(-2);
       assert.match(tail[0], /^docker rm --force api-/, label);
       assert.equal(tail[1], "docker start old1", label);
@@ -2113,6 +2123,17 @@ test(
       const finalError = result.stderr.trimEnd().split("\n").at(-1);
       assert.match(finalError, reason, label);
       assert.match(finalError, /UDP recovery incomplete.+old1/, label);
+      if (label === "route") {
+        const replacement = result.calls
+          .find((call) => call.startsWith("docker create "))
+          .match(/--name (\S+)/)[1];
+        assert.ok(
+          finalError.includes(
+            `the route of api was not switched for the replacement ${replacement}`,
+          ),
+          finalError,
+        );
+      }
       assert.doesNotMatch(
         result.stderr,
         /the previous containers were started again/,
@@ -3527,7 +3548,7 @@ test(
     );
     assert.match(
       result.stderr,
-      /the route of api was not switched; the previous container keeps serving/,
+      /the route of api was not switched for the replacement api-\S+; the previous container keeps serving/,
     );
     const calls = result.calls;
     assert.ok(
@@ -4171,17 +4192,30 @@ test(
   { skip: skipVps },
   (t) => {
     const previous = "# old route\nold.example.com {\n}\n";
+    const current = `${olderImage}\n`;
+    const previousState = `${oldestImage}\n`;
     const result = runVps(t, undefined, {
       old: ["old1"],
       route: previous,
+      state: current,
+      previous: previousState,
       env: { STUB_RELOAD: "1" },
     });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /proxy rejected the route/);
     assert.ok(result.calls.some(isProxyLoad), result.stderr);
-    assert.match(result.stderr, /route of api was not switched/);
+    const replacement = result.calls
+      .find((call) => call.startsWith("docker run "))
+      .match(/--name (\S+)/)[1];
+    const finalError = result.stderr.trimEnd().split("\n").at(-1);
+    assert.equal(
+      finalError,
+      `::error::the route of api was not switched for the replacement ${replacement}; the previous container keeps serving.`,
+    );
     assert.equal(result.read("caddy/sites/api.caddy"), previous);
     assert.equal(result.read("caddy/sites/api.caddy.new"), undefined);
+    assert.equal(result.read("state/api.current"), current);
+    assert.equal(result.read("state/api.previous"), previousState);
     assert.ok(
       result.calls.some((call) => call.startsWith("docker rm --force api-")),
     );
@@ -4189,6 +4223,13 @@ test(
     // Without a previous route, the new route file is removed.
     const first = runVps(t, undefined, { env: { STUB_RELOAD: "1" } });
     assert.equal(first.status, 1);
+    const firstReplacement = first.calls
+      .find((call) => call.startsWith("docker run "))
+      .match(/--name (\S+)/)[1];
+    assert.equal(
+      first.stderr.trimEnd().split("\n").at(-1),
+      `::error::the route of api was not switched for the replacement ${firstReplacement}; the previous container keeps serving.`,
+    );
     assert.equal(first.read("caddy/sites/api.caddy"), undefined);
   },
 );
@@ -5230,6 +5271,15 @@ test(
       assert.equal(result.status, 1, `${name}: ${result.stderr}`);
       assert.match(result.stderr, message, name);
       assert.match(result.stderr, /route of api was not switched/, name);
+      const replacement = result.calls
+        .find((call) => call.startsWith("docker run "))
+        .match(/--name (\S+)/)[1];
+      const finalError = result.stderr.trimEnd().split("\n").at(-1);
+      assert.equal(
+        finalError,
+        `::error::the route of api was not switched for the replacement ${replacement}; the previous container keeps serving.`,
+        name,
+      );
       // The proxy still has the original route and nothing reloaded it.
       assert.equal(result.read("caddy/sites/api.caddy"), previous, name);
       // The attempt leaves no backup, not even a partial one.
@@ -5287,7 +5337,7 @@ test(
     );
     assert.match(
       result.stderr,
-      /route of api was not switched; the previous containers were started again/,
+      /route of api was not switched for the replacement api-\S+; the previous containers were started again/,
     );
     assert.deepEqual(readdirSync(join(result.deployRoot, sites)), [
       "api.caddy",
@@ -9971,7 +10021,7 @@ test(
     );
     assert.match(
       second.stderr,
-      /the route of worker was not switched; the previous container keeps serving/,
+      /the route of worker was not switched for the replacement worker-\S+; the previous container keeps serving/,
     );
     assert.equal(setup.read("caddy/sites/worker.caddy"), undefined);
     assert.equal(setup.read("caddy/sites/worker.caddy.new"), undefined);
