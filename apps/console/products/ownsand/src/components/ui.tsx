@@ -76,7 +76,7 @@ export function PageHeader({
 }
 
 /** The failure text template of one direct action. */
-export interface ActionFailureContext {
+interface ActionFailureContext {
   /** Catalog key with an `{error}` placeholder for the error text. */
   key: MessageKey;
   /** Values for the other placeholders in that text. */
@@ -84,7 +84,7 @@ export interface ActionFailureContext {
 }
 
 /** The outcome reporters of one direct action. */
-export interface ActionAttempt {
+interface ActionAttempt {
   /** Clears the sign-in notice when no newer attempt has completed. */
   reportSuccess: () => void;
   /**

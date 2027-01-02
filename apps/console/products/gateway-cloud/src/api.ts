@@ -10,7 +10,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { TokenRefreshError } from "delino-auth";
 import type { Translate } from "./i18n.tsx";
 
-export type TokenSource = () => Promise<string | undefined>;
+type TokenSource = () => Promise<string | undefined>;
 
 /**
  * The Connect transport to the API with the access token of the user. It

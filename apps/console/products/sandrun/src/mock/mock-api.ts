@@ -2950,7 +2950,7 @@ function keepLeadingByteOrderMark(): void {
 }
 
 /** The message of sandrun-api for a WINDOWS runner profile. */
-export const WINDOWS_PROFILE_MESSAGE =
+const WINDOWS_PROFILE_MESSAGE =
   "invalid guest_os: WINDOWS runner profiles are not supported yet: OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND. Select LINUX or MACOS and a matching source.";
 
 /**

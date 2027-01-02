@@ -43,7 +43,7 @@ import { Link, orgPath, RouteId, sessionPath, useRouter } from "../router.tsx";
 import { shouldAutoFocus } from "../viewport.ts";
 
 /** The longest session label. */
-export const LABEL_LIMIT = 100;
+const LABEL_LIMIT = 100;
 
 /**
  * Whether the first-message field takes focus after the form opens. This runs

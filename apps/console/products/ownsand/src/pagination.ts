@@ -356,7 +356,7 @@ export function rejectedContinuationOf({
 }
 
 /** The part of an infinite query result that `useFollowAllPages` reads. */
-export interface PagedQuery {
+interface PagedQuery {
   data: PagedData | undefined;
   dataUpdatedAt: number;
   error: Error | null;

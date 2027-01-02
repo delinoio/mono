@@ -58,7 +58,7 @@ enum ApiKeyFilter {
 }
 
 /** Expiry choices of a new key, in days; 0 means no expiry. */
-export const EXPIRY_DAYS = [30, 90, 365, 0] as const;
+const EXPIRY_DAYS = [30, 90, 365, 0] as const;
 
 /** The expiry selected whenever the create form opens, as a select value. */
 const DEFAULT_EXPIRY = String(EXPIRY_DAYS[1]);

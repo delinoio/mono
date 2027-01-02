@@ -22,7 +22,7 @@ export enum LiveState {
 }
 
 /** The live queue view: non-terminal requests and runners by ID. */
-export interface QueueView {
+interface QueueView {
   live: LiveState;
   hasSnapshot: boolean;
   requests: ReadonlyMap<string, Request>;
@@ -49,7 +49,7 @@ export enum QueueViewActionKind {
 }
 
 /** An action of the queue view reducer. */
-export type QueueViewAction =
+type QueueViewAction =
   | WatchQueueEvent
   | { kind: QueueViewActionKind.Restart | QueueViewActionKind.StreamFailed };
 

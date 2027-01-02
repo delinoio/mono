@@ -19,7 +19,7 @@ import { mergeEvents } from "./transcript.ts";
 import { StreamStatus, usePageVisible, useStream } from "./streams.ts";
 
 /** The page size of ListSessionEvents. */
-export const EVENT_PAGE_SIZE = 500;
+const EVENT_PAGE_SIZE = 500;
 
 export type SessionAction = () => Promise<{ session?: Session }>;
 
