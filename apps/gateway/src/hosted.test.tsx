@@ -445,6 +445,86 @@ test.each([
   },
 );
 
+test.each([
+  {
+    action: "team.create",
+    button: "+ Create team",
+    submit: "Create team",
+    parent: { Organization: "org-1" },
+  },
+  {
+    action: "workspace.create",
+    button: "+ Create workspace",
+    submit: "Create workspace",
+    parent: { Team: "team-1" },
+  },
+])(
+  "$action clears an obsolete Access name error after correction",
+  async ({ action, button, submit, parent }) => {
+    const label = action === "team.create" ? "Create team" : "Create workspace";
+    const onDirectoryFailure = rs.fn();
+    setHost({ ...getHost()!, organizationId: "org-1", onDirectoryFailure });
+    open("#!/access/scopes");
+    fireEvent.click(await screen.findByRole("button", { name: button }));
+    const dialog = within(screen.getByRole("dialog", { name: label }));
+    const name = dialog.getByLabelText<HTMLInputElement>("Name");
+
+    fireEvent.change(name, { target: { value: "   " } });
+    fireEvent.click(dialog.getByRole("button", { name: submit }));
+    expect(dialog.getByRole("alert").textContent).toBe("Check Name.");
+    expect(calls.some((call) => call.action === action)).toBe(false);
+
+    fireEvent.change(name, { target: { value: "Study" } });
+    fireEvent.blur(name);
+    expect(dialog.queryByRole("alert")).toBeNull();
+    expect(dialog.queryByText("Check Name.")).toBeNull();
+
+    const tooLong = "a".repeat(129);
+    const shortened = "a".repeat(128);
+    results[action] = Response.json(
+      {
+        code: "invalid_argument",
+        requestId: "name-request-1",
+        details: [
+          {
+            debug: {
+              field: "/Name",
+              message: "The name must have 1 to 128 bytes.",
+            },
+          },
+        ],
+      },
+      { status: 400 },
+    );
+    fireEvent.change(name, { target: { value: tooLong } });
+    fireEvent.click(dialog.getByRole("button", { name: submit }));
+    expect((await dialog.findByRole("alert")).textContent).toBe(
+      "The name must have 1 to 128 bytes. (/Name) Request ID name-request-1",
+    );
+
+    fireEvent.change(name, { target: { value: shortened } });
+    fireEvent.blur(name);
+    expect(dialog.queryByRole("alert")).toBeNull();
+    expect(dialog.queryByText(/The name must have/)).toBeNull();
+    expect(dialog.getByText("Request ID name-request-1")).toBeTruthy();
+
+    results[action] = Response.json({
+      requestId: "created-request",
+      resultJson: JSON.stringify({ ID: "new-id", Name: shortened }),
+    });
+    fireEvent.click(dialog.getByRole("button", { name: submit }));
+    await waitFor(() =>
+      expect(calls.filter((call) => call.action === action)).toHaveLength(2),
+    );
+    expect(calls.filter((call) => call.action === action)[1]?.input).toEqual({
+      Name: shortened,
+      ...parent,
+    });
+    expect(dialog.queryByText("Request ID name-request-1")).toBeNull();
+    expect(onDirectoryFailure).not.toHaveBeenCalled();
+  },
+);
+
 test("a failed workspace creation keeps keyboard focus inside the Access dialog", async () => {
   results["identity.list"] = {
     ...directory,
