@@ -424,6 +424,17 @@ function SubscriptionCard() {
   const canPay = can(role, Permission.ManagePayments);
   const sub = subscription.data?.subscription;
   const status = sub?.status ?? SubscriptionStatus.NONE;
+  const startable =
+    status === SubscriptionStatus.NONE ||
+    status === SubscriptionStatus.CANCELED ||
+    status === SubscriptionStatus.PENDING ||
+    status === SubscriptionStatus.UNSPECIFIED;
+  // Polling can remove and restore the action during one request. Check the
+  // committed view at launch without resetting the in-flight attempt.
+  const stillStartable = useRef(startable);
+  useLayoutEffect(() => {
+    stillStartable.current = startable;
+  }, [startable]);
   const current =
     status === SubscriptionStatus.ACTIVE ||
     status === SubscriptionStatus.PAST_DUE;
@@ -476,7 +487,7 @@ function SubscriptionCard() {
       // of its own account. A slow read must not delay the checkout, and a
       // failed read only leaves stale data.
       void refresh().catch(() => undefined);
-      if (signal.aborted) return;
+      if (signal.aborted || !stillStartable.current) return;
       checkout.open(res.checkoutUrl, currentI18n.current.lang);
       rememberOpenedCheckout(billingAccountId);
     } catch (error) {
@@ -516,11 +527,6 @@ function SubscriptionCard() {
     sub !== undefined && sub.priceUsdMicros > 0n
       ? sub.priceUsdMicros
       : DEFAULT_SUBSCRIPTION_PRICE_USD_MICROS;
-  const startable =
-    status === SubscriptionStatus.NONE ||
-    status === SubscriptionStatus.CANCELED ||
-    status === SubscriptionStatus.PENDING ||
-    status === SubscriptionStatus.UNSPECIFIED;
   // A failed checkout attempt stays while the action can be retried. Once a
   // successful read removes that action, its retry instruction is stale. An
   // `AlreadyExists` failure instead explains the stored subscription, so it
