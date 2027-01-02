@@ -515,6 +515,7 @@ function InstallationDialog({
             submit={t("cloud.register")}
             help={t("cloud.registerHelp")}
             initialProblem={state.failed?.error}
+            focusFieldAfterRejection
             onCancel={close}
             // The API returns the credentials once, so show them also when the
             // user closed this dialog before the reply.
@@ -682,6 +683,7 @@ function DialogForm({
   disabled = false,
   initialProblem,
   pending: targetPending = false,
+  focusFieldAfterRejection = false,
   onSubmit,
   onCancel,
   children,
@@ -693,30 +695,51 @@ function DialogForm({
   initialProblem?: unknown;
   /** True while a request for this form's target is still pending. */
   pending?: boolean;
+  /** Move focus to the first field after a rejected submission. */
+  focusFieldAfterRejection?: boolean;
   onSubmit: (form: FormData) => Promise<void>;
   onCancel: () => void;
   children: ReactNode | ((pending: boolean) => ReactNode);
 }) {
   const { t } = useI18n();
+  const form = useRef<HTMLFormElement>(null);
+  const submitButton = useRef<HTMLButtonElement>(null);
+  const rejected = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const pending = submitting || targetPending;
   // Keep the error, not its text, so that the text follows the language menu.
   const [problem, setProblem] = useState<unknown>(initialProblem);
+  useLayoutEffect(() => {
+    if (!rejected.current) return;
+    rejected.current = false;
+    if (!focusFieldAfterRejection) return;
+    const active = document.activeElement;
+    if (active !== submitButton.current && active !== document.body) return;
+    const target = form.current?.querySelector<HTMLElement>(
+      "input:not([disabled]), textarea:not([disabled]), select:not([disabled])",
+    );
+    target?.focus();
+  }, [problem, focusFieldAfterRejection]);
   async function handle(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || disabled) return;
     setSubmitting(true);
     setProblem(undefined);
     try {
       await onSubmit(new FormData(event.currentTarget));
     } catch (error) {
+      rejected.current = true;
       setProblem(error);
     } finally {
       setSubmitting(false);
     }
   }
   return (
-    <form autoComplete="off" onSubmit={(event) => void handle(event)}>
+    <form
+      ref={form}
+      autoComplete="off"
+      onSubmit={(event) => void handle(event)}
+    >
       <p className="dialog-help">{help}</p>
       {typeof children === "function" ? children(pending) : children}
       {pending ? (
@@ -740,8 +763,12 @@ function DialogForm({
           {t("common.cancel")}
         </button>
         <button
+          ref={submitButton}
           className={danger ? "danger" : "primary"}
-          disabled={pending || disabled}
+          // Keep the focused submit button in the keyboard order while the
+          // request runs; native disabled moves focus to the document body.
+          disabled={disabled}
+          aria-disabled={pending || disabled}
         >
           {submit}
         </button>
