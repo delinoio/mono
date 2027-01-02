@@ -8008,7 +8008,7 @@ test("shows every field of a step result instead of only its compact shape", asy
             resultJson: '{"exitCode":0,"stdout":"built","stderr":""}',
           },
           {
-            stepId: "invalid-command",
+            stepId: "big-command",
             kind: Kind.COMMAND,
             status: Status.SUCCEEDED,
             resultJson:
@@ -8043,22 +8043,73 @@ test("shows every field of a step result instead of only its compact shape", asy
       },
     }),
   });
-  // An exact shape keeps its compact view.
+  // An exact shape keeps its compact view, including a big integer token.
   const exactCommand = (await screen.findByText(/exitCode 0/)).closest("pre");
   expect(exactCommand?.textContent).toContain("built");
+  const bigCommand = screen
+    .getByText(/exitCode 9007199254740993/)
+    .closest("pre");
+  expect(bigCommand?.textContent).toContain("keep the code");
+  expect(bigCommand?.textContent).not.toContain("9007199254740992");
   expect(screen.getByText("all good").tagName).toBe("PRE");
   // Any other key switches to the complete JSON, so no field is hidden.
   const extraCommand = screen.getByText(/dist\.tgz/);
   expect(extraCommand.textContent).toContain('"stdout": "built"');
-  expect(screen.getByText(/keep the code/).textContent).toContain(
-    '"exitCode": 9007199254740993',
-  );
   expect(screen.getByText(/keep the ID/).textContent).toContain(
     '"sessionId": 9007199254740993',
   );
   const extraAgent = screen.getByText(/"score": "A\+"/);
   expect(extraAgent.textContent).toContain('"sessionId": "s2"');
   expect(extraAgent.textContent).toContain('"text": "reviewed"');
+});
+
+test("keeps the stored exitCode token in a compact command result", async () => {
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.SUCCEEDED,
+        steps: [
+          {
+            stepId: "big-exit",
+            kind: Kind.COMMAND,
+            name: "Big exit",
+            status: Status.SUCCEEDED,
+            resultJson:
+              '{"exitCode":9007199254740993,"stdout":"ok","stderr":""}',
+          },
+          {
+            stepId: "decimal-exit",
+            kind: Kind.COMMAND,
+            name: "Decimal exit",
+            status: Status.SUCCEEDED,
+            resultJson: '{"exitCode":1.0,"stdout":"ok","stderr":""}',
+          },
+          {
+            stepId: "negative-zero-exit",
+            kind: Kind.COMMAND,
+            name: "Negative zero exit",
+            status: Status.SUCCEEDED,
+            resultJson: '{"exitCode":-0,"stdout":"ok","stderr":""}',
+          },
+        ],
+      },
+    }),
+  });
+  const output = async (name: RegExp) => {
+    const article = await screen.findByRole("article", { name });
+    fireEvent.click(article.querySelector("summary")!);
+    return article.querySelector("pre")?.textContent ?? "";
+  };
+  expect(await output(/^1 Big exit Command Succeeded$/)).toBe(
+    "exitCode 9007199254740993\nstdout\nok\nstderr\n",
+  );
+  expect(await output(/^2 Decimal exit Command Succeeded$/)).toBe(
+    "exitCode 1.0\nstdout\nok\nstderr\n",
+  );
+  expect(await output(/^3 Negative zero exit Command Succeeded$/)).toBe(
+    "exitCode -0\nstdout\nok\nstderr\n",
+  );
 });
 
 test("retains a failed attempt output when the final result repeats it", async () => {
