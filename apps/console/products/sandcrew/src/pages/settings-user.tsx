@@ -29,7 +29,13 @@ import {
 import { ShortId, shortIdText } from "delino-ui/short-id";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { allPagesKey, invalidateMethods, invalidateServices } from "../api.ts";
 import { VendorCredentialSection } from "../components/credentials.tsx";
 import { useOrg } from "../components/shell.tsx";
@@ -430,6 +436,24 @@ function SessionSecretsSection() {
     setValue("");
     setErrors({});
   };
+
+  // A duplicate-name error can become stale when a list refresh removes the
+  // matching secret. Revalidate it against the newest complete list so the
+  // Add dialog stops directing the user to a row that is gone.
+  useEffect(() => {
+    if (editing !== null || errors.name !== "secrets.error.nameExists") {
+      return;
+    }
+    if (secrets.data === undefined) return;
+    const trimmedName = name.trim();
+    if (!secrets.data.some((s) => s.name === trimmedName)) {
+      setErrors((current) =>
+        current.name === "secrets.error.nameExists"
+          ? { ...current, name: undefined }
+          : current,
+      );
+    }
+  }, [editing, errors.name, name, secrets.data]);
 
   return (
     <section className="section" aria-labelledby="secrets-heading">
