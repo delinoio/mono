@@ -46,6 +46,7 @@
   "cloud.localWorkspaceId": "本地工作区 ID",
   "cloud.publishConfirm": "替换此安装实例的策略",
   "cloud.installationId": "安装实例 ID",
+  "cloud.installationWithId": "{name} ({id})",
   "cloud.activePolicy": "生效中的策略",
   "cloud.noneReported": "未上报",
   "cloud.unsupportedDate": "不支持的日期",

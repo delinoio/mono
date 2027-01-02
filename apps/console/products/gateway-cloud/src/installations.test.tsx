@@ -32,6 +32,7 @@ import type { Translate } from "./i18n.tsx";
 import {
   checkPolicy,
   FormError,
+  installationLabels,
   installationState,
   InstallationsPage,
 } from "./installations.tsx";
@@ -89,6 +90,102 @@ function click(name: string) {
 const t: Translate = (key, values) =>
   new Translator("en", source, source).t(key, values);
 const source: Record<string, string> = { ...consoleSource, ...ownSource };
+
+test("revoked installations that share a name stay distinct in rows, actions and dialogs", async () => {
+  const firstId = "019b0000-0000-7000-8000-000000000011";
+  const secondId = "019b0000-0000-7000-8000-000000000012";
+  const retained = (installationId: string) =>
+    installation({
+      installationId,
+      name: "Reuse",
+      version: 0n,
+      reportedUnix: 0n,
+      status: undefined,
+      revoked: true,
+    });
+  const listed = [retained(firstId), retained(secondId)];
+  open({
+    listInstallations: () => ({ installations: listed }),
+    getInstallation: ({ installationId }) => ({
+      installation: listed.find(
+        (item) => item.installationId === installationId,
+      ),
+    }),
+  });
+
+  const firstLabel = "Reuse (019b0000…0011)";
+  const secondLabel = "Reuse (019b0000…0012)";
+  const firstRow = (await screen.findByText(firstLabel)).closest("tr")!;
+  const secondRow = screen.getByText(secondLabel).closest("tr")!;
+  expect(firstRow).not.toBe(secondRow);
+  expect(firstRow.textContent).toContain(firstLabel);
+  expect(firstRow.textContent).not.toContain(secondLabel);
+  expect(secondRow.textContent).toContain(secondLabel);
+  expect(secondRow.textContent).not.toContain(firstLabel);
+
+  const firstAction = within(firstRow).getByRole("button", {
+    name: `Details ${firstLabel}`,
+  });
+  const secondAction = within(secondRow).getByRole("button", {
+    name: `Details ${secondLabel}`,
+  });
+
+  fireEvent.click(firstAction);
+  let details = within(screen.getByRole("dialog"));
+  expect(
+    await details.findByRole("heading", { level: 2, name: firstLabel }),
+  ).toBeTruthy();
+  expect(
+    details.getByText("Installation ID").nextElementSibling?.textContent,
+  ).toBe(firstId);
+  click("Close");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  fireEvent.click(secondAction);
+  details = within(screen.getByRole("dialog"));
+  expect(
+    await details.findByRole("heading", { level: 2, name: secondLabel }),
+  ).toBeTruthy();
+  expect(
+    details.getByText("Installation ID").nextElementSibling?.textContent,
+  ).toBe(secondId);
+});
+
+test("installation labels fall back to full IDs and repeat after generated-label collisions", () => {
+  const withId = (name: string, id: string) => `${name} (${id})`;
+  const first = "019b0000-0000-7000-8000-000000000001";
+  const second = "019b0000-0000-7000-9000-000000000001";
+  const collidingIds = installationLabels(
+    [
+      { installationId: first, name: "Reuse" },
+      { installationId: second, name: "Reuse" },
+    ],
+    withId,
+  );
+  expect(collidingIds.get(first)).toBe(`Reuse (${first})`);
+  expect(collidingIds.get(second)).toBe(`Reuse (${second})`);
+
+  const third = "019b0000-0000-7000-8000-000000000003";
+  const fourth = "019b0000-0000-7000-8000-000000000004";
+  const fifth = "019b0000-0000-7000-8000-000000000005";
+  const sixth = "019b0000-0000-7000-8000-000000000006";
+  const collidingLabels = installationLabels(
+    [
+      { installationId: third, name: "Reuse box" },
+      { installationId: fourth, name: "Reuse  box" },
+      { installationId: fifth, name: "Reuse box (019b0000…0003)" },
+      { installationId: sixth, name: "edge-seoul" },
+    ],
+    withId,
+  );
+  expect(new Set(collidingLabels.values()).size).toBe(4);
+  expect(collidingLabels.get(third)).toBe("Reuse box (019b0000…0003)");
+  expect(collidingLabels.get(fourth)).toBe("Reuse  box (019b0000…0004)");
+  expect(collidingLabels.get(fifth)).toBe(
+    "Reuse box (019b0000…0003) (019b0000…0005)",
+  );
+  expect(collidingLabels.get(sixth)).toBe("edge-seoul");
+});
 
 test("the state never shows an old or revoked report as serving", () => {
   const label = (fields: object) =>

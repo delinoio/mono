@@ -46,6 +46,7 @@
   "cloud.localWorkspaceId": "ローカルワークスペースID",
   "cloud.publishConfirm": "このインストール環境のポリシーを置き換える",
   "cloud.installationId": "インストール環境ID",
+  "cloud.installationWithId": "{name} ({id})",
   "cloud.activePolicy": "有効なポリシー",
   "cloud.noneReported": "報告なし",
   "cloud.unsupportedDate": "未対応の日付",

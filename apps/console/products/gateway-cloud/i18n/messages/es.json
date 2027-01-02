@@ -46,6 +46,7 @@
   "cloud.localWorkspaceId": "ID del espacio de trabajo local",
   "cloud.publishConfirm": "Reemplazar la política de esta instalación",
   "cloud.installationId": "ID de instalación",
+  "cloud.installationWithId": "{name} ({id})",
   "cloud.activePolicy": "Política activa",
   "cloud.noneReported": "Sin datos",
   "cloud.unsupportedDate": "Fecha no compatible",
