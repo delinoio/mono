@@ -322,6 +322,7 @@
   "orgSettings.credentialsHelp": "Mitglieder ohne eigene Zugangsdaten verwenden diese Zugangsdaten in ihren Sitzungen. Für den gemeinsamen Zugriff auf OpenAI Codex ist ein API-Schlüssel erforderlich. Code in der Sandbox einer Sitzung kann die Zugangsdaten dieser Sitzung lesen.",
   "orgSettings.loading": "Organisationseinstellungen werden geladen",
   "orgSettings.saved": "Einstellungen gespeichert",
+  "orgSettings.unconfirmed": "Das Speichern konnte nicht bestätigt werden. Ihre Änderungen bleiben im Formular erhalten. Speichern Sie die Einstellungen, um es erneut zu versuchen.",
   "orgSettings.profiles": "Zulässige Runner-Profile",
   "orgSettings.profilesHelp": "Mitglieder wählen für eine neue Sitzung eines dieser Profile für SandRun-Entwicklungssitzungen aus. SandCrew benötigt ein Profil ohne Laufzeitbegrenzung, das nur ausgehende Netzwerkverbindungen zulässt.",
   "orgSettings.manageProfiles": "Runner-Profile in SandRun verwalten",

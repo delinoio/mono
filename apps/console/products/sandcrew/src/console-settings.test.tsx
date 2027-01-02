@@ -2626,6 +2626,108 @@ describe("settings", () => {
     );
   });
 
+  test("keeps the draft and explains a save that the reply and refresh do not confirm", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let emptyReply = true;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "UpdateOrganizationSettings" && emptyReply) {
+          return {
+            method,
+            header: new Headers(),
+            trailer: new Headers(),
+            stream: false,
+            service: method.parent,
+            message: create(UpdateOrganizationSettingsResponseSchema, {}),
+          } as never;
+        }
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(`/orgs/${ACME}/settings/organization`, {
+      transport,
+      queryClient: testQueryClient(),
+    });
+    const delay = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Pause delay in minutes",
+    });
+    const save = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Save settings",
+    });
+    const message =
+      "The save was not confirmed. Your changes are still in the form. Save settings to retry.";
+    expect(delay.value).toBe("10");
+    await type(delay, "16");
+    await act(async () => fireEvent.blur(delay));
+    await click(save);
+
+    const notice = await screen.findByText(message);
+    expect(notice.closest('[role="alert"]')).toBeTruthy();
+    expect(delay.value).toBe("16");
+    expect(delay.disabled).toBe(false);
+    expect(save.disabled).toBe(false);
+    expect(screen.queryByText("Settings saved")).toBeNull();
+    expect(
+      calls.filter((call) => call.method === "UpdateOrganizationSettings"),
+    ).toHaveLength(1);
+    expect(
+      calls.filter((call) => call.method === "GetOrganizationSettings"),
+    ).toHaveLength(2);
+
+    emptyReply = false;
+    await click(save);
+    expect(await screen.findByText("Settings saved")).toBeTruthy();
+    await waitFor(() => expect(save.disabled).toBe(true));
+    expect(delay.value).toBe("16");
+    expect(screen.queryByText(message)).toBeNull();
+    expect(
+      calls.filter((call) => call.method === "UpdateOrganizationSettings"),
+    ).toHaveLength(2);
+
+    cleanup();
+    renderConsole(`/orgs/${ACME}/settings/organization`, {
+      transport,
+      queryClient: testQueryClient(),
+    });
+    expect(
+      await screen.findByRole<HTMLInputElement>("textbox", {
+        name: "Pause delay in minutes",
+      }),
+    ).toHaveProperty("value", "16");
+  });
+
+  test("accepts a save that the follow-up refresh confirms when the reply has no settings", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (
+          method.name === "UpdateOrganizationSettings" &&
+          isMessage(response.message, UpdateOrganizationSettingsResponseSchema)
+        ) {
+          response.message.settings = undefined;
+        }
+        return response;
+      },
+    };
+    renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+    const delay = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Pause delay in minutes",
+    });
+    const save = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Save settings",
+    });
+    await type(delay, "16");
+    await act(async () => fireEvent.blur(delay));
+    await click(save);
+    expect(await screen.findByText("Settings saved")).toBeTruthy();
+    await waitFor(() => expect(save.disabled).toBe(true));
+    expect(delay.value).toBe("16");
+    expect(screen.queryByText(/The save was not confirmed/)).toBeNull();
+  });
+
   test("restores a cleared missing runner profile before saving", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),

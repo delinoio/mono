@@ -7,12 +7,14 @@ import {
 } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
+  createConnectQueryKey,
   createQueryOptions,
   useMutation,
   useTransport,
 } from "@connectrpc/connect-query";
 import { CredentialScope } from "@delino/sandcrew-protos/v1/common_pb";
 import {
+  type GetOrganizationSettingsResponse,
   type OrganizationSettings,
   type OrganizationSettingsSchema,
   OrganizationService,
@@ -265,6 +267,27 @@ export function settingsUpdate(
   return paths.length === 0 ? undefined : { paths, settings };
 }
 
+/** Whether a settings read or save reply holds every submitted value. */
+function confirmsSettings(
+  confirmed: OrganizationSettings,
+  submitted: SettingsDraft,
+  paths: readonly string[],
+): boolean {
+  const actual = draftFromSettings(confirmed);
+  return paths.every((path) => {
+    switch (path) {
+      case "allowed_runner_profile_ids":
+        return sameProfiles(submitted, actual);
+      case "pause_delay":
+        return submitted.pauseDelayMinutes === actual.pauseDelayMinutes;
+      case "paused_session_retention":
+        return sameRetention(submitted, actual);
+      default:
+        return false;
+    }
+  });
+}
+
 /**
  * Reads the organization settings. The editor needs the settings message, so a
  * reply without it fails the read and is not cached: a failed refresh then
@@ -328,11 +351,17 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
   const { t, lang } = useI18n();
   const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
+  const transport = useTransport();
   const profiles = useRunnerProfiles(organizationId);
   const pauseDelayInput = useRef<NumberInputDraft>(null);
   const retentionDaysInput = useRef<NumberInputDraft>(null);
   const editedDurations = useRef<Partial<Record<DurationField, boolean>>>({});
   const previousLang = useRef(lang);
+  const pendingSave = useRef<{
+    draft: SettingsDraft;
+    paths: readonly string[];
+  } | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const [form, setForm] = useState(() => {
     const saved = draftFromSettings(settings);
     return {
@@ -404,7 +433,12 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
     OrganizationService.method.updateOrganizationSettings,
     {
       onSuccess: ({ settings: confirmed }) => {
-        if (confirmed !== undefined) {
+        const pending = pendingSave.current;
+        if (
+          confirmed !== undefined &&
+          pending !== null &&
+          confirmsSettings(confirmed, pending.draft, pending.paths)
+        ) {
           setForm((current) => {
             // A read may already have confirmed a newer update.
             if (isOlder(confirmed.updateTime, current.updateTime)) {
@@ -419,6 +453,7 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
             };
           });
           setErrors({});
+          setUnconfirmed(false);
         }
         return invalidateServices(queryClient, OrganizationService);
       },
@@ -443,15 +478,45 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
     )
       return;
     if (change === undefined || update.isPending) return;
+    const submitted = draft;
+    const paths = change.paths;
+    pendingSave.current = { draft: submitted, paths };
+    setUnconfirmed(false);
     try {
-      await update.mutateAsync({
+      const response = await update.mutateAsync({
         organizationId,
         settings: { organizationId, ...change.settings },
-        updateMask: create(FieldMaskSchema, { paths: change.paths }),
+        updateMask: create(FieldMaskSchema, { paths }),
       });
-      toast.success(latestT("orgSettings.saved"));
+      const confirmedByReply =
+        response.settings !== undefined &&
+        confirmsSettings(response.settings, submitted, paths);
+      const readState =
+        queryClient.getQueryState<GetOrganizationSettingsResponse>(
+          createConnectQueryKey({
+            schema: OrganizationService.method.getOrganizationSettings,
+            input: { organizationId },
+            transport,
+            cardinality: "finite",
+          }),
+        );
+      // A failed refresh keeps the previous cached settings, so only a
+      // successful read can confirm the submitted values.
+      const refreshed =
+        readState?.error == null ? readState?.data?.settings : undefined;
+      const confirmedByRefresh =
+        refreshed !== undefined &&
+        confirmsSettings(refreshed, submitted, paths);
+      if (confirmedByReply || confirmedByRefresh) {
+        setUnconfirmed(false);
+        toast.success(latestT("orgSettings.saved"));
+      } else {
+        setUnconfirmed(true);
+      }
     } catch {
       // The form shows the mutation error and keeps the edits.
+    } finally {
+      pendingSave.current = null;
     }
   };
 
@@ -605,6 +670,11 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
           />
         ) : null}
       </section>
+      {unconfirmed ? (
+        <div className="notice notice-error" role="alert">
+          <p>{t("orgSettings.unconfirmed")}</p>
+        </div>
+      ) : null}
       {update.error ? <ErrorNotice error={update.error} /> : null}
       <div className="form-actions">
         <Button

@@ -325,6 +325,7 @@
   "orgSettings.credentialsHelp": "Members without their own credential use these in their sessions. The shared OpenAI Codex credential must be an API key. Code in a session's sandbox can read that session's credential.",
   "orgSettings.loading": "Loading the organization settings",
   "orgSettings.saved": "Settings saved",
+  "orgSettings.unconfirmed": "The save was not confirmed. Your changes are still in the form. Save settings to retry.",
   "orgSettings.profiles": "Allowed runner profiles",
   "orgSettings.profilesHelp": "Members choose one of these SandRun dev session profiles when they start a session. SandCrew requires a profile with no maximum lifetime and an outbound-only network.",
   "orgSettings.manageProfiles": "Manage runner profiles in SandRun",

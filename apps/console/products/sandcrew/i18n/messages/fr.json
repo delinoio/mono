@@ -322,6 +322,7 @@
   "orgSettings.credentialsHelp": "Les membres qui n’ont pas leur propre identifiant utilisent ces identifiants dans leurs sessions. L’identifiant OpenAI Codex partagé doit être une clé API. Le code exécuté dans le bac à sable d’une session peut lire l’identifiant de cette session.",
   "orgSettings.loading": "Chargement des paramètres de l’organisation",
   "orgSettings.saved": "Paramètres enregistrés",
+  "orgSettings.unconfirmed": "L’enregistrement n’a pas pu être confirmé. Les modifications restent dans le formulaire. Enregistrez les paramètres pour réessayer.",
   "orgSettings.profiles": "Profils d’exécuteur autorisés",
   "orgSettings.profilesHelp": "Pour chaque nouvelle session, les membres choisissent l’un de ces profils de session de développement SandRun. SandCrew nécessite un profil sans durée maximale qui n’autorise que les connexions réseau sortantes.",
   "orgSettings.manageProfiles": "Gérer les profils d’exécuteur dans SandRun",

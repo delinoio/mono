@@ -322,6 +322,7 @@
   "orgSettings.credentialsHelp": "Os membros sem credencial própria usam estas credenciais em suas sessões. A credencial compartilhada do OpenAI Codex deve ser uma chave de API. O código executado no sandbox de uma sessão pode ler a credencial dessa sessão.",
   "orgSettings.loading": "Carregando as configurações da organização",
   "orgSettings.saved": "Configurações salvas",
+  "orgSettings.unconfirmed": "Não foi possível confirmar o salvamento. As alterações permanecem no formulário. Salve as configurações para tentar novamente.",
   "orgSettings.profiles": "Perfis de executor permitidos",
   "orgSettings.profilesHelp": "Ao iniciar uma nova sessão, os membros escolhem um destes perfis de sessão de desenvolvimento do SandRun. O SandCrew precisa de um perfil sem limite máximo de duração e com acesso à rede somente para conexões de saída.",
   "orgSettings.manageProfiles": "Gerenciar perfis de executor no SandRun",

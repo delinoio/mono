@@ -322,6 +322,7 @@
   "orgSettings.credentialsHelp": "自分の認証情報を持たないメンバーは、セッションでこれらの認証情報を使用します。OpenAI Codex の共有認証情報には API キーを使用する必要があります。セッションのサンドボックス内で実行されるコードは、そのセッションの認証情報を読み取ることができます。",
   "orgSettings.loading": "組織の設定を読み込み中",
   "orgSettings.saved": "設定を保存しました",
+  "orgSettings.unconfirmed": "保存を確認できませんでした。変更内容はフォームに残っています。再試行するには、設定を保存してください。",
   "orgSettings.profiles": "使用を許可するランナープロファイル",
   "orgSettings.profilesHelp": "メンバーは、新しいセッションを開始する際に、これらの SandRun 開発セッションプロファイルから 1 つを選びます。SandCrew には、セッションの有効期間に上限がなく、ネットワーク接続が外向きのみに制限されたプロファイルが必要です。",
   "orgSettings.manageProfiles": "SandRun でランナープロファイルを管理",

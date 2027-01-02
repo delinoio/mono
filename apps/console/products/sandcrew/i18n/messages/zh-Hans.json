@@ -322,6 +322,7 @@
   "orgSettings.credentialsHelp": "没有个人凭据的成员会在会话中使用这些凭据。共享的 OpenAI Codex 凭据必须是 API 密钥。会话沙箱中的代码可以读取该会话的凭据。",
   "orgSettings.loading": "正在加载组织设置",
   "orgSettings.saved": "设置已保存",
+  "orgSettings.unconfirmed": "无法确认保存结果。更改仍保留在表单中。请保存设置以重试。",
   "orgSettings.profiles": "允许使用的运行器配置",
   "orgSettings.profilesHelp": "成员在创建新会话时，从这些 SandRun 开发会话配置中选择一项。SandCrew 要求所用配置不限制会话的最长运行时间，且网络仅允许出站连接。",
   "orgSettings.manageProfiles": "在 SandRun 中管理运行器配置",
