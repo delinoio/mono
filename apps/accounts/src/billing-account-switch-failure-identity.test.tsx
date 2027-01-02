@@ -2,9 +2,16 @@
 // A transient failure after selecting a known account keeps the target account
 // and section visible so the reader can tell which page is retrying.
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { click } from "./testing/billing-harness.ts";
+import { deferNextCall } from "./testing/form-submit-deferral.ts";
 import {
   addBillingAccounts,
   createFakeApi,
@@ -122,5 +129,61 @@ describe("billing account switch failure identity", () => {
         name: `${third.name}, Switch billing account`,
       }),
     ).toBeTruthy();
+  });
+
+  test("keeps the open language menu and its focus through a gone-account recovery retry", async () => {
+    const { api, accounts } = threeAccountApi();
+    const [first, second] = accounts;
+
+    renderApp(`/billing/${first.id}/usage`, { api });
+    await screen.findByRole("heading", { name: "Usage", level: 1 });
+    await settle();
+
+    api.failNext.set(
+      "GetBillingAccount",
+      new ConnectError("the account is gone", Code.NotFound),
+    );
+    await switchAccount(second.name);
+    await waitFor(() =>
+      expect(window.location.pathname).toBe(`/billing/${second.id}/usage`),
+    );
+    await screen.findByText(
+      "This item was not found, or you no longer have access to it.",
+    );
+    expect(screen.getByRole("link", { name: second.name })).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: `${second.name}, Switch billing account`,
+      }),
+    ).toBeTruthy();
+
+    // The gone read returned data, so the recovery view stays while the retry
+    // is pending. Focus the language control and open its menu meanwhile.
+    const held = deferNextCall(api, "GetBillingAccount");
+    await click(screen.getByRole("button", { name: "Try again" }));
+    const language = screen.getByRole("combobox", { name: "Language" });
+    await act(async () => {
+      language.focus();
+      fireEvent.keyDown(language, { key: "ArrowDown" });
+    });
+    expect(language.getAttribute("aria-expanded")).toBe("true");
+    const options = await screen.findAllByRole("option");
+    expect(options).toHaveLength(8);
+    const focusedOption = await waitFor(() => {
+      expect(options).toContain(document.activeElement);
+      return document.activeElement!;
+    });
+
+    await act(async () => held.release());
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("link", { name: "Go to your billing accounts" }),
+      ).toBeNull(),
+    );
+    const loadedLanguage = screen.getByRole("combobox", { name: "Language" });
+    expect(loadedLanguage).toBe(language);
+    expect(loadedLanguage.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getAllByRole("option")).toHaveLength(8);
+    expect(document.activeElement).toBe(focusedOption);
   });
 });

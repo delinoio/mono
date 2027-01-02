@@ -91,6 +91,26 @@ export function BillingAccountPage({
   const recovery =
     account.isLoadingError ||
     (account.data !== undefined && "gone" in account.data);
+  const knownAccounts = useAllPages(
+    BillingAccountService.method.listBillingAccounts,
+    {},
+    (page) => ({
+      items: page.billingAccounts,
+      nextPageToken: page.nextPageToken,
+    }),
+    (account) => account.billingAccountId,
+    {
+      enabled: false,
+      refetchOnMount: false,
+      refetchOnWindowFocus: false,
+    },
+  );
+  const target = knownAccounts.items.find((item) =>
+    sameBillingAccountId(item.billingAccountId, billingAccountId),
+  );
+  const sharedName =
+    target !== undefined &&
+    sharedNameAccountIds(knownAccounts.items).has(target.billingAccountId);
 
   // The router stops waiting for the delayed billing account heading when the
   // user focuses the recovery action. Track whether the user's focus is still
@@ -112,91 +132,99 @@ export function BillingAccountPage({
     }
   }, [account.isPending, recovery]);
 
-  if (account.isPending) {
-    return (
-      <Page showSidebar billingAccount={{ id: billingAccountId, section }}>
-        <Loading label={t("billingAccount.loading")} />
-      </Page>
-    );
-  }
   // A failed refetch of an account that has loaded keeps the page, its active
   // section and its dialogs, and shows a retryable notice above it. Only a
   // first-load failure, or a read that says the account is gone or no longer
-  // readable for the caller, replaces the page. That recovery view stays
-  // until a successful read supplies the account again, so a failed retry
-  // does not restore the stale account.
-  if (
-    account.isLoadingError ||
-    (account.data !== undefined && "gone" in account.data)
-  ) {
-    const goneError =
-      account.data !== undefined && "gone" in account.data
-        ? account.data.gone
-        : undefined;
-    return (
-      <BillingAccountRecovery
-        billingAccountId={billingAccountId}
-        section={section}
-        error={account.error ?? goneError}
-        onRetry={retryAccount}
-        retryRef={retryActionRef}
-        headingRef={headingRef}
-      />
-    );
-  }
-  const billingAccount = account.data.billingAccount;
+  // readable for the caller, replaces the page content. That recovery view
+  // stays until a successful read supplies the account again, so a failed
+  // retry does not restore the stale account.
+  const goneError =
+    account.data !== undefined && "gone" in account.data
+      ? account.data.gone
+      : undefined;
+  const billingAccount =
+    !recovery && account.data !== undefined && !("gone" in account.data)
+      ? account.data.billingAccount
+      : undefined;
   const effectiveSection =
+    billingAccount !== undefined &&
     section === BillingSection.Invoices &&
     !can(billingAccount.callerRole, Permission.ReadInvoices)
       ? BillingSection.Overview
       : section;
-
-  return (
-    <Page
-      showSidebar
-      billingAccount={{
-        id: billingAccount.billingAccountId,
-        name: billingAccount.name,
-        role: billingAccount.callerRole,
-        section: effectiveSection,
-      }}
-    >
-      {/* Keep the page shell mounted when the account details arrive. */}
-      <BillingAccountProvider
-        value={{
-          billingAccountId: billingAccount.billingAccountId,
+  const pageAccount = recovery
+    ? {
+        id: billingAccountId,
+        name: target?.name ?? billingAccountId,
+        role: target?.callerRole,
+        section,
+      }
+    : billingAccount !== undefined
+      ? {
+          id: billingAccount.billingAccountId,
           name: billingAccount.name,
           role: billingAccount.callerRole,
-          queryKey: accountQuery.queryKey,
-          readVersion:
-            queryClient.getQueryState(accountQuery.queryKey)?.dataUpdateCount ??
-            0,
-        }}
-      >
-        <RefetchNotice
-          error={account.isRefetchError ? account.error : undefined}
+          section: effectiveSection,
+        }
+      : { id: billingAccountId, section };
+
+  return (
+    <Page showSidebar billingAccount={pageAccount}>
+      {/* Keep the page shell mounted across loading, recovery and loaded states. */}
+      {account.isPending ? (
+        <Loading label={t("billingAccount.loading")} />
+      ) : recovery ? (
+        <BillingAccountRecovery
+          billingAccountId={billingAccountId}
+          section={section}
+          target={target}
+          sharedName={sharedName}
+          error={account.error ?? goneError}
           onRetry={retryAccount}
+          retryRef={retryActionRef}
+          headingRef={headingRef}
         />
-        <TopUpQueueProvider key={billingAccount.billingAccountId}>
-          <BillingAccountBody
-            headingRef={headingRef}
-            requestedSection={section}
-            section={effectiveSection}
+      ) : billingAccount !== undefined ? (
+        <BillingAccountProvider
+          value={{
+            billingAccountId: billingAccount.billingAccountId,
+            name: billingAccount.name,
+            role: billingAccount.callerRole,
+            queryKey: accountQuery.queryKey,
+            readVersion:
+              queryClient.getQueryState(accountQuery.queryKey)
+                ?.dataUpdateCount ?? 0,
+          }}
+        >
+          <RefetchNotice
+            error={account.isRefetchError ? account.error : undefined}
+            onRetry={retryAccount}
           />
-        </TopUpQueueProvider>
-      </BillingAccountProvider>
+          <TopUpQueueProvider key={billingAccount.billingAccountId}>
+            <BillingAccountBody
+              headingRef={headingRef}
+              requestedSection={section}
+              section={effectiveSection}
+            />
+          </TopUpQueueProvider>
+        </BillingAccountProvider>
+      ) : null}
     </Page>
   );
 }
 
 /**
- * A first-load or gone-account recovery view. When the switcher has already
- * listed the target account, keep its name, role and section visible so the
- * reader can tell which page the retry reads.
+ * The content of a first-load or gone-account recovery view inside the
+ * billing account page. Keep Page as its parent so the shell stays mounted
+ * across recovery transitions. When the switcher has already listed the
+ * target account, keep its name, role and section visible so the reader can
+ * tell which page the retry reads.
  */
 function BillingAccountRecovery({
   billingAccountId,
   section,
+  target,
+  sharedName,
   error,
   onRetry,
   retryRef,
@@ -204,29 +232,14 @@ function BillingAccountRecovery({
 }: {
   billingAccountId: string;
   section: BillingSection;
+  target: BillingAccount | undefined;
+  sharedName: boolean;
   error: unknown;
   onRetry: () => Promise<unknown> | void;
   retryRef: Ref<HTMLButtonElement>;
   headingRef: Ref<HTMLHeadingElement>;
 }) {
   const { t } = useI18n();
-  const accounts = useAllPages(
-    BillingAccountService.method.listBillingAccounts,
-    {},
-    (page) => ({
-      items: page.billingAccounts,
-      nextPageToken: page.nextPageToken,
-    }),
-    (account) => account.billingAccountId,
-    {
-      enabled: false,
-      refetchOnMount: false,
-      refetchOnWindowFocus: false,
-    },
-  );
-  const target = accounts.items.find((account) =>
-    sameBillingAccountId(account.billingAccountId, billingAccountId),
-  );
   const label =
     target === undefined ? billingAccountId : billingAccountLabel(target);
   const role = target?.callerRole;
@@ -234,11 +247,9 @@ function BillingAccountRecovery({
     role === undefined
       ? undefined
       : t("billingAccount.yourRole", { role: t(labels.role(role)) });
-  const identity =
-    target !== undefined &&
-    sharedNameAccountIds(accounts.items).has(target.billingAccountId)
-      ? t("billingAccounts.accountId", { id: billingAccountId })
-      : undefined;
+  const identity = sharedName
+    ? t("billingAccounts.accountId", { id: billingAccountId })
+    : undefined;
   const sectionDescription = billingSectionDescription(section, role, t);
   const description =
     section === BillingSection.Overview && identity !== undefined
@@ -248,15 +259,7 @@ function BillingAccountRecovery({
       : sectionDescription;
 
   return (
-    <Page
-      showSidebar
-      billingAccount={{
-        id: billingAccountId,
-        name: target?.name ?? billingAccountId,
-        role,
-        section,
-      }}
-    >
+    <>
       {section !== BillingSection.Overview ? (
         <p className="breadcrumb">
           <Link
@@ -295,7 +298,7 @@ function BillingAccountRecovery({
       <Link to={routePath({ id: RouteId.Billing })}>
         {t("common.goToBillingAccounts")}
       </Link>
-    </Page>
+    </>
   );
 }
 
