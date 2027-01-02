@@ -1579,6 +1579,58 @@ test("keeps the submitted workflow for copying when an unchanged save conflicts"
   expect(field(messages.eventName)).toBe("new");
 });
 
+test("keeps the latest loaded revision when the open workflow moves off the first page", async () => {
+  const workflows = Array.from({ length: 20 }, (_, index) =>
+    savedWorkflow(`w${20 - index}`, `Workflow ${20 - index}`),
+  );
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: ({ pageToken }) => ({
+      workflows: pageToken ? workflows.slice(20) : workflows.slice(0, 20),
+      nextPageToken: !pageToken && workflows.length > 20 ? "older" : "",
+    }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    listMemory: () => ({ memories: [] }),
+  });
+  await screen.findByRole("heading", { name: "Workflow 20" });
+  fireEvent.click(screen.getByRole("button", { name: /Workflow 1\b/ }));
+  tab(messages.edit);
+
+  workflows[19] = create(WorkflowSchema, {
+    ...workflows[19],
+    revision: 2,
+    name: "Revision two",
+    source: "Updated goal",
+  });
+  fireEvent(window, new Event("visibilitychange"));
+  await screen.findByDisplayValue("Updated goal");
+  enter(messages.goal, "Unsaved draft");
+
+  workflows[19] = create(WorkflowSchema, {
+    ...workflows[19],
+    revision: 3,
+    name: "Revision three",
+    source: "Latest goal",
+  });
+  fireEvent(window, new Event("visibilitychange"));
+  await screen.findByRole("heading", { name: "Revision three" });
+  expect(screen.getByText(messages.saveConflict)).toBeTruthy();
+
+  workflows.unshift(savedWorkflow("new", "New workflow"));
+  fireEvent(window, new Event("visibilitychange"));
+  await screen.findByRole("button", { name: /New workflow/ });
+  expect(
+    screen.queryByRole("heading", { name: "Revision three" }),
+  ).toBeTruthy();
+  expect(screen.getByDisplayValue("Unsaved draft")).toBeTruthy();
+  tab(messages.memory);
+  tab(messages.edit);
+  expect(screen.queryByText(messages.saveConflict)).toBeNull();
+  expect(screen.getByDisplayValue("Latest goal")).toBeTruthy();
+});
+
 test("loads a conflicted workflow revision from the next page after a new workflow moves it there", async () => {
   let stored = Array.from({ length: 20 }, (_, index) =>
     savedWorkflow(`w${index + 1}`, `Workflow ${index + 1}`),

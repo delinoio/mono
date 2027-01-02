@@ -220,10 +220,6 @@ export function Workflows({
     setView((current) => (current === View.Edit ? View.Runs : current));
   }
   const items = list.data?.pages.flatMap((p) => p.workflows) ?? [];
-  const first = items[0];
-  useEffect(() => {
-    if (!selected && !creating && first) select(first);
-  }, [selected, creating, first]);
   // A failed first read leaves nothing to show. The main content then carries
   // the error and the retry action, because a compact viewport hides the
   // sidebar behind a drawer.
@@ -237,6 +233,12 @@ export function Workflows({
             item.revision >= selected.revision,
         ) ?? selected)
       : items[0];
+  // Keep the latest loaded revision if a refresh moves the open workflow
+  // beyond the pages in the library.
+  useEffect(() => {
+    if (active && (!selected || active.revision > selected.revision))
+      select(active);
+  }, [active, selected]);
   const newWorkflowShown = !active && (creating || Boolean(list.data));
   // New starts a clean draft. When the new-workflow editor holds edits, ask
   // before discarding them instead of keeping the old draft or losing it.
