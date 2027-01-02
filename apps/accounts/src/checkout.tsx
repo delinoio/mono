@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createContext, type ReactNode, useContext } from "react";
 
+export interface CheckoutNavigation {
+  returned: Promise<void>;
+  stop(): void;
+}
+
 /**
  * Opens the Paddle checkout page that accounts-api created. Payment
  * details go only into that page; the app never sees them.
@@ -9,9 +14,14 @@ export interface Checkout {
   /**
    * Leaves the app for the checkout page at `url`. The checkout returns the user to
    * the billing account page after the payment and from its back button.
-   * `locale` is the selected app language.
+   * `locale` is the selected app language. A hosted launch stays pending
+   * until the browser returns, cancels navigation or the view ends.
    */
-  open(url: string, locale: string): void;
+  open(
+    url: string,
+    locale: string,
+    signal: AbortSignal,
+  ): void | CheckoutNavigation;
 }
 
 /**
@@ -34,8 +44,58 @@ export function checkoutPage(url: string, locale: string): string {
 }
 
 export const hostedCheckout: Checkout = {
-  open(url, locale) {
-    window.location.assign(checkoutPage(url, locale));
+  open(url, locale, signal) {
+    const page = checkoutPage(url, locale);
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    const finish = () => listeners.abort();
+    const returned = new Promise<void>((resolve) => {
+      listeners.signal.addEventListener("abort", () => resolve(), {
+        once: true,
+      });
+    });
+    // A new account or payment scope can launch again immediately. Stop
+    // the outstanding document load before relinquishing this scope.
+    const stop = () => {
+      if (listeners.signal.aborted) return;
+      window.stop();
+      finish();
+    };
+    signal.addEventListener("abort", stop, options);
+    window.addEventListener(
+      "pageshow",
+      (event) => {
+        if (event.persisted) finish();
+      },
+      options,
+    );
+    const navigation = window.navigation;
+    navigation?.addEventListener(
+      "navigate",
+      (event) => {
+        const entry = navigation.currentEntry;
+        event.signal.addEventListener(
+          "abort",
+          () => {
+            // pushState and replaceState abort the NavigateEvent before they
+            // update the history entry, but the checkout can still load.
+            // Wait for the history change before treating this as browser Stop.
+            window.setTimeout(() => {
+              if (navigation.currentEntry === entry) finish();
+            }, 0);
+          },
+          options,
+        );
+      },
+      { ...options, once: true },
+    );
+    try {
+      window.location.assign(page);
+    } catch (error) {
+      finish();
+      throw error;
+    }
+    return { returned, stop };
   },
 };
 
