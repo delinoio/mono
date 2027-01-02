@@ -6932,6 +6932,67 @@ test("drops the cached results of earlier searches when the memory is deleted", 
   expect(screen.queryByText(messages.empty)).toBeNull();
 });
 
+test("drops cached search results when another client deletes the memory", async () => {
+  let head = { revision: 1, markdown: "First memory" };
+  let deleted = false;
+  let holdSearch = false;
+  let failSearch = false;
+  let releaseSearch: (() => void) | undefined;
+  const held = new Promise<void>((resolve) => {
+    releaseSearch = resolve;
+  });
+  const searches: string[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("one", "First")] }),
+    listRuns: () => ({ runs: [] }),
+    listMemory: async ({ query }) => {
+      if (!query) return { memories: [head] };
+      searches.push(query);
+      if (deleted) {
+        if (holdSearch) await held;
+        if (failSearch)
+          throw new ConnectError("search offline", Code.Unavailable);
+        return { memories: [] };
+      }
+      return { memories: [head] };
+    },
+  });
+  const search = (value: string) => {
+    enter(messages.search, value);
+    fireEvent.click(screen.getByRole("button", { name: messages.search }));
+  };
+  await screen.findByRole("heading", { name: "First" });
+  tab(messages.memory);
+  await screen.findByDisplayValue("First memory");
+  search("First");
+  await screen.findByText("First memory", { selector: "pre" });
+  // Clearing the query keeps the earlier search result cached.
+  enter(messages.search, "");
+  tab(messages.runs);
+  // Another client deletes the memory, leaving an empty revision marker.
+  head = { revision: 2, markdown: "" };
+  deleted = true;
+  holdSearch = true;
+  failSearch = true;
+  tab(messages.memory);
+  await waitFor(() =>
+    expect(
+      (screen.getByLabelText("Markdown") as HTMLTextAreaElement).value,
+    ).toBe(""),
+  );
+  // Repeating the search must not show the deleted revision while its read
+  // is pending or after that read fails.
+  search("First");
+  await waitFor(() =>
+    expect(searches.filter((query) => query === "First")).toHaveLength(2),
+  );
+  expect(screen.queryByText("First memory", { selector: "pre" })).toBeNull();
+  await act(async () => releaseSearch?.());
+  await screen.findByText(/search offline/);
+  expect(screen.queryByText("First memory", { selector: "pre" })).toBeNull();
+  expect(screen.queryByText(messages.empty)).toBeNull();
+});
+
 test("keeps retry available until both memory reads recover after deletion", async () => {
   let head = { revision: 2, markdown: "Current notes" };
   let currentOffline = false;

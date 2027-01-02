@@ -82,6 +82,22 @@ function useCurrentMemory(workflowId: string) {
       // Publish a new head immediately. The old pages belong to the previous
       // continuation chain, so only the ongoing refresh can put them back.
       if (!context.signal.aborted) {
+        // A head without Markdown is the deletion marker. A fresh read that
+        // returns it proves that earlier revisions are gone, so clear cached
+        // searches before they can show a deleted revision during a pending or
+        // failed search read.
+        const head = first.memories[0];
+        if (head && !head.markdown)
+          void context.client.resetQueries({
+            queryKey: createConnectQueryKey({
+              schema: methods.listMemory,
+              input: { workflowId },
+              pageParamKey: pagination.pageParamKey,
+              cardinality: "infinite",
+              transport,
+            }),
+            predicate: (query) => isMemorySearch(query.queryKey),
+          });
         context.client.setQueryData<InfiniteData<ListMemoryResponse>>(
           context.queryKey,
           (data) => {
