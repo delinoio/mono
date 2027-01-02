@@ -295,6 +295,9 @@ export function PreferencesSection() {
     const languageEdited = draft.language !== undefined;
     setSaving(true);
     setSubmitError(undefined);
+    // A new save clears the previous failure, including one retained for a
+    // later visit.
+    retainedSubmitErrors.delete(queryClient);
     try {
       await update.mutateAsync({
         language: submittedLanguage,

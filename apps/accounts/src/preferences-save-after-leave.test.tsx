@@ -142,3 +142,47 @@ test("Preferences: keeps the inline error when the save fails while the page sta
   expect(errorToasts).not.toHaveBeenCalled();
   expect(api.accountPreferences.productUpdatesEnabled).toBe(false);
 });
+
+test("Preferences: clears a retained failure when a later save starts", async () => {
+  using errorToasts = rs.spyOn(toast, "error");
+  const api = preferencesApi();
+  const held = await startProductUpdatesSave(api);
+
+  fireEvent.click(screen.getByRole("link", { name: "Profile" }));
+  await screen.findByRole("heading", { name: "Profile", level: 1 });
+  fireEvent.click(screen.getByRole("link", { name: "Preferences" }));
+  await screen.findByRole("heading", { name: "Preferences", level: 1 });
+
+  // The earlier visit's save fails after the new visit has mounted. The new
+  // visit shows the toast and the app retains the failure for a later visit.
+  await act(async () =>
+    held.fail(new ConnectError("internal error", Code.Internal)),
+  );
+  await waitFor(() => expect(errorToasts).toHaveBeenCalledTimes(1));
+  await settle();
+  expect(nonemptyAlerts()).toEqual([]);
+
+  // A successful save on the open visit clears the retained failure.
+  const productUpdates = screen.getByRole("switch", {
+    name: "Product updates",
+  });
+  expect(productUpdates.getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(productUpdates);
+  fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
+  await waitFor(() =>
+    expect(api.accountPreferences.productUpdatesEnabled).toBe(true),
+  );
+  await settle();
+
+  fireEvent.click(screen.getByRole("link", { name: "Profile" }));
+  await screen.findByRole("heading", { name: "Profile", level: 1 });
+  fireEvent.click(screen.getByRole("link", { name: "Preferences" }));
+  await screen.findByRole("heading", { name: "Preferences", level: 1 });
+  await settle();
+  expect(nonemptyAlerts()).toEqual([]);
+  expect(
+    screen
+      .getByRole("switch", { name: "Product updates" })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+});
