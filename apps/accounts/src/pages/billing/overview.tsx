@@ -62,7 +62,7 @@ import { TopUpActions } from "./top-up.tsx";
  * How often the overview reads the stored status of a `PENDING` subscription.
  * A verified subscription creation or checkout payment can activate it.
  */
-export const PENDING_SUBSCRIPTION_POLL_MS = 2000;
+const PENDING_SUBSCRIPTION_POLL_MS = 2000;
 
 /**
  * The React Query `refetchInterval` of the subscription read: poll only while
@@ -85,8 +85,8 @@ function pendingSubscriptionInterval(query: {
  * response tells that the credit is complete. The wait therefore has a fixed
  * end.
  */
-export const ACTIVATION_CREDIT_POLL_MS = 2000;
-export const ACTIVATION_CREDIT_WAIT_MS = 2 * 60 * 1000;
+const ACTIVATION_CREDIT_POLL_MS = 2000;
+const ACTIVATION_CREDIT_WAIT_MS = 2 * 60 * 1000;
 
 /**
  * How often the overview reads the balance of the paying account after a
