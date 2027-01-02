@@ -184,7 +184,7 @@
   "chat.permission.asks": "智能体请求授予{subject}所需的权限",
   "chat.permission.waiting": "正在等待答复。",
   "chat.permission.interrupted": "由于会话已结束，请求已中断。",
-  "chat.permission.failed": "无法对{subject}的权限请求作出{option}的答复。{error}",
+  "chat.permission.failed": "无法对{subject}的权限请求作出{option}的答复。",
   "chat.userMessage": "您的消息",
   "chat.agentMessage": "智能体消息",
   "chat.thought": "思考",

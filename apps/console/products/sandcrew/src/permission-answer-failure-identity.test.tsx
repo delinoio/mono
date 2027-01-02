@@ -38,8 +38,9 @@ const REPORT = "Read report";
 const PERM_NOTES = "perm-notes";
 const PERM_REPORT = "perm-report";
 const CHAT_PATH = `/orgs/${ACME}/sessions/${MOCK_IDS.activeSession}`;
-const FAILED_NOTICE =
-  "Could not answer the permission request for {subject} with {option}. Something went wrong. Try again. (deadline_exceeded)";
+const ERROR_TITLE = "Something went wrong. Try again. (deadline_exceeded)";
+const FAILED_DETAIL =
+  "Could not answer the permission request for {subject} with {option}.";
 
 beforeEach(beforeEachConsoleTest);
 afterEach(afterEachConsoleTest);
@@ -205,7 +206,7 @@ describe("failed permission answer identifies its request and answer", () => {
       succeedingOption: "Allow once",
     },
   ])(
-    "names $failingSubject and $failingOption when the other answer succeeds",
+    "keeps the error title and names $failingSubject and $failingOption when the other answer succeeds",
     async ({
       failingId,
       failingSubject,
@@ -257,16 +258,17 @@ describe("failed permission answer identifies its request and answer", () => {
         });
         await settle();
 
-        const failedNotice = FAILED_NOTICE.replace(
+        const failedDetail = FAILED_DETAIL.replace(
           "{subject}",
           failingSubject,
         ).replace("{option}", failingOption);
-        const otherNotice = FAILED_NOTICE.replace(
+        const otherDetail = FAILED_DETAIL.replace(
           "{subject}",
           succeedingSubject,
         ).replace("{option}", succeedingOption);
-        expect(await screen.findByText(failedNotice)).toBeTruthy();
-        expect(screen.queryByText(otherNotice)).toBeNull();
+        expect(await screen.findByText(ERROR_TITLE)).toBeTruthy();
+        expect(await screen.findByText(failedDetail)).toBeTruthy();
+        expect(screen.queryByText(otherDetail)).toBeNull();
 
         // The WatchSession catch-up has not arrived yet, so the failed request
         // must already identify itself and stay ready for the retry.
@@ -292,11 +294,39 @@ describe("failed permission answer identifies its request and answer", () => {
           releaseWatch.resolve();
         });
         await waitFor(() => expect(releaseState.frames).toBe(true));
-        expect(await screen.findByText(failedNotice)).toBeTruthy();
-        expect(screen.getByText(failedNotice)).toBeTruthy();
+        expect(screen.getByText(ERROR_TITLE)).toBeTruthy();
+        expect(screen.getByText(failedDetail)).toBeTruthy();
       } finally {
         releaseWatch.resolve();
       }
     },
   );
+
+  test("keeps a permission_denied error title while naming the request and answer", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "AnswerPermission") {
+          throw new ConnectError("permission denied", Code.PermissionDenied);
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    renderConsole(CHAT_PATH, { transport });
+    const request = await screen.findByRole("article", {
+      name: "Permission request for go test ./...",
+    });
+    await click(within(request).getByRole("button", { name: "Allow once" }));
+    expect(
+      await screen.findByText(
+        "You do not have permission to do this. (permission_denied)",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Could not answer the permission request for go test ./... with Allow once.",
+      ),
+    ).toBeTruthy();
+  });
 });

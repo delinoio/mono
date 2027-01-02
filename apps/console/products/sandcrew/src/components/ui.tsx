@@ -67,11 +67,11 @@ export function PageHeader({
   );
 }
 
-/** The failure text template of one direct action. */
+/** Extra detail for a failed action toast. */
 export interface ActionFailureContext {
-  /** Catalog key with an `{error}` placeholder for the error text. */
+  /** Catalog key for the detail text under the error message. */
   key: MessageKey;
-  /** Values for the other placeholders in that text. */
+  /** Values for the placeholders in that text. */
   values?: Readonly<Record<string, string | number>>;
 }
 
@@ -82,11 +82,10 @@ function toastError(
   context?: ActionFailureContext,
 ): string {
   const message = errorMessageWithCode(error, t);
-  return toast.error(
-    context === undefined
-      ? message
-      : t(context.key, { ...context.values, error: message }),
-  );
+  if (context === undefined) return toast.error(message);
+  return toast.error(message, {
+    description: t(context.key, context.values),
+  });
 }
 
 /** Shows direct action feedback for the visit that started the action. */

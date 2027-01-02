@@ -184,7 +184,7 @@
   "chat.permission.asks": "O agente solicita permissão para {subject}",
   "chat.permission.waiting": "Aguardando resposta.",
   "chat.permission.interrupted": "A solicitação foi interrompida porque a sessão terminou.",
-  "chat.permission.failed": "Não foi possível responder à solicitação de permissão para {subject} com {option}. {error}",
+  "chat.permission.failed": "Não foi possível responder à solicitação de permissão para {subject} com {option}.",
   "chat.userMessage": "Sua mensagem",
   "chat.agentMessage": "Mensagem do agente",
   "chat.thought": "Pensamento",

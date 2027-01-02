@@ -184,7 +184,7 @@
   "chat.permission.asks": "에이전트가 다음 작업에 대한 권한을 요청합니다: {subject}",
   "chat.permission.waiting": "응답을 기다리는 중입니다.",
   "chat.permission.interrupted": "세션이 종료되어 요청이 중단되었습니다.",
-  "chat.permission.failed": "{subject}에 대한 권한 요청에 {option} 응답을 보내지 못했습니다. {error}",
+  "chat.permission.failed": "{subject}에 대한 권한 요청에 {option} 응답을 보내지 못했습니다.",
   "chat.userMessage": "내 메시지",
   "chat.agentMessage": "에이전트 메시지",
   "chat.thought": "생각",
