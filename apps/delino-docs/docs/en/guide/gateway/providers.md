@@ -12,13 +12,13 @@ To change providers and provider keys, you need the `manage_keys` permission in 
 2. Search for the provider. A provider with setup defaults shows its base URL and **Use preset**. For the other entries, select **Set up manually**.
 3. Review the values and change them if necessary:
 
-   | Field                                  | Meaning                                                                                                               |
-   | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-   | **Name**                               | The name that routes use. It cannot contain `/`.                                                                      |
-   | **Base URL**                           | The API origin, without the operation path. For example, `https://api.openai.com`.                                    |
-   | **Self-hosted provider**               | Marks the provider as local. Only [local-only aliases](/guide/gateway/routing#local-only) and policies use this mark. |
-   | **Require a provider key**             | Refuses routes that have no provider key.                                                                             |
-   | **Allowed API paths, comma-separated** | The operations that the gateway can send to this provider.                                                            |
+   | Field                                  | Meaning                                                                                                                    |
+   | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+   | **Name**                               | The name that routes use. It cannot contain `/`.                                                                           |
+   | **Base URL**                           | The API origin, without the operation path. For example, `https://api.openai.com`.                                         |
+   | **Self-hosted provider**               | Marks the provider as local. Only [local-only aliases](/guide/gateway/routing#local-only) and policies check this setting. |
+   | **Require a provider key**             | Refuses routes that have no provider key.                                                                                  |
+   | **Allowed API paths, comma-separated** | The operations that the gateway can send to this provider.                                                                 |
 
 4. Select **Add provider**.
 
@@ -216,7 +216,7 @@ The gateway never marks a route as free because a price in the catalog is zero.
 
 A model can have a retirement date and a replacement. From that date, the gateway refuses the model with the reason `retired_model`.
 
-Open the **Upcoming retirements** tab, or use `model.retirements` with `{"Days":90}`. The result shows the aliases that use each model, the keys that can call it, and the requests from the last 30 days. An [alert rule](/guide/gateway/monitoring#alerts) can send a webhook before the date.
+Open the **Upcoming retirements** tab, or use `model.retirements` with `{"Days":90}`. The result shows the aliases that use each model, the requests from the last 30 days, and two separate key lists: `RecentKeys` for keys that called the model in the last 30 days (including revoked keys) and `PotentialKeys` for active keys whose current static grants permit a configured route. An [alert rule](/guide/gateway/monitoring#alerts) can send a webhook before the date.
 
 ## Use a mock provider {#mock}
 

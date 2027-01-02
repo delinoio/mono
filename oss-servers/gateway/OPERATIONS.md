@@ -204,14 +204,14 @@ Each preset with setup defaults also has these fields. Do not copy them into `pr
 
 Connect only your own plans, and do not share them with other people. Read the page in `References.Policy` before you connect a plan. The vendor can change its rules or suspend an account that does not follow them.
 
-| Preset                                           | Protocols                  | Rules to know                                                                                                          |
-| ------------------------------------------------ | -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `opencode-go`, `opencode-go-anthropic`           | Chat, Responses, Messages  | Send typical coding agent traffic. Each conversation needs a session ID and the client's own `User-Agent`.             |
-| `minimax-m-plan`, `minimax-m-plan-anthropic`     | Chat, Responses, Messages  | For individual, interactive use in tools that support the OpenAI or Anthropic protocol. Do not share the key.          |
-| `kimi-code` (kimi.ai), `kimi-code-cn` (kimi.com) | Chat, Responses, Messages  | For interactive use only. Do not change the client's `User-Agent` and do not give other people access through a proxy. |
-| `synthetic`, `synthetic-anthropic`               | Chat, Embeddings, Messages | Do not share the account.                                                                                              |
-| `stepfun-step-plan`                              | Chat, Messages             | For coding tools and agents. DeepSeek models have a separate monthly share.                                            |
-| `ollama-cloud`                                   | Chat, Responses, Messages  | Do not create several accounts to avoid a limit.                                                                       |
+| Preset                                       | Protocols                  | Rules to know                                                                                                          |
+| -------------------------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `opencode-go`, `opencode-go-anthropic`       | Chat, Responses, Messages  | Send typical coding agent traffic. Each conversation needs a session ID and the client's own `User-Agent`.             |
+| `minimax-m-plan`, `minimax-m-plan-anthropic` | Chat, Responses, Messages  | For individual, interactive use in tools that support the OpenAI or Anthropic protocol. Do not share the key.          |
+| `kimi-code`, `kimi-code-cn` (China)          | Chat, Responses, Messages  | For interactive use only. Do not change the client's `User-Agent` and do not give other people access through a proxy. |
+| `synthetic`, `synthetic-anthropic`           | Chat, Embeddings, Messages | Do not share the account.                                                                                              |
+| `stepfun-step-plan`                          | Chat, Messages             | For coding tools and agents. DeepSeek models have a separate monthly share.                                            |
+| `ollama-cloud`                               | Chat, Responses, Messages  | Do not create several accounts to avoid a limit.                                                                       |
 
 The catalog has no presets for the GLM Coding Plan of [Z.AI](https://docs.z.ai/devpack/tool/others) and for the Coding Plan and Token Plan of [Alibaba Cloud](https://www.alibabacloud.com/help/en/model-studio/more-tools), because these vendors allow the plans only in the tools that they list or prohibit custom applications.
 
@@ -325,7 +325,7 @@ This call changes only the plan and needs no key. It keeps the running first-use
 
 `Source` shows where the data of a window comes from.
 
-- `official`: The gateway reads the documented usage API of [OpenCode Go](https://opencode.ai/docs/console/go#usage) and [MiniMax M Plan](https://platform.minimax.io/docs/m-plan/usage-rules) with your key. It asks every 5 minutes while you use the account, every 30 minutes otherwise, and one minute after a refusal. When a report shows that the vendor refuses requests, the account is blocked until the reported reset. This applies even if you allow paid usage beyond the plan at the vendor. A report that shows allowance ends an earlier block if the vendor did not give a time for it. A longer block from a report does not end a refusal with a named time or a request-rate limit. If a report fails, the account keeps its last status.
+- `official`: The gateway reads the documented usage API of [OpenCode Go](https://opencode.ai/docs/console/go#usage) and [MiniMax M Plan](https://platform.minimax.io/docs/m-plan/usage-rules) with your key. It asks every 5 minutes while you use the account, every 30 minutes otherwise, and one minute after a refusal. When a report shows that the vendor refuses requests, the account is blocked until the reported reset. This applies even if you allow paid usage beyond the plan at the vendor. A report that shows allowance ends an earlier block if the vendor did not give a time for it. A report with allowance never ends a refusal that carries a provider-supplied time or a request-rate limit, even if a longer block from an earlier report temporarily covered that refusal. If a report fails, the account keeps its last status.
 - `estimated`: For other plans, the gateway adds up your usage through this gateway since the start of the window at list prices and compares it with `LimitUSD`. It cannot see your usage in other tools. An estimate never blocks an account. It only affects the order in a pool and alerts. Without `LimitUSD`, `PercentUsed` is null.
 
 `ListValueUSD` is your usage since `Since` at the prices in `model.list`. `Ratio` divides it by the fee. A charge that the vendor reports, for example zero for a plan, does not change the list value. Some plans have no list price, for example Kimi Code. Their requests count in `UnpricedRequests`. To measure them, set rates with `model.set`.
@@ -445,13 +445,13 @@ Read `X-Request-ID`, `X-Delino-Gateway-Code`, `X-Delino-Gateway-Retryable` and a
 
 The gateway tries the other permitted routes of the alias in the same request after a connection failure, 401, 402, 403, 429 or 5xx from the provider. After 401, 402, 403 or an exhausted 429, it never uses the same credential again for that request. After another 429 or a 5xx, it can use a different model on the same credential. It does not retry other 4xx errors. A request that refers to a stored response, file, batch or video stays on the account that owns it.
 
-The `RPM` and `TPM` limits of a provider and of a credential count each attempt that the gateway starts to send, for one minute. This includes an attempt that fails before a fallback, with its estimated tokens. Limits of a workspace, customer or key count a request once, also when it uses more than one route. An attempt that stops before the gateway sends it, for example because a secret cannot be read, does not count against the provider or the credential that a fallback leaves.
+The `RPM` and `TPM` limits of a provider and of a credential count each attempt that the gateway starts to send, for one minute. This includes an attempt that fails before a fallback, with its estimated tokens. Limits of a workspace, customer or key count a request once, even when it uses more than one route. An attempt that stops before the gateway sends it, for example because a secret cannot be read, does not count against the provider or the credential that a fallback leaves.
 
 If every permitted route fails, the response has the status that helps the client most: a rate limit, then an outage, then an exhausted account, then a denial, then a rejected credential. For a rate limit or an exhausted account, `Retry-After` gives the seconds until the first route recovers. A request also answers 429 `rate_limit` with `Retry-After`, without a provider call, while every route that permits it waits for such a limit. The code `credential_exhausted` means that the provider account has no balance, quota or subscription. `budget_exhausted` is a limit that you set in the gateway.
 
 ## Workspace configuration and migration
 
-Read `config.get` first. A configuration replaces the full workspace document. Use one YAML mapping of at most 1 MiB. Do not use anchors, duplicate names or embedded secrets. Rollback also rejects duplicate names, including names that differ only in case. Keep secret values and access tokens out of version control. The gateway rejects fields named like secrets, such as `password` or `api_key`, and a provider `BaseURL` with a user name, query or fragment. It reads names, guard patterns and other text in the configuration as data. You can name an alias `token` or match URLs with a pattern such as `https?://\S+`. In this minimal example, `Amount` represents USD 10 in micro-USD.
+Read `config.get` first. A configuration replaces the full workspace document. Use one YAML mapping of at most 1 MiB. Do not use anchors, duplicate names or embedded secrets. Field names reject duplicates that differ only in case, while operator-chosen map keys (`Providers`, `Aliases`, `Keys`, `Customers`, `Pools`, `Pools.<name>.Models` and `Queue.Priorities`) reject only identical keys. Rollback applies the same rules. Keep secret values and access tokens out of version control. The gateway rejects fields named like secrets, such as `password` or `api_key`, and a provider `BaseURL` with a user name, query or fragment. It reads names, guard patterns and other text in the configuration as data. You can name an alias `token` or match URLs with a pattern such as `https?://\S+`. In this minimal example, `Amount` represents USD 10 in micro-USD.
 
 ```yaml
 Providers:
@@ -625,7 +625,7 @@ The gateway queries the [Costs API](https://platform.openai.com/docs/api-referen
 
 Register `WEBHOOKS` as an array of objects with `Workspace, Name, URL, Secret`. Use an HTTPS URL and at least 32 bytes of secret material. In `monitor.configure`, supply `Rules` with a unique `Name`, `Kind`, `Destination`, `Threshold` and `MaxAttempts` (1–20). Use `budget` for a positive percentage up to 100, `retirement` for days remaining or `incident` for consecutive failures. Days and failure counts must be positive integers.
 
-An `incident` rule with a `Destination` raises one webhook event for each open incident of a provider and model. Later failed requests in the same incident raise no new event, also after the gateway removes the delivery record. A failure after a recovery starts a new incident.
+An `incident` rule with a `Destination` raises one webhook event for each open incident of a provider and model. Later failed requests in the same incident raise no new event, even after the gateway removes the delivery record. A failure after a recovery starts a new incident.
 
 `monitor.configure` replaces the complete configuration. Read it first with `monitor.get`, and include the existing `Rules` and `Publish` entries that you want to keep. The examples below contain only the new rules.
 

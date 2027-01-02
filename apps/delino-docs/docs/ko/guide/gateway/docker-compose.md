@@ -42,7 +42,7 @@
 
 4. `http://127.0.0.1:8080`을 열고 로그인합니다.
 
-처음 두 단계는 AI 에이전트가 수행할 수 있습니다. 단, 에이전트는 `.env` 파일을 읽어서는 안 됩니다. 비밀번호는 사람이 직접 입력해야 합니다.
+처음 두 단계는 AI 에이전트가 실행할 수 있습니다. 단, 에이전트는 `.env` 파일을 읽어서는 안 됩니다. 비밀번호는 사람이 직접 입력해야 합니다.
 
 ## 파일 {#files}
 
@@ -77,7 +77,7 @@
   ```
 
 - **업그레이드:** [업그레이드](/ko/guide/gateway/backup-upgrade#upgrade)를 읽고 백업을 만드세요. 그런 다음 `gateway` 서비스의 이미지 태그를 변경하고 `docker compose up -d --wait`를 실행하세요. PostgreSQL의 메이저 버전은 그대로 유지하세요.
-- **원격 액세스:** 게이트웨이 포트는 호스트에서 들어오는 연결만 허용합니다. 게이트웨이 앞에 [TLS 엔드포인트](/ko/guide/gateway/deployment#tls)를 배치하세요. PostgreSQL은 외부에 공개된 포트가 없습니다.
+- **원격 접근:** 게이트웨이 포트는 호스트에서 들어오는 연결만 허용합니다. 게이트웨이 앞에 [TLS 엔드포인트](/ko/guide/gateway/deployment#tls)를 배치하세요. PostgreSQL은 외부에 공개된 포트가 없습니다.
 - **제거:** `docker compose down`은 데이터를 유지합니다. `docker compose down --volumes`는 데이터베이스를 영구적으로 삭제합니다.
 
 ## 다음 단계

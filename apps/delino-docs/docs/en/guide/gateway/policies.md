@@ -18,7 +18,7 @@ Access lists intersect, so a provider must be in every list that exists. Each sc
 
 ## Inspect the effective policy
 
-In the console, open **Policies**. Select **Workspace default** or **Virtual key effective**. The page shows the limits, the access rules, the content and tool rules, and the inherited layers.
+In the console, open **Policies**. Select **Workspace default** or **Virtual key effective**, or use **Look up by ID** to enter an optional virtual key ID or customer ID (leaving both blank inspects the workspace policy). The page shows the limits, the access rules, the content and tool rules, and the inherited layers.
 
 With the CLI:
 
@@ -33,7 +33,7 @@ printf '%s\n' '{"Key":"<virtual-key-id>"}' |
 
 **Warning:** `policy.set` replaces the entire policy. A field that you omit is unrestricted afterward. Read the current policy first.
 
-In the console, select **Replace policy**. The form starts with the current values of the selected policy and saves only your changes, so the other settings stay as they are. If you clear a field, you remove that limit or restriction.
+In the console, select **Replace policy**. You can target the workspace policy by leaving both ID fields blank, or enter either an optional virtual key ID or a customer ID (not both). The form starts with the current values of the selected policy and saves only your changes, so the other settings stay as they are. If you clear a field, you remove that limit or restriction.
 
 - The **Guided** form has the budget, the request rate, the concurrency, the request and token caps, and the allowed models and providers. For budget windows, token limits per minute, network rules and other settings, use **Advanced JSON**.
 - The **Content and tool rules (JSON)** field is always empty. Leave it empty to keep the stored rules, or enter `{}` to remove them.

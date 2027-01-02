@@ -84,7 +84,7 @@ Speichern Sie den Wert in einem Secret-Manager und stellen Sie ihn jedem Gateway
 
 ## Inhaberkonto erstellen {#bootstrap}
 
-1. Stellen Sie die Datenbank-URL und den Installationsschlüssel aus Ihrem Secret-Manager als Umgebungsvariablen bereit. So geben Sie die Werte in Bash von Hand ein:
+1. Stellen Sie die Datenbank-URL und den Installationsschlüssel aus Ihrem Secret-Manager als Umgebungsvariablen bereit. So geben Sie die Werte in Bash manuell ein:
 
    ```bash
    read -rs -p 'Database URL: ' DATABASE_URL

@@ -18,7 +18,7 @@ Les listes d’accès se combinent par intersection, un fournisseur doit donc fi
 
 ## Consulter la politique effective
 
-Dans la console, ouvrez **Politiques**. Sélectionnez **Valeur par défaut de l’espace de travail** ou **Effective (clé virtuelle)**. La page affiche les limites, les règles d’accès, les règles de contenu et d’utilisation des outils, ainsi que les niveaux hérités.
+Dans la console, ouvrez **Politiques**. Sélectionnez **Valeur par défaut de l’espace de travail** ou **Effective (clé virtuelle)**, ou utilisez **Rechercher par ID** pour saisir un identifiant de clé virtuelle ou un identifiant de client facultatif (si les deux champs restent vides, la politique de l’espace de travail s’affiche). La page affiche les limites, les règles d’accès, les règles de contenu et d’utilisation des outils, ainsi que les niveaux hérités.
 
 Avec la CLI :
 
@@ -33,7 +33,7 @@ printf '%s\n' '{"Key":"<virtual-key-id>"}' |
 
 **Avertissement :** `policy.set` remplace l’intégralité de la politique. Tout champ omis n’impose ensuite plus aucune restriction. Consultez d’abord la politique actuelle.
 
-Dans la console, sélectionnez **Remplacer la politique**. Le formulaire reprend les valeurs actuelles de la politique choisie et n’enregistre que vos modifications : les autres paramètres sont conservés. Si vous videz un champ, vous supprimez la limite ou la restriction correspondante.
+Dans la console, sélectionnez **Remplacer la politique**. Vous pouvez cibler la politique de l’espace de travail en laissant les deux champs d’identifiant vides, ou saisir soit un identifiant de clé virtuelle facultatif, soit un identifiant de client (pas les deux). Le formulaire reprend les valeurs actuelles de la politique choisie et n’enregistre que vos modifications : les autres paramètres sont conservés. Si vous videz un champ, vous supprimez la limite ou la restriction correspondante.
 
 - Le formulaire **Assisté** contient le budget, le débit de requêtes, le nombre de requêtes simultanées, les plafonds de requêtes et de jetons, ainsi que les modèles et fournisseurs autorisés. Pour les fenêtres budgétaires, les limites de jetons par minute, les règles réseau et les autres paramètres, utilisez **JSON avancé**.
 - Le champ **Règles de contenu et d’outils (JSON)** est toujours vide. Laissez-le vide pour conserver les règles enregistrées, ou saisissez `{}` pour les supprimer.

@@ -33,7 +33,7 @@
 
 Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`、`embedContent`、`batchEmbedContents` 和 `predict`。
 
-网关按原生格式转发请求。请查阅提供商的文档，确认其支持相应操作。网关可识别每种格式的顶级字段。如果请求中存在未知字段、未知查询参数或重复字段，网关会拒绝请求并返回状态码 400，因此提供商刚推出的功能可能无法使用。对于 Anthropic 操作，网关接受查询参数 `beta=true`。
+网关按原生格式转发请求。请查阅提供商的文档，确认其支持相应操作。网关可识别每种格式的顶级字段。如果请求中存在未知字段、未知查询参数或重复字段，网关会拒绝请求并返回状态码 400，因此提供商刚推出的功能可能无法使用。对于 Anthropic 操作，网关接受查询参数 `beta=true`。对于 Gemini 操作，网关在 `alt` 和 `$alt` 查询参数中仅接受 `json`、`json;enum-encoding=int` 和 `sse`，并以 HTTP 400 `invalid_request` 拒绝 `proto`、`media` 及其他值。
 
 ## 服务层级 {#service-tiers}
 
@@ -91,30 +91,30 @@ Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`�
 }
 ```
 
-| 状态码       | 错误代码                      | 可重试     | 原因                                                                                                                                 |
-| ------------ | ----------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| 400          | `invalid_request`             | 否         | 路径、字段或查询参数未知，JSON 无效，或者未指定模型且没有默认别名。                                                                  |
-| 401          | `authentication`              | 否         | 虚拟密钥缺失、未知、已过期或已吊销，或者指定的运行不正确或已停止。                                                                   |
-| 402          | `budget_exhausted`            | 否         | 预算已用尽，或已达到请求数或 Token 数上限。                                                                                          |
-| 403          | `permission_denied`           | 否         | 内容规则或工具规则拦截了请求，密钥所有者失去了访问权限，或者不允许使用该请求头。                                                     |
-| 403          | `policy_denied`               | 否         | 内容规则或工具规则拦截了响应。                                                                                                       |
-| 404          | `resource_unavailable`        | 否         | 文件、批处理任务、视频或响应未知、已过期或属于其他密钥。                                                                             |
-| 409          | `idempotency_conflict`        | 否         | `Idempotency-Key` 已用于其他请求。                                                                                                   |
-| 409          | `unavailable`、`uncertain`    | 否         | 使用此 `Idempotency-Key` 的请求已结束，但其结果不可用。                                                                              |
-| 413          | `payload_too_large`           | 否         | 请求体超过 64 MiB。                                                                                                                  |
-| 422          | `no_eligible_route`           | 否         | 没有可处理该请求的路由。请[模拟请求](/zh-Hans/guide/gateway/routing#simulate)以查看原因。                                            |
-| 429          | `rate_limit`                  | 是         | 已达到网关或提供商的每分钟请求数或 Token 数限制，或者所有路由都因限制或[不健康的模型](/zh-Hans/guide/gateway/routing#health)而等待。 |
-| 429          | `capacity`                    | 是         | 所有并发槽位均已占用。                                                                                                               |
-| 429          | `queue_full`、`queue_expired` | 是         | 队列已满，或请求等待时间过长。                                                                                                       |
-| 499          | `cancelled`                   | 否         | 有人停止了运行，或客户端断开了连接。                                                                                                 |
-| 502          | `uncertain`                   | 否         | 与提供商的连接中断。提供商可能已经完成了处理。                                                                                       |
-| 503          | `price_unknown`               | 否         | 路由未设置价格。                                                                                                                     |
-| 503          | `dispatch_unavailable`        | 视情况而定 | 请求期间配置发生变化，或无法读取提供商密钥。                                                                                         |
-| 503          | `settlement_pending`          | 否         | 提供商已响应，但网关无法记录费用。                                                                                                   |
-| 503          | `verification_failed`         | 是         | 网关无法使用其数据库，或网关正在关闭。                                                                                               |
-| 504          | `timeout`                     | 视情况而定 | 已超时。仅当请求未到达提供商时才可重试。                                                                                             |
-| 提供商状态码 | `credential_exhausted`        | 视情况而定 | 提供商处的账号没有余额、配额或订阅。                                                                                                 |
-| 提供商状态码 | `upstream_failure`            | 视情况而定 | 提供商拒绝了请求，或网关无法连接到提供商。状态码为 500 至 599 时可重试。                                                             |
+| 状态码       | 错误代码                      | 可重试     | 原因                                                                                                                                                                            |
+| ------------ | ----------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400          | `invalid_request`             | 否         | 路径、字段或查询参数未知，JSON 无效，或者未指定模型且没有默认别名。                                                                                                             |
+| 401          | `authentication`              | 否         | 虚拟密钥缺失、未知、已过期或已吊销，或者指定的运行不正确或已停止。在 Gateway Cloud 中，密钥认证失败会返回 401 `invalid_api_key`，目录或结算查询失败则会返回 503 `unavailable`。 |
+| 402          | `budget_exhausted`            | 否         | 预算已用尽，或已达到请求数或 Token 数上限。                                                                                                                                     |
+| 403          | `permission_denied`           | 否         | 内容规则或工具规则拦截了请求，密钥所有者失去了访问权限，或者不允许使用该请求头。                                                                                                |
+| 403          | `policy_denied`               | 否         | 内容规则或工具规则拦截了响应。                                                                                                                                                  |
+| 404          | `resource_unavailable`        | 否         | 文件、批处理任务、视频或响应未知、已过期或属于其他密钥。                                                                                                                        |
+| 409          | `idempotency_conflict`        | 否         | `Idempotency-Key` 已用于其他请求。                                                                                                                                              |
+| 409          | `unavailable`、`uncertain`    | 否         | 使用此 `Idempotency-Key` 的请求已结束，但其结果不可用。                                                                                                                         |
+| 413          | `payload_too_large`           | 否         | 请求体超过 64 MiB。                                                                                                                                                             |
+| 422          | `no_eligible_route`           | 否         | 没有可处理该请求的路由。请[模拟请求](/zh-Hans/guide/gateway/routing#simulate)以查看原因。                                                                                       |
+| 429          | `rate_limit`                  | 是         | 已达到网关或提供商的每分钟请求数或 Token 数限制，或者所有路由都因限制或[不健康的模型](/zh-Hans/guide/gateway/routing#health)而等待。                                            |
+| 429          | `capacity`                    | 是         | 所有并发槽位均已占用。                                                                                                                                                          |
+| 429          | `queue_full`、`queue_expired` | 是         | 队列已满，或请求等待时间过长。                                                                                                                                                  |
+| 499          | `cancelled`                   | 否         | 有人停止了运行，或客户端断开了连接。                                                                                                                                            |
+| 502          | `uncertain`                   | 否         | 与提供商的连接中断。提供商可能已经完成了处理。                                                                                                                                  |
+| 503          | `price_unknown`               | 否         | 路由未设置价格。                                                                                                                                                                |
+| 503          | `dispatch_unavailable`        | 视情况而定 | 请求期间配置发生变化，或无法读取提供商密钥。                                                                                                                                    |
+| 503          | `settlement_pending`          | 否         | 提供商已响应，但网关无法记录费用。                                                                                                                                              |
+| 503          | `verification_failed`         | 是         | 网关无法使用其数据库，或网关正在关闭。                                                                                                                                          |
+| 504          | `timeout`                     | 视情况而定 | 已超时。仅当请求未到达提供商时才可重试。                                                                                                                                        |
+| 提供商状态码 | `credential_exhausted`        | 视情况而定 | 提供商处的账号没有余额、配额或订阅。                                                                                                                                            |
+| 提供商状态码 | `upstream_failure`            | 视情况而定 | 提供商拒绝了请求，或网关无法连接到提供商。状态码为 500 至 599 时可重试。                                                                                                        |
 
 流式传输开始后，网关无法更改状态码。如果提供商此时发生故障，流式传输会在没有正常的最后一个事件的情况下结束。
 
