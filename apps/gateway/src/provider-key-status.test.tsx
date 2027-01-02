@@ -273,3 +273,87 @@ test("an exhausted counter shows 0 and a missing counter shows nothing", async (
   expect(cell("few-tokens")).toBe("7 tok left");
   expect(cell("cooling")).toMatch(/^Until /);
 });
+
+test("an expired quota counter disappears at its reset while the other remains", async () => {
+  const now = Date.parse("2026-12-30T00:00:00Z");
+  const observedAt = new Date(now - 60_000).toISOString();
+  const early = new Date(now + 3000).toISOString();
+  const late = new Date(now + 45_000).toISOString();
+  const active = (Name: string, Quota: Values): Values => ({
+    ...key(Name, true, attempted),
+    Quota: { ...Quota, ObservedAt: observedAt },
+  });
+  let rows = [
+    active("requests-out", {
+      Requests: 0,
+      Tokens: 230,
+      RequestsReset: early,
+      TokensReset: late,
+    }),
+    active("tokens-out", {
+      Requests: 8,
+      Tokens: 7,
+      RequestsReset: late,
+      TokensReset: early,
+    }),
+  ];
+  let lists = 0;
+  rs.useFakeTimers({ now, toFake: ["Date", "setTimeout", "clearTimeout"] });
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
+    const { action } = JSON.parse(String(options?.body));
+    if (action === "credential.list") lists += 1;
+    const result =
+      action === "credential.list"
+        ? rows
+        : action === "identity.list"
+          ? {
+              Actor: "owner",
+              Workspaces: [{ ID: "w", Name: "Workspace one" }],
+              Permissions: { w: ["view", "manage_keys"] },
+            }
+          : null;
+    return Response.json({ resultJson: JSON.stringify(result) });
+  });
+  rememberSession(window, { ID: "local" });
+  window.history.replaceState(null, "", "#!/provider-keys");
+  await act(async () => {
+    render(<Console />);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  });
+  const cell = (name: string) =>
+    within(screen.getByText(name).closest("tr")!).getAllByRole("cell")[3]
+      .textContent;
+  expect(cell("requests-out")).toBe("0 req · 230 tok left");
+  expect(cell("tokens-out")).toBe("8 req · 7 tok left");
+
+  act(() => rs.advanceTimersByTime(3001));
+  expect(cell("requests-out")).toBe("230 tok left");
+  expect(cell("tokens-out")).toBe("8 req left");
+
+  rows = [
+    active("requests-out", {
+      Requests: null,
+      Tokens: 230,
+      RequestsReset: early,
+      TokensReset: late,
+    }),
+    active("tokens-out", {
+      Requests: 8,
+      Tokens: null,
+      RequestsReset: late,
+      TokensReset: early,
+    }),
+  ];
+  const search = screen.getByRole("searchbox", {
+    name: "Filter provider keys",
+  });
+  fireEvent.change(search, { target: { value: "out" } });
+  fireEvent.change(search, { target: { value: "" } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  });
+  expect(lists).toBe(2);
+  expect(cell("requests-out")).toBe("230 tok left");
+  expect(cell("tokens-out")).toBe("8 req left");
+});

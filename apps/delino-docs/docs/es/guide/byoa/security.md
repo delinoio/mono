@@ -85,4 +85,4 @@ Los paquetes de npm incluyen información de procedencia que usted puede verific
 
 ## Informar de un problema de seguridad
 
-No abra una incidencia pública. [Envíe un informe privado en GitHub](https://github.com/delinoio/mono/security/advisories/new).
+No informe de un problema de seguridad en público. [Envíe un informe privado en GitHub](https://github.com/delinoio/mono/security/advisories/new).

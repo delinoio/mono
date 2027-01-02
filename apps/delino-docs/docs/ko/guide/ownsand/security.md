@@ -82,7 +82,7 @@ CLI와 SDK는 Apache License 2.0을 사용합니다. 기기 에이전트와 이�
 
 ## 보안 문제 신고
 
-공개 이슈를 등록하지 마세요. [GitHub에서 비공개로 신고하세요](https://github.com/delinoio/mono/security/advisories/new).
+보안 문제는 공개적으로 제보하지 마세요. [GitHub에서 비공개로 신고하세요](https://github.com/delinoio/mono/security/advisories/new).
 
 ## 다음 단계
 

@@ -164,4 +164,4 @@ La passerelle ne peut pas utiliser sa base de données ou elle est en cours d’
 
 ## Obtenir de l’aide
 
-[Ouvrez un ticket sur GitHub](https://github.com/delinoio/mono/issues/new). Indiquez la version, les identifiants des requêtes, le résultat attendu, le résultat obtenu et un exemple minimal avec des données fictives. N’incluez pas de jetons, de prompts, de clés de fournisseur ni de configuration complète.
+Envoyez un e-mail à [support@delino.io](mailto:support@delino.io). Indiquez la version, les identifiants des requêtes, le résultat attendu, le résultat obtenu et un exemple minimal avec des données fictives. N’incluez pas de jetons, de prompts, de clés de fournisseur ni de configuration complète.

@@ -53,3 +53,5 @@ Lino のアプリはまだ一般公開のダウンロードを提供していな
 4. バックグラウンドで作業を行うには、[Delino Console](https://console.delino.io) で OwnSand、SandRun、SandCrew へのアクセス権がある組織を選択し、SandCrew で AI プロバイダーを接続します。その組織のデバイスが OwnSand サービスを実行してオンラインであれば、Lino Desktop を閉じた後も確認は続きます。
 
 Delino がファイル、デバイス、権限をどのように扱うかについては、[プライバシーとハードウェア](/ja/privacy)をご覧ください。ゲートウェイ、サンドボックス、CI ランナーをお探しの方は、[開発者向けツール](/ja/developers)をご覧ください。
+
+問題の報告やサポートが必要ですか？[support@delino.io](mailto:support@delino.io) までメールでお問い合わせください。

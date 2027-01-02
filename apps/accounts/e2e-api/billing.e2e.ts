@@ -48,7 +48,7 @@ describe("billing accounts", () => {
       .fill("  Northwind  ");
     await screen
       .getByRole("form", "Name", { exact: true })
-      .getByRole("button", "Save")
+      .getByRole("button", "Save Name")
       .click();
     await expect(
       screen.getByRole("listitem", "Name saved for Northwind."),
@@ -148,15 +148,15 @@ describe("low-balance alerts", () => {
     const alert = screen.getByRole("form", "Alerta de saldo bajo");
     const threshold = alert.getByRole("textbox", "Umbral de alerta (créditos)");
     const error = alert.getByText(
-      "Introduzca un importe en créditos, por ejemplo, 25,000.",
+      "Introduzca un importe en créditos, por ejemplo, 10,000,000.",
     );
     await expect(threshold).toHaveValue("-1");
     await expect(error).toBeHidden();
-    await alert.getByRole("button", "Guardar").click();
+    await alert.getByRole("button", "Guardar Alerta de saldo bajo").click();
     await expect(error).toBeVisible();
 
     await threshold.fill("10000");
-    await alert.getByRole("button", "Guardar").click();
+    await alert.getByRole("button", "Guardar Alerta de saldo bajo").click();
     await expect(error).toBeHidden();
     await expect(
       screen.getByRole("listitem", "Se ha guardado la alerta."),

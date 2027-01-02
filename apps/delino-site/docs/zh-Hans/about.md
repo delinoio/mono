@@ -25,6 +25,10 @@ Delino 希望让您在享受 AI 工具带来的便利的同时，始终掌握主
 
 Delino 在 [github.com/delinoio/mono](https://github.com/delinoio/mono) 发布其单体代码仓库。客户端应用、Delino CLI、SDK、BYOA、Web 控制台和自托管的 Delino Gateway 采用 **Apache 许可证 2.0**。托管服务、OwnSand 设备代理程序及其客户机辅助程序采用 **功能源码许可证（`FSL-1.1-ALv2`）**，每个版本在发布两年后转为采用 Apache 许可证 2.0。
 
+## 支持
+
+如需报告问题或寻求帮助，请发送电子邮件至 [support@delino.io](mailto:support@delino.io)。请附上产品名称、发生的情况以及错误消息或请求 ID。请勿包含 API 密钥、令牌、凭据或私密数据。
+
 ## 相关链接
 
 - **个人助手：**[认识 Lino](/zh-Hans/lino)
@@ -33,3 +37,4 @@ Delino 在 [github.com/delinoio/mono](https://github.com/delinoio/mono) 发布�
 - **文档：**[Delino Docs](https://docs.delino.io)
 - **账户与结算：**[Delino Accounts](https://accounts.delino.io)
 - **源代码与发行版本：**[GitHub](https://github.com/delinoio)
+- **支持：**[support@delino.io](mailto:support@delino.io)

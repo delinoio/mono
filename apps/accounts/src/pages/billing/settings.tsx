@@ -79,11 +79,87 @@ import { sameBillingAccountId } from "../../uuid.ts";
 const autoTopUpMutationKey = ["accounts", "updateAutoTopUpSettings"] as const;
 const updateNameMutationKey = ["accounts", "updateBillingAccountName"] as const;
 
+/**
+ * Keeps a focused Settings field fully visible when a background refresh adds
+ * notices above it and pushes it below a compact viewport.
+ */
+function useKeepFocusedFieldVisible() {
+  const sectionRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const section = sectionRef.current;
+    if (section === null || typeof ResizeObserver === "undefined") return;
+    // Observe the page column as well, because the billing account refresh
+    // notice is above this section instead of inside it.
+    const pageColumn = section.closest("main") ?? section;
+    let observedHeight = pageColumn.getBoundingClientRect().height;
+    let visible = false;
+    const focusedField = () => {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        (active instanceof HTMLInputElement ||
+          active instanceof HTMLTextAreaElement ||
+          active instanceof HTMLSelectElement) &&
+        section.contains(active)
+      ) {
+        return active;
+      }
+      return null;
+    };
+    const isFullyVisible = (field: HTMLElement) => {
+      const rect = field.getBoundingClientRect();
+      return rect.top >= 0 && rect.bottom <= window.innerHeight;
+    };
+    const remember = () => {
+      const field = focusedField();
+      visible = field !== null && isFullyVisible(field);
+    };
+    const observer = new ResizeObserver(() => {
+      observedHeight = pageColumn.getBoundingClientRect().height;
+      const field = focusedField();
+      if (field === null) return;
+      if (visible && !isFullyVisible(field)) {
+        field.scrollIntoView?.({ block: "nearest" });
+        // A fractional layout position can leave the border past the viewport.
+        const rect = field.getBoundingClientRect();
+        if (rect.bottom > window.innerHeight) {
+          window.scrollBy?.(0, Math.ceil(rect.bottom - window.innerHeight));
+        } else if (rect.top < 0) {
+          window.scrollBy?.(0, -Math.ceil(-rect.top));
+        }
+      }
+      visible = isFullyVisible(field);
+    });
+    // A layout shift can fire a scroll event before ResizeObserver reports the
+    // size change. Ignore that scroll so it cannot hide the field's previous
+    // position before the observer reveals the field again.
+    const onScroll = () => {
+      if (pageColumn.getBoundingClientRect().height !== observedHeight) return;
+      remember();
+    };
+    observer.observe(pageColumn);
+    section.addEventListener("focusin", remember);
+    section.addEventListener("input", remember);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", remember);
+    remember();
+    return () => {
+      observer.disconnect();
+      section.removeEventListener("focusin", remember);
+      section.removeEventListener("input", remember);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", remember);
+    };
+  }, []);
+  return sectionRef;
+}
+
 /** The settings tab: name, automatic top-up, alerts and deletion. */
 export function SettingsSection() {
   const { role } = useBillingAccount();
+  const sectionRef = useKeepFocusedFieldVisible();
   return (
-    <div className="stack">
+    <div ref={sectionRef} className="stack">
       <NameSettings />
       <AutoTopUpSection />
       <AlertSection />
@@ -204,7 +280,12 @@ function SettingsForm({
         {editable && error !== undefined ? <ErrorNotice error={error} /> : null}
         {editable ? (
           <div className="actions">
-            <Button type="submit" disabled={busy}>
+            <Button
+              id={`${id}-save`}
+              type="submit"
+              disabled={busy}
+              aria-labelledby={`${id}-save ${id}`}
+            >
               {t("common.save")}
             </Button>
           </div>
@@ -786,6 +867,7 @@ function AlertForm({
     value: bigint;
     readVersion: number;
   }>();
+  const [saving, setSaving] = useState(false);
   const [invalidSubmission, setInvalidSubmission] = useState<string>();
   const awaitingRead =
     savedThreshold !== undefined && readVersion <= savedThreshold.readVersion;
@@ -817,21 +899,28 @@ function AlertForm({
           return;
         }
         setInvalidSubmission(undefined);
-        const saved = await update.mutateAsync({
-          billingAccountId,
-          settings: { lowBalanceThresholdUsdMicros: checked.value },
-        });
-        // Snapshot the cache version after the confirmed save before starting
-        // confirmation.
-        setSavedThreshold({
-          value: saved.settings?.lowBalanceThresholdUsdMicros ?? checked.value,
-          readVersion:
-            queryClient.getQueryState(queryKey)?.dataUpdateCount ?? readVersion,
-        });
-        // Each edit creates a separate draft, even if its text is the same.
-        setDraft((latest) => (latest === draft ? undefined : latest));
-        await invalidateServices(queryClient, CreditService);
-        toast.success(currentI18n.current.t("alert.saved"));
+        setSaving(true);
+        try {
+          const saved = await update.mutateAsync({
+            billingAccountId,
+            settings: { lowBalanceThresholdUsdMicros: checked.value },
+          });
+          // Snapshot the cache version after the confirmed save before starting
+          // confirmation.
+          setSavedThreshold({
+            value:
+              saved.settings?.lowBalanceThresholdUsdMicros ?? checked.value,
+            readVersion:
+              queryClient.getQueryState(queryKey)?.dataUpdateCount ??
+              readVersion,
+          });
+          // Each edit creates a separate draft, even if its text is the same.
+          setDraft((latest) => (latest === draft ? undefined : latest));
+          await invalidateServices(queryClient, CreditService);
+          toast.success(currentI18n.current.t("alert.saved"));
+        } finally {
+          setSaving(false);
+        }
       }}
     >
       <TextField
@@ -845,7 +934,16 @@ function AlertForm({
           i18n,
         )}
         value={threshold}
-        onChange={(event) => setDraft({ value: event.target.value })}
+        onChange={(event) => {
+          const value = event.target.value;
+          // During a save or its refresh, matching the fetched threshold can
+          // still be a new edit because the fetched threshold may be stale.
+          setDraft(
+            !saving && !awaitingRead && value === savedText
+              ? undefined
+              : { value },
+          );
+        }}
         error={validation?.ok === false ? validation.error : undefined}
         disabled={!editable}
         inputMode="numeric"

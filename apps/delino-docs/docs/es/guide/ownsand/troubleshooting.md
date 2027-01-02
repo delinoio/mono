@@ -172,4 +172,4 @@ En [Delino Accounts](https://accounts.delino.io), vincule la organización o ren
 
 ## Obtener ayuda
 
-Si no puede solucionar el problema, abra una incidencia en [el repositorio de GitHub](https://github.com/delinoio/mono/issues). Incluya las versiones del agente y del sistema operativo, el mensaje y el ID del sandbox o del dispositivo. No incluya claves de API ni tokens de registro.
+Si no puede solucionar el problema, envíe un correo electrónico a [support@delino.io](mailto:support@delino.io). Incluya las versiones del agente y del sistema operativo, el mensaje y el ID del sandbox o del dispositivo. No incluya claves de API ni tokens de registro.

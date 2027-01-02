@@ -100,3 +100,4 @@ Jede Version unter der Functional Source License wechselt zwei Jahre nach ihrer 
 ## Nächste Schritte
 
 - Gehen Sie zu [Erste Schritte](/de/guide/getting-started), um ein Produkt auszuwählen und Ihr Konto vorzubereiten.
+- Um ein Problem zu melden oder Hilfe anzufordern, senden Sie eine E-Mail an [support@delino.io](mailto:support@delino.io) oder lesen Sie [Hilfe erhalten](/de/guide/getting-started#get-help).

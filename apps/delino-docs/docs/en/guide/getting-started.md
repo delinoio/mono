@@ -79,7 +79,7 @@ You can do most tasks in Delino Console. Download these tools when you need them
 
 ## Get help {#get-help}
 
-To report a problem, [open a GitHub issue](https://github.com/delinoio/mono/issues/new). GitHub issues are public. Include this information:
+To report a problem or ask for help, email [support@delino.io](mailto:support@delino.io). Include this information:
 
 - The product and its version, or the name of the console.
 - The operating system and the processor architecture, if you use a command-line tool or an agent.
@@ -88,4 +88,4 @@ To report a problem, [open a GitHub issue](https://github.com/delinoio/mono/issu
 
 Do not include API keys, tokens, invitation links, invoices or other private data.
 
-Do not open a public issue for a security problem. [Send a private report on GitHub](https://github.com/delinoio/mono/security/advisories/new) instead.
+Do not report a security problem in public or by ordinary support email. [Send a private report on GitHub](https://github.com/delinoio/mono/security/advisories/new) instead.

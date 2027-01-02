@@ -25,6 +25,10 @@ Delino는 사용자가 제어권을 유지하면서 AI 도구를 편리하게 �
 
 Delino는 [github.com/delinoio/mono](https://github.com/delinoio/mono)에 모노레포를 공개합니다. 클라이언트 애플리케이션, Delino CLI, SDK, BYOA, 웹 콘솔, 자체 호스팅 방식의 Delino Gateway에는 **Apache License 2.0**이 적용됩니다. 호스팅 서비스, OwnSand 기기 에이전트 및 게스트 도우미에는 **Functional Source License(`FSL-1.1-ALv2`)**가 적용되며, 각 버전의 출시일로부터 2년 후에 Apache 2.0으로 전환됩니다.
 
+## 지원
+
+문제를 제보하거나 도움이 필요하시면 [support@delino.io](mailto:support@delino.io)로 이메일을 보내세요. 제품 이름, 발생한 상황, 오류 메시지 또는 요청 ID를 함께 적어 주세요. API 키, 토큰, 자격 증명 또는 비공개 데이터는 포함하지 마세요.
+
 ## 링크
 
 - **개인 비서:** [Lino 소개](/ko/lino)
@@ -33,3 +37,4 @@ Delino는 [github.com/delinoio/mono](https://github.com/delinoio/mono)에 모노
 - **문서:** [Delino Docs](https://docs.delino.io)
 - **계정 및 결제:** [Delino Accounts](https://accounts.delino.io)
 - **소스 코드 및 릴리스:** [GitHub](https://github.com/delinoio)
+- **지원:** [support@delino.io](mailto:support@delino.io)

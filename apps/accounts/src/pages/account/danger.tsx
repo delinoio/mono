@@ -14,7 +14,11 @@ import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import {
+  billingAccountLabel,
+  sharedNameAccountIds,
+} from "../../account-names.ts";
 import { invalidateServices } from "../../api.ts";
 import { useAuth } from "../../auth.tsx";
 import {
@@ -51,9 +55,12 @@ export function DangerSection() {
     keepPendingOnClose: true,
   });
   const deleteHintId = useId();
+  const deleteButtonRef = useRef<HTMLButtonElement>(null);
+  const checklistRef = useRef<HTMLUListElement>(null);
 
   const status = query.data;
   const blockers = status?.blockingBillingAccounts ?? [];
+  const sharedNameIds = sharedNameAccountIds(blockers);
   const blockerCount = formatCount(BigInt(blockers.length), lang);
   const personalLinked = status?.personalBillingLinked ?? false;
   const canDelete =
@@ -74,6 +81,17 @@ export function DangerSection() {
         : blockers.length > 1
           ? t("account.danger.resolveBlockersPluralHint")
           : t("account.danger.resolveBlockersHint");
+  const confirmDialogOpen = confirmOpen && canDelete;
+
+  useEffect(() => {
+    if (!confirmOpen || canDelete) return;
+    // A successful refresh added a blocker. Close the confirmation and clear
+    // the typed confirmation word so reopening later starts a fresh decision.
+    setConfirmOpen(false);
+    setConfirmInput("");
+    setConfirmInputError(undefined);
+    deletion.clearError();
+  }, [canDelete, confirmOpen, deletion.clearError]);
 
   const onRequestExport = async () => {
     if (exporting) return;
@@ -91,6 +109,7 @@ export function DangerSection() {
   };
 
   const onConfirmDelete = async () => {
+    if (!canDelete) return;
     if (confirmInput.trim() !== DELETE_CONFIRMATION_WORD) {
       setConfirmInputError(t("account.danger.confirmInputMismatch"));
       return;
@@ -167,60 +186,75 @@ export function DangerSection() {
                 className="list"
                 role="list"
                 aria-label={t("account.danger.checklistLabel")}
+                ref={checklistRef}
+                tabIndex={-1}
               >
                 {blockers.length > 0 ? (
-                  blockers.map((blocker, idx) => (
-                    <li
-                      key={blocker.billingAccountId}
-                      className="list-row checklist-row-blocked"
-                    >
-                      <div className="list-row-lead">
-                        <span
-                          className="checklist-icon checklist-icon-warning"
-                          aria-hidden="true"
-                        >
-                          !
-                        </span>
-                        <div className="list-main">
-                          <div className="list-title-row">
-                            <span className="list-title">
-                              {t("account.danger.ownershipTitle")}
-                            </span>
-                            {idx === 0 ? (
-                              <Badge variant={BadgeVariant.Warning}>
-                                {blockers.length === 1
-                                  ? t("account.danger.ownershipBlockerCount", {
-                                      count: blockerCount,
-                                    })
-                                  : t(
-                                      "account.danger.ownershipBlockerCountPlural",
-                                      { count: blockerCount },
-                                    )}
-                              </Badge>
-                            ) : null}
-                          </div>
-                          <span className="muted">
-                            {t("account.danger.ownershipBlocked", {
-                              name: blocker.name,
-                            })}
-                          </span>
-                        </div>
-                      </div>
-                      <Link
-                        to={routePath({
-                          id: RouteId.BillingAccount,
-                          billingAccountId: blocker.billingAccountId,
-                          section: BillingSection.Settings,
-                        })}
-                        className="service-card-link"
+                  blockers.map((blocker, idx) => {
+                    const label = billingAccountLabel(blocker);
+                    const accountLabel = sharedNameIds.has(
+                      blocker.billingAccountId,
+                    )
+                      ? `${label} (${t("billingAccounts.accountId", {
+                          id: blocker.billingAccountId,
+                        })})`
+                      : label;
+                    return (
+                      <li
+                        key={blocker.billingAccountId}
+                        className="list-row checklist-row-blocked"
                       >
-                        {t("account.danger.openBillingAccount", {
-                          name: blocker.name,
-                        })}{" "}
-                        →
-                      </Link>
-                    </li>
-                  ))
+                        <div className="list-row-lead">
+                          <span
+                            className="checklist-icon checklist-icon-warning"
+                            aria-hidden="true"
+                          >
+                            !
+                          </span>
+                          <div className="list-main">
+                            <div className="list-title-row">
+                              <span className="list-title">
+                                {t("account.danger.ownershipTitle")}
+                              </span>
+                              {idx === 0 ? (
+                                <Badge variant={BadgeVariant.Warning}>
+                                  {blockers.length === 1
+                                    ? t(
+                                        "account.danger.ownershipBlockerCount",
+                                        {
+                                          count: blockerCount,
+                                        },
+                                      )
+                                    : t(
+                                        "account.danger.ownershipBlockerCountPlural",
+                                        { count: blockerCount },
+                                      )}
+                                </Badge>
+                              ) : null}
+                            </div>
+                            <span className="muted">
+                              {t("account.danger.ownershipBlocked", {
+                                name: accountLabel,
+                              })}
+                            </span>
+                          </div>
+                        </div>
+                        <Link
+                          to={routePath({
+                            id: RouteId.BillingAccount,
+                            billingAccountId: blocker.billingAccountId,
+                            section: BillingSection.Settings,
+                          })}
+                          className="service-card-link"
+                        >
+                          {t("account.danger.openBillingAccount", {
+                            name: accountLabel,
+                          })}{" "}
+                          →
+                        </Link>
+                      </li>
+                    );
+                  })
                 ) : ownsTeam || personalLinked ? (
                   <li className="list-row checklist-row-blocked">
                     <div className="list-row-lead">
@@ -317,6 +351,7 @@ export function DangerSection() {
 
             <div className="actions">
               <Button
+                ref={deleteButtonRef}
                 variant={ButtonVariant.Danger}
                 disabled={!canDelete}
                 aria-describedby={deleteHint ? deleteHintId : undefined}
@@ -339,16 +374,23 @@ export function DangerSection() {
       )}
 
       <AlertDialog
-        open={confirmOpen}
+        open={confirmDialogOpen}
         onOpenChange={(next) => {
           if (!next) {
             deletion.clearError();
             setConfirmInputError(undefined);
+            setConfirmInput("");
           }
           setConfirmOpen(next);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent
+          finalFocus={() => {
+            const trigger = deleteButtonRef.current;
+            if (trigger?.isConnected && !trigger.disabled) return trigger;
+            return checklistRef.current ?? undefined;
+          }}
+        >
           <AlertDialogTitle>{t("account.danger.dialogTitle")}</AlertDialogTitle>
           <AlertDialogDescription>
             {t("account.danger.dialogDescription")}

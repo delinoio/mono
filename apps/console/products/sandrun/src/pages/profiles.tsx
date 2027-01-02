@@ -24,6 +24,7 @@ import {
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  invalidateOrganizationCapacity,
   invalidateOrganizationDevSessions,
   refreshAuditEventsAfterWrite,
   resetWorkLists,
@@ -188,7 +189,7 @@ const PRIORITY_SUMMARY = {
 /** Route `profiles`: runner profiles; create, change and delete for `admin`. */
 export function ProfilesPage() {
   const i18n = useI18n();
-  const { lang, t, rich } = i18n;
+  const { lang, t, rich, plural } = i18n;
   // Profile creation can finish after a language change or navigation, so
   // the provider holds the translator, not this component.
   const translateOnCompletion = useLatestTranslate();
@@ -219,6 +220,11 @@ export function ProfilesPage() {
           deletedId: runnerProfileId,
         }),
         resetWorkLists(queryClient, issuingTransport, organizationId),
+        invalidateOrganizationCapacity(
+          queryClient,
+          issuingTransport,
+          organizationId,
+        ),
         refreshAuditEventsAfterWrite(
           queryClient,
           issuingTransport,
@@ -413,7 +419,7 @@ export function ProfilesPage() {
                               PRIORITY_SUMMARY[p.priority] ??
                                 PRIORITY_SUMMARY[Priority.UNSPECIFIED],
                             ),
-                            t("profiles.item.warm", {
+                            plural("profiles.item.warm", p.warmCount, {
                               count: formatNumber(p.warmCount),
                             }),
                             t("profiles.item.idleTtl", {

@@ -91,7 +91,7 @@ describe("name save finishing after an account switch", () => {
     await type(firstNameField, "Alpha Renamed");
     await click(
       within(firstNameField.closest("form")!).getByRole("button", {
-        name: "Save",
+        name: "Save Name",
       }),
     );
     expect(
@@ -111,7 +111,7 @@ describe("name save finishing after an account switch", () => {
     expect(
       (
         within(secondNameField.closest("form")!).getByRole("button", {
-          name: "Save",
+          name: "Save Name",
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(false);
@@ -143,7 +143,7 @@ describe("name save finishing after an account switch", () => {
     await type(firstNameField, "Alpha Renamed");
     await click(
       within(firstNameField.closest("form")!).getByRole("button", {
-        name: "Save",
+        name: "Save Name",
       }),
     );
 
@@ -153,7 +153,7 @@ describe("name save finishing after an account switch", () => {
     expect(
       (
         within(secondNameField.closest("form")!).getByRole("button", {
-          name: "Save",
+          name: "Save Name",
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(false);
@@ -186,7 +186,7 @@ describe("name save finishing after an account switch", () => {
     await type(firstNameField, "Alpha Renamed");
     await click(
       within(firstNameField.closest("form")!).getByRole("button", {
-        name: "Save",
+        name: "Save Name",
       }),
     );
     await switchAccount("Beta");
@@ -197,7 +197,7 @@ describe("name save finishing after an account switch", () => {
     const returnedField = await nameField();
     const returnedSave = within(returnedField.closest("form")!).getByRole(
       "button",
-      { name: "Save" },
+      { name: "Save Name" },
     ) as HTMLButtonElement;
     expect(returnedSave.disabled).toBe(true);
 
