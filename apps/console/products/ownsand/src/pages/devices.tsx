@@ -1043,7 +1043,18 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
               draftRef={vcpuDraft}
               preserveBelowMin
               validateDraftBounds
-              onDraftChange={setVcpuDraftInvalid}
+              onDraftChange={(invalid) => {
+                setVcpuDraftInvalid(invalid);
+                // The SDK emits no numeric change for text outside the bounds.
+                // Keep the value shown before the invalid draft in the draft
+                // state, so a refresh that changes the saved limit does not
+                // replace the typed text with the new limit.
+                if (invalid) {
+                  setDraft((current) =>
+                    current.vcpu === undefined ? { ...current, vcpu } : current,
+                  );
+                }
+              }}
               min={0}
               max={MAX_INT32}
               error={errorOf(DeviceLimitField.Vcpu)}

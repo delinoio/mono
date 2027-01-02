@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import { clone } from "@bufbuild/protobuf";
 import {
   Code,
@@ -120,10 +127,13 @@ async function controlPlane(initial: Limits) {
   return { transport, server, serverChange, state };
 }
 
-function renderDevice(path: string, transport: Transport) {
+function renderDevice(path: string, transport: Transport, staleTime?: number) {
   const queryClient = new QueryClient({
     defaultOptions: {
-      queries: { retry: false },
+      queries: {
+        retry: false,
+        ...(staleTime === undefined ? {} : { staleTime }),
+      },
       mutations: { retry: false },
     },
   });
@@ -167,6 +177,8 @@ async function save() {
   });
 }
 
+const VCPU_ERROR = "vCPU limit must be a whole number from 0 to 2147483647.";
+
 const FIRST: Limits = {
   vcpuCount: 4,
   memoryMib: 4096n,
@@ -205,6 +217,48 @@ describe("device limits during a refresh", () => {
       expect(state.saves[0]?.vcpuOvercommitPercent).toBe(125);
     },
     3 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "a refresh keeps an invalid vCPU draft and its validation error",
+    async () => {
+      rs.useFakeTimers({ toFake: ["Date"] });
+      const { transport, serverChange, state } = await controlPlane(FIRST);
+      renderDevice(BUILD_BOX, transport, 10_000);
+      await loaded("4", "4096", "20");
+      await commit("vCPU limit", "-5");
+      await save();
+      const form = input("vCPU limit").closest("form")!;
+      await waitFor(() => {
+        expect(input("vCPU limit").getAttribute("aria-invalid")).toBe("true");
+        expect(within(form).getByText(VCPU_ERROR)).toBeTruthy();
+      }, WAIT);
+      toast.dismiss();
+      expect(state.saves).toHaveLength(0);
+
+      // Another session raises the saved limit. A tab return after the ten
+      // second stale time refreshes the untouched fields and keeps the draft.
+      await serverChange(MOCK_IDS.buildBox, { ...CHANGED, vcpuCount: 9 });
+      rs.setSystemTime(Date.now() + 11_000);
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await waitFor(() => {
+        expect(input("Memory limit (MiB)").value).toBe("6144");
+        expect(input("Disk limit (GiB)").value).toBe("30");
+      }, WAIT);
+      expect(input("vCPU limit").value).toBe("-5");
+      expect(input("vCPU limit").getAttribute("aria-invalid")).toBe("true");
+      expect(within(form).getByText(VCPU_ERROR)).toBeTruthy();
+      expect(effective()).toContain("Effective vCPU limit: unavailable");
+
+      await save();
+      await within(
+        screen.getByRole("region", { name: "Notifications" }),
+      ).findByText(VCPU_ERROR, {}, WAIT);
+      expect(state.saves).toHaveLength(0);
+    },
+    4 * WAIT.timeout + TEST_SETUP_MS,
   );
 
   test(
