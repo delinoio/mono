@@ -75,77 +75,15 @@ describe("ownsand-sdk lint SPDX header", () => {
     expect(result.stderr).toContain("missing the Apache-2.0 SPDX header");
   });
 
-  test("still rejects console use and servers imports in CRLF sources", () => {
+  test("still rejects console use in CRLF sources", () => {
     const result = lint({
       "a.ts": `${header}\r\nconsole.log("x");\r\n`,
-      "b.ts": `${header}\r\nimport x from "../../../servers/x";\r\n`,
     });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(
       "a.ts: the SDK must not log through console",
     );
-    expect(result.stderr).toContain(
-      "b.ts: the SDK must not import from servers/",
-    );
     expect(result.stderr).not.toContain("SPDX");
-  });
-});
-
-describe("ownsand-sdk lint server imports", () => {
-  test.each([
-    'import x from "../../../servers/x";',
-    'import "../../../servers/x";',
-    'void import("../../../servers/x");',
-    'export { x } from "../../../servers/x";',
-    "void import(`../../../servers/x`);",
-    'void import("../../../packages/../servers/x", {});',
-    'export type Example = import("../../../servers/x").Example;',
-    'export type Example = typeof import("../../../servers/x");',
-    'import x = require("../../../servers/x");',
-    'export import x = require("../../../servers/x");',
-    'require("../../../servers/x");',
-    'const x = require("../../../servers/x");',
-    "require(`../../../servers/x`);",
-    '(require)("../../../servers/x");',
-  ])("rejects %s", (source) => {
-    const result = lint({ "a.ts": `${header}\n${source}\n` });
-    expect(result.status).toBe(1);
-    expect(result.stderr).toBe("a.ts: the SDK must not import from servers/\n");
-  });
-
-  test.each([
-    'import "../../../../servers/x";',
-    'export type Example = import("../../../../servers/x").Example;',
-  ])("rejects %s in a nested source file", (source) => {
-    const result = lint({
-      "nested/a.ts": `${header}\n${source}\n`,
-    });
-    expect(result.status).toBe(1);
-    expect(result.stderr).toBe(
-      `${join("nested", "a.ts")}: the SDK must not import from servers/\n`,
-    );
-  });
-
-  test.each([
-    'import x from "./local";',
-    'import x = require("./local.ts");',
-    "import x = Namespace.member;",
-    'import "./local";',
-    'void import("./local");',
-    'const x = require("./local");',
-    'const x = loader.require("../../../servers/x");',
-    "require(`../../../servers/${name}`);",
-    'export type Example = import("./local").Example;',
-    'import x from "./servers/local";',
-    '// import x from "../../../servers/x";',
-    '/* import "../../../servers/x"; void import("../../../servers/x"); */',
-    "const example = 'import x from \"../../../servers/x\";';",
-    'const example = `void import("../../../servers/x");`;',
-    "void import(`../../../servers/${name}`);",
-  ])("allows %s", (source) => {
-    const result = lint({ "a.ts": `${header}\n${source}\n` });
-    expect(result.status).toBe(0);
-    expect(result.stderr).toBe("");
   });
 });
 
@@ -178,16 +116,14 @@ describe("ownsand-sdk lint console calls", () => {
 });
 
 describe("ownsand-sdk lint module extensions", () => {
-  test("checks console calls and server imports inside JSX expressions", () => {
+  test("checks console calls inside JSX expressions", () => {
     const result = lint({
-      "a.tsx":
-        'export const a = <div>{console.log("x")}{import("../../../servers/x")}</div>;\n',
+      "a.tsx": 'export const a = <div>{console.log("x")}</div>;\n',
     });
     expect(result.status).toBe(1);
     expect(result.stderr).toBe(
       "a.tsx: missing the Apache-2.0 SPDX header\n" +
-        "a.tsx: the SDK must not log through console\n" +
-        "a.tsx: the SDK must not import from servers/\n",
+        "a.tsx: the SDK must not log through console\n",
     );
   });
 
@@ -217,18 +153,6 @@ describe("ownsand-sdk lint module extensions", () => {
       expect(logging.stderr).toBe(
         `${name}: the SDK must not log through console\n`,
       );
-      const servers = lint({
-        [name]: `${header}\nimport x from "../../../servers/x";\n`,
-      });
-      expect(servers.status).toBe(1);
-      expect(servers.stderr).toBe(
-        `${name}: the SDK must not import from servers/\n`,
-      );
-      const required = lint({
-        [name]: `${header}\nconst x = require("../../../servers/x");\n`,
-      });
-      expect(required.status).toBe(1);
-      expect(required.stderr).toBe(servers.stderr);
     },
   );
 

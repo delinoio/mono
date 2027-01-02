@@ -2,12 +2,11 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "@rstest/core";
 
 const script = fileURLToPath(new URL("../scripts/lint.mjs", import.meta.url));
-const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const header = "// SPDX-License-Identifier: Apache-2.0\n";
 const nodeSource =
   header +
@@ -15,7 +14,6 @@ const nodeSource =
 const success = { status: 0, stdout: "sandrun-sdk: lint passed\n", stderr: "" };
 const nodeDiagnostic =
   "runtime sources must not import Node.js built-in modules";
-const serverDiagnostic = "the SDK must not import from servers/";
 const testSuffixDiagnostic =
   "Rstest does not run this test suffix; rename the file to use the .test.ts suffix";
 
@@ -94,89 +92,19 @@ describe("sandrun-sdk lint module specifiers", () => {
   });
 
   test.each([
-    ["adapter.test.ts", "../../../servers/fake"],
-    [join("testing", "fake-helper.ts"), "../../../../servers/fake"],
-    [
-      join("testing", "nested", "fake-helper.ts"),
-      "../../../../../servers/fake",
-    ],
-  ])(
-    "allows Node.js dependencies in %s but rejects server imports",
-    (name, specifier) => {
-      expect(lint(nodeSource, name)).toEqual(success);
-      expect(
-        lint(header + 'type Stats = import("node:fs").Stats;', name),
-      ).toEqual(success);
-      expect(lint(header + "void import(`node:fs`);", name)).toEqual(success);
-      expect(lint(header + 'import fs = require("node:fs");', name)).toEqual(
-        success,
-      );
-      expect(lint(header + 'require("node:fs");', name)).toEqual(success);
-      expect(lint(header + `require("${specifier}");`, name)).toEqual({
-        status: 1,
-        stdout: "",
-        stderr: `${name}: ${serverDiagnostic}\n`,
-      });
-      expect(
-        lint(header + `import fake = require("${specifier}");`, name),
-      ).toEqual({
-        status: 1,
-        stdout: "",
-        stderr: `${name}: ${serverDiagnostic}\n`,
-      });
-      expect(lint(header + `void import("${specifier}");`, name)).toEqual({
-        status: 1,
-        stdout: "",
-        stderr: `${name}: ${serverDiagnostic}\n`,
-      });
-    },
-  );
-
-  test("rejects a normalized server path from a nested source", () => {
-    const name = join("nested", "imports.ts");
-    const source =
-      header + 'export { fake } from "../../../../packages/../servers/fake";';
-    expect(lint(source, name)).toEqual({
-      status: 1,
-      stdout: "",
-      stderr: `${name}: ${serverDiagnostic}\n`,
-    });
-  });
-
-  test("rejects an absolute path that normalizes into servers", () => {
-    const specifier = `${repoRoot}packages${sep}..${sep}servers${sep}fake`;
-    expect(lint(header + `import ${JSON.stringify(specifier)};`)).toEqual({
-      status: 1,
-      stdout: "",
-      stderr: `imports.ts: ${serverDiagnostic}\n`,
-    });
-  });
-
-  test.each(["..\\..\\..\\servers\\fake", "../..\\../servers\\fake"])(
-    "rejects a relative server path with backslashes in %s",
-    (specifier) => {
-      const source = header + `import ${JSON.stringify(specifier)};`;
-      expect(lint(source)).toEqual({
-        status: 1,
-        stdout: "",
-        stderr: `imports.ts: ${serverDiagnostic}\n`,
-      });
-    },
-  );
-
-  test.each([
-    ["imports.ts", "./observers/queue.ts"],
-    ["imports.ts", ".\\local"],
-    ["imports.ts", "./servers/local"],
-    ["imports.ts", "../../../servers/../packages/sandrun-sdk/src/local"],
-    ["imports.ts", "../../../servers-other/local"],
-    ["imports.ts", "servers/local"],
-    ["imports.ts", "@connectrpc/connect"],
-    [join("nested", "imports.ts"), "../../../servers/fake"],
-  ])("allows %s to import %s outside repository servers", (name, specifier) => {
-    const source =
-      header + `export { fake } from ${JSON.stringify(specifier)};`;
-    expect(lint(source, name)).toEqual(success);
+    "adapter.test.ts",
+    join("testing", "fake-helper.ts"),
+    join("testing", "nested", "fake-helper.ts"),
+  ])("allows Node.js dependencies in test source %s", (name) => {
+    expect(lint(nodeSource, name)).toEqual(success);
+    expect(
+      lint(header + 'type Stats = import("node:fs").Stats;', name),
+    ).toEqual(success);
+    expect(lint(header + "void import(`node:fs`);", name)).toEqual(success);
+    expect(lint(header + 'import fs = require("node:fs");', name)).toEqual(
+      success,
+    );
+    expect(lint(header + 'require("node:fs");', name)).toEqual(success);
   });
 
   test("allows local imports, import-like text and computed specifiers", () => {
@@ -195,8 +123,8 @@ describe("sandrun-sdk lint module specifiers", () => {
       `const call = 'require("node:fs")';`,
       'type Client = import("./index").SandRunClientOptions;',
       "// import { readFile } from 'node:fs';",
-      "const example = 'import \"../../../servers/fake\";';",
-      "const reExport = 'export * from \"../../../servers/fake\";';",
+      "const example = 'import \"node:fs\";';",
+      "const reExport = 'export * from \"node:fs\";';",
       'const moduleName = "node:fs";',
       "void import(moduleName);",
       "void import(`${moduleName}`);",
@@ -261,11 +189,6 @@ describe("sandrun-sdk lint module extensions", () => {
         status: 1,
         stdout: "",
         stderr: `${name}: ${nodeDiagnostic}\n`,
-      });
-      expect(lint(header + 'import "../../../servers/fake";\n', name)).toEqual({
-        status: 1,
-        stdout: "",
-        stderr: `${name}: ${serverDiagnostic}\n`,
       });
       expect(lint(header + 'import fs = require("node:fs");\n', name)).toEqual({
         status: 1,

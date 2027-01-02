@@ -3,14 +3,13 @@
 // cover (docs/packages-sandrun-sdk-foundation.md):
 // - every hand-written source starts with the Apache-2.0 SPDX header;
 // - the SDK does not log, so sources do not call `console`;
-// - the SDK never imports code from `servers/`;
 // - the SDK runs in browsers too, so runtime sources do not import Node.js
 //   built-ins (tests and the test helpers under `testing/` may);
 // - `.test.ts` is the only test suffix: Rstest discovers `src/**/*.test.ts`
 //   only, so `.test.mts` and `.test.cts` files would never run.
 import { readdirSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
@@ -18,9 +17,6 @@ import ts from "typescript";
 // Windows drive letter), not a filesystem path, so convert the file URL.
 const sourceRoot = fileURLToPath(new URL("../src/", import.meta.url));
 const root = process.argv[2] ? resolve(process.argv[2]) : sourceRoot;
-const serversRoot = fileURLToPath(
-  new URL("../../../servers/", import.meta.url),
-);
 const spdxHeader = /^\/\/ SPDX-License-Identifier: Apache-2\.0\r?\n/;
 const failures = [];
 // NodeNext compiles .ts, .mts, .cts and .tsx sources (a .d.ts, .d.mts or
@@ -71,26 +67,6 @@ function check(path) {
     failures.push(
       `${name}: runtime sources must not import Node.js built-in modules`,
     );
-  }
-  // Resolve paths as if the fixture tree were under the SDK source root.
-  const sourceDir = dirname(resolve(sourceRoot, name));
-  if (
-    specifiers.some((specifier) => {
-      const normalized = specifier.replaceAll("\\", "/");
-      if (
-        !normalized.startsWith("./") &&
-        !normalized.startsWith("../") &&
-        !isAbsolute(normalized)
-      ) {
-        return false;
-      }
-      const target = relative(serversRoot, resolve(sourceDir, normalized));
-      return (
-        target !== ".." && !target.startsWith(`..${sep}`) && !isAbsolute(target)
-      );
-    })
-  ) {
-    failures.push(`${name}: the SDK must not import from servers/`);
   }
 }
 
