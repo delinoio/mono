@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+import { create } from "@bufbuild/protobuf";
 import { type Timestamp, timestampDate } from "@bufbuild/protobuf/wkt";
-import { Code, ConnectError } from "@connectrpc/connect";
+import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import {
   createConnectQueryKey,
   createQueryOptions,
@@ -9,6 +10,7 @@ import {
   useTransport,
 } from "@connectrpc/connect-query";
 import {
+  type QueryClient,
   skipToken,
   useQuery as useReactQuery,
   useQueryClient,
@@ -23,6 +25,7 @@ import {
   type BillingMeterUsage,
   BillingPhase,
   type GetBillingStatusResponse,
+  GetBillingStatusResponseSchema,
   type ListLinkableBillingAccountsResponse,
   BillingService,
 } from "@delino/ownsand-protos/v1/billing_pb";
@@ -152,6 +155,38 @@ function hasUsableBillingStatus(
     { data: GetBillingStatusResponse | undefined; error: unknown } | undefined,
 ): boolean {
   return status?.data?.billing !== undefined && !isTerminalError(status.error);
+}
+
+/**
+ * Writes the billing status that a confirmed link or unlink response returned
+ * into the cached status before the background read starts. A response without
+ * a billing association confirms neither state, so the cached status is
+ * dropped until a readback succeeds. Without this, a failed status refresh
+ * keeps the state from before the change and shows the contradictory action
+ * and badge.
+ */
+function applyConfirmedBillingStatus(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+  status: GetBillingStatusResponse | undefined,
+) {
+  const queryKey = createConnectQueryKey({
+    schema: BillingService.method.getBillingStatus,
+    input: { organizationId },
+    transport,
+    cardinality: "finite",
+  });
+  if (status !== undefined) {
+    queryClient.setQueryData<GetBillingStatusResponse>(queryKey, status);
+    return;
+  }
+  // `setQueryData` ignores undefined data, so clear the existing query state
+  // directly. The following invalidation still refetches the active query.
+  queryClient
+    .getQueryCache()
+    .find<GetBillingStatusResponse>({ queryKey, exact: true })
+    ?.setState({ data: undefined });
 }
 
 /**
@@ -305,7 +340,20 @@ export function BillingSection() {
     }
   };
   const unlink = useMutation(BillingService.method.unlinkBillingAccount, {
-    onSuccess: () => invalidateServices(queryClient, BillingService),
+    onSuccess: (response) => {
+      applyConfirmedBillingStatus(
+        queryClient,
+        transport,
+        organizationId,
+        response.billing === undefined
+          ? undefined
+          : create(GetBillingStatusResponseSchema, {
+              billing: response.billing,
+              billingAccountId: undefined,
+            }),
+      );
+      return invalidateServices(queryClient, BillingService);
+    },
     onError: (error) => {
       if (error.code === Code.FailedPrecondition) {
         return invalidateServices(queryClient, BillingService);
@@ -609,7 +657,20 @@ function LinkBillingDialog({
     open ? accountsInput : skipToken,
   );
   const link = useMutation(BillingService.method.linkBillingAccount, {
-    onSuccess: (_response, { organizationId }) => {
+    onSuccess: (response, { billingAccountId }) => {
+      applyConfirmedBillingStatus(
+        queryClient,
+        transport,
+        organizationId,
+        response.billing === undefined
+          ? undefined
+          : create(GetBillingStatusResponseSchema, {
+              billing: response.billing,
+              billingAccountId: response.billing.linked
+                ? billingAccountId
+                : undefined,
+            }),
+      );
       void queryClient.invalidateQueries({
         queryKey: createConnectQueryKey({
           schema: SandboxService.method.getSandbox,
