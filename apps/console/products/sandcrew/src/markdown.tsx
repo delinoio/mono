@@ -42,14 +42,17 @@ interface MdastNode {
 }
 
 /**
- * Replaces each footnote identifier with a decimal token before the Markdown
- * processor builds IDs from it.
+ * Replaces each footnote identifier with a token derived only from its label
+ * before the Markdown processor builds IDs from it.
  *
  * `mdast-util-to-hast` URI-normalizes the label in the `fn-` and `fnref-`
  * IDs, so distinct labels such as `a"b` and `a%22b` get the same ID. It also
  * adds `-<n>` to repeated references, which a label that ends in `-<n>` can
- * repeat. Distinct integers avoid both collisions. Identifiers that differ
- * only in letter case share a token, as the processor matches them that way.
+ * repeat. Hexadecimal UTF-16 code units avoid both collisions, and deriving
+ * the token from the label keeps the IDs of existing footnotes unchanged when
+ * a streamed update adds the definition of a previously unresolved label.
+ * Identifiers that differ only in letter case share a token, as the processor
+ * matches them that way.
  *
  * Workaround scope: this only compensates for the ID scheme of
  * `mdast-util-to-hast`. Remove it when that package makes the IDs unique.
@@ -64,8 +67,14 @@ function remarkUniqueFootnoteIdentifiers() {
         node.identifier !== undefined
       ) {
         const key = node.identifier.toUpperCase();
-        const token = tokens.get(key) ?? String(tokens.size + 1);
-        tokens.set(key, token);
+        let token = tokens.get(key);
+        if (token === undefined) {
+          token = "";
+          for (let index = 0; index < key.length; index += 1) {
+            token += key.charCodeAt(index).toString(16).padStart(4, "0");
+          }
+          tokens.set(key, token);
+        }
         node.identifier = token;
       }
       for (const child of node.children ?? []) {

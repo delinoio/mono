@@ -221,6 +221,30 @@ describe("Markdown", () => {
     expect(container.textContent).toContain("unresolved[^missing]");
   });
 
+  test("keeps a footnote target when an earlier definition streams in", () => {
+    const first =
+      "First[^one] and second[^two].\n\n[^two]: Second explanation.";
+    const { container, rerender } = render(<Markdown text={first} />);
+    const target = container
+      .querySelector("a[data-footnote-ref]")
+      ?.getAttribute("href");
+    expect(target).toMatch(/^#/);
+    expect(container.querySelector(target!)?.textContent).toContain(
+      "Second explanation.",
+    );
+    rerender(
+      <Markdown
+        text={`${first}\n\nPlain text.\n\n[^one]: First explanation.`}
+      />,
+    );
+    expect(container.querySelector(target!)?.textContent).toContain(
+      "Second explanation.",
+    );
+    const references = [...container.querySelectorAll("a[data-footnote-ref]")];
+    expect(references).toHaveLength(2);
+    expect(references[1]?.getAttribute("href")).toBe(target);
+  });
+
   test("does not render raw HTML", () => {
     const { container } = render(
       <Markdown
