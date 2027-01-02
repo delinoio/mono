@@ -1870,6 +1870,70 @@ describe.each([
     path: "api-keys",
     method: "ListApiKeys",
     list: "API keys",
+    notShown: "Some API keys are not shown yet.",
+    options: { extraApiKeys: EXTRA_ROWS },
+  },
+  {
+    path: "enrollment-tokens",
+    method: "ListEnrollmentTokens",
+    list: "Enrollment tokens",
+    notShown: "Some enrollment tokens are not shown yet.",
+    options: { extraEnrollmentTokens: EXTRA_ROWS },
+  },
+])("$list incomplete-list alert", (fixture) => {
+  test(
+    "includes the incomplete-list warning in the alert and on Try again after an internal continuation error",
+    async () => {
+      const { transport, calls } = holdingTransport(
+        [fixture.method],
+        () => true,
+        createMockTransport(fixture.options),
+      );
+      renderConsole(`/orgs/${MOCK_IDS.acme}/${fixture.path}`, { transport });
+      await waitFor(() => expect(calls[fixture.method]).toHaveLength(1), WAIT);
+      await act(async () => calls[fixture.method]![0]!.settle());
+      await waitFor(() => expect(calls[fixture.method]).toHaveLength(2), WAIT);
+      await act(async () =>
+        calls[fixture.method]![1]!.settle(
+          new ConnectError("the page failed", Code.Internal),
+        ),
+      );
+
+      const warning = await screen.findByText(fixture.notShown, {}, WAIT);
+      const alert = warning.closest<HTMLElement>('[role="alert"]');
+      expect(alert).toBeTruthy();
+      expect(alert!.textContent).toContain("Something went wrong. Try again.");
+      const retry = within(alert!).getByRole("button", {
+        name: "Try again",
+      });
+      const describedBy = retry.getAttribute("aria-describedby");
+      expect(describedBy).toBeTruthy();
+      const description = document.getElementById(describedBy!);
+      expect(description?.textContent).toBe(fixture.notShown);
+      expect(alert!.contains(description)).toBe(true);
+      expect(itemsOf(fixture.list)).toHaveLength(FIRST_PAGE_ROWS);
+
+      await act(async () => {
+        fireEvent.click(retry);
+      });
+      await waitFor(() => expect(calls[fixture.method]).toHaveLength(3), WAIT);
+      await act(async () => calls[fixture.method]![2]!.settle());
+      await waitForRows(fixture.list, ALL_ROWS);
+      await waitFor(
+        () => expect(screen.queryByText(fixture.notShown)).toBeNull(),
+        WAIT,
+      );
+      expect(screen.queryByText("Something went wrong. Try again.")).toBeNull();
+    },
+    LONG_LIST_TEST_TIMEOUT_MS,
+  );
+});
+
+describe.each([
+  {
+    path: "api-keys",
+    method: "ListApiKeys",
+    list: "API keys",
     noun: "API keys",
     create: "Create API key",
     options: { extraApiKeys: EXTRA_ROWS },

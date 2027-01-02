@@ -30,7 +30,7 @@ import {
   type ListApiKeysResponse,
 } from "@delino/sandrun-protos/v1/api_key_pb";
 import { ApiKeyState } from "@delino/sandrun-protos/v1/common_pb";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { PAGE_SIZE, refreshAuditEventsAfterWrite } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -147,6 +147,34 @@ function loadedApiKeys(data: InfiniteData<ListApiKeysResponse> | undefined) {
     (page) => page.apiKeys,
     (key) => key.apiKeyId,
   );
+}
+
+/**
+ * Finds the mounted Revoke action to focus after the action of `revokedKeyId`
+ * disappears. Search the next revocable keys in the order the visible list had
+ * when the confirmation opened, wrapping to the closest earlier keys when none
+ * follows, so focus stays in the list while any Revoke action remains.
+ */
+function nextRevokeAction(
+  order: readonly string[],
+  revokedKeyId: string | undefined,
+): HTMLElement | undefined {
+  if (revokedKeyId === undefined) return undefined;
+  const index = order.indexOf(revokedKeyId);
+  if (index === -1) return undefined;
+  const actions = Array.from(
+    document.querySelectorAll<HTMLElement>("[data-revoke-key-id]"),
+  );
+  for (const keyId of [
+    ...order.slice(index + 1),
+    ...order.slice(0, index).reverse(),
+  ]) {
+    const action = actions.find(
+      (element) => element.dataset.revokeKeyId === keyId,
+    );
+    if (action !== undefined) return action;
+  }
+  return undefined;
 }
 
 /**
@@ -325,6 +353,9 @@ export function ApiKeysPage() {
   const [nameError, setNameError] = useState<MessageKey>();
   const [secret, setSecret] = useState<string>();
   const [filter, setFilter] = useState<ApiKeyFilter>(ApiKeyFilter.All);
+  const revokeOpenerRef = useRef<HTMLElement | null>(null);
+  const revokeTargetRef = useRef<string | undefined>(undefined);
+  const revokeOrderRef = useRef<readonly string[]>([]);
   const keys = loadedApiKeys(usableQueryData(list));
   const now = useExpiryClock(
     keys.flatMap((k) =>
@@ -459,7 +490,15 @@ export function ApiKeysPage() {
                             })}
                             variant={ButtonVariant.Danger}
                             size={ButtonSize.Small}
-                            onClick={() => setRevokingId(k.apiKeyId)}
+                            data-revoke-key-id={k.apiKeyId}
+                            onClick={(event) => {
+                              revokeOpenerRef.current = event.currentTarget;
+                              revokeTargetRef.current = k.apiKeyId;
+                              revokeOrderRef.current = visibleKeys
+                                .filter((key) => isRevocableKey(key, now))
+                                .map((key) => key.apiKeyId);
+                              setRevokingId(k.apiKeyId);
+                            }}
                           >
                             {t("apiKeys.revoke")}
                           </Button>
@@ -579,6 +618,21 @@ export function ApiKeysPage() {
         description={t("apiKeys.revokeDialog.description")}
         confirmLabel={t("apiKeys.revokeDialog.confirm")}
         confirmDisabled={revokePending}
+        finalFocus={() => {
+          const opener = revokeOpenerRef.current;
+          if (opener?.isConnected) return opener;
+          const nextAction = nextRevokeAction(
+            revokeOrderRef.current,
+            revokeTargetRef.current,
+          );
+          if (nextAction !== undefined) {
+            nextAction.scrollIntoView?.({ block: "nearest" });
+            return nextAction;
+          }
+          const heading = document.querySelector<HTMLElement>("main h1");
+          heading?.scrollIntoView?.({ block: "nearest" });
+          return heading ?? undefined;
+        }}
         onConfirm={async () => {
           if (
             revokeInput === undefined ||

@@ -385,28 +385,31 @@ export function AccountsPage({
     providers: Values[];
     presets: Preset[];
     errors: unknown[];
+    catalogLoaded: boolean;
   }>();
   const [editing, setEditing] = useState<string>();
-  // `pool` is set only for the missing-pool notice, which a refresh can clear.
-  const [editError, setEditError] = useState<{
+  // `pool` marks the missing-pool notice, which a refresh can clear.
+  // `catalog` marks the notice that Reconnect needs the service catalog.
+  const [notice, setNotice] = useState<{
     message: string;
     pool?: string;
+    catalog?: boolean;
   }>();
   // The dialog always submits to the workspace on the screen. A late answer
   // must not open the pool of a workspace that the person has left, or replace
   // a form that opened in the meantime.
   const pendingEdit = useRef<AbortController>(undefined);
-  const editAlert = useRef<HTMLParagraphElement>(null);
+  const noticeAlert = useRef<HTMLParagraphElement>(null);
   useEffect(() => () => pendingEdit.current?.abort(), []);
   // The accounts can push the notice far above the activated Edit pool button.
   // Focus and reveal it so the person sees why no editor opened.
   useLayoutEffect(() => {
-    if (!editError) return;
-    const target = editAlert.current;
+    if (!notice) return;
+    const target = noticeAlert.current;
     if (!target) return;
     target.focus({ preventScroll: true });
     target.scrollIntoView?.({ block: "nearest" });
-  }, [editError]);
+  }, [notice]);
   function show(view: DialogView) {
     pendingEdit.current?.abort();
     open(view);
@@ -421,16 +424,26 @@ export function AccountsPage({
       ),
     ).then((results) => {
       if (signal.aborted) return;
-      const [providers, presets] = results.map((result) =>
-        result.status === "fulfilled" ? result.value.data : [],
-      );
-      setServices({
-        providers: asArray<Values>(providers),
-        presets: asArray<Preset>(presets),
+      const [providers, catalog] = results;
+      if (catalog.status === "fulfilled")
+        setNotice((current) => (current?.catalog ? undefined : current));
+      // A failed refresh keeps the last answered list so a known subscription
+      // service still reconnects through its catalog preset.
+      setServices((previous) => ({
+        providers:
+          providers.status === "fulfilled"
+            ? asArray<Values>(providers.value.data)
+            : (previous?.providers ?? []),
+        presets:
+          catalog.status === "fulfilled"
+            ? asArray<Preset>(catalog.value.data)
+            : (previous?.presets ?? []),
         errors: results.flatMap((result) =>
           result.status === "rejected" ? [result.reason] : [],
         ),
-      });
+        catalogLoaded:
+          catalog.status === "fulfilled" || (previous?.catalogLoaded ?? false),
+      }));
     });
     void execute(session, "pool.list", {}, signal).then(
       (result) => {
@@ -439,7 +452,7 @@ export function AccountsPage({
         setPoolList({ rows, errors: [] });
         // A refresh that lists the pool again makes the missing-pool notice
         // stale, because Edit pool can open the pool now.
-        setEditError((current) => {
+        setNotice((current) => {
           if (!current?.pool) return current;
           const { pool } = current;
           return rows.some(
@@ -512,7 +525,16 @@ export function AccountsPage({
 
   function reconnect(account: Account) {
     const preset = presetOf(account);
-    if (!preset)
+    if (!preset) {
+      if (!services?.catalogLoaded) {
+        // Without an answered catalog, the service kind is unknown. Ask for a
+        // retry instead of offering a provider key to a subscription account.
+        setNotice({
+          message: t("accounts.someDetailsCouldNotBe"),
+          catalog: true,
+        });
+        return;
+      }
       // `account.connect` knows only catalog services.
       return show({
         action: "credential.set",
@@ -522,6 +544,7 @@ export function AccountsPage({
         },
         initial: { OwnAccount: "true" },
       });
+    }
     show({
       action: "account.connect",
       initial: {
@@ -541,7 +564,7 @@ export function AccountsPage({
     pendingEdit.current = controller;
     const { signal } = controller;
     setEditing(name);
-    setEditError(undefined);
+    setNotice(undefined);
     try {
       const result = await execute(session, "pool.list", {}, signal);
       if (signal.aborted) return;
@@ -558,12 +581,12 @@ export function AccountsPage({
           },
         });
       else
-        setEditError({
+        setNotice({
           message: t("accounts.thisPoolNoLongerExists"),
           pool: name,
         });
     } catch (error) {
-      if (!signal.aborted) setEditError({ message: friendly(error) });
+      if (!signal.aborted) setNotice({ message: friendly(error) });
     } finally {
       if (pendingEdit.current === controller) {
         pendingEdit.current = undefined;
@@ -618,9 +641,9 @@ export function AccountsPage({
         )}
       </div>
 
-      {editError && (
-        <p ref={editAlert} className="notice" role="alert" tabIndex={-1}>
-          {editError.message}
+      {notice && (
+        <p ref={noticeAlert} className="notice" role="alert" tabIndex={-1}>
+          {notice.message}
         </p>
       )}
       {partialFailure && (
