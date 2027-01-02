@@ -1116,6 +1116,144 @@ describe("new-session form", () => {
     ).toEqual(expect.objectContaining({ modeId: "", configOptions: [] }));
   });
 
+  test("disables advertised mode and model choices with empty IDs", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (isMessage(response.message, ListRunnerProfilesResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListRunnerProfilesResponseSchema, {
+              profiles: [
+                create(RunnerProfileSchema, {
+                  runnerProfileId: MOCK_IDS.linuxProfile,
+                  name: "Linux 4 vCPU",
+                  guestOs: GuestOs.LINUX,
+                  vcpuCount: 4,
+                  memoryMib: 8192n,
+                  diskGib: 64n,
+                  allowed: true,
+                  selectable: true,
+                }),
+              ],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, ListVendorCredentialsResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListVendorCredentialsResponseSchema, {
+              credentials: [
+                create(VendorCredentialSchema, {
+                  vendorCredentialId: "credential-1",
+                  scope: CredentialScope.ORGANIZATION,
+                  vendor: AgentVendor.CLAUDE_CODE,
+                  kind: VendorCredentialKind.API_KEY,
+                }),
+              ],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, ListSessionSecretsResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListSessionSecretsResponseSchema, {
+              secrets: [],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, GetAgentOptionsResponseSchema)) {
+          return {
+            ...response,
+            message: create(GetAgentOptionsResponseSchema, {
+              availableModes: [
+                create(SessionModeSchema, {
+                  modeId: "plan",
+                  name: "Plan",
+                }),
+                create(SessionModeSchema, {
+                  modeId: "",
+                  name: "Empty mode",
+                }),
+              ],
+              configOptions: [
+                create(ConfigOptionSchema, {
+                  configOptionId: "model",
+                  name: "Model",
+                  category: ConfigOptionCategory.MODEL,
+                  values: [
+                    create(ConfigOptionValueSchema, {
+                      valueId: "opus",
+                      name: "Opus",
+                    }),
+                    create(ConfigOptionValueSchema, {
+                      valueId: "",
+                      name: "Empty model",
+                    }),
+                  ],
+                }),
+              ],
+            }),
+          } as never;
+        }
+        return response;
+      },
+    });
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Run the plan",
+    );
+    const start = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Start session",
+    });
+    await waitFor(() => expect(start.disabled).toBe(false));
+
+    const mode = await screen.findByRole("combobox", { name: "Mode" });
+    const model = screen.getByRole("combobox", { name: "Model" });
+    await choose(mode, "Plan");
+    await choose(model, "Opus");
+
+    await click(mode);
+    const emptyMode = screen.getByRole("option", { name: "Empty mode" });
+    expect(emptyMode.getAttribute("aria-disabled")).toBe("true");
+    await click(emptyMode);
+    expect(mode.textContent).toBe("Plan");
+    if (screen.queryAllByRole("option").length > 0) await click(mode);
+
+    await click(model);
+    const emptyModel = screen.getByRole("option", { name: "Empty model" });
+    expect(emptyModel.getAttribute("aria-disabled")).toBe("true");
+    await click(emptyModel);
+    expect(model.textContent).toBe("Opus");
+    if (screen.queryAllByRole("option").length > 0) await click(model);
+
+    await click(start);
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.method === "CreateSession"),
+      ).toHaveLength(1),
+    );
+    expect(
+      calls.find((call) => call.method === "CreateSession")!.input,
+    ).toEqual(
+      expect.objectContaining({
+        modeId: "plan",
+        configOptions: [
+          expect.objectContaining({
+            configOptionId: "model",
+            valueId: "opus",
+          }),
+        ],
+      }),
+    );
+  });
+
   test("names model pickers when the agent sends empty field names", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const { transport, calls } = recording({
