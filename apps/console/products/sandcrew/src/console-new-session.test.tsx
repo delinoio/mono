@@ -2281,6 +2281,139 @@ describe("new-session draft", () => {
       calls.find((call) => call.method === "CreateSession")!.input,
     ).toEqual(expect.objectContaining({ modeId: "", configOptions: [] }));
   });
+
+  test("applies agent defaults after a restored draft fails its options check", async () => {
+    const optionsResponse = () =>
+      create(GetAgentOptionsResponseSchema, {
+        availableModes: [
+          create(SessionModeSchema, {
+            modeId: "plan",
+            name: "Plan",
+            description: "Plan the work",
+          }),
+        ],
+        configOptions: [
+          create(ConfigOptionSchema, {
+            configOptionId: "model",
+            name: "Model",
+            category: ConfigOptionCategory.MODEL,
+            values: [
+              create(ConfigOptionValueSchema, {
+                valueId: "large",
+                name: "Large",
+              }),
+            ],
+          }),
+        ],
+      });
+    const makeTransport = () => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      let failOptions = false;
+      const { transport, calls } = recording({
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name === "ListSessionSecrets") {
+            return {
+              ...(await base.unary(method, ...rest)),
+              message: create(ListSessionSecretsResponseSchema, {
+                secrets: [],
+              }),
+            } as never;
+          }
+          if (method.name === "GetAgentOptions") {
+            if (failOptions) {
+              throw new ConnectError(
+                "agent options unavailable",
+                Code.Internal,
+              );
+            }
+            return {
+              ...(await base.unary(method, ...rest)),
+              message: optionsResponse(),
+            } as never;
+          }
+          return base.unary(method, ...rest);
+        },
+      });
+      return {
+        transport,
+        calls,
+        fail: () => {
+          failOptions = true;
+        },
+      };
+    };
+    const creationInput = (calls: { method: string; input: unknown }[]) => {
+      const call = calls.find((call) => call.method === "CreateSession");
+      expect(call).toBeDefined();
+      return call!.input as {
+        firstMessage: string;
+        modeId: string;
+        configOptions: unknown[];
+      };
+    };
+
+    let now = 1_700_000_000_000;
+    using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
+    const restored = makeTransport();
+    renderConsole(newSessionPath, {
+      transport: restored.transport,
+      queryClient: createQueryClient(),
+    });
+    await type(await messageField(), "Build");
+    await choose(await screen.findByRole("combobox", { name: "Mode" }), "Plan");
+    await choose(screen.getByRole("combobox", { name: "Model" }), "Large");
+    await click(
+      await screen.findByRole("link", { name: "Add one in your settings" }),
+    );
+    now += QUERY_STALE_TIME_MS + 1;
+    restored.fail();
+    await back();
+    await screen.findByText(/Could not load agent options/);
+    await screen.findByRole("button", { name: "Try again" });
+    await waitFor(() => expect(startButton().disabled).toBe(false));
+    await click(startButton());
+    await waitFor(() =>
+      expect(
+        restored.calls.filter((call) => call.method === "CreateSession"),
+      ).toHaveLength(1),
+    );
+    const restoredInput = creationInput(restored.calls);
+
+    cleanup();
+    const fresh = makeTransport();
+    fresh.fail();
+    renderConsole(newSessionPath, {
+      transport: fresh.transport,
+      queryClient: createQueryClient(),
+    });
+    await type(await messageField(), "Build");
+    await screen.findByText(/Could not load agent options/);
+    await screen.findByRole("button", { name: "Try again" });
+    await waitFor(() => expect(startButton().disabled).toBe(false));
+    await click(startButton());
+    await waitFor(() =>
+      expect(
+        fresh.calls.filter((call) => call.method === "CreateSession"),
+      ).toHaveLength(1),
+    );
+    const freshInput = creationInput(fresh.calls);
+
+    expect(restoredInput).toEqual(
+      expect.objectContaining({
+        firstMessage: freshInput.firstMessage,
+        modeId: freshInput.modeId,
+        configOptions: freshInput.configOptions,
+      }),
+    );
+    expect(restoredInput).toEqual(
+      expect.objectContaining({
+        firstMessage: "Build",
+        modeId: "",
+        configOptions: [],
+      }),
+    );
+  });
 });
 
 describe("session creation retry identity", () => {
