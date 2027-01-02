@@ -807,6 +807,12 @@ h2[tabindex="-1"]:focus {
   gap: 16px;
 }
 
+/* An invalid label error can echo an unbroken line. Wrap it inside the field
+   so the message and the input stay inside the dialog at narrow widths. */
+.dui-text-field-error {
+  overflow-wrap: anywhere;
+}
+
 /* Agent update modes and narrow subnav tabs. A vertical control fills the
    container and its labels wrap inside the buttons, so long localized labels
    never widen the page. The horizontal control keeps its natural width. */
