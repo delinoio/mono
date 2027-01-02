@@ -799,6 +799,116 @@ describe("new-session form", () => {
     },
   );
 
+  test("keeps a typed choice of the displayed default runner profile across a refresh", async () => {
+    const alphaId = "0194c100-0000-7000-8000-0000000000a1";
+    const betaId = "0194c100-0000-7000-8000-0000000000b2";
+    const profile = (runnerProfileId: string, name: string) =>
+      create(RunnerProfileSchema, {
+        runnerProfileId,
+        name,
+        guestOs: GuestOs.LINUX,
+        vcpuCount: 4,
+        memoryMib: 8192n,
+        diskGib: 64n,
+        allowed: true,
+        selectable: true,
+      });
+    const mock = createMockTransport({ agentStepMs: 5 });
+    let reordered = false;
+    const { transport, calls } = recording({
+      ...mock,
+      async unary(method, ...rest) {
+        const response = await mock.unary(method, ...rest);
+        if (isMessage(response.message, ListRunnerProfilesResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListRunnerProfilesResponseSchema, {
+              profiles: reordered
+                ? [profile(betaId, "beta"), profile(alphaId, "alpha")]
+                : [profile(alphaId, "alpha"), profile(betaId, "beta")],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, ListVendorCredentialsResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListVendorCredentialsResponseSchema, {
+              credentials: [
+                create(VendorCredentialSchema, {
+                  vendorCredentialId: "credential-1",
+                  scope: CredentialScope.ORGANIZATION,
+                  vendor: AgentVendor.CLAUDE_CODE,
+                  kind: VendorCredentialKind.API_KEY,
+                }),
+              ],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, ListSessionSecretsResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListSessionSecretsResponseSchema, {
+              secrets: [],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, GetAgentOptionsResponseSchema)) {
+          return {
+            ...response,
+            message: create(GetAgentOptionsResponseSchema),
+          } as never;
+        }
+        return response;
+      },
+    });
+    const queryClient = testQueryClient();
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport, queryClient });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Run the task",
+    );
+    const picker = await screen.findByRole("combobox", {
+      name: "Runner profile",
+    });
+    expect(picker.textContent).toBe("alpha");
+    picker.focus();
+    expect(document.activeElement).toBe(picker);
+    await act(async () => {
+      fireEvent.keyDown(picker, { key: "a" });
+    });
+    expect(picker.textContent).toBe("alpha");
+
+    reordered = true;
+    await act(() => invalidateServices(queryClient, OrganizationService));
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.method === "ListRunnerProfiles").length,
+      ).toBeGreaterThanOrEqual(2),
+    );
+    expect(picker.textContent).toBe("alpha");
+    const start = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Start session",
+    });
+    expect(start.disabled).toBe(false);
+    await click(start);
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.method === "CreateSession"),
+      ).toHaveLength(1),
+    );
+    expect(
+      calls.find((call) => call.method === "CreateSession")!.input,
+    ).toEqual(
+      expect.objectContaining({
+        runnerProfileId: alphaId,
+        firstMessage: "Run the task",
+      }),
+    );
+  });
+
   test("announces a removed chosen runner while focus stays in the draft", async () => {
     const mock = createMockTransport({ agentStepMs: 5 });
     let hideChosen = false;

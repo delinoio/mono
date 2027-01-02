@@ -12,7 +12,13 @@ import { Checkbox } from "delino-ui/checkbox";
 import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
 import { Textarea } from "delino-ui/textarea";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { MAX_CHOICE_ID_CHARACTERS, validChoiceId } from "../agent-choice-id.ts";
 import { agentChoiceLabels, agentOptionLabel } from "../agent-choice-labels.ts";
 import { invalidateServices } from "../api.ts";
@@ -73,6 +79,11 @@ function shouldFocusFirstMessage(): boolean {
   const active = document.activeElement;
   if (active === null || active === document.body) return true;
   return active.isConnected && active.matches("main h1");
+}
+
+/** Whether a printable key starts the label in the picker's typeahead. */
+function typeaheadMatchesLabel(label: string, key: string): boolean {
+  return label.trim().toLocaleLowerCase().startsWith(key.toLocaleLowerCase());
 }
 
 /** Route `SESSION_NEW`: the new-session form. */
@@ -410,6 +421,56 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
     }
   };
 
+  // Workaround: the picker reports only value changes, so typing a printable
+  // key that selects the displayed default leaves explicitProfileId unset. The
+  // closed picker does not open its list either, so onOpenChange cannot record
+  // that choice. Record it before the picker handles the key, and let a key
+  // that selects another profile record that profile through onValueChange.
+  // Scope: the Runner profile picker. Remove it when the picker reports
+  // choosing the current value from typeahead.
+  const rememberTypedRunnerProfile = (
+    event: KeyboardEvent<HTMLFormElement>,
+  ) => {
+    if (
+      explicitProfileId !== undefined ||
+      selectedProfile === undefined ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      event.key.length !== 1 ||
+      event.key === " "
+    ) {
+      return;
+    }
+    const target = event.target;
+    if (
+      !(target instanceof HTMLElement) ||
+      target.getAttribute("role") !== "combobox" ||
+      target.getAttribute("aria-expanded") !== "false"
+    ) {
+      return;
+    }
+    const labelIds = target.getAttribute("aria-labelledby");
+    if (
+      labelIds === null ||
+      !labelIds.split(" ").some((id) => {
+        const label = document.getElementById(id);
+        return (
+          label !== null &&
+          label.querySelector("[data-runner-profile-label]") !== null
+        );
+      })
+    ) {
+      return;
+    }
+    if (!typeaheadMatchesLabel(selectedProfile.name, event.key)) return;
+    setDraft((d) =>
+      d.explicitProfileId === undefined
+        ? { ...d, explicitProfileId: selectedProfile.runnerProfileId }
+        : d,
+    );
+  };
+
   return (
     <>
       <PageHeader
@@ -431,6 +492,7 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
             <form
               className="form new-session-form"
               onSubmit={submit}
+              onKeyDownCapture={rememberTypedRunnerProfile}
               noValidate
             >
               <div
@@ -503,7 +565,11 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
                     ))}
                   </Select>
                   <Select
-                    label={t("newSession.runnerProfile")}
+                    label={
+                      <span data-runner-profile-label="">
+                        {t("newSession.runnerProfile")}
+                      </span>
+                    }
                     description={
                       selectedProfile === undefined
                         ? undefined

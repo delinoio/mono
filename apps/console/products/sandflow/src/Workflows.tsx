@@ -87,14 +87,37 @@ export function Workflows({
     pagination,
   );
   const [selected, select] = useState<Workflow>();
+  // Editors remount when the owner switches workflows. Keep each rejected
+  // revision blocked until the library supplies a newer one for that workflow.
+  const [rejectedRevisions, setRejectedRevisions] = useState(
+    () => new Map<string, number>(),
+  );
+  function reloadConflict(rejected?: {
+    workflowId?: string;
+    revision?: number;
+  }) {
+    const workflowId = rejected?.workflowId;
+    if (workflowId) {
+      // Record the rejection before starting the read. A late rejection from
+      // an older editor must not lower the revision already blocked.
+      const revision = rejected.revision ?? 0;
+      setRejectedRevisions((current) =>
+        new Map(current).set(
+          workflowId,
+          Math.max(current.get(workflowId) ?? 0, revision),
+        ),
+      );
+    }
+    return refreshSelected(workflowId);
+  }
   // A refresh can move the open workflow to a later page when another
   // workflow arrives before it. Read the following pages until the open
   // workflow is loaded again, so Edit reopens on its saved revision.
-  async function refreshSelected() {
+  async function refreshSelected(workflowId = selected?.workflowId) {
     await refresh();
-    const workflowId = selected?.workflowId;
     if (!workflowId) return;
     for (;;) {
+      if (client.getQueryState(listKey)?.status !== "success") return;
       const data =
         client.getQueryData<InfiniteData<ListWorkflowsResponse>>(listKey);
       if (
@@ -242,6 +265,28 @@ export function Workflows({
     if (active && (!selected || active.revision > selected.revision))
       select(active);
   }, [active, selected]);
+  const rejectedRevision = active && rejectedRevisions.get(active.workflowId);
+  const conflictNotRefreshed = Boolean(
+    active &&
+    rejectedRevision !== undefined &&
+    active.revision <= rejectedRevision,
+  );
+  // Resolve against the revision actually shown, whether it came from Retry,
+  // the original recovery read or another refresh of the workflow list.
+  useEffect(() => {
+    if (
+      !active ||
+      rejectedRevision === undefined ||
+      active.revision <= rejectedRevision
+    )
+      return;
+    setRejectedRevisions((current) => {
+      if (current.get(active.workflowId) !== rejectedRevision) return current;
+      const next = new Map(current);
+      next.delete(active.workflowId);
+      return next;
+    });
+  }, [active, rejectedRevision]);
   const newWorkflowShown = !active && (creating || Boolean(list.data));
   // New starts a clean draft. When the new-workflow editor holds edits, ask
   // before discarding them instead of keeping the old draft or losing it.
@@ -266,6 +311,7 @@ export function Workflows({
   // it. While the editor of a new workflow or a workflow is showing, the
   // sidebar keeps the error and its retry action.
   const failureInContent = readFailed && !active && !newWorkflowShown;
+  const failureInEdit = conflictNotRefreshed && view === View.Edit;
   useDocumentTitle(
     pageTitle(
       active ? t(view) : newWorkflowShown ? t("newWorkflow") : t("workflows"),
@@ -313,7 +359,7 @@ export function Workflows({
             <div className="dui-sidebar-group sandflow-root">
               <p className="dui-sidebar-group-label">{t("workflows")}</p>
               <div className="stack">
-                {!failureInContent && (
+                {!failureInContent && !failureInEdit && (
                   <>
                     <Problem error={list.error} />
                     {list.error && (
@@ -430,7 +476,11 @@ export function Workflows({
                       <Editor
                         initial={active}
                         saved={stored}
-                        reload={refreshSelected}
+                        reload={reloadConflict}
+                        retryUnresolvedConflict={() =>
+                          refreshSelected(active.workflowId)
+                        }
+                        conflictNotRefreshed={conflictNotRefreshed}
                         visible={visible}
                         organizationId={organizationId}
                       />
@@ -458,7 +508,7 @@ export function Workflows({
                 <Editor
                   key={newDraftRevision}
                   saved={created}
-                  reload={refreshSelected}
+                  reload={reloadConflict}
                   // Keep this editor, its draft and its messages if a later read
                   // finds a workflow. The first edit and a send both start a draft
                   // that only the owner may replace.

@@ -32,6 +32,13 @@ interface FormProps {
 
 const maxPoolMembers = 64;
 const maxPoolTier = 100;
+const maxNameBytes = 512;
+
+/** The gateway counts the UTF-8 bytes of a trimmed account or pool name. */
+function fitsNameBytes(text: string): boolean {
+  return new TextEncoder().encode(text).length <= maxNameBytes;
+}
+
 // The gateway accepts a billing cycle start only in these years.
 const minRenewalDate = "2000-01-01";
 const maxRenewalDate = "2200-12-31";
@@ -127,6 +134,8 @@ export function ConnectAccountForm({
 }: FormProps & { session: Session; accounts?: readonly Values[] }) {
   const reconnect = initial?.Reconnect;
   const poolList = useId();
+  const nameHint = useId();
+  const poolHint = useId();
   const [services, setServices] = useState<Preset[]>();
   const [loadError, setLoadError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -138,6 +147,7 @@ export function ConnectAccountForm({
   useEffect(() => {
     const controller = new AbortController();
     setLoadError("");
+    setServices(undefined);
     execute(session, "catalog.search", {}, controller.signal).then(
       ({ data }) => {
         if (!controller.signal.aborted)
@@ -159,10 +169,12 @@ export function ConnectAccountForm({
   const preset = services?.find((item) => item.ID === service);
   const tiers = preset?.Plans ?? [];
   const feeSeparator = decimalSeparator();
+  const noServices =
+    !reconnect && services !== undefined && services.length === 0;
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || blocked) return;
+    if (pending || blocked || noServices) return;
     setLocalError("");
     const form = event.currentTarget;
     const value = (name: string) => {
@@ -180,6 +192,12 @@ export function ConnectAccountForm({
     ] as const)
       if (!field)
         return setLocalError(t("accounts.checkField", { field: t(label) }));
+    for (const [field, label] of [
+      [Name, "accounts.fieldName"],
+      [Pool, "accounts.fieldPool"],
+    ] as const)
+      if (!fitsNameBytes(field))
+        return setLocalError(t("accounts.nameTooLong", { field: t(label) }));
     if (!reconnect) {
       const listed = accounts
         ? accounts.map((account) => String(account.Key ?? ""))
@@ -238,7 +256,7 @@ export function ConnectAccountForm({
               ref={serviceSelect}
               name="Service"
               required
-              disabled={pending}
+              disabled={pending || noServices}
               value={service}
               onChange={(event) => {
                 if (pending) return;
@@ -246,11 +264,13 @@ export function ConnectAccountForm({
               }}
             >
               <option value="">
-                {services
-                  ? t("accounts.chooseYourSubscription")
-                  : loadError
-                    ? t("accounts.servicesUnavailable")
-                    : t("accounts.loadingServices")}
+                {services?.length === 0
+                  ? t("accounts.noSupportedServices")
+                  : services
+                    ? t("accounts.chooseYourSubscription")
+                    : loadError
+                      ? t("accounts.servicesUnavailable")
+                      : t("accounts.loadingServices")}
               </option>
               {services?.map((item) => (
                 <option key={item.ID} value={item.ID}>
@@ -259,29 +279,57 @@ export function ConnectAccountForm({
               ))}
             </select>
           </label>
+          {noServices && (
+            <div className="notice" role="alert">
+              <p>{t("accounts.noSupportedServicesHelp")}</p>
+              <button
+                type="button"
+                className="small mt-sm"
+                disabled={pending}
+                onClick={() => {
+                  focusServiceAfterRetry.current = !reconnect;
+                  setAttempt((n) => n + 1);
+                }}
+              >
+                {t("accounts.retry")}
+              </button>
+            </div>
+          )}
           <div className="form-grid-2">
-            <label>
-              <span>{t("accounts.fieldName")}</span>
-              <input
-                name="Name"
-                required
-                spellCheck={false}
-                placeholder="go-1"
-                readOnly={pending}
-              />
-            </label>
-            <label>
-              <span>{t("accounts.fieldPool")}</span>
-              <input
-                name="Pool"
-                required
-                spellCheck={false}
-                placeholder="coding-pool"
-                list={poolList}
-                defaultValue={initial?.Pool}
-                readOnly={pending}
-              />
-            </label>
+            <div className="field-group">
+              <label>
+                <span>{t("accounts.fieldName")}</span>
+                <input
+                  name="Name"
+                  required
+                  spellCheck={false}
+                  placeholder="go-1"
+                  readOnly={pending}
+                  aria-describedby={nameHint}
+                />
+              </label>
+              <p id={nameHint} className="caption">
+                {t("accounts.nameLimit")}
+              </p>
+            </div>
+            <div className="field-group">
+              <label>
+                <span>{t("accounts.fieldPool")}</span>
+                <input
+                  name="Pool"
+                  required
+                  spellCheck={false}
+                  placeholder="coding-pool"
+                  list={poolList}
+                  defaultValue={initial?.Pool}
+                  readOnly={pending}
+                  aria-describedby={poolHint}
+                />
+              </label>
+              <p id={poolHint} className="caption">
+                {t("accounts.nameLimit")}
+              </p>
+            </div>
           </div>
           <datalist id={poolList}>
             {names(initial?.Pools).map((pool) => (
@@ -307,16 +355,22 @@ export function ConnectAccountForm({
         </div>
       )}
       {reconnect && !initial?.Pool && (
-        <label>
-          <span>{t("accounts.fieldPool")}</span>
-          <input
-            name="Pool"
-            required
-            spellCheck={false}
-            placeholder="coding-pool"
-            readOnly={pending}
-          />
-        </label>
+        <div className="field-group">
+          <label>
+            <span>{t("accounts.fieldPool")}</span>
+            <input
+              name="Pool"
+              required
+              spellCheck={false}
+              placeholder="coding-pool"
+              readOnly={pending}
+              aria-describedby={poolHint}
+            />
+          </label>
+          <p id={poolHint} className="caption">
+            {t("accounts.nameLimit")}
+          </p>
+        </div>
       )}
       <div className="field-group">
         <label>
@@ -402,7 +456,7 @@ export function ConnectAccountForm({
         >
           {t("common.cancel")}
         </button>
-        <button className="primary" disabled={pending || blocked}>
+        <button className="primary" disabled={pending || blocked || noServices}>
           {reconnect ? t("common.reconnect") : t("accounts.connectAccount")}
         </button>
       </div>

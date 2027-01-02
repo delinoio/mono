@@ -1060,6 +1060,34 @@ test("Accounts and price reviews need the permission of the host", async () => {
   );
 });
 
+test("hosted Accounts explains an empty service catalog", async () => {
+  permit([...actions, "account.usage", "account.connect", "pool.list"]);
+  results["account.usage"] = { Accounts: [], Pools: [] };
+  results["catalog.search"] = [];
+  open("#!/accounts");
+  await screen.findByRole("heading", { name: "No accounts yet" });
+  fireEvent.click(screen.getByRole("button", { name: "+ Connect account" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const alert = await dialog.findByRole("alert");
+  expect(alert.textContent).toContain(
+    "No supported service is available to connect.",
+  );
+  const service = dialog.getByLabelText("Service") as HTMLSelectElement;
+  expect(service.disabled).toBe(true);
+  expect(
+    within(service)
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(["No supported services available"]);
+  expect(
+    (
+      dialog.getByRole("button", {
+        name: "Connect account",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+});
+
 test("a page needs every action behind its tabs", async () => {
   permit(actions.filter((name) => name !== "shadow.compare"));
   open("#!/requests/shadow");
