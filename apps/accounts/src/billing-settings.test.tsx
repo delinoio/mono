@@ -422,9 +422,13 @@ describe("settings", () => {
     api.failNext.set("UpdateBillingAccount", failure);
     api.failNext.set("UpdateAutoTopUpSettings", failure);
     api.failNext.set("UpdateAlertSettings", failure);
-    for (const field of [name, threshold, alert]) {
+    for (const [field, saveName] of [
+      [name, "Save Name"],
+      [threshold, "Save Automatic top-up"],
+      [alert, "Save Low-balance alert"],
+    ] as const) {
       await click(
-        within(field.closest("form")!).getByRole("button", { name: "Save" }),
+        within(field.closest("form")!).getByRole("button", { name: saveName }),
       );
       await settle(60);
     }
@@ -437,7 +441,7 @@ describe("settings", () => {
     await changeRoleAndRefetch(api, OWNER, BillingAccountRole.VIEWER);
 
     expect(screen.getByText("Your role: Viewer")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Save / })).toBeNull();
     expect(screen.queryByText("Something went wrong. Try again.")).toBeNull();
     expect(name.disabled).toBe(true);
     expect(name.value).toBe("Acme Robotics");
