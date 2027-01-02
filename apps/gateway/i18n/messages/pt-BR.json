@@ -1266,6 +1266,8 @@
   "field.modelAlias": "Alias do modelo",
   "field.requestCap": "Limite de requisições",
   "field.tokenCap": "Limite de tokens",
+  "field.outputTokenCap": "Limite de tokens de saída",
+  "field.task": "Tarefa",
   "field.budgetInMicroUsd": "Orçamento em micro-USD",
   "field.modelsCommaSeparated": "Modelos, separados por vírgula, ou [] para não conceder nenhum",
   "field.providersCommaSeparated": "Provedores, separados por vírgula, ou [] para não conceder nenhum",
