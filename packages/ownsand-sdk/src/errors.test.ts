@@ -3,6 +3,7 @@ import { create, toBinary } from "@bufbuild/protobuf";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
 import { describe, expect, test } from "@rstest/core";
+import { ErrorDetailSchema } from "@delino/ownsand-protos/v1/common_pb";
 import { ExecRequestSchema } from "@delino/ownsand-protos/v1/data_frame_pb";
 import {
   ExecResponseSchema,
@@ -15,6 +16,7 @@ import {
   MissingSandboxError,
   OwnSandCredentialError,
   redactError,
+  retryAfterMs,
 } from "./errors.ts";
 import { ownsandError } from "./testing/fake-api.ts";
 
@@ -149,5 +151,18 @@ describe("classifyFailure", () => {
     ],
   ])("keeps %s as %s", (_name, error, expected) => {
     expect(classifyFailure(error)).toBe(expected);
+  });
+});
+
+describe("retryAfterMs", () => {
+  test("rounds a retry delay to the nearest millisecond", () => {
+    const error = new ConnectError("retry", Code.ResourceExhausted, undefined, [
+      {
+        desc: ErrorDetailSchema,
+        value: { retryAfter: { seconds: 1n, nanos: 999_600_000 } },
+      },
+    ]);
+    expect(retryAfterMs(error)).toBe(2000);
+    expect(retryAfterMs(new ConnectError("no delay"))).toBe(0);
   });
 });
