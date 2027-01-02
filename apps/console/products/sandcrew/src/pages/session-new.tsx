@@ -331,10 +331,10 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
   ) {
     setDraft((d) => ({ ...d, secretIds: new Set(selectedSecretIds) }));
   }
-  // A restored choice is checked against these reads. A session that starts
-  // before they answer would drop the choice without a sign.
+  // A cached list can still include a choice that the refresh will remove.
   const restoring =
-    (secretIds.size > 0 && secrets.data === undefined) ||
+    (secretIds.size > 0 &&
+      (secrets.data === undefined || secrets.isFetching)) ||
     ((options.isPending || options.isFetching) &&
       (modeId !== AGENT_DEFAULT || optionValues.size > 0));
 

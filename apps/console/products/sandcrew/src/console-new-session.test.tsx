@@ -2428,6 +2428,80 @@ describe("new-session draft", () => {
     expect(request.sessionSecretIds).toHaveLength(1);
   });
 
+  test("waits for both cached selections to refresh before starting a restored draft", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const options = holdResponse();
+    const secrets = holdResponse();
+    let refreshing = false;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (refreshing && method.name === "GetAgentOptions") {
+          await options.promise;
+          return {
+            ...(await base.unary(method, ...rest)),
+            message: create(GetAgentOptionsResponseSchema),
+          } as never;
+        }
+        if (refreshing && method.name === "ListSessionSecrets") {
+          await secrets.promise;
+          return {
+            ...(await base.unary(method, ...rest)),
+            message: create(ListSessionSecretsResponseSchema),
+          } as never;
+        }
+        return base.unary(method, ...rest);
+      },
+    });
+    let now = 1_700_000_000_000;
+    using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
+    renderConsole(newSessionPath, {
+      transport,
+      queryClient: createQueryClient(),
+    });
+    await type(await messageField(), "Build");
+    await choose(await screen.findByRole("combobox", { name: "Mode" }), "Plan");
+    await click(screen.getByRole("checkbox", { name: "GITHUB_TOKEN" }));
+    await click(screen.getByRole("link", { name: "Settings" }));
+    now += QUERY_STALE_TIME_MS + 1;
+    refreshing = true;
+    await back();
+
+    expect(screen.getByRole("combobox", { name: "Mode" }).textContent).toBe(
+      "Plan",
+    );
+    expect(
+      screen
+        .getByRole("checkbox", { name: "GITHUB_TOKEN" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(startButton().disabled).toBe(true);
+
+    await act(async () => options.resolve());
+    await waitFor(() =>
+      expect(screen.queryByRole("combobox", { name: "Mode" })).toBeNull(),
+    );
+    expect(startButton().disabled).toBe(true);
+    await act(async () => {
+      fireEvent.submit(startButton().closest("form")!);
+    });
+    expect(calls.some((call) => call.method === "CreateSession")).toBe(false);
+
+    await act(async () => secrets.resolve());
+    await waitFor(() => expect(startButton().disabled).toBe(false));
+    expect(screen.queryByRole("checkbox", { name: "GITHUB_TOKEN" })).toBeNull();
+    await click(startButton());
+    expect(
+      calls.find((call) => call.method === "CreateSession")?.input,
+    ).toEqual(
+      expect.objectContaining({
+        firstMessage: "Build",
+        modeId: "",
+        sessionSecretIds: [],
+      }),
+    );
+  });
+
   test("waits for a pending agent option check before it starts a restored selection", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const held = holdResponse();
