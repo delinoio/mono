@@ -59,6 +59,8 @@ interface FormUnderTest {
   openButton(): HTMLElement;
   field(): HTMLInputElement;
   submitButton(): HTMLButtonElement;
+  /** Asserts the submit button state while its request is pending. */
+  expectPendingSubmit(button: HTMLButtonElement): void;
   startAdditional?(): Promise<void>;
   expectSubmittedDraft?(draft: string): void;
   /** The toast that a success of the draft shows. */
@@ -92,6 +94,10 @@ const FORMS: FormUnderTest[] = [
       within(screen.getByRole("dialog")).getByRole("button", {
         name: /^(Top up|Retry top-up)$/,
       }) as HTMLButtonElement,
+    expectPendingSubmit(button) {
+      expect(button.disabled).toBe(true);
+      expect(button.getAttribute("aria-disabled")).toBeNull();
+    },
     async startAdditional() {
       await click(screen.getByRole("button", { name: "Make another top-up" }));
     },
@@ -132,6 +138,10 @@ const FORMS: FormUnderTest[] = [
       screen.getByRole("button", {
         name: "Send invitation",
       }) as HTMLButtonElement,
+    expectPendingSubmit(button) {
+      expect(button.disabled).toBe(false);
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+    },
     toast: (draft) => new RegExp(`Invitation sent to ${draft}`),
     async expectCurrentSuccess(draft) {
       expect(shownToasts()).toEqual([expect.stringMatching(this.toast(draft))]);
@@ -160,6 +170,10 @@ const FORMS: FormUnderTest[] = [
       within(screen.getByRole("dialog")).getByRole("button", {
         name: "Create",
       }) as HTMLButtonElement,
+    expectPendingSubmit(button) {
+      expect(button.disabled).toBe(false);
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+    },
     toast: () => /^$/,
     async expectCurrentSuccess(draft) {
       expect(
@@ -266,13 +280,13 @@ describe.each(FORMS)("$name dialog", (form) => {
     await type(await openDialog(true), form.secondDraft);
     await click(form.submitButton());
     expect(calls(api, form.method)).toHaveLength(2);
-    expect(form.submitButton().disabled).toBe(true);
+    form.expectPendingSubmit(form.submitButton());
 
     first.release();
     await settle(80);
     expect(screen.getByRole("dialog")).toBeTruthy();
     expectSubmittedDraft(form.secondDraft);
-    expect(form.submitButton().disabled).toBe(true);
+    form.expectPendingSubmit(form.submitButton());
     expectNoToast();
     form.expectNoNavigation();
 
@@ -288,7 +302,7 @@ describe.each(FORMS)("$name dialog", (form) => {
     const held = deferrals.deferNextCall(api, form.method);
     await type(await openDialog(), form.firstDraft);
     await click(form.submitButton());
-    expect(form.submitButton().disabled).toBe(true);
+    form.expectPendingSubmit(form.submitButton());
     const refreshesBefore = calls(api, form.refreshMethod).length;
     held.release();
     await settle(80);
@@ -345,7 +359,7 @@ describe("top-up dialog idempotency", () => {
 
     await click(form.openButton());
     form.expectSubmittedDraft!(form.firstDraft);
-    expect(form.submitButton().disabled).toBe(true);
+    form.expectPendingSubmit(form.submitButton());
     await click(form.submitButton());
     expect(calls(api, form.method)).toHaveLength(1);
 
