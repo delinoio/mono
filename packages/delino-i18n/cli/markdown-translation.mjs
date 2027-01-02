@@ -253,15 +253,15 @@ function markdownLinkNodes(
       const kind = opener.token === "[" ? "link" : "image";
       // An opener that a link deactivated consumes its `]` and forms nothing.
       if (opener.inactive) continue;
-      const link =
-        text[tokens.lastIndex] === "(" &&
-        scanInlineLinkDestination(text, tokens.lastIndex + 1, prefixes);
       // Like a link label, a destination and title never span two Markdown
       // blocks: after `## [a](`, the next line is another block.
       const linkLimit =
         currentInlineSegment >= 0
           ? segments[currentInlineSegment].end
           : blocks[blockIndex]?.end;
+      const link =
+        text[tokens.lastIndex] === "(" &&
+        scanInlineLinkDestination(text, tokens.lastIndex + 1, prefixes);
       if (link && (!inBlock || link.close < linkLimit)) {
         tokens.lastIndex = link.close + 1;
         nodes.push({
@@ -276,9 +276,13 @@ function markdownLinkNodes(
       }
       // Full, collapsed and shortcut references resolve through a definition.
       const own = referenceLabel(text.slice(opener.end, match.index));
+      // The second label of a full reference stays in the block or table cell
+      // of the first label, like the label itself and an inline destination.
       const written = /\[((?:\\[\s\S]|[^\[\]\\])*)\]/uy;
       written.lastIndex = tokens.lastIndex;
-      const named = written.exec(text);
+      const second = written.exec(text);
+      const named =
+        second && (!inBlock || written.lastIndex <= linkLimit) ? second : null;
       let identifier = own;
       if (named) {
         // A second label that names no definition is plain text, and the
