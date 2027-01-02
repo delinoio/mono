@@ -90,6 +90,7 @@ func TestVirtualizationRejectsOversizedCopiedBaseDisk(t *testing.T) {
 }
 
 func TestVirtualizationLinuxBaseImageCopy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		alias    bool
@@ -100,6 +101,7 @@ func TestVirtualizationLinuxBaseImageCopy(t *testing.T) {
 		{name: "streamed-alias", alias: true, cloneErr: unix.ENOTSUP},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			base := filepath.Join(dir, "rootfs.ext4")
 			contents := []byte("disposable Linux root file system")
@@ -175,6 +177,7 @@ func TestVirtualizationLinuxBaseImageCopy(t *testing.T) {
 }
 
 func TestVirtualizationLinuxBaseImageRejectsBadCopy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		clone func(string, string, int) error
@@ -184,6 +187,7 @@ func TestVirtualizationLinuxBaseImageRejectsBadCopy(t *testing.T) {
 		{name: "symlink copy", clone: func(src, dst string, _ int) error { return os.Symlink(src, dst) }, want: "copied base disk is not a regular file"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			base := filepath.Join(dir, "rootfs.ext4")
 			if err := os.WriteFile(base, []byte("base image"), 0o600); err != nil {
