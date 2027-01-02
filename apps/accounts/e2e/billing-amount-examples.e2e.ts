@@ -83,7 +83,7 @@ describe("localized billing amount examples", () => {
       );
       const saveAutomatic = automatic.getByRole(
         "button",
-        messages["common.save"],
+        `${messages["common.save"]} ${messages["autoTopUp.title"]}`,
       );
       const automaticError = automatic.getByText(message, { exact: true });
       await expect(
@@ -116,7 +116,10 @@ describe("localized billing amount examples", () => {
         "textbox",
         messages["alert.threshold"],
       );
-      const saveAlert = alert.getByRole("button", messages["common.save"]);
+      const saveAlert = alert.getByRole(
+        "button",
+        `${messages["common.save"]} ${messages["alert.title"]}`,
+      );
       const alertError = alert.getByText(message, { exact: true });
       await expect(
         alert.getByText(syntax(topUpExample), { exact: false }),

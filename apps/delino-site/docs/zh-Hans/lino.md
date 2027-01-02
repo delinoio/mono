@@ -53,3 +53,5 @@ Lino 应用目前尚未提供公开下载，因此您需要有可用的 Lino 版
 4. 如需运行后台任务，请在 [Delino Console](https://console.delino.io) 中选择一个有权访问 OwnSand、SandRun 和 SandCrew 的组织，并在 SandCrew 中连接您的 AI 提供商。只要该组织中有设备运行 OwnSand 服务并保持在线，即使您关闭了 Lino Desktop，检查也会继续执行。
 
 想了解 Delino 如何处理您的文件、设备和权限？请阅读[隐私与硬件](/zh-Hans/privacy)。如果您在寻找网关、沙箱和 CI 运行器，请浏览[开发者工具](/zh-Hans/developers)。
+
+需要报告问题或寻求帮助吗？请发送电子邮件至 [support@delino.io](mailto:support@delino.io)。

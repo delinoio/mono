@@ -276,6 +276,7 @@ export function SiteFooter() {
           <Link href="https://console.delino.io">Delino Console</Link>
           <Link href="https://accounts.delino.io">{t("footer.accounts")}</Link>
           <Link href="https://github.com/delinoio">GitHub</Link>
+          <a href="mailto:support@delino.io">{t("footer.support")}</a>
         </nav>
       </div>
     </footer>

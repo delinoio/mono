@@ -10,7 +10,7 @@ This contract defines where repository work is tracked and how pull requests ref
 - Repository documentation describes behavior, constraints, acceptance criteria and repeatable procedures. Keep pending work, task lists and progress reports out of it. When moving work to Linear, preserve its scope, evidence and completion criteria in the issue.
 - The Mono team at <https://linear.app/delinoio/team/ENG> is the primary issue tracker. Track other development work there, including bugs, features, tasks, chores, investigations and follow-ups from reviews, QA and static analysis.
 - Automated processes must file issues in <https://linear.app/delinoio/team/AI> instead of <https://linear.app/delinoio/team/ENG>. Automated processes include scheduled tasks, automations, CI jobs, bots and agent workflows that create issues without a human directing each issue.
-- GitHub Issues in this repository are for customer support only. Do not create GitHub issues for development work.
+- GitHub Issues are disabled in this repository. Direct customer support and user issue reports to <support@delino.io>. Do not create GitHub issues for development work.
 - Linear issue identifiers use the form `PLAN-<number>` for <https://linear.app/delinoio/team/PLAN>, `ENG-<number>` for <https://linear.app/delinoio/team/ENG> and `AI-<number>` for <https://linear.app/delinoio/team/AI>.
 
 ## Linear issue style

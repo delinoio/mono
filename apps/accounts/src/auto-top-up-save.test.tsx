@@ -61,7 +61,7 @@ async function renderSettings(api: FakeApi) {
     name: "Top-up amount (credits)",
   })) as HTMLInputElement;
   const save = within(amount.closest("form")!).getByRole("button", {
-    name: "Save",
+    name: "Save Automatic top-up",
   }) as HTMLButtonElement;
   return { amount, save };
 }
@@ -153,7 +153,7 @@ describe("automatic top-up save", () => {
     })) as HTMLInputElement;
     const returnedSave = within(returnedThreshold.closest("form")!).getByRole(
       "button",
-      { name: "Save" },
+      { name: "Save Automatic top-up" },
     ) as HTMLButtonElement;
     expect(returnedThreshold.value).toBe("10000");
     expect(returnedSave.disabled).toBe(true);

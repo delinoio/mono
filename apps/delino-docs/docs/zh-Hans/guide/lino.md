@@ -20,3 +20,7 @@ Lino 是一款个人助理。您可以先保存收据，日后根据线索找到
 - [跟踪条件](/zh-Hans/guide/lino/tasks)、查看证据并限制后台任务。
 
 Lino 无法代您操作桌面、发送消息或付款。如果您需要能在沙箱中修改文件的编程智能体，请使用 [SandCrew](/zh-Hans/guide/sandcrew)。
+
+## 获取帮助
+
+如需报告问题，请发送电子邮件至 [support@delino.io](mailto:support@delino.io)。请提供所用平台、发生的情况以及任何错误消息。请勿包含私密笔记、文件或凭据。有关常规报告指南，请参阅[获取帮助](/zh-Hans/guide/getting-started#get-help)。

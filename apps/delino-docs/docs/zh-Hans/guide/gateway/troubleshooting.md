@@ -164,4 +164,4 @@
 
 ## 获取帮助
 
-[在 GitHub 上提交问题](https://github.com/delinoio/mono/issues/new)。请提供版本、请求 ID、预期结果、实际结果以及使用虚构数据的简短示例。请勿包含令牌、提示词、提供商密钥或完整配置。
+请发送电子邮件至 [support@delino.io](mailto:support@delino.io)。请提供版本、请求 ID、预期结果、实际结果以及使用虚构数据的简短示例。请勿包含令牌、提示词、提供商密钥或完整配置。

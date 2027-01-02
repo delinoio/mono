@@ -73,4 +73,4 @@ Ao vincular uma organização no Delino Accounts, verifique a mensagem a seguir.
 
 Se não encontrar os dados de uso de uma organização, verifique o mês (UTC) e aguarde 10 minutos. O uso anterior à vinculação da conta de faturamento não aparece e não é cobrado.
 
-Se nenhuma dessas soluções resolver o problema, [obtenha ajuda](/pt-BR/guide/getting-started#get-help). Em caso de problema com um pagamento, inclua o ID da transação, mas não inclua faturas nem dados de pagamento.
+Se nenhuma dessas soluções resolver o problema, envie um e-mail para [support@delino.io](mailto:support@delino.io) ou consulte [Obtenha ajuda](/pt-BR/guide/getting-started#get-help). Em caso de problema com um pagamento, inclua o ID da transação, mas não inclua faturas nem dados de pagamento.

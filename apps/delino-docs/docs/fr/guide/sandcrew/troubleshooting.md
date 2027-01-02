@@ -16,3 +16,7 @@ Vérifiez l’organisation et demandez au propriétaire ou à l’administrateur
 Le statut **En file d’attente** signifie que la session attend qu’un appareil compatible soit disponible. Demandez à l’équipe de vérifier la capacité disponible et les [limites de la file d’attente du profil](/fr/guide/sandrun/queue). Si le délai d’attente initial expire, démarrez une nouvelle session. Si le délai d’attente de reprise expire, la session reste en pause. Sélectionnez **Réessayer la reprise** lorsque l’appareil d’origine dispose à nouveau de suffisamment de capacité.
 
 Le statut **Déconnectée** signifie que l’appareil est temporairement hors ligne. Attendez qu’il se reconnecte. Si SandCrew signale la perte d’un appareil ou l’échec d’une restauration, la session est terminée. [Démarrez une nouvelle session à partir de sa transcription](/fr/guide/sandcrew/sessions) et récupérez vos fichiers à l’emplacement où vous les avez enregistrés.
+
+## Obtenir de l’aide
+
+Si le problème persiste, envoyez un e-mail à [support@delino.io](mailto:support@delino.io). Indiquez l’identifiant de la session, le message d’erreur et les étapes qui ont conduit au problème. N’incluez pas d’identifiants, de secrets ni de prompts. Consultez [Obtenir de l’aide](/fr/guide/getting-started#get-help) pour les recommandations générales.
