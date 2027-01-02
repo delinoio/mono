@@ -111,7 +111,7 @@ describe("the linked organization preview after an empty first page", () => {
     ]);
 
     const nav = screen.getByRole("navigation", {
-      name: "Billing account sections",
+      name: "Accounts navigation",
     });
     await click(within(nav).getByRole("link", { name: "Organizations" }));
     const organizations = await screen.findByRole("region", { name: TITLE });
