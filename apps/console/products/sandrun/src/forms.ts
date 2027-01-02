@@ -456,11 +456,14 @@ const IDLE_TTL_TOO_LONG_WITHOUT_MAX_TTL =
 /**
  * Drops the idle-versus-maximum TTL comparison error once both TTLs are valid
  * and the idle TTL is at most the maximum TTL, or at most 7 days without a
- * maximum TTL. The comparison error sits on the
- * idle TTL field, so a correction of only the maximum TTL would otherwise
- * leave it on screen until the next save. The error stays while either TTL is
- * still invalid, including a half-typed maximum such as `0` on the way to
- * `0.75`, and every other error stays as it is.
+ * maximum TTL. When the idle TTL still exceeds the effective bound, the error
+ * names the rule that currently applies: the configured maximum TTL, or the
+ * 7-day limit when a dev session profile has no maximum TTL. The comparison
+ * error sits on the idle TTL field, so a correction of only the maximum TTL
+ * would otherwise leave a stale explanation on screen until the next save.
+ * The error stays as it is while either TTL is still invalid, including a
+ * half-typed maximum such as `0` on the way to `0.75`, and every other error
+ * stays as it is.
  */
 export function clearedTtlComparisonError(
   errors: ProfileErrors,
@@ -474,6 +477,16 @@ export function clearedTtlComparisonError(
     return errors;
   }
   const current = profileErrors(values);
+  const nextError = current.idleTtlMinutes;
+  const nextKey = nextError?.[0];
+  if (
+    nextKey === IDLE_TTL_TOO_LONG ||
+    nextKey === IDLE_TTL_TOO_LONG_WITHOUT_MAX_TTL
+  ) {
+    return nextKey === shown
+      ? errors
+      : { ...errors, idleTtlMinutes: nextError };
+  }
   if (
     current.idleTtlMinutes !== undefined ||
     current.maxTtlHours !== undefined

@@ -15,11 +15,7 @@ import {
   NotificationService,
   type PushSubscription,
 } from "@delino/sandcrew-protos/v1/notification_pb";
-import {
-  type QueryClient,
-  type QueryKey,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { PasswordInput } from "delino-ui/password-input";
 import {
@@ -36,7 +32,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { allPagesKey, invalidateMethods, invalidateServices } from "../api.ts";
+import {
+  allPagesKey,
+  invalidateMethods,
+  invalidateServices,
+  updateCachedList,
+} from "../api.ts";
 import { VendorCredentialSection } from "../components/credentials.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -157,24 +158,6 @@ function focusAfterSubscriptionRemoval(
   )?.focus();
 }
 
-/**
- * Applies a confirmed registration or removal to the cached subscription rows
- * without waiting for the list refresh. `setQueryData` marks the query as a
- * successful fetch and clears a settled refresh failure, so write the rows
- * directly and keep the query's error and refresh state.
- */
-function updateCachedPushSubscriptions(
-  queryClient: QueryClient,
-  queryKey: QueryKey,
-  update: (subscriptions: PushSubscription[]) => PushSubscription[],
-): void {
-  const query = queryClient.getQueryCache().find({ queryKey, exact: true });
-  const current = query?.state.data as PushSubscription[] | undefined;
-  if (query === undefined || current === undefined) return;
-  const next = update(current);
-  if (next !== current) query.setState({ data: next });
-}
-
 enum UserSettingsTab {
   All = "all",
   Credentials = "credentials",
@@ -223,7 +206,7 @@ function usePushOptIn(
     {
       onSuccess: ({ subscription }) => {
         if (subscription !== undefined) {
-          updateCachedPushSubscriptions(queryClient, listKey, (list) => {
+          updateCachedList<PushSubscription>(queryClient, listKey, (list) => {
             const index = list.findIndex(
               (item) =>
                 item.pushSubscriptionId === subscription.pushSubscriptionId,
@@ -426,10 +409,33 @@ function SessionSecretsSection() {
       .dataUpdateCount ?? 0;
   const currentListRevision = listRevision();
   const set = useMutation(CredentialService.method.setSessionSecret, {
-    onSuccess: refresh,
+    onSuccess: ({ secret }) => {
+      if (secret !== undefined) {
+        updateCachedList<SessionSecret>(queryClient, listKey, (list) => {
+          const index = list.findIndex(
+            (item) =>
+              item.sessionSecretId === secret.sessionSecretId ||
+              item.name === secret.name,
+          );
+          if (index < 0) return [...list, secret];
+          const next = list.slice();
+          next[index] = secret;
+          return next;
+        });
+      }
+      return refresh();
+    },
   });
   const remove = useMutation(CredentialService.method.deleteSessionSecret, {
-    onSuccess: refresh,
+    onSuccess: (_response, { sessionSecretId }) => {
+      updateCachedList<SessionSecret>(queryClient, listKey, (list) => {
+        const next = list.filter(
+          (item) => item.sessionSecretId !== sessionSecretId,
+        );
+        return next.length === list.length ? list : next;
+      });
+      return refresh();
+    },
   });
   /** Undefined: closed. A secret: replace its value. Null: add a secret. */
   const [editing, setEditing] = useState<SessionSecret | null>();
@@ -748,7 +754,7 @@ function NotificationsSection({
     NotificationService.method.deletePushSubscription,
     {
       onSuccess: (_response, { pushSubscriptionId }) => {
-        updateCachedPushSubscriptions(queryClient, listKey, (list) => {
+        updateCachedList<PushSubscription>(queryClient, listKey, (list) => {
           const next = list.filter(
             (item) => item.pushSubscriptionId !== pushSubscriptionId,
           );

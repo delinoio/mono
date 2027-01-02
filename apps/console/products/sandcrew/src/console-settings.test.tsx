@@ -433,6 +433,85 @@ describe("settings", () => {
     expect(storedText()).not.toContain("sk-ant-oat-secret-value");
   });
 
+  test("keeps a confirmed organization credential save and delete when the list refresh fails", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let failList = false;
+    const listTransport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListVendorCredentials" && failList) {
+          throw new ConnectError("deadline exceeded", Code.DeadlineExceeded);
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport, calls } = recording(listTransport);
+    renderConsole(`/orgs/${ACME}/settings/organization`, { transport });
+    await screen.findByRole("list", {
+      name: "Organization vendor credentials",
+    });
+    const setLabel = "Set the OpenAI Codex credential";
+    const replaceLabel = "Replace the OpenAI Codex credential";
+    const deleteLabel = "Delete the OpenAI Codex credential";
+    await click(screen.getByRole("button", { name: setLabel }));
+
+    failList = true;
+    const dialog = await screen.findByRole("dialog");
+    await type(within(dialog).getByLabelText("API key"), "inert-value");
+    await click(
+      within(dialog).getByRole("button", { name: "Save credential" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const warning = await screen.findByText(/The last refresh failed/);
+    expect(warning.textContent).toContain("deadline_exceeded");
+    expect(screen.getByRole("button", { name: replaceLabel })).toBeTruthy();
+    expect(screen.getByRole("button", { name: deleteLabel })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: setLabel })).toBeNull();
+
+    const writes = () =>
+      calls.filter(
+        (call) =>
+          call.method === "SetVendorCredential" ||
+          call.method === "DeleteVendorCredential",
+      );
+    const writesBeforeRetry = writes().length;
+    failList = false;
+    await click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/The last refresh failed/)).toBeNull(),
+    );
+    expect(writes().length).toBe(writesBeforeRetry);
+    expect(screen.getByRole("button", { name: replaceLabel })).toBeTruthy();
+    expect(screen.getByRole("button", { name: deleteLabel })).toBeTruthy();
+
+    await click(screen.getByRole("button", { name: deleteLabel }));
+    const confirm = await screen.findByRole("alertdialog");
+    failList = true;
+    await click(
+      within(confirm).getByRole("button", { name: "Delete credential" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(
+      (await screen.findByText(/The last refresh failed/)).textContent,
+    ).toContain("deadline_exceeded");
+    expect(screen.getByRole("button", { name: setLabel })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: replaceLabel })).toBeNull();
+    expect(screen.queryByRole("button", { name: deleteLabel })).toBeNull();
+
+    failList = false;
+    await click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/The last refresh failed/)).toBeNull(),
+    );
+    expect(screen.getByRole("button", { name: setLabel })).toBeTruthy();
+    expect(
+      calls.filter((call) => call.method === "SetVendorCredential"),
+    ).toHaveLength(1);
+    expect(
+      calls.filter((call) => call.method === "DeleteVendorCredential"),
+    ).toHaveLength(1);
+  });
+
   test("keeps a new credential draft when an earlier dismissed save finishes", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     let release = () => {};
@@ -886,9 +965,91 @@ describe("settings", () => {
     await act(async () =>
       fireEvent.change(input, { target: { files: [file] } }),
     );
-    expect(await form.findByText("Selected: auth.json")).toBeTruthy();
+    const selectedFile = await form.findByRole("status");
+    expect(selectedFile.textContent).toBe("Selected: auth.json");
     expect(input.getAttribute("aria-invalid")).toBeNull();
-    expect(input.getAttribute("aria-describedby")).toBeNull();
+    expect(input.getAttribute("aria-describedby")).toBe(selectedFile.id);
+
+    const malformed = new File(["[1]"], "invalid.json", {
+      type: "application/json",
+    });
+    await act(async () =>
+      fireEvent.change(input, { target: { files: [malformed] } }),
+    );
+    await waitFor(() =>
+      expect(form.getByRole("status").textContent).toBe(
+        "Selected: invalid.json",
+      ),
+    );
+    const invalidSelectedFile = form.getByRole("status");
+    await click(form.getByRole("button", { name: "Save credential" }));
+    const invalidFileError = await form.findByRole("alert");
+    expect(invalidFileError.textContent).toBe("The file is not a JSON object.");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(input.getAttribute("aria-describedby")).toBe(
+      `${invalidSelectedFile.id} ${invalidFileError.id}`,
+    );
+  });
+
+  test("describes the selected auth.json after resetting the native file input", async () => {
+    const { transport, calls } = recording(createMockTransport());
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
+    await click(
+      await screen.findByRole("button", {
+        name: "Set the OpenAI Codex credential",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const form = within(dialog);
+    await choose(
+      form.getByRole("combobox", { name: "Kind" }),
+      "Codex auth.json",
+    );
+    const input = form.getByLabelText("auth.json file") as HTMLInputElement;
+
+    await click(form.getByRole("button", { name: "Save credential" }));
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(form.queryByRole("status")).toBeNull();
+    const missingFileError = document.getElementById(
+      input.getAttribute("aria-describedby") ?? "",
+    );
+    expect(missingFileError?.textContent).toBe("Choose the auth.json file.");
+
+    const file = new File(["{}"], "read.json", {
+      type: "application/json",
+    });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const read = file.arrayBuffer.bind(file);
+    file.arrayBuffer = async () => {
+      await held;
+      return read();
+    };
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [file] } });
+    });
+    await act(async () => release());
+
+    const status = await form.findByRole("status");
+    expect(status.textContent).toBe("Selected: read.json");
+    expect(form.getByText("Selected: read.json")).toBe(status);
+    expect(input.value).toBe("");
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    const describedBy = input.getAttribute("aria-describedby");
+    expect(describedBy).toBe(status.id);
+    expect(document.getElementById(describedBy ?? "")).toBe(status);
+
+    await click(form.getByRole("button", { name: "Save credential" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const writes = calls.filter((c) => c.method === "SetVendorCredential");
+    expect(writes).toHaveLength(1);
+    expect(
+      new TextDecoder().decode(
+        (writes[0]!.input as { value: Uint8Array }).value,
+      ),
+    ).toBe("{}");
   });
 
   test("drops a credential file read that ends after the dialog closes", async () => {
@@ -1287,6 +1448,100 @@ describe("settings", () => {
     ).toHaveLength(1);
     expect(document.body.textContent).not.toContain("super-secret");
     expect(storedText()).not.toContain("super-secret");
+  });
+
+  test("keeps a confirmed session secret addition and deletion when the list refresh fails", async () => {
+    const base = createMockTransport({
+      agentStepMs: 5,
+      removedSessionSecret: () => "GITHUB_TOKEN",
+    });
+    let failList = false;
+    const listTransport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessionSecrets" && failList) {
+          throw new ConnectError("deadline exceeded", Code.DeadlineExceeded);
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport, calls } = recording(listTransport);
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
+    expect(await screen.findByText("No session secrets")).toBeTruthy();
+    const add = screen.getByRole("button", { name: "Add secret" });
+    await waitFor(() => expect(isDisabled(add)).toBe(false));
+    await click(add);
+    let dialog = await screen.findByRole("dialog");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      "NPM_TOKEN",
+    );
+    await type(within(dialog).getByLabelText("Value"), "inert-value");
+
+    failList = true;
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const warning = await screen.findByText(/The last refresh failed/);
+    expect(warning.textContent).toContain("deadline_exceeded");
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    expect(within(list).getByText("NPM_TOKEN")).toBeTruthy();
+    expect(
+      within(list).getByRole("button", {
+        name: "Replace the value of NPM_TOKEN",
+      }),
+    ).toBeTruthy();
+    expect(
+      within(list).getByRole("button", { name: "Delete NPM_TOKEN" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("No session secrets")).toBeNull();
+
+    failList = false;
+    await click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/The last refresh failed/)).toBeNull(),
+    );
+    expect(
+      within(screen.getByRole("list", { name: "Session secrets" })).getByText(
+        "NPM_TOKEN",
+      ),
+    ).toBeTruthy();
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(1);
+    expect(
+      calls.filter((call) => call.method === "DeleteSessionSecret"),
+    ).toHaveLength(0);
+
+    await click(screen.getByRole("button", { name: "Delete NPM_TOKEN" }));
+    dialog = await screen.findByRole("alertdialog");
+    failList = true;
+    await click(within(dialog).getByRole("button", { name: "Delete secret" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(
+      (await screen.findByText(/The last refresh failed/)).textContent,
+    ).toContain("deadline_exceeded");
+    expect(screen.getByText("No session secrets")).toBeTruthy();
+    expect(
+      screen.queryByRole("button", {
+        name: "Replace the value of NPM_TOKEN",
+      }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Delete NPM_TOKEN" }),
+    ).toBeNull();
+
+    failList = false;
+    await click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/The last refresh failed/)).toBeNull(),
+    );
+    expect(screen.getByText("No session secrets")).toBeTruthy();
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(1);
+    expect(
+      calls.filter((call) => call.method === "DeleteSessionSecret"),
+    ).toHaveLength(1);
   });
 
   test("keeps line breaks in a session secret value and counts them in the size limit", async () => {

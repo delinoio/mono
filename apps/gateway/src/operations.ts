@@ -1340,6 +1340,10 @@ export class ManagementError extends Error {
   localizedMessage() {
     return formatManagementError(this.reason, this.requestId);
   }
+
+  get resultUnverified() {
+    return this.reason === "form.couldNotVerifyTheResult";
+  }
 }
 
 type ExpiryListener = (session: Partial<Session>, message: string) => void;
