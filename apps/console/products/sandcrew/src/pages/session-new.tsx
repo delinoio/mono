@@ -113,6 +113,10 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
     label?: MessageKey;
   }>({});
   const [validationAttempt, setValidationAttempt] = useState(0);
+  const [clearedAgentChoices, setClearedAgentChoices] = useState<{
+    mode: boolean;
+    model: boolean;
+  }>({ mode: false, model: false });
   const firstMessageRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (validationAttempt === 0) return;
@@ -286,15 +290,33 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
     modelFields.some((field) => field.error !== undefined);
   // Clear choices that the agent no longer advertises, and the unconfirmed
   // choices of a failed read, so they stay cleared if the agent offers them
-  // again.
-  if (options.data !== undefined || options.isError) {
-    if (selectedModeId !== modeId) {
-      setDraft((d) => ({ ...d, modeId: selectedModeId }));
-    }
-    if (selectedOptionValues.size !== optionValues.size) {
-      setDraft((d) => ({ ...d, optionValues: selectedOptionValues }));
+  // again. A successful refresh that clears a selection announces it through
+  // the persistent polite status region, without moving focus.
+  const reconcileOptions = options.data !== undefined || options.isError;
+  const clearedMode = reconcileOptions && selectedModeId !== modeId;
+  const clearedModel =
+    reconcileOptions && selectedOptionValues.size !== optionValues.size;
+  if (clearedMode || clearedModel) {
+    setDraft((d) => ({
+      ...d,
+      modeId: selectedModeId,
+      optionValues: selectedOptionValues,
+    }));
+    if (confirmedOptions !== undefined) {
+      setClearedAgentChoices((choices) => ({
+        mode: choices.mode || clearedMode,
+        model: choices.model || clearedModel,
+      }));
     }
   }
+  const agentDefaultsAnnouncement =
+    clearedAgentChoices.mode && clearedAgentChoices.model
+      ? "newSession.announce.agentDefaults.both"
+      : clearedAgentChoices.mode
+        ? "newSession.announce.agentDefaults.mode"
+        : clearedAgentChoices.model
+          ? "newSession.announce.agentDefaults.model"
+          : undefined;
 
   const availableSecretIds = new Set(
     secrets.data?.map((secret) => secret.sessionSecretId),
@@ -465,6 +487,7 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
                       // session would accept a second request while it runs.
                       if (!create.isPending) create.reset();
                       setIncompleteReplyVendor(undefined);
+                      setClearedAgentChoices({ mode: false, model: false });
                       setDraft((d) => ({
                         ...d,
                         vendor: Number(v) as AgentVendor,
@@ -571,6 +594,10 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
                           ) {
                             return;
                           }
+                          setClearedAgentChoices((choices) => ({
+                            ...choices,
+                            mode: false,
+                          }));
                           setDraft((d) => ({
                             ...d,
                             modeId: v ?? AGENT_DEFAULT,
@@ -609,6 +636,10 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
                             ) {
                               return;
                             }
+                            setClearedAgentChoices((choices) => ({
+                              ...choices,
+                              model: false,
+                            }));
                             setDraft((d) => {
                               const next = new Map(d.optionValues);
                               if (v === null || v === AGENT_DEFAULT) {
@@ -694,7 +725,11 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
                 aria-live="polite"
                 aria-atomic="true"
               >
-                {pending ? t("newSession.starting") : null}
+                {pending
+                  ? t("newSession.starting")
+                  : agentDefaultsAnnouncement === undefined
+                    ? null
+                    : t(agentDefaultsAnnouncement)}
               </div>
               <div className="form-actions">
                 <Button

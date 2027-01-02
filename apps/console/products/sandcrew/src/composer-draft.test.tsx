@@ -281,6 +281,132 @@ async function sendHeld(text: string) {
   };
 }
 
+/**
+ * Renders the chat of the active mock session with one accepted SendMessage
+ * operation per client message ID. The first reply stays pending until the
+ * test releases it as a success or a deadline error.
+ */
+async function followUpChat(firstReply: "success" | "timeout") {
+  const scripted = scriptedChat(AgentActivity.IDLE);
+  const requests: SendMessageRequest[] = [];
+  const operations: string[] = [];
+  const accepted = new Set<string>();
+  let sends = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve, reject) => {
+    release = () => {
+      if (firstReply === "timeout") {
+        reject(new ConnectError("deadline exceeded", Code.DeadlineExceeded));
+      } else {
+        resolve();
+      }
+    };
+  });
+  const transport: Transport = {
+    ...scripted.transport,
+    async unary(method, signal, timeout, header, input, contextValues) {
+      if (method.name === SessionService.method.sendMessage.name) {
+        const request = input as SendMessageRequest;
+        requests.push(request);
+        if (!accepted.has(request.clientMessageId)) {
+          accepted.add(request.clientMessageId);
+          operations.push(request.clientMessageId);
+        }
+        const response = await scripted.transport.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+        const index = sends++;
+        if (index === 0) await held;
+        return response;
+      }
+      return scripted.transport.unary(
+        method,
+        signal,
+        timeout,
+        header,
+        input,
+        contextValues,
+      );
+    },
+  };
+  const field = await renderChat(transport);
+  return {
+    field,
+    publish: scripted.publish,
+    requests,
+    operations,
+    reply: async () => {
+      await act(async () => release());
+      await settle();
+    },
+  };
+}
+
+/**
+ * Renders the chat of the active mock session with one accepted SendMessage
+ * operation per client message ID. The first reply succeeds and the second
+ * reply stays pending until the test releases it as a deadline error.
+ */
+async function queuedFollowUpChat() {
+  const scripted = scriptedChat(AgentActivity.IDLE);
+  const requests: SendMessageRequest[] = [];
+  const operations: string[] = [];
+  const accepted = new Set<string>();
+  let sends = 0;
+  let release!: () => void;
+  const held = new Promise<void>((_resolve, reject) => {
+    release = () =>
+      reject(new ConnectError("deadline exceeded", Code.DeadlineExceeded));
+  });
+  const transport: Transport = {
+    ...scripted.transport,
+    async unary(method, signal, timeout, header, input, contextValues) {
+      if (method.name === SessionService.method.sendMessage.name) {
+        const request = input as SendMessageRequest;
+        requests.push(request);
+        if (!accepted.has(request.clientMessageId)) {
+          accepted.add(request.clientMessageId);
+          operations.push(request.clientMessageId);
+        }
+        const response = await scripted.transport.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+        if (sends++ === 1) await held;
+        return response;
+      }
+      return scripted.transport.unary(
+        method,
+        signal,
+        timeout,
+        header,
+        input,
+        contextValues,
+      );
+    },
+  };
+  const field = await renderChat(transport);
+  return {
+    field,
+    publish: scripted.publish,
+    requests,
+    operations,
+    reply: async () => {
+      await act(async () => release());
+      await settle();
+    },
+  };
+}
+
 describe("composer draft while a send is pending", () => {
   test("clears an untouched draft after the send succeeds", async () => {
     const { field, reply } = await sendHeld("Explain the fix");
@@ -381,6 +507,176 @@ describe("composer draft while a send is pending", () => {
     await waitFor(() =>
       expect(screen.queryByText("Failed message")).toBeNull(),
     );
+  });
+});
+
+describe("composer follow-up after a timed-out reply", () => {
+  const message = "Next item";
+  const answer = "Synthetic completed answer";
+
+  async function finishFirstTurn(
+    publish: (
+      event: NonNullable<
+        MessageInitShape<typeof TranscriptEventSchema>["event"]
+      >,
+    ) => void,
+    promptInputId: string,
+  ) {
+    const transcript = screen.getByRole("region", { name: "Transcript" });
+    await act(async () => {
+      publish(userMessage(message, promptInputId));
+      publish({
+        case: "agentMessageChunk",
+        value: {
+          content: { block: { case: "text", value: answer } },
+        },
+      });
+      publish({
+        case: "turnEnded",
+        value: { stopReason: StopReason.END_TURN },
+      });
+      publish({
+        case: "sessionState",
+        value: { state: AgentActivity.IDLE },
+      });
+    });
+    await within(transcript).findByText(answer);
+    await within(transcript).findByText("Turn ended");
+  }
+
+  test("starts a second operation when a retyped follow-up follows a completed timed-out turn", async () => {
+    const chat = await followUpChat("timeout");
+    await submit(chat.field, message);
+    await waitFor(() => expect(chat.requests).toHaveLength(1));
+    const firstInputId = inboxId(chat.requests[0]!.clientMessageId);
+    await finishFirstTurn(chat.publish, firstInputId);
+    await type(chat.field, "");
+    await type(chat.field, message);
+    expect(chat.field.value).toBe(message);
+
+    await chat.reply();
+    await waitFor(() =>
+      expect(screen.getByText("Failed message")).toBeTruthy(),
+    );
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(chat.field.value).toBe(""));
+
+    expect(chat.requests).toHaveLength(2);
+    expect(chat.operations).toHaveLength(2);
+    expect(chat.requests[1]!.clientMessageId).not.toBe(
+      chat.requests[0]!.clientMessageId,
+    );
+  });
+
+  test("keeps the original operation ID for the failed-message retry action", async () => {
+    const chat = await followUpChat("timeout");
+    await submit(chat.field, message);
+    await waitFor(() => expect(chat.requests).toHaveLength(1));
+    const firstInputId = inboxId(chat.requests[0]!.clientMessageId);
+    await finishFirstTurn(chat.publish, firstInputId);
+    await type(chat.field, "");
+    await type(chat.field, message);
+
+    await chat.reply();
+    await waitFor(() =>
+      expect(screen.getByText("Failed message")).toBeTruthy(),
+    );
+    await click(screen.getByRole("button", { name: "Retry failed message" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Failed message")).toBeNull(),
+    );
+
+    expect(chat.field.value).toBe(message);
+    expect(chat.requests).toHaveLength(2);
+    expect(chat.requests[1]!.clientMessageId).toBe(
+      chat.requests[0]!.clientMessageId,
+    );
+    expect(chat.operations).toHaveLength(1);
+  });
+
+  test("starts a second operation after a successful first reply", async () => {
+    const chat = await followUpChat("success");
+    await submit(chat.field, message);
+    await waitFor(() => expect(chat.requests).toHaveLength(1));
+    const firstInputId = inboxId(chat.requests[0]!.clientMessageId);
+    await finishFirstTurn(chat.publish, firstInputId);
+    await type(chat.field, "");
+    await type(chat.field, message);
+
+    await chat.reply();
+    expect(chat.field.value).toBe(message);
+    expect(screen.queryByText("Failed message")).toBeNull();
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(chat.field.value).toBe(""));
+
+    expect(chat.requests).toHaveLength(2);
+    expect(chat.operations).toHaveLength(2);
+    expect(chat.requests[1]!.clientMessageId).not.toBe(
+      chat.requests[0]!.clientMessageId,
+    );
+  });
+
+  test("reuses the queued operation ID when an earlier identical turn completes", async () => {
+    const chat = await queuedFollowUpChat();
+    const transcript = screen.getByRole("region", { name: "Transcript" });
+    await submit(chat.field, message);
+    await waitFor(() => expect(chat.requests).toHaveLength(1));
+    await waitFor(() => expect(chat.field.value).toBe(""));
+    const firstInputId = inboxId(chat.requests[0]!.clientMessageId);
+    await act(async () => {
+      chat.publish(userMessage(message, firstInputId));
+      chat.publish({
+        case: "sessionState",
+        value: { state: AgentActivity.WORKING },
+      });
+    });
+    await within(transcript).findByText(message);
+    await screen.findByRole("button", { name: "Stop" });
+
+    await submit(chat.field, message);
+    await waitFor(() => expect(chat.requests).toHaveLength(2));
+    await act(async () => {
+      chat.publish({
+        case: "turnEnded",
+        value: { stopReason: StopReason.END_TURN },
+      });
+    });
+    await within(transcript).findByText("Turn ended");
+    await type(chat.field, "");
+    await type(chat.field, message);
+
+    await chat.reply();
+    await waitFor(() =>
+      expect(screen.getByText("Failed message")).toBeTruthy(),
+    );
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(chat.field.value).toBe(""));
+
+    expect(chat.requests).toHaveLength(3);
+    expect(chat.requests[2]!.clientMessageId).toBe(
+      chat.requests[1]!.clientMessageId,
+    );
+    expect(chat.operations).toHaveLength(2);
+  });
+
+  test("reuses the operation ID for an unchanged retry without a streamed receipt", async () => {
+    const chat = await followUpChat("timeout");
+    await submit(chat.field, message);
+    await waitFor(() => expect(chat.requests).toHaveLength(1));
+
+    await chat.reply();
+    expect(chat.field.value).toBe(message);
+    expect(
+      screen.getByText("Something went wrong. Try again. (deadline_exceeded)"),
+    ).toBeTruthy();
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(chat.field.value).toBe(""));
+
+    expect(chat.requests).toHaveLength(2);
+    expect(chat.requests[1]!.clientMessageId).toBe(
+      chat.requests[0]!.clientMessageId,
+    );
+    expect(chat.operations).toHaveLength(1);
   });
 });
 

@@ -5,12 +5,18 @@ import {
   cleanup,
   fireEvent,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
 import { click } from "./testing/billing-harness.ts";
-import { ACCOUNT_ID, createFakeApi, type FakeApi } from "./testing/fake-api.ts";
+import {
+  ACCOUNT_ID,
+  addInvitations,
+  createFakeApi,
+  type FakeApi,
+} from "./testing/fake-api.ts";
 import { createDeferralRegistry } from "./testing/form-submit-deferral.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
@@ -137,7 +143,8 @@ test("names the submitted address after an unconfirmed send and unlocks the draf
   const send = screen.getByRole<HTMLButtonElement>("button", {
     name: "Send invitation",
   });
-  expect(send.disabled).toBe(true);
+  expect(send.disabled).toBe(false);
+  expect(send.getAttribute("aria-disabled")).toBe("true");
   const field = screen.getByRole<HTMLInputElement>("textbox", {
     name: "Email",
   });
@@ -149,6 +156,7 @@ test("names the submitted address after an unconfirmed send and unlocks the draf
   expect(field.value).toBe(submittedDraft);
   expect(field.disabled).toBe(false);
   expect(send.disabled).toBe(false);
+  expect(send.getAttribute("aria-disabled")).toBeNull();
   await typeEmail(draft);
   expect(field.value).toBe(draft);
   expect(dialogAlert()).toBe(unconfirmedNotice(submitted));
@@ -168,6 +176,123 @@ test("names the submitted address after an unconfirmed send and unlocks the draf
   }
 });
 
+const TABBABLE_SELECTOR = [
+  "a[href]",
+  "button",
+  "input:not([type='hidden'])",
+  "select",
+  "textarea",
+  "summary",
+  "[tabindex]",
+].join(",");
+
+function tabbableElements() {
+  return Array.from(
+    document.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR),
+  ).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.hasAttribute("disabled") &&
+      !element.closest("[hidden], [inert], [aria-hidden='true']"),
+  );
+}
+
+async function pressTab() {
+  const before = document.activeElement;
+  await act(async () => {
+    fireEvent.keyDown(before ?? document.body, { key: "Tab" });
+  });
+  const after = document.activeElement;
+  if (after !== before) return after;
+  const elements = tabbableElements();
+  const index = before instanceof HTMLElement ? elements.indexOf(before) : -1;
+  const next = elements[(index + 1) % elements.length] ?? document.body;
+  await act(async () => {
+    next.focus();
+  });
+  return next;
+}
+
+/** A browser moves focus to the page body when a focused control becomes disabled. */
+async function dropFocusWhenDisabled(element: HTMLElement) {
+  if (!("disabled" in element) || !(element as HTMLButtonElement).disabled) {
+    return;
+  }
+  await act(async () => {
+    const other = document.createElement("button");
+    document.body.append(other);
+    other.focus();
+    other.remove();
+  });
+}
+
+test.each([
+  ["the Send invitation button", "button"],
+  ["Enter in the Email field", "email"],
+] as const)(
+  "keeps keyboard focus inside the invitation dialog after an unconfirmed send submitted with %s",
+  async (_name, submittedWith) => {
+    const api = createFakeApi();
+    await openMembers(api);
+    const held = deferrals.deferNextCall(api, "CreateInvitation");
+    api.nextInvitationFault = unavailable();
+    const submitter = "focus@example.test";
+
+    await click(screen.getByRole("button", { name: "Invite by email" }));
+    const dialog = screen.getByRole("dialog", { name: "Invite by email" });
+    const email = within(dialog).getByRole<HTMLInputElement>("textbox", {
+      name: "Email",
+    });
+    const role = within(dialog).getByRole("combobox", { name: "Role" });
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    const send = within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: "Send invitation",
+    });
+    await typeEmail(submitter);
+
+    if (submittedWith === "button") {
+      expect(document.activeElement).toBe(email);
+      expect(await pressTab()).toBe(role);
+      expect(await pressTab()).toBe(cancel);
+      expect(await pressTab()).toBe(send);
+      await act(async () => {
+        fireEvent.keyDown(send, { key: "Enter" });
+        fireEvent.click(send);
+      });
+    } else {
+      expect(document.activeElement).toBe(email);
+      await act(async () => {
+        fireEvent.keyDown(email, { key: "Enter" });
+        fireEvent.submit(email.form!);
+      });
+    }
+    await settle();
+    expect(
+      api.calls.filter(({ method }) => method === "CreateInvitation"),
+    ).toHaveLength(1);
+    expect(send.disabled).toBe(false);
+    expect(send.getAttribute("aria-disabled")).toBe("true");
+    await dropFocusWhenDisabled(email);
+    await dropFocusWhenDisabled(send);
+
+    held.release();
+    await settle(60);
+    expect(dialogAlert()).toContain(unconfirmedNotice(submitter));
+    expect(send.disabled).toBe(false);
+    expect(send.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(send);
+
+    for (let index = 0; index < 8; index += 1) {
+      await pressTab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).not.toBe(document.body);
+    }
+
+    await closeDialog();
+    expect(within(pendingList()).getByText(submitter)).toBeTruthy();
+  },
+);
+
 test("shows the pending invitation that rejects a repeated address", async () => {
   const api = createFakeApi();
   await openMembers(api);
@@ -183,3 +308,76 @@ test("shows the pending invitation that rejects a repeated address", async () =>
   await closeDialog();
   expect(within(pendingList()).getByText(EMAIL)).toBeTruthy();
 });
+
+/** Serves one invitation per page so the second page can fail. */
+function oneRowInvitationPages(api: FakeApi) {
+  const unary = api.transport.unary.bind(api.transport);
+  api.transport.unary = (method, signal, timeout, headers, input, context) =>
+    unary(
+      method,
+      signal,
+      timeout,
+      headers,
+      method.name === "ListInvitations" ? { ...input, pageSize: 1 } : input,
+      context,
+    );
+}
+
+/** Opens Members with one row on the first page and a failed next page. */
+async function openFailingInvitationPages(api: FakeApi) {
+  addInvitations(api.accounts.get(ACCOUNT_ID)!, 1);
+  oneRowInvitationPages(api);
+  api.failContinuation.set("ListInvitations", unavailable());
+  renderApp(`/billing/${ACCOUNT_ID}/members`, { api });
+  const list = await screen.findByRole("list", { name: "Pending invitations" });
+  await screen.findByText(/Some items did not load/);
+  expect(within(list).getByText("invitee-0001@example.com")).toBeTruthy();
+  expect(within(list).queryByText("pending@example.com")).toBeNull();
+}
+
+test.each(["leaving", "staying on"] as const)(
+  "refreshes the first invitation page after a failed send while %s Members",
+  async (where) => {
+    const api = createFakeApi();
+    await openFailingInvitationPages(api);
+    const initialNow = api.now();
+    const held = deferrals.deferNextCall(api, "CreateInvitation");
+    api.nextInvitationFault = unavailable();
+    api.now = () => initialNow + 60_000;
+
+    await invite();
+    await waitFor(() =>
+      expect(
+        api.calls.filter(({ method }) => method === "CreateInvitation"),
+      ).toHaveLength(1),
+    );
+    await closeDialog();
+    if (where === "leaving") {
+      await click(screen.getByRole("link", { name: "Organizations" }));
+      await screen.findByRole("heading", {
+        name: "Linked organizations",
+        level: 1,
+      });
+    }
+    held.release();
+    await settle();
+    if (where === "leaving") {
+      await click(screen.getByRole("link", { name: "Members" }));
+      await screen.findByRole("heading", { name: "Members", level: 1 });
+    }
+
+    const list = await screen.findByRole("list", {
+      name: "Pending invitations",
+    });
+    await waitFor(() => {
+      expect(within(list).getByText(EMAIL)).toBeTruthy();
+      expect(
+        within(list).getByRole("button", { name: `Revoke ${EMAIL}` }),
+      ).toBeTruthy();
+      expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    });
+    expect(within(list).getByText("pending@example.com")).toBeTruthy();
+    expect(within(list).getByText("invitee-0001@example.com")).toBeTruthy();
+    expect(screen.queryByText(/Some items did not load/)).toBeNull();
+  },
+);
