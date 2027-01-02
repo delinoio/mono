@@ -865,6 +865,138 @@ describe("chat view", () => {
     }
   });
 
+  test("uses the localized fallback for blank tool titles and permission subjects", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const session = create(SessionSchema, {
+      sessionId: MOCK_IDS.activeSession,
+      organizationId: ACME,
+      ownerUserId: MOCK_USER,
+      label: "Blank tool titles",
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      state: SessionState.WAITING_FOR_INPUT,
+      permissionMode: PermissionMode.ASK,
+    });
+    const events = [
+      create(TranscriptEventSchema, {
+        sequence: 1n,
+        event: {
+          case: "toolCall",
+          value: {
+            toolCallId: "tool-blank-title",
+            title: "   ",
+            kind: ToolKind.EXECUTE,
+            status: ToolCallStatus.IN_PROGRESS,
+          },
+        },
+      }),
+      create(TranscriptEventSchema, {
+        sequence: 2n,
+        event: {
+          case: "toolCall",
+          value: {
+            toolCallId: "tool-empty-title",
+            title: "",
+            kind: ToolKind.READ,
+            status: ToolCallStatus.COMPLETED,
+          },
+        },
+      }),
+      create(TranscriptEventSchema, {
+        sequence: 3n,
+        event: {
+          case: "toolCall",
+          value: {
+            toolCallId: "tool-normal-title",
+            title: "Run tests",
+            kind: ToolKind.EXECUTE,
+            status: ToolCallStatus.COMPLETED,
+          },
+        },
+      }),
+      create(TranscriptEventSchema, {
+        sequence: 4n,
+        event: {
+          case: "permissionRequest",
+          value: {
+            permissionRequestId: "perm-blank-title",
+            toolCallId: "tool-blank-title",
+            options: [
+              {
+                optionId: "allow",
+                name: "Allow once",
+                kind: PermissionOptionKind.ALLOW_ONCE,
+              },
+            ],
+          },
+        },
+      }),
+    ];
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "GetSession") {
+          return {
+            ...response,
+            message: { ...(response.message as object), session },
+          } as never;
+        }
+        if (method.name === "ListSessionEvents") {
+          return {
+            ...response,
+            message: create(ListSessionEventsResponseSchema, {
+              events,
+              nextSequence: 0n,
+            }),
+          } as never;
+        }
+        return response;
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        // A silent watch stream that caught up and sends no further events.
+        return {
+          ...response,
+          message: (async function* () {
+            yield create(WatchSessionResponseSchema, {
+              event: { case: "caughtUp", value: {} },
+            });
+          })(),
+        } as never;
+      },
+    };
+    renderConsole(chatPath, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    await waitFor(() =>
+      expect(
+        within(transcript).getAllByRole("article", {
+          name: "Tool call: Untitled",
+        }),
+      ).toHaveLength(2),
+    );
+    for (const card of within(transcript).getAllByRole("article", {
+      name: "Tool call: Untitled",
+    })) {
+      expect(within(card).getByText("Tool call")).toBeTruthy();
+    }
+    const normalCard = within(transcript).getByRole("article", {
+      name: "Tool call: Run tests",
+    });
+    expect(within(normalCard).getByText("Run tests")).toBeTruthy();
+    const request = within(transcript).getByRole("article", {
+      name: "Permission request for a tool call",
+    });
+    expect(
+      within(request).getByText(
+        "The agent is requesting permission for a tool call",
+      ),
+    ).toBeTruthy();
+  });
+
   test("uses the task checkbox as the marker in tight and loose task lists", async () => {
     const taskLists = [
       "- [x] tight done",
