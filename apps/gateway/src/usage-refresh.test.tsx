@@ -530,6 +530,49 @@ test("an incomplete date on an unbounded Usage report shows unapplied changes", 
   validity.mockRestore();
 });
 
+test.each([
+  ["From", "Usage records (2)"],
+  ["Until", "Breakdown"],
+] as const)(
+  "a partial %s date cleared on tab switch allows applying filters on %s",
+  async (label, returnTab) => {
+    const fixture = openUsage([record("r1", "openai"), record("r2", "other")]);
+    await screen.findByRole("region", { name: "Usage records table" });
+    fixture.reads.length = 0;
+    const field = screen.getByLabelText<HTMLInputElement>(label);
+    rs.spyOn(field, "validity", "get").mockReturnValue({
+      ...field.validity,
+      badInput: true,
+    });
+    fireEvent.input(field);
+    expect(screen.getByText(unapplied)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(screen.getByRole("alert").textContent).toBe(
+      `Enter a complete ${label} date and time, or clear the field.`,
+    );
+    expect(fixture.reads).toEqual([]);
+
+    fireEvent.click(
+      screen.getByRole("tab", { name: "Billing reconciliation" }),
+    );
+    fireEvent.click(screen.getByRole("tab", { name: returnTab }));
+    const remounted = screen.getByLabelText<HTMLInputElement>(label);
+    expect(remounted).not.toBe(field);
+    expect(remounted.value).toBe("");
+    expect(screen.queryByText(unapplied)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(remounted.getAttribute("aria-invalid")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(fixture.reads).toHaveLength(2));
+    expect(fixture.reads.map(({ action }) => action).sort()).toEqual([
+      "usage.get",
+      "usage.list",
+    ]);
+  },
+);
+
 test("submitting the corrected Usage form clears the date range error", async () => {
   const fixture = openUsage([record("r1", "openai"), record("r2", "other")]);
   await screen.findByRole("region", { name: "Usage records table" });

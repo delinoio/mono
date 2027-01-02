@@ -218,18 +218,25 @@ export function UsagePage({
 
   // An incomplete datetime-local reports an empty value, so React skips its
   // change event when the field was already empty. Listen to the native input
-  // event to record that draft state before Apply.
+  // event to record that draft state before Apply. The filter form unmounts on
+  // the billing tab, which loses the native partial text, so clear an
+  // incomplete draft instead of blocking Apply on an apparently blank field.
   useEffect(() => {
     const pairs = [
-      [fromInput.current, setFrom],
-      [untilInput.current, setTo],
+      [fromInput.current, from, setFrom, "usage.completeFrom"],
+      [untilInput.current, to, setTo, "usage.completeUntil"],
     ] as const;
-    const removers = pairs.flatMap(([input, setBound]) => {
-      if (!input) return [];
+    const removers: (() => void)[] = [];
+    for (const [input, bound, setBound, error] of pairs) {
+      if (isIncompleteBound(bound) && !input?.validity.badInput) {
+        setBound(input?.value ?? "");
+        setDateError((current) => (current === error ? undefined : current));
+      }
+      if (!input) continue;
       const sync = () => setBound(boundFromInput(input));
       input.addEventListener("input", sync);
-      return [() => input.removeEventListener("input", sync)];
-    });
+      removers.push(() => input.removeEventListener("input", sync));
+    }
     return () => {
       for (const remove of removers) remove();
     };
