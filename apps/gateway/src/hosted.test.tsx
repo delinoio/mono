@@ -406,6 +406,124 @@ test.each([
 
 test.each([
   {
+    action: "team.create",
+    button: "+ Team",
+    submit: "Create team",
+    parentLabel: "Organization ID",
+    parent: "org-1",
+  },
+  {
+    action: "workspace.create",
+    button: "+ Workspace for Default",
+    submit: "Create workspace",
+    parentLabel: "Team ID",
+    parent: "team-1",
+  },
+])(
+  "$action restores the row draft after checking an unavailable result",
+  async ({ action, button, submit, parentLabel, parent }) => {
+    results[action] = Response.json(
+      { code: "unavailable" },
+      { status: 503, headers: { "X-Request-ID": "study-request" } },
+    );
+    open("#!/access/scopes");
+    const openRow = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: button }));
+      return within(screen.getByRole("dialog", { name: submit }));
+    };
+    const dialog = await openRow();
+    fireEvent.change(dialog.getByLabelText("Name"), {
+      target: { value: "Study" },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: submit }));
+    expect((await dialog.findByRole("alert")).textContent).toContain(
+      "study-request",
+    );
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    refresh.focus();
+    expect(document.activeElement).toBe(refresh);
+    fireEvent.click(refresh);
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.action === "identity.list"),
+      ).toHaveLength(2),
+    );
+    const retry = await openRow();
+    expect(retry.getByLabelText("Name")).toHaveProperty("value", "Study");
+    expect(retry.getByLabelText(parentLabel)).toMatchObject({
+      value: parent,
+      readOnly: true,
+    });
+    expect(retry.getByRole("alert").textContent).toContain("study-request");
+    const submissions = () => calls.filter((call) => call.action === action);
+    expect(submissions()).toHaveLength(1);
+
+    results[action] = {};
+    fireEvent.click(retry.getByRole("button", { name: submit }));
+    await waitFor(() => expect(submissions()).toHaveLength(2));
+    expect(submissions()[1].input).toEqual(submissions()[0].input);
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.action === "identity.list"),
+      ).toHaveLength(3),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect((await openRow()).getByLabelText("Name")).toHaveProperty(
+      "value",
+      "",
+    );
+  },
+);
+
+test("an unverified top-level draft stays separate from rows and cannot switch parents on refresh", async () => {
+  results["workspace.create"] = new Response(null, {
+    status: 503,
+    headers: { "X-Request-ID": "uncertain" },
+  });
+  open("#!/access/scopes");
+  const button = "+ Create workspace";
+  fireEvent.click(await screen.findByRole("button", { name: button }));
+  const form = within(screen.getByRole("dialog"));
+  fireEvent.change(form.getByLabelText("Name"), { target: { value: "Study" } });
+  fireEvent.click(form.getByRole("button", { name: "Create workspace" }));
+  await form.findByRole("alert");
+  fireEvent.click(form.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "+ Workspace for Default" }),
+  );
+  const row = within(screen.getByRole("dialog"));
+  expect(row.getByLabelText("Name")).toHaveProperty("value", "");
+  fireEvent.click(row.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  results["identity.list"] = {
+    ...directory,
+    Teams: [{ ID: "team-2", Name: "Other" }],
+    Permissions: { ...directory.Permissions, "team-2": ["manage"] },
+  };
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByRole("button", { name: "+ Workspace for Other" });
+  fireEvent.click(screen.getByRole("button", { name: button }));
+  const retry = within(screen.getByRole("dialog"));
+  expect(retry.getByLabelText("Name")).toHaveProperty("value", "Study");
+  expect(retry.getByLabelText("Team ID")).toHaveProperty("value", "");
+  expect(retry.getByRole("alert").textContent).toContain("uncertain");
+  expect(
+    retry.getByRole("button", { name: "Create workspace" }),
+  ).toHaveProperty("disabled", true);
+  expect(
+    calls.filter(({ action }) => action === "workspace.create"),
+  ).toHaveLength(1);
+});
+
+test.each([
+  {
     code: "unavailable",
     status: 503,
     reason: "Could not verify the result.",
@@ -524,6 +642,76 @@ test.each([
     expect(onDirectoryFailure).not.toHaveBeenCalled();
   },
 );
+
+test("a rejected Access name marks the field invalid and associates its explanation", async () => {
+  results["identity.list"] = {
+    ...directory,
+    Teams: [
+      { ID: "team-alpha", Name: "Alpha", Organization: "org-1" },
+      { ID: "team-beta", Name: "Beta", Organization: "org-1" },
+    ],
+    Permissions: {
+      ...directory.Permissions,
+      "team-alpha": ["view", "manage", "manage_roles"],
+      "team-beta": ["view", "manage", "manage_roles"],
+    },
+  };
+  open("#!/access/scopes");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "+ Workspace for Alpha" }),
+  );
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Create workspace" }),
+  );
+  const name = dialog.getByLabelText<HTMLInputElement>("Name");
+  const submit = dialog.getByRole("button", { name: "Create workspace" });
+
+  fireEvent.change(name, { target: { value: "  " } });
+  fireEvent.click(submit);
+  const localAlert = dialog.getByRole("alert");
+  expect(localAlert.textContent).toBe("Check Name.");
+  expect(name.validity.valid).toBe(false);
+  expect(name.getAttribute("aria-invalid")).toBe("true");
+  expect(name.getAttribute("aria-describedby")).toBe(localAlert.id);
+  expect(name.getAttribute("aria-errormessage")).toBe(localAlert.id);
+  expect(calls.some((call) => call.action === "workspace.create")).toBe(false);
+
+  results["workspace.create"] = Response.json(
+    {
+      code: "invalid_argument",
+      requestId: "name-request-1",
+      details: [
+        {
+          debug: {
+            field: "/Name",
+            message: "The name must have 1 to 128 bytes.",
+          },
+        },
+      ],
+    },
+    { status: 400 },
+  );
+  const koreanName = "가".repeat(43);
+  expect(new TextEncoder().encode(koreanName)).toHaveLength(129);
+  fireEvent.change(name, { target: { value: koreanName } });
+  fireEvent.click(submit);
+  const serverAlert = await dialog.findByRole("alert");
+  expect(serverAlert.textContent).toBe(
+    "The name must have 1 to 128 bytes. (/Name) Request ID name-request-1",
+  );
+  expect(name.validity.valid).toBe(false);
+  expect(name.getAttribute("aria-invalid")).toBe("true");
+  expect(name.getAttribute("aria-describedby")).toBe(serverAlert.id);
+  expect(name.getAttribute("aria-errormessage")).toBe(serverAlert.id);
+
+  fireEvent.change(name, { target: { value: "Study" } });
+  fireEvent.blur(name);
+  expect(dialog.queryByRole("alert")).toBeNull();
+  expect(name.validity.valid).toBe(true);
+  expect(name.getAttribute("aria-invalid")).toBeNull();
+  expect(name.getAttribute("aria-describedby")).toBeNull();
+  expect(name.getAttribute("aria-errormessage")).toBeNull();
+});
 
 test("a failed workspace creation keeps keyboard focus inside the Access dialog", async () => {
   results["identity.list"] = {
@@ -781,6 +969,131 @@ test("a page needs every action behind its tabs", async () => {
   open("#!/requests/shadow");
   await screen.findByText("https://api.example/v1");
   expect(screen.queryByRole("button", { name: "Requests" })).toBeNull();
+});
+
+test("a failed request list keeps Shadow comparison and Find by ID available", async () => {
+  results["identity.list"] = {
+    ...directory,
+    Permissions: { ...directory.Permissions, w: ["view"] },
+  };
+  results["request.list"] = Response.json(
+    { code: "unavailable" },
+    { status: 503, headers: { "X-Request-ID": "request-list-1" } },
+  );
+  results["request.get"] = {
+    ID: "req-lookup",
+    Status: "200",
+    Alias: "alias-lookup",
+  };
+  results["shadow.compare"] = {
+    Primary: { Requests: 3 },
+    Shadow: { Requests: 1 },
+  };
+  open("#!/requests/shadow");
+
+  expect(
+    await screen.findByRole("tab", {
+      name: "Shadow comparison",
+      selected: true,
+    }),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Find by ID" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Compare shadow traffic" }),
+  ).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Find by ID" }));
+  const find = within(screen.getByRole("dialog"));
+  fireEvent.change(find.getByLabelText("Request ID"), {
+    target: { value: "req-lookup" },
+  });
+  fireEvent.click(find.getByRole("button", { name: "Find request" }));
+  await waitFor(() =>
+    expect(calls.find((call) => call.action === "request.get")?.input).toEqual({
+      ID: "req-lookup",
+    }),
+  );
+  expect(await find.findByText(/"ID": "req-lookup"/)).toBeTruthy();
+  fireEvent.click(find.getByRole("button", { name: "Close" }));
+
+  fireEvent.click(screen.getByRole("tab", { name: "Request log" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe(
+    "Could not verify the result. Check your connection and the current state before retrying. Request ID request-list-1",
+  );
+  expect(screen.queryByText("No records yet")).toBeNull();
+  expect(
+    screen.queryByText(
+      "Send an inference request to /v1 to see it in the request log.",
+    ),
+  ).toBeNull();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Shadow comparison" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  results["request.list"] = [];
+  const beforeRefresh = calls.filter(
+    (call) => call.action === "request.list",
+  ).length;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() =>
+    expect(calls.filter((call) => call.action === "request.list").length).toBe(
+      beforeRefresh + 1,
+    ),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Compare shadow traffic" }),
+  );
+  await screen.findByText(/"Requests": 3/);
+
+  fireEvent.click(screen.getByRole("tab", { name: "Request log" }));
+  expect(
+    await screen.findByText(
+      "Send an inference request to /v1 to see it in the request log.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a failed request list refresh keeps the master-detail layout", async () => {
+  results["request.list"] = [
+    { ID: "req-retained", Status: "200", Alias: "alias-retained" },
+    { ID: "req-second", Status: "200", Alias: "alias-second" },
+  ];
+  open("#!/requests");
+  await screen.findByRole("button", { name: "Inspect req-retained" });
+  const grid = document.querySelector<HTMLElement>(".master-detail");
+  expect(grid).not.toBeNull();
+  expect(
+    within(grid!).getByRole("region", { name: "Requests table" }),
+  ).toBeTruthy();
+  expect(
+    await within(grid!).findByRole("region", {
+      name: "Request trace · req-retained",
+    }),
+  ).toBeTruthy();
+
+  results["request.list"] = Response.json(
+    { code: "unavailable" },
+    { status: 503, headers: { "X-Request-ID": "request-list-refresh" } },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe(
+    "Could not verify the result. Check your connection and the current state before retrying. Request ID request-list-refresh",
+  );
+  const retained = document.querySelector<HTMLElement>(".master-detail");
+  expect(retained).not.toBeNull();
+  expect(alert.parentElement).toBe(retained);
+  expect(retained!.firstElementChild).toBe(alert);
+  const table = within(retained!).getByRole("region", {
+    name: "Requests table",
+  });
+  expect(within(table).getByText("req-retained")).toBeTruthy();
+  expect(
+    await within(retained!).findByRole("region", {
+      name: "Request trace · req-retained",
+    }),
+  ).toBeTruthy();
 });
 
 test("reselecting Requests keeps the Playground draft in the current workspace", async () => {

@@ -44,6 +44,7 @@ import {
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { QueryClient } from "@tanstack/react-query";
+import type { Window as HappyDOMWindow } from "happy-dom";
 import {
   afterEach,
   beforeEach,
@@ -2430,6 +2431,136 @@ describe("chat view", () => {
     );
   });
 
+  test("keeps a newer session update when a Stop retry replays the first result", async () => {
+    const base = createMockTransport();
+    const watchUpdate = holdResponse();
+    const target = {
+      organizationId: ACME,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const { session: loaded } = await createClient(
+      SessionService,
+      base,
+    ).getSession(target);
+    const running: Session = {
+      ...loaded!,
+      state: SessionState.RUNNING,
+    };
+    const waiting: Session = {
+      ...running,
+      state: SessionState.WAITING_FOR_INPUT,
+    };
+    let current = running!;
+    const cancels: string[] = [];
+    const initialEvents = [
+      create(TranscriptEventSchema, {
+        sequence: 1n,
+        event: {
+          case: "sessionState",
+          value: { state: AgentActivity.WORKING },
+        },
+      }),
+    ];
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        async getSession() {
+          return { session: current };
+        },
+        listSessionEvents({ afterSequence }) {
+          return {
+            events: initialEvents.filter(
+              (event) => event.sequence > afterSequence,
+            ),
+          };
+        },
+        async cancelTurn(request) {
+          cancels.push(request.clientMessageId);
+          // The first attempt reaches the server, but its reply is lost. The
+          // retry gets the stored first result, as the API replays it.
+          if (cancels.length === 1) {
+            throw new ConnectError("connection reset", Code.Unavailable);
+          }
+          return { session: running };
+        },
+        async *watchSession({ afterSequence }, { signal }) {
+          for (const event of initialEvents) {
+            if (event.sequence > afterSequence) {
+              yield create(WatchSessionResponseSchema, {
+                event: { case: "transcriptEvent", value: event },
+              });
+            }
+          }
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "caughtUp", value: {} },
+          });
+          await watchUpdate.promise;
+          if (signal.aborted) return;
+          current = waiting;
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "session", value: waiting },
+          });
+          if (!signal.aborted) {
+            await new Promise<void>((resolve) =>
+              signal.addEventListener("abort", () => resolve(), {
+                once: true,
+              }),
+            );
+          }
+        },
+      }),
+    );
+    const queryClient = testQueryClient();
+    const fixtureMethods = new Set([
+      "GetSession",
+      "ListSessionEvents",
+      "CancelTurn",
+    ]);
+    const transport: Transport = {
+      unary(method, ...args) {
+        return (fixtureMethods.has(method.name) ? fixture : base).unary(
+          method,
+          ...args,
+        );
+      },
+      stream(method, ...args) {
+        return (method.name === "WatchSession" ? fixture : base).stream(
+          method,
+          ...args,
+        );
+      },
+    };
+    const key = createConnectQueryKey({
+      schema: SessionService.method.getSession,
+      input: target,
+      transport,
+      cardinality: "finite",
+    });
+    const state = () =>
+      queryClient.getQueryData<GetSessionResponse>(key)?.session?.state;
+
+    try {
+      renderConsole(chatPath, { transport, queryClient });
+      const stop = await screen.findByRole("button", { name: "Stop" });
+      await click(stop);
+      await waitFor(() => expect(cancels).toHaveLength(1));
+      await waitFor(() => expect(isDisabled(stop)).toBe(false));
+
+      // A stream update marks the same active turn as waiting for input
+      // before the retry.
+      await act(async () => watchUpdate.resolve());
+      await waitFor(() => expect(state()).toBe(SessionState.WAITING_FOR_INPUT));
+
+      await click(screen.getByRole("button", { name: "Stop" }));
+      await waitFor(() => expect(cancels).toHaveLength(2));
+      expect(cancels[1]).toBe(cancels[0]);
+      await settle();
+      // The replayed first result does not revert the newer state.
+      expect(state()).toBe(SessionState.WAITING_FOR_INPUT);
+    } finally {
+      watchUpdate.resolve();
+    }
+  });
+
   test("sends a message, shows the reply and stops a running turn", async () => {
     // The held turn stays running until Stop, so the Stop button cannot
     // disappear before the test finds and clicks it on a slow machine.
@@ -2646,6 +2777,87 @@ describe("chat view", () => {
     }
   });
 
+  test.each([
+    { width: 375, restart: false, edit: false },
+    { width: 320, restart: false, edit: false },
+    { width: 320, restart: false, edit: true },
+    { width: 320, restart: true, edit: false },
+    { width: 375, restart: true, edit: false },
+  ])(
+    "recovers a rejection after returning to the chat at $width px (restart $restart, edit $edit)",
+    async ({ width, restart, edit }) => {
+      const viewport = (window as unknown as HappyDOMWindow).happyDOM;
+      const originalWidth = window.innerWidth;
+      const held = holdResponse();
+      const methodName = restart
+        ? "RestartSessionFromTranscript"
+        : "SendMessage";
+      const path = restart
+        ? sessionPath(ACME, MOCK_IDS.endedSession)
+        : chatPath;
+      const fieldName = restart
+        ? "First message of the new session"
+        : "Message";
+      const action = restart ? "Start new session from transcript" : "Send";
+      const base = createMockTransport({ agentStepMs: 5 });
+      const { transport, calls } = recording({
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name === methodName) await held.promise;
+          return base.unary(method, ...rest);
+        },
+      });
+      const requests = () => calls.filter((call) => call.method === methodName);
+      const draft = "  Keep this message  ";
+      viewport.setViewport({ width });
+      try {
+        renderConsole(path, { transport });
+        await type(
+          await screen.findByRole("textbox", { name: fieldName }),
+          draft,
+        );
+        await click(screen.getByRole("button", { name: action }));
+        expect(requests()).toHaveLength(1);
+        await click(screen.getByRole("link", { name: "Back to the sessions" }));
+        expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`);
+        await act(async () => window.history.back());
+        const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+          name: fieldName,
+        });
+        await waitFor(() => expect(field.disabled).toBe(false));
+        expect(isDisabled(screen.getByRole("button", { name: action }))).toBe(
+          true,
+        );
+        expect(field.readOnly).toBe(restart);
+        if (restart) expect(field.value).toBe(draft);
+        if (edit) await type(field, "New draft");
+        await act(async () => {
+          held.reject(
+            new ConnectError("Message rejected", Code.InvalidArgument),
+          );
+        });
+        expect(
+          await screen.findByText("Message rejected (invalid_argument)"),
+        ).toBeTruthy();
+        expect(window.location.pathname).toBe(path);
+        expect(field.readOnly).toBe(false);
+        expect(field.value).toBe(edit ? "New draft" : draft);
+        expect(requests()).toHaveLength(1);
+        await click(
+          screen.getByRole("button", {
+            name: edit ? "Retry failed message" : action,
+          }),
+        );
+        expect(requests()).toHaveLength(2);
+        expect(requests()[1]!.input).toEqual(requests()[0]!.input);
+        if (edit) expect(field.value).toBe("New draft");
+      } finally {
+        held.resolve();
+        viewport.setViewport({ width: originalWidth });
+      }
+    },
+  );
+
   test("clears a send error when the draft is replaced", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     let rejectSend = true;
@@ -2793,6 +3005,27 @@ describe("chat view", () => {
           }
         }
         return response;
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              const { event } = message as WatchSessionResponse;
+              // Keep both sends unconfirmed by hiding their turn ends, so the
+              // later identical text is still a retry of its first send.
+              if (
+                event.case === "transcriptEvent" &&
+                event.value.event?.case === "turnEnded"
+              ) {
+                continue;
+              }
+              yield message;
+            }
+          })(),
+        } as never;
       },
     };
     renderConsole(chatPath, { transport });

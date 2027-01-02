@@ -472,9 +472,16 @@ export function ConsoleTopBar({
                     );
                     if (!target) return;
                     // Reselecting the current product away from its root goes
-                    // back there, so a missing page has a way out.
+                    // back there, so a missing page or a hashed product route
+                    // has a way out.
                     const root = `${base}/${target.path}`;
-                    if (window.location.pathname.replace(/\/$/, "") !== root) {
+                    const location = window.location;
+                    if (
+                      location.pathname.replace(/\/$/, "") +
+                        location.search +
+                        location.hash !==
+                      root
+                    ) {
                       navigateConsole(root);
                     }
                   }}

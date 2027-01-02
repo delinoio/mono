@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -79,6 +80,8 @@ export type DialogView =
       // Called with the submitted input after the request succeeds, for page
       // state that a workspace refresh does not load again.
       onSuccess?: (params: Values) => void;
+      initialNotice?: string | ManagementError;
+      onUnverified?: (params: Values, notice: string | ManagementError) => void;
     }
   | {
       method: Method;
@@ -223,6 +226,9 @@ function Input({
   selectedValue,
   onSelectedValueChange,
   onEdit,
+  invalid,
+  errorId,
+  errorMessage,
 }: {
   field: Field;
   initial?: string;
@@ -232,20 +238,42 @@ function Input({
   selectedValue?: string;
   onSelectedValueChange?: (value: string) => void;
   onEdit?: (value: string) => void;
+  invalid?: boolean;
+  errorId?: string;
+  errorMessage?: string;
 }) {
   const optional = key.endsWith("?");
   const title = optional ? t("form.optional", { label: t(label) }) : t(label);
+  const control = useRef<
+    HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null
+  >(null);
+  useLayoutEffect(() => {
+    control.current?.setCustomValidity(invalid ? errorMessage || " " : "");
+  }, [invalid, errorMessage]);
+  const controlRef = (
+    node: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null,
+  ) => {
+    control.current = node;
+  };
+  const validation = {
+    "aria-invalid": invalid || undefined,
+    "aria-describedby": invalid ? errorId : undefined,
+    "aria-errormessage": invalid ? errorId : undefined,
+  };
   const props = {
     name: key,
     required: !optional,
     spellCheck: false,
     defaultValue: initial ?? preset,
+    ...validation,
   };
   if (kind === "check") {
     return (
       <label className="field-check">
         <span>{title}</span>
         <input
+          {...validation}
+          ref={controlRef}
           name={key}
           required={!optional}
           type="checkbox"
@@ -261,6 +289,8 @@ function Input({
       <span>{title}</span>
       {choices ? (
         <select
+          {...validation}
+          ref={controlRef}
           name={key}
           required={!optional}
           spellCheck={false}
@@ -284,6 +314,7 @@ function Input({
       ) : Array.isArray(kind) ? (
         <select
           {...props}
+          ref={controlRef}
           disabled={pending}
           onChange={(event) => onEdit?.(event.currentTarget.value)}
           onBlur={(event) => onEdit?.(event.currentTarget.value)}
@@ -295,6 +326,7 @@ function Input({
       ) : kind === "area" || kind === "json" ? (
         <textarea
           {...props}
+          ref={controlRef}
           readOnly={Boolean(readOnly || pending)}
           className={kind === "json" ? "code-input" : undefined}
           onChange={(event) => onEdit?.(event.currentTarget.value)}
@@ -303,6 +335,7 @@ function Input({
       ) : (
         <input
           {...props}
+          ref={controlRef}
           readOnly={Boolean(readOnly || pending)}
           type={
             kind === "date" ? "datetime-local" : kind === "list" ? "text" : kind
@@ -792,6 +825,7 @@ export function OperationDialog({
   const pendingStatus = useRef<HTMLParagraphElement>(null);
   const restoreFocus = useRef<{ control: HTMLElement | null } | null>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const noticeId = useId();
   const [notice, setNotice] = useState<string | ManagementError>("");
   const [noticeField, setNoticeField] = useState("");
   const [noticeReference, setNoticeReference] = useState("");
@@ -962,7 +996,7 @@ export function OperationDialog({
   }, []);
 
   useLayoutEffect(() => {
-    setNotice("");
+    setNotice(("action" in view && view.initialNotice) || "");
     setNoticeField("");
     setNoticeReference("");
     const target = dialog.current?.querySelector<HTMLElement>(
@@ -1062,7 +1096,14 @@ export function OperationDialog({
       if (error instanceof ManagementError && error.code === "unauthenticated")
         onReset(friendly(error));
       else {
-        setNotice(error instanceof ManagementError ? error : friendly(error));
+        const failure =
+          error instanceof ManagementError ? error : friendly(error);
+        setNotice(failure);
+        if (
+          "action" in view &&
+          (!(error instanceof ManagementError) || error.resultUnverified)
+        )
+          view.onUnverified?.(params, failure);
         setNoticeField(
           error instanceof ManagementError
             ? (error.field?.replace(/^\//, "") ?? "")
@@ -1240,7 +1281,13 @@ export function OperationDialog({
       {workspaceUnavailableNotice}
       {modelUnavailableNotice}
       {notice && (
-        <p ref={noticeAlert} className="notice" role="alert" tabIndex={-1}>
+        <p
+          ref={noticeAlert}
+          id={noticeId}
+          className="notice"
+          role="alert"
+          tabIndex={-1}
+        >
           {typeof notice === "string" ? notice : notice.message}
         </p>
       )}
@@ -1377,40 +1424,53 @@ export function OperationDialog({
                   <p className="dialog-help">{helpOf(view.action)}</p>
                 )
               )}
-              {operationFor(view.action).fields.map((field) => (
-                <Input
-                  key={field[0]}
-                  field={field}
-                  initial={view.initial?.[field[0]]}
-                  choices={
-                    field[0] === scopeParentField && scopeParentChoices
-                      ? scopeParentChoices
-                      : view.choices?.[field[0]]
-                  }
-                  selectedValue={
-                    field[0] === scopeParentField && scopeParentChoices
-                      ? selectedScopeParent
-                      : undefined
-                  }
-                  onSelectedValueChange={
-                    field[0] === scopeParentField && scopeParentChoices
-                      ? (value) => {
-                          if (!pending) setSelectedScopeParent(value);
-                        }
-                      : undefined
-                  }
-                  onEdit={(value) => editField(field[0], value)}
-                  readOnly={
-                    (editsModel && modelIdentity.includes(field[0])) ||
-                    ((view.action === "provider.delete" ||
-                      view.action === "credential.revoke") &&
-                      field[0] === "Name") ||
-                    (field[0] === "KeyID" && Boolean(targetKeyId)) ||
-                    view.locked?.includes(field[0])
-                  }
-                  pending={pending}
-                />
-              ))}
+              {operationFor(view.action).fields.map((field) => {
+                const fieldError =
+                  Boolean(notice) && noticeField === field[0]
+                    ? {
+                        id: noticeId,
+                        message:
+                          typeof notice === "string" ? notice : notice.message,
+                      }
+                    : undefined;
+                return (
+                  <Input
+                    key={field[0]}
+                    field={field}
+                    initial={view.initial?.[field[0]]}
+                    choices={
+                      field[0] === scopeParentField && scopeParentChoices
+                        ? scopeParentChoices
+                        : view.choices?.[field[0]]
+                    }
+                    selectedValue={
+                      field[0] === scopeParentField && scopeParentChoices
+                        ? selectedScopeParent
+                        : undefined
+                    }
+                    onSelectedValueChange={
+                      field[0] === scopeParentField && scopeParentChoices
+                        ? (value) => {
+                            if (!pending) setSelectedScopeParent(value);
+                          }
+                        : undefined
+                    }
+                    onEdit={(value) => editField(field[0], value)}
+                    readOnly={
+                      (editsModel && modelIdentity.includes(field[0])) ||
+                      ((view.action === "provider.delete" ||
+                        view.action === "credential.revoke") &&
+                        field[0] === "Name") ||
+                      (field[0] === "KeyID" && Boolean(targetKeyId)) ||
+                      view.locked?.includes(field[0])
+                    }
+                    pending={pending}
+                    invalid={Boolean(fieldError)}
+                    errorId={fieldError?.id}
+                    errorMessage={fieldError?.message}
+                  />
+                );
+              })}
               {statusFeedback}
               <div className="dialog-footer">
                 <button

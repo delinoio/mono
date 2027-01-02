@@ -20,6 +20,7 @@ export interface PageContext {
   data: unknown;
   // The page data request failed; an earlier result may remain in `data`.
   dataFailed?: boolean;
+  dataError?: string;
   usage?: {
     report?: UsageReport;
     loading: boolean;

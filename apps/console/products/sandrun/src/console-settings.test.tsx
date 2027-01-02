@@ -306,6 +306,45 @@ describe("settings", () => {
     expect(input.value).toBe("4");
   });
 
+  test.each(["succeeds", "fails"])(
+    "blocks a second limit save across Settings visits until the first %s",
+    async (outcome) => {
+      const { input, save, calls, cachedLimit, settleSave } =
+        await openLimitForm(5);
+      await type(input, "8");
+      await click(save);
+      expect(calls).toHaveLength(1);
+      await click(screen.getByRole("link", { name: "Runner profiles" }));
+      await screen.findByRole("heading", { level: 1, name: "Runner profiles" });
+      await click(screen.getByRole("link", { name: "Settings" }));
+
+      const nextInput = await screen.findByRole<HTMLInputElement>("textbox", {
+        name: "Limit per user",
+      });
+      const nextSave = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Save limit",
+      });
+      await type(nextInput, "9");
+      await act(async () => fireEvent.submit(nextInput.form!));
+      expect(calls).toHaveLength(1);
+      expect(nextSave.disabled).toBe(true);
+
+      await settleSave(
+        outcome === "fails"
+          ? new ConnectError("write failed", Code.Internal)
+          : undefined,
+      );
+      await waitFor(() => expect(nextSave.disabled).toBe(false));
+      expect(cachedLimit()).toBe(outcome === "fails" ? 5 : 8);
+      expect(nextInput.value).toBe("9");
+      await click(nextSave);
+      expect(calls).toHaveLength(2);
+      await settleSave();
+      expect(cachedLimit()).toBe(9);
+      await waitFor(() => expect(nextSave.disabled).toBe(true));
+    },
+  );
+
   test("applies a save that commits after a refresh read another limit", async () => {
     // The gated save commits when it is released, so it is the last write: the
     // settings revision of its reply is newer than the refreshed organization.

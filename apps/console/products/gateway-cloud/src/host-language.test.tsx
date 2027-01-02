@@ -11,10 +11,16 @@ import * as actual from "delino-i18n/react" with { rstest: "importActual" };
 import * as gateway from "@apps/gateway/embed" with { rstest: "importActual" };
 import GatewayCloud from "./embed.tsx";
 
-// The workspace is replaced by a draft field: only a mounted field keeps it.
+// The workspace is replaced by a heading and a draft field: only a mounted
+// field keeps the draft, and the heading shows the inherited language.
 rs.mock("@apps/gateway/embed", () => ({
   ...gateway,
-  Workspace: () => <input aria-label="Draft" />,
+  Workspace: () => (
+    <>
+      <h1>Aliases</h1>
+      <input aria-label="Draft" />
+    </>
+  ),
 }));
 
 // Catalog downloads fail while the network is down.
@@ -40,6 +46,7 @@ rs.mock("delino-i18n/react", () => ({
 
 beforeEach(() => {
   localStorage.clear();
+  document.documentElement.lang = "en";
   network.offline = true;
   network.requests.length = 0;
   network.hold = null;
@@ -51,6 +58,10 @@ afterEach(() => {
 });
 
 const onReset = rs.fn();
+
+function nearestLanguage(element: Element) {
+  return element.closest("[lang]")?.getAttribute("lang") ?? null;
+}
 
 function embed(lang: string) {
   return (
@@ -100,19 +111,28 @@ for (const { lang, label } of [
   { lang: "fr", label: "Français" },
   { lang: "ja", label: "日本語" },
 ]) {
-  test(`retrying ${label} shows loading and ignores another retry`, async () => {
+  test(`retrying ${label} declares the workspace language and ignores another retry`, async () => {
     onReset.mockClear();
     rs.spyOn(console, "error").mockImplementation(() => {});
     const view = render(embed("en"));
+    const heading = await screen.findByRole("heading", { name: "Aliases" });
+    expect(nearestLanguage(heading)).toBe("en");
     const draft = await screen.findByRole<HTMLInputElement>("textbox", {
       name: "Draft",
     });
     fireEvent.change(draft, { target: { value: "unsent" } });
 
+    // The Console shell translates while only the Gateway translation fails.
+    document.documentElement.lang = lang;
     view.rerender(embed(lang));
+    const failure = await screen.findByText(`Could not load ${label}.`, {
+      exact: false,
+    });
+    expect(document.documentElement.lang).toBe(lang);
+    expect(nearestLanguage(failure)).toBe("en");
     expect(
-      await screen.findByText(`Could not load ${label}.`, { exact: false }),
-    ).toBeTruthy();
+      nearestLanguage(screen.getByRole("heading", { name: "Aliases" })),
+    ).toBe("en");
     expect(network.requests.filter((item) => item === lang)).toHaveLength(1);
 
     let release: () => void = () => {};
@@ -157,6 +177,9 @@ for (const { lang, label } of [
     await waitFor(() =>
       expect(document.querySelector(".dui-host-banner")).toBeNull(),
     );
+    expect(
+      nearestLanguage(screen.getByRole("heading", { name: "Aliases" })),
+    ).toBe(lang);
     expect(screen.getByRole("textbox", { name: "Draft" })).toBe(draft);
     expect(draft.value).toBe("unsent");
     expect(onReset).not.toHaveBeenCalled();
