@@ -41,7 +41,7 @@ tauri::Builder::default().plugin(tauri_plugin_byoa::init(|app| {
 - Reparenting a connected child webview via `Webview::reparent` is unsupported. Applications must close the connection before moving the child. Reparenting sends no event to the plugin. The connection stays bound to the window recorded at `connect`. Destroying the original window closes the connection. Destroying the new window leaves it open.
 - The plugin has the commands `connect`, `send` and `close`. The permission set `byoa:default` permits them.
 - The plugin passes each line unchanged and in order. It rejects a line with a line feed or a carriage return, because it would become two messages.
-- Once a connection starts closing, the plugin drains the remaining output without sending more `Line` events. It still sends the final `Closed` event. This does not recall events already queued by Tauri. If `byoa` exits unexpectedly while the connection is open, the plugin passes the last lines before `Closed` with reason `UnexpectedExit`.
+- Once a connection starts closing, the plugin drains the remaining output without starting another `Line` delivery. It still sends the final `Closed` event. Closing does not wait for a delivery already in progress or recall events already queued by Tauri. If `byoa` exits unexpectedly while the connection is open, the plugin passes the last lines before `Closed` with reason `UnexpectedExit`.
 
 ### TypeScript
 
