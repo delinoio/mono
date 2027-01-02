@@ -425,3 +425,41 @@
     transition: none;
   }
 }
+/* Forced colors replace the subtle active fill and foreground with the same
+   system colors as idle buttons, so the active view and the selected history
+   entry look unselected once focus moves elsewhere. Fill both with Highlight
+   and use HighlightText for the label. forced-color-adjust: none is inherited,
+   so the selected row's timestamp and status badge keep the HighlightText and
+   Canvas/CanvasText system colors instead of their author colors. */
+@media (forced-colors: active) {
+  .sandflow-root
+    button:not(.dui-button):not(.sandflow-workflow-btn)[aria-current="true"],
+  .sandflow-root
+    button:not(.dui-button):not(.sandflow-workflow-btn)[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    box-shadow: none;
+  }
+  .sandflow-root
+    button:not(.dui-button):not(
+      .sandflow-workflow-btn
+    )[aria-current="true"]:focus-visible,
+  .sandflow-root
+    button:not(.dui-button):not(
+      .sandflow-workflow-btn
+    )[aria-pressed="true"]:focus-visible {
+    outline-color: CanvasText;
+  }
+  .sandflow-root
+    button:not(.dui-button):not(.sandflow-workflow-btn)[aria-current="true"]
+    small {
+    color: HighlightText;
+  }
+  .sandflow-root
+    button:not(.dui-button):not(.sandflow-workflow-btn)[aria-current="true"]
+    .state {
+    background: Canvas;
+    color: CanvasText;
+  }
+}
