@@ -75,6 +75,9 @@ export type DialogView =
       initial?: Record<string, string>;
       // UTC instants displayed as local dates until the operator edits them.
       initialDates?: Record<string, string>;
+      // UTC instants of prefilled date fields that keep their original offset
+      // when an edited local time falls in a repeated hour.
+      initialInstants?: Record<string, string>;
       // The provider row that an open Delete form selected.
       provider?: Values;
       choices?: Record<string, Choice[]>;
@@ -1176,6 +1179,7 @@ export function OperationDialog({
         op,
         form,
         view.action === "model.set" ? view.initial : undefined,
+        view.initialInstants ?? view.initialDates,
       );
       if (view.action === "team.create" || view.action === "workspace.create") {
         const parent = String(params.Organization ?? params.Team ?? "");
