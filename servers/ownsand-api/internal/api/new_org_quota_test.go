@@ -19,6 +19,7 @@ import (
 	"github.com/delinoio/mono/go/ownsand/relaybinding"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
@@ -811,5 +812,112 @@ func TestNewOrgRelayEgressQuotaSharedAcrossConcurrentWriteFiles(t *testing.T) {
 	}
 	if got := agentWrites.Load(); got != 1 {
 		t.Fatalf("agent received %d WriteFile frames, want 1", got)
+	}
+}
+
+func TestNewOrgRelayEgressQuotaEnforcesConnectJSONWireBytes(t *testing.T) {
+	t.Parallel()
+	quotas := api.DefaultNewOrgQuotas()
+	quotas.DailyRelayEgressBytes = 1000
+	env := testenv.New(t, withNewOrgQuotas(quotas))
+	ctx := context.Background()
+	org, agent, sandboxID := runningSandbox(t, env)
+	key := env.Clients(org.APIKey)
+
+	// 700 raw bytes has protobuf FrameCost ~715 (< 1000), but under
+	// uncompressed Connect JSON base64 encoding expands it to 936 bytes plus
+	// JSON fields and the 5-byte Connect envelope (~990+ bytes), which on top
+	// of Accepted and Started envelopes exceeds the 1000-byte daily cap.
+	payload := incompressibleBytes(700)
+	relayConn := agent.ConnectRelay(func(s *testenv.RelayStream, f *ownsandv1.DataFrame) {
+		req := f.GetExecRequest()
+		if req == nil {
+			return
+		}
+		s.Send(&ownsandv1.RequestAccepted{})
+		s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Started{Started: &ownsandv1.ExecStarted{ExecId: req.GetExecId()}}})
+		s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Offset: 0, Data: payload}}})
+		s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}}}})
+	})
+	relayConn.WaitFrame("supported frame kinds", func(f *ownsandv1.DataFrame) bool { return f.GetSupportedFrameKinds() != nil })
+
+	execReq := newExec(org.ID, sandboxID)
+	execGrant, err := authorizeExec(t, key, execReq)
+	if err != nil {
+		t.Fatalf("authorize exec: %v", err)
+	}
+	jsonClient := ownsandv1connect.NewRelayServiceClient(
+		env.Server.Client(),
+		env.Server.URL,
+		connect.WithProtoJSON(),
+		connect.WithAcceptCompression("gzip", nil, nil),
+	)
+	req := connect.NewRequest(execReq)
+	req.Header().Set("Authorization", "Bearer "+org.APIKey)
+	req.Header().Set(api.RelayGrantHeader, execGrant.GetGrantId())
+
+	stream, err := jsonClient.Exec(ctx, req)
+	if err != nil {
+		t.Fatalf("open Connect JSON Exec stream: %v", err)
+	}
+	events, err := collectExec(t, stream)
+	assertQuotaExhausted(t, "Connect JSON base64 wire-byte cutoff", err)
+	for _, ev := range events {
+		if ev.GetStdout() != nil {
+			t.Fatalf("stdout chunk was delivered despite JSON wire size exceeding 1000-byte daily cap (events=%d)", len(events))
+		}
+	}
+}
+
+func TestNewOrgRelayEgressQuotaCountsAcceptedAndKeepaliveWireBytes(t *testing.T) {
+	t.Parallel()
+	quotas := api.DefaultNewOrgQuotas()
+	quotas.DailyRelayEgressBytes = 120
+	relayTiming := api.DefaultRelayTiming()
+	relayTiming.Keepalive = 20 * time.Millisecond
+	env := testenv.New(t, withNewOrgQuotas(quotas), func(o *app.Options) {
+		o.RelayTiming = &relayTiming
+	})
+	ctx := context.Background()
+	org, agent, sandboxID := runningSandbox(t, env)
+	key := env.Clients(org.APIKey)
+
+	// Agent sends only RequestAccepted and no payload frames; keepalives alone
+	// must consume metered wire bytes and terminate the stream at the cap.
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	relayConn := agent.ConnectRelay(func(s *testenv.RelayStream, f *ownsandv1.DataFrame) {
+		if f.GetExecRequest() != nil {
+			s.Send(&ownsandv1.RequestAccepted{})
+			<-done
+		}
+	})
+	relayConn.WaitFrame("supported frame kinds", func(f *ownsandv1.DataFrame) bool { return f.GetSupportedFrameKinds() != nil })
+
+	execReq := newExec(org.ID, sandboxID)
+	execGrant, err := authorizeExec(t, key, execReq)
+	if err != nil {
+		t.Fatalf("authorize exec: %v", err)
+	}
+	jsonClient := ownsandv1connect.NewRelayServiceClient(
+		env.Server.Client(),
+		env.Server.URL,
+		connect.WithProtoJSON(),
+		connect.WithAcceptCompression("gzip", nil, nil),
+	)
+	req := connect.NewRequest(execReq)
+	req.Header().Set("Authorization", "Bearer "+org.APIKey)
+	req.Header().Set(api.RelayGrantHeader, execGrant.GetGrantId())
+
+	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	stream, err := jsonClient.Exec(callCtx, req)
+	if err != nil {
+		t.Fatalf("open Connect JSON Exec stream: %v", err)
+	}
+	events, err := collectExec(t, stream)
+	assertQuotaExhausted(t, "keepalive and accepted wire-byte cutoff", err)
+	if len(events) == 0 {
+		t.Fatal("expected at least RequestAccepted before keepalives exhausted the 120-byte cap")
 	}
 }

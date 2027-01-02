@@ -250,6 +250,31 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 			}
 		}
 	}()
+	// Arm wire-byte egress quota enforcement on the response egress writer for
+	// the duration of serveStream (covering accepted events, keepalives,
+	// payload frames, and their Connect/gRPC envelopes) and disarm it before
+	// returning so Connect can still write a clean resource_exhausted
+	// end-of-stream status envelope.
+	egress := relayEgressFrom(ctx)
+	egress.armQuota(c.egressBudget)
+	defer egress.disarmQuota()
+	sendAndCheck := func(send func() error) error {
+		err := send()
+		if err != nil {
+			if info, exceeded := egress.takeQuotaExceeded(); exceeded {
+				p.S.Logger.WarnContext(ctx, "relay_egress_quota_exceeded",
+					slog.String("organization_id", c.grant.OrgID),
+					slog.String("procedure", c.procedure),
+					slog.Int64("stream_bytes", info.streamBytes),
+					slog.Int64("frame_bytes", info.frameBytes),
+					slog.Int64("used_bytes", info.usedBytes),
+					slog.Int64("daily_limit_bytes", info.limitBytes))
+				return errRelayEgressQuotaExceeded()
+			}
+			return c.responseError(ctx, err)
+		}
+		return c.responseError(ctx, nil)
+	}
 	lastEmit := time.Now()
 	accepted := false
 	rotateAt := c.stream.Started.Add(p.Timing.Rotation)
@@ -308,7 +333,7 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 		}
 		if f == nil {
 			if now.Sub(lastEmit) >= p.Timing.Keepalive {
-				if err := c.responseError(ctx, ev.keepalive()); err != nil {
+				if err := sendAndCheck(ev.keepalive); err != nil {
 					return err
 				}
 				lastEmit = now
@@ -342,7 +367,7 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 				var cancelCredit context.CancelFunc
 				creditCtx, cancelCredit = context.WithDeadline(ctx, rotateAt)
 				defer cancelCredit()
-				if err := c.responseError(ctx, ev.accepted()); err != nil {
+				if err := sendAndCheck(ev.accepted); err != nil {
 					return err
 				}
 				lastEmit = now
@@ -354,29 +379,29 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 			return connect.NewError(connect.CodeInternal, errors.New("unexpected frame from the agent"))
 		}
 		frameCost := datapath.FrameCost(f)
-		reserveDay, usedBytes, limitBytes, ok := c.egressBudget.reserve(frameCost)
-		if !ok {
-			p.S.Logger.WarnContext(ctx, "relay_egress_quota_exceeded",
-				slog.String("organization_id", c.grant.OrgID),
-				slog.String("procedure", c.procedure),
-				slog.Int64("stream_bytes", c.bytes),
-				slog.Int64("frame_bytes", frameCost),
-				slog.Int64("used_bytes", usedBytes),
-				slog.Int64("daily_limit_bytes", limitBytes))
-			return errRelayEgressQuotaExceeded()
-		}
-		sendErr := c.responseError(ctx, ev.send(resp))
-		if relayEgressFrom(ctx) != nil {
-			// egressWriter.Write already added the actual written bytes to the
-			// shared tracker; release the temporary reservation.
-			c.egressBudget.release(reserveDay, frameCost)
-		} else if sendErr == nil {
-			c.egressBudget.commit(reserveDay, frameCost, p.S.now(), frameCost)
-		} else {
-			c.egressBudget.release(reserveDay, frameCost)
-		}
-		if sendErr != nil {
-			return sendErr
+		if egress == nil && c.egressBudget != nil {
+			// Fallback for internal unit tests that invoke serveStream without
+			// MeterRelayEgress middleware.
+			reserveDay, usedBytes, limitBytes, ok := c.egressBudget.reserve(frameCost)
+			if !ok {
+				p.S.Logger.WarnContext(ctx, "relay_egress_quota_exceeded",
+					slog.String("organization_id", c.grant.OrgID),
+					slog.String("procedure", c.procedure),
+					slog.Int64("stream_bytes", c.bytes),
+					slog.Int64("frame_bytes", frameCost),
+					slog.Int64("used_bytes", usedBytes),
+					slog.Int64("daily_limit_bytes", limitBytes))
+				return errRelayEgressQuotaExceeded()
+			}
+			sendErr := sendAndCheck(func() error { return ev.send(resp) })
+			if sendErr == nil {
+				c.egressBudget.commit(reserveDay, frameCost, p.S.now(), frameCost)
+			} else {
+				c.egressBudget.release(reserveDay, frameCost)
+				return sendErr
+			}
+		} else if err := sendAndCheck(func() error { return ev.send(resp) }); err != nil {
+			return err
 		}
 		c.frames++
 		c.bytes += frameCost
@@ -544,7 +569,10 @@ func (h RelayHandler) WriteFile(ctx context.Context, req *connect.Request[ownsan
 	if err != nil {
 		return nil, err
 	}
-	frameCost := datapath.FrameCost(frame)
+	// Reserve the Connect-enveloped protobuf frame size on the agent relay
+	// connection; onWritten settles the reservation to the exact metered wire
+	// bytes written to the agent stream.
+	frameCost := datapath.FrameCost(frame) + connectEnvelopePrefixLen
 	reserveDay, usedBytes, limitBytes, ok := c.egressBudget.reserve(frameCost)
 	if !ok {
 		h.S.Logger.WarnContext(ctx, "relay_egress_quota_exceeded",
