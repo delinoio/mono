@@ -322,7 +322,9 @@ export function AliasRouteBuilder({
   }, [localError]);
   // The name that the operator has seen the replacement warning for.
   const [warnedName, setWarnedName] = useState("");
-  const routeField = validationField?.match(/^\/Routes\/(\d+)\/([^/]+)$/);
+  // A route error can address the whole route, such as a duplicate route, or
+  // one of its fields.
+  const routeField = validationField?.match(/^\/Routes\/(\d+)(?:\/([^/]+))?$/);
   const submittedRouteId = routeField
     ? submittedRouteIds.current[Number(routeField[1])]
     : undefined;
