@@ -1589,6 +1589,121 @@ test("keeps the submitted workflow for copying when an unchanged save conflicts"
   expect(field(messages.eventName)).toBe("new");
 });
 
+test("shows a save conflict while the runner profile refresh is still pending", async () => {
+  const tab = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+  let head = savedWorkflow("one", "Author A");
+  let holdProfiles = false;
+  let profileReads = 0;
+  let releaseProfiles = () => {};
+  const profileResponse = new Promise<void>((resolve) => {
+    releaseProfiles = resolve;
+  });
+  const client = mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [head] }),
+    listRunnerProfiles: async () => {
+      profileReads += 1;
+      if (holdProfiles) await profileResponse;
+      return { profiles: [{ runnerProfileId: "linux", name: "Linux dev" }] };
+    },
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      head = create(WorkflowSchema, {
+        ...head,
+        revision: 2,
+        name: "Author B",
+        source: "Newer goal",
+      });
+      holdProfiles = true;
+      throw new ConnectError("workflow changed", Code.Aborted);
+    },
+  });
+  await screen.findByRole("heading", { name: "Author A" });
+  tab(messages.edit);
+  await screen.findByText("Linux dev");
+  enter(messages.goal, "Stale draft");
+  tab(messages.save);
+  await screen.findByRole("heading", { name: "Author B" });
+  await waitFor(() => expect(profileReads).toBe(2));
+
+  // The conflict appears as soon as the rejection arrives, while the profile
+  // refresh is still pending.
+  expect(screen.getByText(/\[aborted\] workflow changed/)).toBeTruthy();
+  expect(screen.getByText(messages.saveConflict)).toBeTruthy();
+  expect(field(messages.goal)).toBe("Stale draft");
+  expect(
+    (screen.getByLabelText(messages.goal) as HTMLTextAreaElement).disabled,
+  ).toBe(false);
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+
+  await act(async () => releaseProfiles());
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(screen.getByText(messages.saveConflict)).toBeTruthy();
+  expect(field(messages.goal)).toBe("Stale draft");
+  expect(
+    (screen.getByLabelText(messages.goal) as HTMLTextAreaElement).disabled,
+  ).toBe(false);
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+});
+
+test("finishes a successful save without waiting for the workflow list refresh", async () => {
+  const tab = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+  let head = savedWorkflow("one", "Before");
+  let holdWorkflows = false;
+  let listReads = 0;
+  let releaseList = () => {};
+  const listResponse = new Promise<void>((resolve) => {
+    releaseList = resolve;
+  });
+  const client = mount(<Workflows organizationId="studio" />, {
+    listWorkflows: async () => {
+      listReads += 1;
+      if (holdWorkflows) await listResponse;
+      return { workflows: [head] };
+    },
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      head = create(WorkflowSchema, { ...workflow, revision: 2 });
+      holdWorkflows = true;
+      return { workflow: head };
+    },
+  });
+  await screen.findByRole("heading", { name: "Before" });
+  tab(messages.edit);
+  await screen.findByText("Linux dev");
+  enter(messages.name, "After");
+  tab(messages.save);
+  // The saved workflow opens while the history refresh is still pending.
+  await screen.findByRole("heading", { name: "After" });
+  expect(
+    screen
+      .getByRole("button", { name: messages.runs })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  await screen.findByText(messages.noRuns);
+  await waitFor(() => expect(listReads).toBeGreaterThanOrEqual(2));
+  await act(async () => releaseList());
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(screen.getByRole("heading", { name: "After" })).toBeTruthy();
+  expect(
+    screen
+      .getByRole("button", { name: messages.runs })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+});
+
 test("keeps the latest loaded revision when the open workflow moves off the first page", async () => {
   const workflows = Array.from({ length: 20 }, (_, index) =>
     savedWorkflow(`w${20 - index}`, `Workflow ${20 - index}`),
