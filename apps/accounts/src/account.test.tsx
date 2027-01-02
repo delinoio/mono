@@ -1335,6 +1335,65 @@ describe("account management pages", () => {
     });
   });
 
+  test.each(["succeeds", "fails"] as const)(
+    "Preferences: waits for a save from an earlier visit that %s before saving an opt-out",
+    async (outcome) => {
+      const api = createFakeApi();
+      let finish!: () => void;
+      api.gates.set(
+        "UpdatePreferences",
+        new Promise<void>((resolve, reject) => {
+          finish = () =>
+            outcome === "succeeds"
+              ? resolve()
+              : reject(new Error("Save failed"));
+        }),
+      );
+      const updates = () =>
+        api.calls.filter(({ method }) => method === "UpdatePreferences");
+      await renderAppWithI18n("/account/preferences", { api });
+      fireEvent.click(
+        await screen.findByRole("switch", { name: "Product updates" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
+      await waitFor(() => expect(updates()).toHaveLength(1));
+      // Only the first request waits. A concurrent replacement would finish first.
+      api.gates.delete("UpdatePreferences");
+
+      await leavePreferences();
+      fireEvent.click(screen.getByRole("link", { name: "Preferences" }));
+      const billing = await screen.findByRole("switch", {
+        name: "Billing and account notices",
+      });
+      fireEvent.click(billing);
+      expect(billing.getAttribute("aria-checked")).toBe("false");
+      const save = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Save preferences",
+      });
+      expect(save.disabled).toBe(true);
+      await act(async () => {
+        fireEvent.submit(save.form!);
+      });
+      expect(updates()).toHaveLength(1);
+
+      await act(async () => finish());
+      await waitFor(() => expect(save.disabled).toBe(false));
+      expect(billing.getAttribute("aria-checked")).toBe("false");
+      fireEvent.click(save);
+      await waitFor(() => {
+        expect(api.accountPreferences.billingAndAccountNoticesEnabled).toBe(
+          false,
+        );
+        expect(save.disabled).toBe(false);
+      });
+      expect(updates()).toHaveLength(2);
+      expect(api.accountPreferences.productUpdatesEnabled).toBe(
+        outcome === "succeeds",
+      );
+      expect(billing.getAttribute("aria-checked")).toBe("false");
+    },
+  );
+
   test("Preferences: applies the saved appearance when the page was left during the save", async () => {
     const api = createFakeApi();
     let release: () => void = () => {};

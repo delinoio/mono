@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  createConnectQueryKey,
-  useMutation,
-  useTransport,
-} from "@connectrpc/connect-query";
+import { useMutation, useTransport } from "@connectrpc/connect-query";
 import {
   AccountAppearance,
   type AccountPreferences,
@@ -12,6 +8,7 @@ import {
 } from "@delino/accounts-protos/v1/account_pb";
 import {
   type QueryClient,
+  useIsMutating,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -64,6 +61,11 @@ const COMMON_TIME_ZONES: readonly { value: string; label: string }[] = [
   { value: "Europe/Berlin", label: "Europe/Berlin (CET/CEST)" },
   { value: "America/Sao_Paulo", label: "America/Sao_Paulo (BRT)" },
 ];
+
+const updatePreferencesFilter = {
+  mutationKey: ["accounts", "updatePreferences"],
+  exact: true,
+} as const;
 
 type PreferencesDraft = {
   language?: string;
@@ -125,19 +127,17 @@ export function PreferencesSection() {
   const { lang, locales, setLanguage, t } = i18n;
 
   const transport = useTransport();
-  const query = useQuery(accountPreferencesQueryOptions(transport));
+  const preferencesQuery = accountPreferencesQueryOptions(transport);
+  const query = useQuery(preferencesQuery);
   const update = useMutation(AccountService.method.updatePreferences, {
-    // The response holds the confirmed preferences. Store them before the page
-    // drops the draft, so a failed confirmation read cannot bring back the
-    // values from before the save.
-    onSuccess: (response) => {
+    mutationKey: updatePreferencesFilter.mutationKey,
+    onSuccess: async (response) => {
+      // A read from a later visit can still hold the pre-save values. Cancel
+      // it before publishing the confirmed values and allowing another save.
+      const { queryKey } = preferencesQuery;
+      await queryClient.cancelQueries({ queryKey, exact: true });
       queryClient.setQueryData(
-        createConnectQueryKey({
-          schema: AccountService.method.getPreferences,
-          transport,
-          input: {},
-          cardinality: "finite",
-        }),
+        queryKey,
         (previous: GetPreferencesResponse | undefined) =>
           previous === undefined || response.preferences === undefined
             ? previous
@@ -157,7 +157,11 @@ export function PreferencesSection() {
   // user kept editing.
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
-  const [saving, setSaving] = useState(false);
+  // A replacement can outlive this visit. Keep the local guard through the
+  // confirmation read and track outstanding writes across visits.
+  const [submitting, setSubmitting] = useState(false);
+  const pendingUpdates = useIsMutating(updatePreferencesFilter);
+  const saving = submitting || pendingUpdates > 0;
   const [submitError, setSubmitError] = useState<unknown>(() =>
     retainedSubmitErrors.get(queryClient),
   );
@@ -288,12 +292,19 @@ export function PreferencesSection() {
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    // Never send a replacement update without the stored preferences record.
-    if (saving || saved === undefined) return;
+    // Check the cache at submit time in case another submit started before
+    // React rendered the disabled button.
+    if (
+      saving ||
+      saved === undefined ||
+      queryClient.isMutating(updatePreferencesFilter) > 0
+    ) {
+      return;
+    }
     // A save that does not edit the account language field leaves the explicit
     // top-bar selection active instead of switching to the carried saved value.
     const languageEdited = draft.language !== undefined;
-    setSaving(true);
+    setSubmitting(true);
     setSubmitError(undefined);
     // A new save clears the previous failure, including one retained for a
     // later visit.
@@ -369,7 +380,7 @@ export function PreferencesSection() {
         toast.error(errorMessage(error, currentI18n.current));
       }
     } finally {
-      setSaving(false);
+      setSubmitting(false);
     }
   };
 
