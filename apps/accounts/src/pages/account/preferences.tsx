@@ -168,6 +168,7 @@ export function PreferencesSection() {
   // another device) with the active document theme and language provider
   // whenever a new server snapshot loads, without clobbering unsaved edits.
   const lastSyncedRef = useRef<string | undefined>(undefined);
+  const lastSyncedLanguageRef = useRef<string | undefined>(undefined);
   const initialSnapshotHandledRef = useRef(false);
   const selectedWhileInitialReadRef = useRef(false);
   useLayoutEffect(() => {
@@ -191,6 +192,8 @@ export function PreferencesSection() {
     const syncKey = `${saved.language ?? ""}|${saved.appearance}|${saved.updateTime?.seconds ?? ""}:${saved.updateTime?.nanos ?? ""}`;
     if (lastSyncedRef.current === syncKey) return;
     lastSyncedRef.current = syncKey;
+    const previousLanguage = lastSyncedLanguageRef.current;
+    lastSyncedLanguageRef.current = saved.language ?? "";
     const initialSnapshot = !initialSnapshotHandledRef.current;
     initialSnapshotHandledRef.current = true;
 
@@ -206,9 +209,15 @@ export function PreferencesSection() {
         storeSavedAppearance(saved.appearance);
       }
     }
+    // A new snapshot applies its language only when the saved language itself
+    // changed. Saving another preference changes the snapshot time without
+    // changing the language, so an explicit top-bar selection stays active.
+    const languageChanged = initialSnapshot
+      ? !selectedWhileInitialReadRef.current
+      : saved.language !== previousLanguage;
     if (
       draft.language === undefined &&
-      !(initialSnapshot && selectedWhileInitialReadRef.current) &&
+      languageChanged &&
       saved.language &&
       saved.language !== currentI18n.current.lang &&
       currentI18n.current.locales.some((item) => item.lang === saved.language)
@@ -258,6 +267,9 @@ export function PreferencesSection() {
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (saving) return;
+    // A save that does not edit the account language field leaves the explicit
+    // top-bar selection active instead of switching to the carried saved value.
+    const languageEdited = draft.language !== undefined;
     setSaving(true);
     setSubmitError(undefined);
     try {
@@ -283,6 +295,7 @@ export function PreferencesSection() {
         applyAppearance(selectedAppearance);
       }
       if (
+        languageEdited &&
         submittedLanguage &&
         submittedLanguage !== lang &&
         (latest.language === undefined || latest.language === submittedLanguage)
