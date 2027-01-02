@@ -141,6 +141,8 @@ export function ConnectAccountForm({
   const [attempt, setAttempt] = useState(0);
   const [service, setService] = useState(initial?.Service ?? "");
   const [localError, setLocalError] = useState("");
+  const serviceSelect = useRef<HTMLSelectElement>(null);
+  const focusServiceAfterRetry = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -156,6 +158,12 @@ export function ConnectAccountForm({
     );
     return () => controller.abort();
   }, [attempt]);
+
+  useLayoutEffect(() => {
+    if (!focusServiceAfterRetry.current || services === undefined) return;
+    focusServiceAfterRetry.current = false;
+    serviceSelect.current?.focus();
+  }, [services]);
 
   const preset = services?.find((item) => item.ID === service);
   const tiers = preset?.Plans ?? [];
@@ -242,6 +250,7 @@ export function ConnectAccountForm({
           <label>
             <span>{t("accounts.fieldService")}</span>
             <select
+              ref={serviceSelect}
               name="Service"
               required
               disabled={pending}
@@ -315,7 +324,10 @@ export function ConnectAccountForm({
             type="button"
             className="small mt-sm"
             disabled={pending}
-            onClick={() => setAttempt((n) => n + 1)}
+            onClick={() => {
+              focusServiceAfterRetry.current = !reconnect;
+              setAttempt((n) => n + 1);
+            }}
           >
             {t("accounts.retry")}
           </button>
