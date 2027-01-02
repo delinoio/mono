@@ -39,7 +39,12 @@ import {
 import { isTerminalError } from "../../../../src/shared/errors.ts";
 import { useAuth } from "../auth.tsx";
 import { errorMessageWithCode } from "../format.ts";
-import { type Translate, useI18n, useLatestTranslate } from "../i18n.ts";
+import {
+  type MessageKey,
+  type Translate,
+  useI18n,
+  useLatestTranslate,
+} from "../i18n.ts";
 import { useRouter } from "../router.tsx";
 import { shouldAutoFocus } from "../viewport.ts";
 
@@ -62,9 +67,25 @@ export function PageHeader({
   );
 }
 
+/** Extra detail for a failed action toast. */
+export interface ActionFailureContext {
+  /** Catalog key for the detail text under the error message. */
+  key: MessageKey;
+  /** Values for the placeholders in that text. */
+  values?: Readonly<Record<string, string | number>>;
+}
+
 /** Shows a failed action in a toast and returns its ID. */
-function toastError(error: unknown, t: Translate): string {
-  return toast.error(errorMessageWithCode(error, t));
+function toastError(
+  error: unknown,
+  t: Translate,
+  context?: ActionFailureContext,
+): string {
+  const message = errorMessageWithCode(error, t);
+  if (context === undefined) return toast.error(message);
+  return toast.error(message, {
+    description: t(context.key, context.values),
+  });
 }
 
 /** Shows direct action feedback for the visit that started the action. */
@@ -106,11 +127,13 @@ export function useActionSignInNotice() {
    * Runs an action and reports its outcome. `confirmed` reports whether the
    * transcript already records the action's outcome, such as a permission
    * answer or a stopped turn. A failure that follows then counts as success
-   * and asks the user to repeat nothing.
+   * and asks the user to repeat nothing. `failure` adds detail to an error
+   * toast that names the failed action.
    */
   async function runAction(
     action: () => Promise<void>,
     confirmed?: () => boolean,
+    failure?: ActionFailureContext,
   ) {
     const attempt = ++nextAttempt.current;
     const recordOutcome = (error?: ConnectError) => {
@@ -135,7 +158,7 @@ export function useActionSignInNotice() {
       ) {
         recordOutcome(error);
       } else {
-        toastIds.current.add(toastError(error, t));
+        toastIds.current.add(toastError(error, t, failure));
       }
     }
   }

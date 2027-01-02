@@ -184,6 +184,7 @@
   "chat.permission.asks": "エージェントが{subject}の許可を求めています",
   "chat.permission.waiting": "回答を待っています。",
   "chat.permission.interrupted": "セッションが終了したため、リクエストは中断されました。",
+  "chat.permission.failed": "{subject}の許可リクエストに{option}で回答できませんでした。",
   "chat.userMessage": "あなたのメッセージ",
   "chat.agentMessage": "エージェントのメッセージ",
   "chat.thought": "思考",

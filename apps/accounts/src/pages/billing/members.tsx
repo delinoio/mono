@@ -444,10 +444,16 @@ export function MembersSection() {
     const name = renderedName(member);
     nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
   }
-  const hasNameCollision = (member: BillingAccountMember) =>
-    (nameCounts.get(renderedName(member)) ?? 0) > 1;
+  // A display name that appears once among the loaded rows can still have a
+  // same-named member on a later page. Until the server ends the roster,
+  // include the user ID so an action opened now already names its target if a
+  // later page adds a duplicate. Once the complete roster has no duplicate,
+  // the member stays unqualified.
+  const memberNeedsId = (member: BillingAccountMember) =>
+    member.displayName !== "" &&
+    (!members.isExhausted || (nameCounts.get(renderedName(member)) ?? 0) > 1);
   const memberLabel = (member: BillingAccountMember) =>
-    member.displayName !== "" && hasNameCollision(member)
+    memberNeedsId(member)
       ? `${member.displayName} (${member.userId})`
       : displayName(member);
   const removing = members.items.find(

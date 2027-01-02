@@ -649,6 +649,20 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
   const actor = directory?.Actor ?? "";
   const actorRecord = directory?.Users?.find((u) => u.ID === actor);
   const actorDisplay = actorRecord?.Email || actorRecord?.Name || actor;
+  // A disambiguated label appends a team and ID suffix to the workspace name.
+  // Split the selected label so the picker can shorten only the workspace name
+  // and always keep the distinguishing suffix visible, in reading order.
+  const selectedWorkspace = workspace
+    ? directory?.Workspaces?.find((item) => item.ID === workspace)
+    : undefined;
+  const selectedLabel = selectedWorkspace && labels?.get(selectedWorkspace.ID);
+  const selectedParts =
+    selectedWorkspace && selectedLabel?.startsWith(selectedWorkspace.Name)
+      ? {
+          name: selectedWorkspace.Name,
+          suffix: selectedLabel.slice(selectedWorkspace.Name.length),
+        }
+      : undefined;
 
   const workspacePicker = (
     <div className="workspace-picker">
@@ -657,6 +671,9 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
       </label>
       <select
         id="workspace"
+        className={
+          selectedParts?.suffix ? "workspace-picker-truncated" : undefined
+        }
         aria-label={t("workspace.workspace")}
         value={workspace}
         onChange={(event) => {
@@ -676,6 +693,16 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
           </option>
         ))}
       </select>
+      {selectedParts?.suffix && (
+        <span className="workspace-picker-value" aria-hidden="true">
+          <span className="workspace-picker-workspace">
+            {selectedParts.name}
+          </span>
+          <span className="workspace-picker-suffix">
+            {selectedParts.suffix}
+          </span>
+        </span>
+      )}
     </div>
   );
 

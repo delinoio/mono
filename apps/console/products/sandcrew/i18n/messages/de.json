@@ -184,6 +184,7 @@
   "chat.permission.asks": "Der Agent bittet um Berechtigung für {subject}",
   "chat.permission.waiting": "Wartet auf eine Antwort.",
   "chat.permission.interrupted": "Die Anfrage wurde unterbrochen, weil die Sitzung beendet wurde.",
+  "chat.permission.failed": "Die Berechtigungsanfrage für {subject} konnte nicht mit {option} beantwortet werden.",
   "chat.userMessage": "Ihre Nachricht",
   "chat.agentMessage": "Nachricht des Agenten",
   "chat.thought": "Überlegung",

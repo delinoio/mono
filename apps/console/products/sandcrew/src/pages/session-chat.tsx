@@ -59,7 +59,10 @@ import { validChoiceId } from "../agent-choice-id.ts";
 import { agentChoiceLabels } from "../agent-choice-labels.ts";
 import { invalidateServices, uuidV7 } from "../api.ts";
 import { useChatSubmissions, useSubmission } from "../chat-submission.tsx";
-import { ChatItemView } from "../components/chat-items.tsx";
+import {
+  ChatItemView,
+  type PermissionAnswerLabels,
+} from "../components/chat-items.tsx";
 import { useRemovedControlFocus } from "../components/focus.ts";
 import {
   scheduledDeletionText,
@@ -67,6 +70,7 @@ import {
 } from "../components/session-state.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
+  type ActionFailureContext,
   ConfirmDialog,
   Detail,
   ErrorNotice,
@@ -300,12 +304,14 @@ function OwnerChat({ session }: { session: Session }) {
     action: SessionAction,
     since?: SessionSnapshot,
     confirmed?: (transcript: Transcript) => boolean,
+    failure?: ActionFailureContext,
   ) =>
     runAction(
       () => runSessionAction(action, since),
       confirmed === undefined
         ? undefined
         : () => confirmed(latestTranscript.current),
+      failure,
     );
 
   const answer = useMutation(SessionService.method.answerPermission);
@@ -546,7 +552,7 @@ function OwnerChat({ session }: { session: Session }) {
         answer={
           !canConfigure
             ? undefined
-            : (permissionRequestId, optionId) => {
+            : (permissionRequestId, optionId, labels) => {
                 if (
                   !answerRetry.beginAnswer(
                     organizationId,
@@ -596,6 +602,13 @@ function OwnerChat({ session }: { session: Session }) {
                       permissionRequestId,
                       optionId,
                     ),
+                  {
+                    key: "chat.permission.failed",
+                    values: {
+                      subject: labels.subject,
+                      option: labels.option,
+                    },
+                  },
                 );
               }
         }
@@ -816,7 +829,11 @@ export function TranscriptView({
    * ended session can keep the position of a reader who scrolled back.
    */
   followingRef?: RefObject<boolean>;
-  answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
+  answer?: (
+    permissionRequestId: string,
+    optionId: string,
+    labels: PermissionAnswerLabels,
+  ) => Promise<unknown>;
   acceptedOption?: (permissionRequestId: string) => string | undefined;
   pendingOption?: (permissionRequestId: string) => string | undefined;
   /** Whether the session ended, so an unanswered permission request is interrupted. */

@@ -8423,6 +8423,58 @@ test("keeps the focused memory search visible when the loaded editor appears on 
   }
 });
 
+test.each(["wide", "compact"])(
+  "keeps typing in the memory revision search when the loaded document arrives on a %s viewport",
+  async (viewport) => {
+    stubMatchMedia(
+      (query) => viewport === "compact" && query.includes("max-width: 760px"),
+    );
+    const saved: SaveMemoryRequest[] = [];
+    let requested = false;
+    let release: (() => void) | undefined;
+    mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+      listMemory: async () => {
+        requested = true;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return { memories: [{ revision: 1, markdown: "Original text" }] };
+      },
+      saveMemory: (request) => {
+        saved.push(request);
+        return {};
+      },
+    });
+    const search = screen.getByLabelText(messages.search) as HTMLInputElement;
+    expect(screen.queryByLabelText("Markdown")).toBeNull();
+    await waitFor(() => expect(requested).toBe(true));
+    search.focus();
+    fireEvent.change(search, { target: { value: "first" } });
+    expect(document.activeElement).toBe(search);
+    expect(search.value).toBe("first");
+
+    await act(async () => release?.());
+
+    const editor = (await screen.findByLabelText(
+      "Markdown",
+    )) as HTMLTextAreaElement;
+    expect(editor.value).toBe("Original text");
+    expect(document.activeElement).toBe(search);
+    expect(search.value).toBe("first");
+
+    fireEvent.change(search, { target: { value: "first second" } });
+    expect(document.activeElement).toBe(search);
+    expect(search.value).toBe("first second");
+    expect(editor.value).toBe("Original text");
+    const save = screen.getByRole("button", {
+      name: messages.save,
+    }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: messages.discard })).toBeNull();
+    expect(saved).toEqual([]);
+  },
+);
+
 test("associates run and memory validation messages with their invalid fields", async () => {
   const searches: string[] = [];
   mount(<Workflows organizationId="studio" />, {
