@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Members whose names render the same share no visible difference, so their
 // rows, role fields, action names and confirmations need the user ID.
+import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
-import { click } from "./testing/billing-harness.ts";
-import { ACCOUNT_ID, createFakeApi, OWNER } from "./testing/fake-api.ts";
+import { calls, click } from "./testing/billing-harness.ts";
+import {
+  ACCOUNT_ID,
+  addMembers,
+  createFakeApi,
+  OWNER,
+} from "./testing/fake-api.ts";
+import { deferNextCall } from "./testing/form-submit-deferral.ts";
+import { HEAVY_LIST_WAIT_MS, listRows } from "./testing/list-rows.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
 const FIRST_ID = "user-first";
@@ -115,6 +123,92 @@ describe("billing members whose names render identically", () => {
         expect(dialog.queryByText(new RegExp(`\\(${other}\\)`))).toBeNull();
         await click(dialog.getByRole("button", { name: "Cancel" }));
       }
+    }
+  });
+
+  test("identifies the member by ID while a later roster page is pending", async () => {
+    const api = createFakeApi();
+    api.userId = OWNER;
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    // Three seeded members and 196 numbered viewers fill the first page once
+    // the first Robin Green is added.
+    addMembers(account, 196);
+    const joinTime = (minute: number) =>
+      timestampFromMs(Date.UTC(2026, 10, 2, 0, minute));
+    account.members.push(
+      {
+        billingAccountId: account.id,
+        userId: FIRST_ID,
+        role: BillingAccountRole.VIEWER,
+        displayName: "Robin Green",
+        createTime: joinTime(0),
+      },
+      {
+        billingAccountId: account.id,
+        userId: SECOND_ID,
+        role: BillingAccountRole.VIEWER,
+        displayName: "Robin Green",
+        createTime: joinTime(1),
+      },
+    );
+    // Hold both pages first so page two stays in flight while the dialog is
+    // inspected; release page one immediately after render starts.
+    const firstPage = deferNextCall(api, "ListMembers");
+    const secondPage = deferNextCall(api, "ListMembers");
+    try {
+      renderApp(`/billing/${ACCOUNT_ID}/members`, { api });
+      firstPage.release();
+      await waitFor(() => expect(listRows("Members")).toHaveLength(200), {
+        timeout: HEAVY_LIST_WAIT_MS,
+      });
+      await waitFor(() => expect(calls(api, "ListMembers")).toHaveLength(2));
+
+      // Without the ID, the first Robin Green's confirmation is actionable
+      // with only a name that page two can show belongs to two members.
+      const firstRow = listRows("Members").find((row) =>
+        row.textContent?.includes(`(${FIRST_ID})`),
+      );
+      expect(firstRow).toBeTruthy();
+      expect(firstRow!.textContent).toContain(`Robin Green (${FIRST_ID})`);
+      await click(
+        within(firstRow!).getByRole("button", {
+          name: `Remove Robin Green (${FIRST_ID})`,
+        }),
+      );
+      const dialog = within(
+        await screen.findByRole("alertdialog", {
+          name: `Remove Robin Green (${FIRST_ID})?`,
+        }),
+      );
+      expect(
+        dialog.getByRole("button", { name: "Remove member" }),
+      ).toBeTruthy();
+      expect(dialog.queryByText(new RegExp(`\\(${SECOND_ID}\\)`))).toBeNull();
+
+      secondPage.release();
+      await waitFor(() => expect(listRows("Members")).toHaveLength(201), {
+        timeout: HEAVY_LIST_WAIT_MS,
+      });
+      const secondRow = listRows("Members").find((row) =>
+        row.textContent?.includes(`(${SECOND_ID})`),
+      );
+      expect(secondRow).toBeTruthy();
+      expect(secondRow!.textContent).toContain(`Robin Green (${SECOND_ID})`);
+      const stillOpen = within(
+        screen.getByRole("alertdialog", {
+          name: `Remove Robin Green (${FIRST_ID})?`,
+        }),
+      );
+      expect(
+        stillOpen.getByRole("button", { name: "Remove member" }),
+      ).toBeTruthy();
+      expect(
+        stillOpen.queryByText(new RegExp(`\\(${SECOND_ID}\\)`)),
+      ).toBeNull();
+      expect(calls(api, "RemoveMember")).toEqual([]);
+    } finally {
+      firstPage.release();
+      secondPage.release();
     }
   });
 });
