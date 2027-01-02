@@ -1339,6 +1339,59 @@ test("Edit pool saves the reordered members of a listed-order pool", async () =>
   );
 });
 
+test("Edit pool rejects a fractional tier that would become zero", async () => {
+  const orderedPool = { ...pool, Strategy: "ordered" };
+  const { calls } = openAccounts({
+    "account.usage": {
+      Accounts: [account("north"), account("south")],
+      Pools: [orderedPool],
+    },
+    "pool.list": [
+      {
+        ...orderedPool,
+        Members: [
+          { Key: "north", Tier: 2 },
+          { Key: "south", Tier: 1 },
+        ],
+        Accounts: [],
+      },
+    ],
+    "pool.set": {},
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit pool coding-pool" }),
+  );
+  await screen.findByRole("button", { name: "Save pool" });
+  expect(screen.getByLabelText<HTMLInputElement>("Tier of north").value).toBe(
+    "2",
+  );
+  expect(screen.getByLabelText<HTMLInputElement>("Tier of south").value).toBe(
+    "1",
+  );
+
+  // 1e-400 passes native number validation but converts to zero.
+  enter("Tier of north", "1e-400");
+  expect(screen.getByLabelText<HTMLInputElement>("Tier of north").value).toBe(
+    "1e-400",
+  );
+  fireEvent.submit(button("Save pool").closest("form")!);
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Enter a whole number from 0 to 100 for Tier of north.",
+  );
+  expect(sent(calls, "pool.set")).toEqual([]);
+
+  // The control is also rejected without sending the pool.
+  enter("Tier of north", "100.1");
+  expect(
+    screen.getByLabelText<HTMLInputElement>("Tier of north").validity.valid,
+  ).toBe(false);
+  fireEvent.click(button("Save pool"));
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Enter a whole number from 0 to 100 for Tier of north.",
+  );
+  expect(sent(calls, "pool.set")).toEqual([]);
+});
+
 test("Edit pool prevents selecting more than 64 accounts", async () => {
   const accounts = Array.from({ length: 65 }, (_, i) =>
     account(`account-${i}`),
