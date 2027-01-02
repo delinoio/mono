@@ -1152,6 +1152,91 @@ test.each(["wide", "compact"])(
   },
 );
 
+test.each(["wide", "compact"])(
+  "brings the saved workflow heading and run controls into view after Save leaves a long editor on %s",
+  async (viewport) => {
+    if (viewport === "compact")
+      stubMatchMedia((query) => query === "(max-width: 900px)");
+    let head = create(WorkflowSchema, {
+      ...savedWorkflow("one", "Nightly audit"),
+      mode: Mode.TYPESCRIPT,
+      source: "export default async function workflow() { return 'ok' }",
+    });
+    const longText = "x".repeat(20_000);
+    const run = {
+      runId: "run-long",
+      status: Status.SUCCEEDED,
+      steps: [
+        {
+          stepId: "step-long",
+          kind: Kind.AGENT,
+          name: "Long result",
+          status: Status.SUCCEEDED,
+          resultJson: JSON.stringify({
+            sessionId: "session-long",
+            text: longText,
+          }),
+        },
+      ],
+    };
+    const scrolled: {
+      target: Element;
+      options?: ScrollIntoViewOptions;
+    }[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (
+      options?: ScrollIntoViewOptions,
+    ) {
+      scrolled.push({ target: this, options });
+    };
+    try {
+      mount(<Workflows organizationId="studio" />, {
+        listWorkflows: () => ({ workflows: [head] }),
+        listRunnerProfiles: () => ({
+          profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+        }),
+        listRuns: () => ({ runs: [{ runId: run.runId, status: run.status }] }),
+        getRun: () => ({ run }),
+        saveWorkflow: ({ workflow }) => {
+          if (!workflow) throw new Error("missing workflow");
+          head = create(WorkflowSchema, {
+            ...workflow,
+            workflowId: "one",
+            revision: workflow.revision + 1,
+          });
+          return { workflow: head };
+        },
+      });
+      await screen.findByRole("heading", { name: "Nightly audit" });
+      await screen.findByRole("heading", { name: messages.timeline });
+      tab(messages.edit);
+      await screen.findByText("Linux dev");
+      enter(messages.name, "Renamed audit");
+      fireEvent.click(screen.getByText(messages.sdk));
+      scrolled.length = 0;
+      fireEvent.click(screen.getByRole("button", { name: messages.save }));
+      const heading = await screen.findByRole("heading", {
+        name: "Renamed audit",
+      });
+      await waitFor(() =>
+        expect(scrolled).toContainEqual({
+          target: heading,
+          options: { block: "nearest" },
+        }),
+      );
+      expect(
+        screen.getByRole("button", { name: messages.runs, pressed: true }),
+      ).toBeTruthy();
+      expect(screen.getByRole("button", { name: messages.start })).toBeTruthy();
+      expect(
+        screen.getByRole("heading", { name: messages.timeline }),
+      ).toBeTruthy();
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  },
+);
+
 test("requires a listed profile when the saved profile is no longer available", async () => {
   const saved: string[] = [];
   const workflow = create(WorkflowSchema, {
@@ -8691,19 +8776,22 @@ test.each([
     enter(messages.name, "Release check");
     enter(messages.goal, "Check the branch");
     enter(messages.profile, "linux");
-    // Opening the New editor scrolled its heading. This test checks the row.
+    // Opening the New editor scrolled its heading. This test checks the row and
+    // the heading of the saved workflow.
     revealed.length = 0;
     library.scrollTop = 200;
     fireEvent.click(screen.getByRole("button", { name: messages.save }));
-    await screen.findByRole("heading", { name: "Release check" });
+    const heading = await screen.findByRole("heading", {
+      name: "Release check",
+    });
 
     const row = within(library).getByRole("button", { name: /Release check/ });
     expect(row.getAttribute("aria-current")).toBe("true");
     if (compact) {
       expect(library.scrollTop).toBe(0);
-      expect(revealed).toEqual([]);
+      expect(revealed).toEqual([heading]);
     } else {
-      expect(revealed).toEqual([row]);
+      expect(revealed).toEqual([row, heading]);
     }
   } finally {
     Element.prototype.scrollIntoView = original;
