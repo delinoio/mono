@@ -118,6 +118,15 @@ function isActivePrimaryKey(
   );
 }
 
+function isAccessCreation(action: Action) {
+  return (
+    action === "organization.create" ||
+    action === "team.create" ||
+    action === "workspace.create" ||
+    action === "service.create"
+  );
+}
+
 const noVirtualKeys: readonly Values[] = [];
 
 const confirmLabels = {
@@ -786,6 +795,7 @@ export function OperationDialog({
   const [notice, setNotice] = useState<string | ManagementError>("");
   const [noticeField, setNoticeField] = useState("");
   const [noticeReference, setNoticeReference] = useState("");
+  const [feedbackAttempt, setFeedbackAttempt] = useState(0);
   const [selectedScopeParent, setSelectedScopeParent] = useState("");
   const [pendingOperation, setPendingOperation] =
     useState<PendingOperation | null>(null);
@@ -972,6 +982,17 @@ export function OperationDialog({
     target.scrollIntoView?.({ block: "nearest" });
   }, [aliasDialog, notice, pendingOperation]);
 
+  const accessCreationDialog =
+    "action" in view && isAccessCreation(view.action);
+  // Access creation forms can be taller than a short dialog. Submitting from
+  // the Name field keeps focus there, so bring the pending status, validation
+  // warning or request failure into view instead of leaving it clipped below.
+  useLayoutEffect(() => {
+    if (!accessCreationDialog) return;
+    const target = pending ? pendingStatus.current : noticeAlert.current;
+    target?.scrollIntoView?.({ block: "nearest" });
+  }, [accessCreationDialog, pending, notice, feedbackAttempt]);
+
   // Disabling the focused submit button during a request drops focus to the
   // document body in a browser. Keep focus on the pending status instead, then
   // after a failure return it to the last usable control before the submit
@@ -1074,6 +1095,8 @@ export function OperationDialog({
       return;
     const op = operationFor(view.action);
     const formElement = event.currentTarget;
+    if (isAccessCreation(view.action))
+      setFeedbackAttempt((attempt) => attempt + 1);
     try {
       const form = new FormData(formElement);
       if (
