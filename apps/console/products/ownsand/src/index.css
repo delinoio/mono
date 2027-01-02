@@ -251,10 +251,14 @@ h2[tabindex="-1"]:focus {
   overflow-wrap: anywhere;
 }
 
+/* Localized header descriptions can contain long words that exceed a compact
+   viewport at enlarged text sizes. Break them inside the header paragraph so
+   the description wraps instead of widening the document. */
 .page-header p {
   margin: 6px 0 0;
   max-width: 64ch;
   font-size: 0.9375rem;
+  overflow-wrap: anywhere;
 }
 
 .section {
