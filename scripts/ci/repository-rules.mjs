@@ -23,7 +23,11 @@ import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join, normalize, posix, resolve, sep } from "node:path";
 import * as nodeUtil from "node:util";
 import { decodeGitPaths, displayPath, hasInvalidBytes } from "./git-paths.mjs";
-import { markdownAnchors, markdownLinks } from "./markdown-links.mjs";
+import {
+  markdownAnchors,
+  markdownLinks,
+  markdownTaskLines,
+} from "./markdown-links.mjs";
 import {
   check as checkNativeVersionFiles,
   NativeVersionError,
@@ -53,6 +57,7 @@ export const RuleKind = Object.freeze({
   NativeVersion: "native-version",
   MarkdownLink: "markdown-link",
   IssueReference: "issue-reference",
+  DocumentationTask: "documentation-task",
   SkillInvocationPolicy: "skill-invocation-policy",
   SpdxHeader: "spdx-header",
   FslLicenseCopy: "fsl-license-copy",
@@ -179,7 +184,7 @@ const DocsFileNamePattern =
   /^(README|project-template|domain-template|repository-defaults|project-[a-z0-9-]+|(apps|cmds|servers|crates|protos|packages)-[a-z0-9-]+|repository-[a-z0-9-]+-contract)\.md$/;
 
 const IssueReferencePatterns = Object.freeze([
-  /\b(?:ENG|AI)-\d+\b/,
+  /\b(?:ENG|AI|PLAN)-\d+\b/,
   /github\.com\/delinoio\/mono\/(?:pull|issues)\/\d+/,
   /linear\.app\/delinoio\/issue\//,
 ]);
@@ -826,6 +831,23 @@ export function checkNativeVersions(repo) {
   }
 }
 
+export function checkDocumentationTasks(repo) {
+  const problems = [];
+  for (const path of ownedAgentText(repo)) {
+    if (!path.startsWith("docs/")) continue;
+    for (const line of markdownTaskLines(repo.read(path))) {
+      problems.push(
+        problem(
+          RuleKind.DocumentationTask,
+          `${path}:${line}`,
+          "Move pending work to https://linear.app/delinoio/team/PLAN and keep the requirement in the contract.",
+        ),
+      );
+    }
+  }
+  return problems;
+}
+
 export function checkIssueReferences(repo) {
   const problems = [];
   for (const path of ownedAgentText(repo)) {
@@ -1348,6 +1370,7 @@ export const Rules = Object.freeze([
   checkNativeVersions,
   checkMarkdownLinks,
   checkIssueReferences,
+  checkDocumentationTasks,
   checkSkillInvocationPolicy,
   checkSpdxHeaders,
   checkFslLicenseCopies,
