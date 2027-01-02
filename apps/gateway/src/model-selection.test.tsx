@@ -37,6 +37,7 @@ async function openCatalog(
       Workspaces: [{ ID: "w", Name: "Workspace one" }],
       Permissions: { w: permissions },
     },
+    "model.review": [],
     "model.list": catalog,
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
@@ -319,6 +320,35 @@ test("a comparison that settles after opening a model edit keeps the edit", asyn
     "888",
   );
   expect(screen.queryByText("Compare models")).toBeNull();
+});
+
+test("a filtered catalog row shows the capability responsible for its match", async () => {
+  await openCatalog(
+    ["provider"],
+    ["m"],
+    [
+      {
+        Provider: "provider",
+        ID: "m",
+        Features: ["a", "b", "c", "d", "needle"],
+      },
+    ],
+  );
+  const row = () =>
+    screen
+      .getByRole("checkbox", {
+        name: "Select m from provider for comparison",
+      })
+      .closest("tr")!;
+
+  expect(within(row()).queryByText("needle")).toBeNull();
+  expect(within(row()).getByText("+1")).toBeTruthy();
+
+  fireEvent.change(screen.getByRole("searchbox", { name: "Filter models" }), {
+    target: { value: "needle" },
+  });
+  expect(within(row()).getByText("needle")).toBeTruthy();
+  expect(within(row()).getByText("+1")).toBeTruthy();
 });
 
 test("a catalog refresh drops a selected model that the catalog removed", async () => {
