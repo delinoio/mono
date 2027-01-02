@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readFileSync } from "node:fs";
 import { create } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import {
@@ -75,6 +76,39 @@ const invitationId = "018f0c1a-2b3c-7d4e-8f90-123456789abc";
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 });
+const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+
+function forcedColorsDeclarations(selector: string): string {
+  const marker = "@media (forced-colors: active)";
+  expect(css).toContain(marker);
+  let declarations = "";
+  for (
+    let start = css.indexOf(marker);
+    start !== -1;
+    start = css.indexOf(marker, start + marker.length)
+  ) {
+    const open = css.indexOf("{", start);
+    if (open === -1) break;
+    let depth = 0;
+    let end = css.length;
+    for (let index = open; index < css.length; index += 1) {
+      if (css[index] === "{") depth += 1;
+      else if (css[index] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          end = index;
+          break;
+        }
+      }
+    }
+    const block = css.slice(open + 1, end);
+    for (const match of block.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selectors = match[1]!.split(",").map((value) => value.trim());
+      if (selectors.includes(selector)) declarations += match[2]!;
+    }
+  }
+  return declarations;
+}
 
 afterEach(() => {
   onlineManager.setOnline(true);
@@ -623,6 +657,54 @@ test("mounts only the selected product with a single-row breadcrumb product swit
   expect(assign).not.toHaveBeenCalled();
   expect(screen.getByText("Workflow library")).toBeTruthy();
   expect(screen.queryByText("Gateway: shared")).toBeNull();
+});
+
+test("keeps the current organization marker when keyboard focus moves to another row", async () => {
+  expect(forcedColorsDeclarations(".console-menu-current-dot")).toMatch(
+    /background:\s*Highlight\s*;/,
+  );
+
+  const secondTeam = {
+    ...team,
+    organizationId: "workshop",
+    name: "Workshop",
+    slug: "workshop",
+  };
+  mount("/orgs/studio/", {
+    listOrganizations: () => ({
+      organizations: [personal, team, secondTeam],
+    }),
+  });
+
+  const trigger = await screen.findByRole("button", {
+    name: "Organization: Studio",
+  });
+  await act(async () => {
+    fireEvent.click(trigger);
+  });
+
+  const menu = await screen.findByRole("menu");
+  const currentItem = screen.getByRole("menuitem", { name: /Studio/ });
+  const otherItem = screen.getByRole("menuitem", { name: /Personal/ });
+
+  const expectCurrentMarker = () => {
+    expect(currentItem.getAttribute("aria-current")).toBe("true");
+    expect(
+      currentItem.querySelectorAll(".console-menu-current-dot"),
+    ).toHaveLength(1);
+    expect(otherItem.getAttribute("aria-current")).toBeNull();
+    expect(
+      otherItem.querySelectorAll(".console-menu-current-dot"),
+    ).toHaveLength(0);
+  };
+  expectCurrentMarker();
+
+  await act(async () => {
+    fireEvent.keyDown(menu, { key: "Home" });
+  });
+  expect(otherItem.hasAttribute("data-highlighted")).toBe(true);
+  expect(currentItem.hasAttribute("data-highlighted")).toBe(false);
+  expectCurrentMarker();
 });
 
 test("organization switcher switches organizations and opens the create dialog", async () => {
@@ -1451,6 +1533,28 @@ test("renders standalone invitation acceptance without leaking organization name
   await waitFor(() => expect(accepted).toHaveLength(1));
   expect(accepted[0]).toMatchObject({ invitationId });
   expect(replace).toHaveBeenCalledWith("/orgs/studio/");
+});
+
+test("wraps the full signed-in account identifier on an invitation", async () => {
+  const userId = "id".padEnd(48, "x");
+  const longPersonal = { ...personal, membership: { ...owner, userId } };
+  mount(`/invite/${invitationId}`, {
+    ensurePersonalOrganization: () => ({ organization: longPersonal }),
+    listOrganizations: () => ({ organizations: [longPersonal] }),
+  });
+
+  await screen.findByRole("heading", { name: messages.inviteTitle, level: 1 });
+  expect(screen.getByText(messages.signedInAs)).toBeTruthy();
+  expect(
+    document.querySelector(".console-invite-account-value")?.textContent,
+  ).toBe(userId);
+  expect(css).toMatch(/\.console-invite-account\s*\{[^}]*flex-wrap:\s*wrap;/);
+  expect(css).toMatch(
+    /\.console-invite-account-value\s*\{[^}]*overflow-wrap:\s*anywhere;/,
+  );
+  expect(css).not.toMatch(
+    /\.console-invite-account-value\s*\{[^}]*text-overflow:\s*ellipsis;/,
+  );
 });
 
 test("rejects a malformed invitation ID before showing acceptance", async () => {
@@ -3145,6 +3249,63 @@ test("queues an offline invitation and discards it when cancelled before reconne
   fireEvent.change(email, { target: { value: "online@example.test" } });
   fireEvent.click(screen.getByRole("button", { name: messages.inviteMember }));
   await waitFor(() => expect(invited).toStrictEqual(["online@example.test"]));
+});
+
+test("announces and focuses a new invitation link after an offline invitation succeeds", async () => {
+  let finishInvite!: () => void;
+  const invited: string[] = [];
+  let invitations: { email: string; invitationId: string }[] = [];
+  mount("/orgs/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    listOrganizationInvitations: () => ({ invitations }),
+    inviteOrganizationMember: ({ email }) => {
+      invited.push(email);
+      return new Promise((resolve) => {
+        finishInvite = () => {
+          invitations = [
+            { email, invitationId: "reconnected-invitation" },
+            ...invitations,
+          ];
+          resolve({ invitationId: "reconnected-invitation" });
+        };
+      });
+    },
+  });
+
+  const email = (await screen.findByLabelText(
+    messages.email,
+  )) as HTMLInputElement;
+  await act(async () => onlineManager.setOnline(false));
+  email.focus();
+  fireEvent.change(email, { target: { value: "offline@example.test" } });
+  fireEvent.submit(email.form as HTMLFormElement);
+  expect(await screen.findByText(messages.changeQueuedOffline)).toBeTruthy();
+  expect(invited).toStrictEqual([]);
+  expect(email.disabled).toBe(true);
+
+  await act(async () => onlineManager.setOnline(true));
+  await waitFor(() => expect(invited).toStrictEqual(["offline@example.test"]));
+  expect(finishInvite).toBeTypeOf("function");
+
+  await act(async () => finishInvite());
+  const region = await screen.findByRole("region", {
+    name: "offline@example.test",
+  });
+  const link = within(region).getByRole<HTMLInputElement>("textbox", {
+    name: messages.inviteLink,
+  });
+  expect(link.value).toBe(
+    `${window.location.origin}/invite/reconnected-invitation`,
+  );
+  await waitFor(() => expect(document.activeElement).toBe(link));
+  expect(
+    screen
+      .getAllByRole("status")
+      .some((element) => element.textContent?.includes("offline@example.test")),
+  ).toBe(true);
+  expect(
+    within(region).getByRole("button", { name: messages.copyLink }).tabIndex,
+  ).toBeGreaterThanOrEqual(0);
 });
 
 test("cancels a queued member removal from its confirmation dialog", async () => {
