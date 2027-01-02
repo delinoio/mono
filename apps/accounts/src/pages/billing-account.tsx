@@ -4,11 +4,12 @@ import { createQueryOptions, useTransport } from "@connectrpc/connect-query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type BillingAccount,
+  type BillingAccountRole,
   BillingAccountService,
   type GetBillingAccountResponse,
 } from "@delino/accounts-protos/v1/billing_account_pb";
 import { type Ref, useEffect, useLayoutEffect, useRef } from "react";
-import { billingAccountLabel } from "../account-names.ts";
+import { billingAccountLabel, sharedNameAccountIds } from "../account-names.ts";
 import {
   BillingAccountProvider,
   Page,
@@ -22,6 +23,7 @@ import {
 } from "../components/ui.tsx";
 import { labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
+import { useAllPages } from "../paging.ts";
 import { can, Permission } from "../roles.ts";
 import {
   BillingSection,
@@ -30,6 +32,7 @@ import {
   routePath,
   useRouter,
 } from "../router.tsx";
+import { sameBillingAccountId } from "../uuid.ts";
 import { InvoicesSection } from "./billing/invoices.tsx";
 import { MembersSection } from "./billing/members.tsx";
 import { OrganizationsSection } from "./billing/organizations.tsx";
@@ -131,16 +134,14 @@ export function BillingAccountPage({
         ? account.data.gone
         : undefined;
     return (
-      <Page showSidebar>
-        <ErrorNotice
-          error={account.error ?? goneError}
-          onRetry={retryAccount}
-          retryRef={retryActionRef}
-        />
-        <Link to={routePath({ id: RouteId.Billing })}>
-          {t("common.goToBillingAccounts")}
-        </Link>
-      </Page>
+      <BillingAccountRecovery
+        billingAccountId={billingAccountId}
+        section={section}
+        error={account.error ?? goneError}
+        onRetry={retryAccount}
+        retryRef={retryActionRef}
+        headingRef={headingRef}
+      />
     );
   }
   const billingAccount = account.data.billingAccount;
@@ -186,6 +187,167 @@ export function BillingAccountPage({
       </BillingAccountProvider>
     </Page>
   );
+}
+
+/**
+ * A first-load or gone-account recovery view. When the switcher has already
+ * listed the target account, keep its name, role and section visible so the
+ * reader can tell which page the retry reads.
+ */
+function BillingAccountRecovery({
+  billingAccountId,
+  section,
+  error,
+  onRetry,
+  retryRef,
+  headingRef,
+}: {
+  billingAccountId: string;
+  section: BillingSection;
+  error: unknown;
+  onRetry: () => Promise<unknown> | void;
+  retryRef: Ref<HTMLButtonElement>;
+  headingRef: Ref<HTMLHeadingElement>;
+}) {
+  const { t } = useI18n();
+  const accounts = useAllPages(
+    BillingAccountService.method.listBillingAccounts,
+    {},
+    (page) => ({
+      items: page.billingAccounts,
+      nextPageToken: page.nextPageToken,
+    }),
+    (account) => account.billingAccountId,
+    {
+      enabled: false,
+      refetchOnMount: false,
+      refetchOnWindowFocus: false,
+    },
+  );
+  const target = accounts.items.find((account) =>
+    sameBillingAccountId(account.billingAccountId, billingAccountId),
+  );
+  const label =
+    target === undefined ? billingAccountId : billingAccountLabel(target);
+  const role = target?.callerRole;
+  const roleText =
+    role === undefined
+      ? undefined
+      : t("billingAccount.yourRole", { role: t(labels.role(role)) });
+  const identity =
+    target !== undefined &&
+    sharedNameAccountIds(accounts.items).has(target.billingAccountId)
+      ? t("billingAccounts.accountId", { id: billingAccountId })
+      : undefined;
+  const sectionDescription = billingSectionDescription(section, role, t);
+  const description =
+    section === BillingSection.Overview && identity !== undefined
+      ? sectionDescription === undefined
+        ? identity
+        : `${sectionDescription} · ${identity}`
+      : sectionDescription;
+
+  return (
+    <Page
+      showSidebar
+      billingAccount={{
+        id: billingAccountId,
+        name: target?.name ?? billingAccountId,
+        role,
+        section,
+      }}
+    >
+      {section !== BillingSection.Overview ? (
+        <p className="breadcrumb">
+          <Link
+            to={routePath({
+              id: RouteId.BillingAccount,
+              billingAccountId,
+              section: BillingSection.Overview,
+            })}
+          >
+            {label}
+          </Link>
+          {roleText !== undefined ? (
+            <>
+              <span className="muted" aria-hidden="true">
+                {" · "}
+              </span>
+              <span className="muted">{roleText}</span>
+            </>
+          ) : null}
+          {identity !== undefined ? (
+            <>
+              <span className="muted" aria-hidden="true">
+                {" · "}
+              </span>
+              <span className="muted">{identity}</span>
+            </>
+          ) : null}
+        </p>
+      ) : null}
+      <PageHeader
+        headingRef={headingRef}
+        title={billingSectionTitle(section, label, t)}
+        description={description}
+      />
+      <ErrorNotice error={error} onRetry={onRetry} retryRef={retryRef} />
+      <Link to={routePath({ id: RouteId.Billing })}>
+        {t("common.goToBillingAccounts")}
+      </Link>
+    </Page>
+  );
+}
+
+type Translate = ReturnType<typeof useI18n>["t"];
+
+function billingSectionTitle(
+  section: BillingSection,
+  label: string,
+  t: Translate,
+): string {
+  switch (section) {
+    case BillingSection.Overview:
+      return label;
+    case BillingSection.Usage:
+      return t("billingAccount.tab.usage");
+    case BillingSection.Organizations:
+      return t("organizations.title");
+    case BillingSection.Members:
+      return t("members.title");
+    case BillingSection.Invoices:
+      return t("invoices.title");
+    case BillingSection.Settings:
+      return t("billingAccount.tab.settings");
+  }
+}
+
+function billingSectionDescription(
+  section: BillingSection,
+  role: BillingAccountRole | undefined,
+  t: Translate,
+): string | undefined {
+  switch (section) {
+    case BillingSection.Overview:
+      return role === undefined
+        ? undefined
+        : t("billingAccount.yourRole", { role: t(labels.role(role)) });
+    case BillingSection.Usage:
+      return t("usage.pageDescription");
+    case BillingSection.Organizations:
+      return t("organizations.description");
+    case BillingSection.Members:
+      return t("members.pageDescription");
+    case BillingSection.Invoices:
+      return t("invoices.description");
+    case BillingSection.Settings:
+      if (role === undefined) return undefined;
+      return can(role, Permission.DeleteAccount)
+        ? t("settings.description.owner")
+        : can(role, Permission.ManageMembers)
+          ? t("settings.description.admin")
+          : t("settings.description.viewer");
+  }
 }
 
 /** The loaded account, or the error of a read that says it is gone. */
@@ -236,35 +398,8 @@ function BillingAccountBody({
     }
   }, [billingAccountId, navigate, requestedSection, section]);
 
-  const headerTitle =
-    section === BillingSection.Overview
-      ? label
-      : section === BillingSection.Usage
-        ? t("billingAccount.tab.usage")
-        : section === BillingSection.Organizations
-          ? t("organizations.title")
-          : section === BillingSection.Members
-            ? t("members.title")
-            : section === BillingSection.Invoices
-              ? t("invoices.title")
-              : t("billingAccount.tab.settings");
-
-  const headerDescription =
-    section === BillingSection.Overview
-      ? t("billingAccount.yourRole", { role: t(labels.role(role)) })
-      : section === BillingSection.Usage
-        ? t("usage.pageDescription")
-        : section === BillingSection.Organizations
-          ? t("organizations.description")
-          : section === BillingSection.Members
-            ? t("members.pageDescription")
-            : section === BillingSection.Invoices
-              ? t("invoices.description")
-              : can(role, Permission.DeleteAccount)
-                ? t("settings.description.owner")
-                : can(role, Permission.ManageMembers)
-                  ? t("settings.description.admin")
-                  : t("settings.description.viewer");
+  const headerTitle = billingSectionTitle(section, label, t);
+  const headerDescription = billingSectionDescription(section, role, t);
 
   return (
     <>
