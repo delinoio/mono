@@ -13,3 +13,7 @@ Check the next wake time for a timer or a pending poll. If work is queued, check
 3. If the action succeeded, choose **Enter result** instead. Supply the verified result as JSON, up to 64 KiB. For example, a successful command can return `{"exitCode":0,"stdout":"Linux","stderr":""}`. An agent needs nonempty `text` and an empty `sessionId`. History retains the failure and marks the new attempt as manual.
 
 You cannot enter a manager or script decision. If [replay](/guide/sandflow/typescript) fails because the code is not deterministic, correct the workflow and start a new run. Edits do not change a running definition. **Cancel run** stops future dispatch, not submitted work, and cannot undo external effects.
+
+## Get help
+
+If the problem continues, email [support@delino.io](mailto:support@delino.io). Include the workflow and run IDs, the failed step and the error message. Do not include credentials, secrets or private workflow inputs. See [Get help](/guide/getting-started#get-help) for general reporting guidance.

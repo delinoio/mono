@@ -12,7 +12,7 @@ Use **Mi equipo** en macOS o Windows para ejecutar tareas con o sin chat. Elija 
 
 Seleccione la organización de forma explícita. Instale o repare OwnSand cuando se le solicite. Revise los límites antes de aceptarlos. Los valores predeterminados para un dispositivo nuevo son dos vCPU, 4096 MiB de memoria y 32 GiB de disco. Durante la configuración, se prepara la imagen de Linux y se inicia un sandbox temporal en este equipo. Espere a que finalice la prueba.
 
-La configuración usa el perfil de sesión de desarrollo de Linux `lino-assistant`, con acceso de red saliente y sin límite de duración. Autorice el perfil en SandCrew y conecte su propia [credencial de agente](/es/guide/sandcrew/setup). Si la configuración se detiene, compruebe la organización seleccionada, el estado del dispositivo, la imagen y el perfil antes de volver a intentarlo. No sustituya el registro de un dispositivo ajeno a esta configuración.
+La configuración usa el perfil de sesión de desarrollo de Linux `lino-assistant`, con acceso de red saliente y sin límite de duración. La configuración autoriza `lino-assistant` automáticamente en SandCrew si usted tiene permiso; de lo contrario, pida a un propietario o administrador de SandCrew que lo autorice. Conecte su propia [credencial de agente](/es/guide/sandcrew/setup) en SandCrew. Si la configuración se detiene, compruebe la organización seleccionada, el estado del dispositivo, la imagen y el perfil antes de volver a intentarlo. No sustituya el registro de un dispositivo ajeno a esta configuración.
 
 ## Pausar o eliminar
 

@@ -92,4 +92,4 @@ SandRun a effectué trois tentatives. La console n’affiche pas la cause détai
 
 ## Obtenir de l’aide
 
-Si le problème persiste, ouvrez un ticket dans le [dépôt Delino sur GitHub](https://github.com/delinoio/mono/issues). Indiquez la version de la CLI, l’ID de la demande ou de l’exécuteur, ainsi que l’heure. La page **Exécuteurs** et la commande `delino sandrun session get` affichent les ID. N’incluez pas de clés ni de sorties contenant des secrets.
+Si le problème persiste, envoyez un e-mail à [support@delino.io](mailto:support@delino.io). Indiquez la version de la CLI, l’ID de la demande ou de l’exécuteur, ainsi que l’heure. La page **Exécuteurs** et la commande `delino sandrun session get` affichent les ID. N’incluez pas de clés ni de sorties contenant des secrets.

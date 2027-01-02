@@ -74,7 +74,7 @@ func TestComputeSystemDoc(t *testing.T) {
 		{[]string{"VirtualMachine", "StopOnReset"}, true},
 		{[]string{"VirtualMachine", "Chipset", "LinuxKernelDirect", "KernelFilePath"}, `C:\img\vmlinux`},
 		{[]string{"VirtualMachine", "Chipset", "LinuxKernelDirect", "KernelCmdLine"},
-			"console=ttyS0 root=/dev/sda rw init=/sbin/init panic=1 initcall_blacklist=virtio_vsock_init ownsand.tunnel=1025,172.30.0.6/30,172.30.0.5"},
+			"console=ttyS0 root=/dev/sda rw init=/sbin/init panic=1 initcall_blacklist=virtio_vsock_init ownsand.disk_freeze=1 ownsand.tunnel=1025,172.30.0.6/30,172.30.0.5"},
 		{[]string{"VirtualMachine", "ComputeTopology", "Memory", "SizeInMB"}, 512.0},
 		{[]string{"VirtualMachine", "ComputeTopology", "Processor", "Count"}, 2.0},
 		{[]string{"VirtualMachine", "Devices", "Scsi", "0", "Attachments", "0", "Type"}, "VirtualDisk"},
@@ -89,7 +89,7 @@ func TestComputeSystemDoc(t *testing.T) {
 	if get("VirtualMachine", "Devices", "NetworkAdapters") != nil {
 		t.Error("the VM has a network adapter")
 	}
-	if cmd := kernelCmdLine(nil); cmd != "console=ttyS0 root=/dev/sda rw init=/sbin/init panic=1 initcall_blacklist=virtio_vsock_init" {
+	if cmd := kernelCmdLine(nil); cmd != "console=ttyS0 root=/dev/sda rw init=/sbin/init panic=1 initcall_blacklist=virtio_vsock_init ownsand.disk_freeze=1" {
 		t.Errorf("NONE command line %q", cmd)
 	}
 }

@@ -9,6 +9,7 @@ Le propriétaire administre tous les produits. Les autres personnes, y compris l
 | Action                                                                                                | Propriétaire | Administrateur | Membre | Clé API |
 | ----------------------------------------------------------------------------------------------------- | ------------ | -------------- | ------ | ------- |
 | Créer, utiliser, mettre en pause et supprimer des bacs à sable                                        | Oui          | Oui            | Oui    | Oui     |
+| Gérer les pools préchauffés                                                                           | Oui          | Oui            | Oui    | Oui     |
 | Créer, exporter et supprimer des instantanés et des modèles                                           | Oui          | Oui            | Oui    | Oui     |
 | Consulter les appareils et la politique de gestion des versions de l’agent                            | Oui          | Oui            | Oui    | Oui     |
 | Consulter l’état de la facturation                                                                    | Oui          | Oui            | Oui    | Oui     |
@@ -35,7 +36,7 @@ Lorsque vous retirez un membre :
 
 - la personne perd immédiatement l’accès à l’organisation, et ses connexions ouvertes aux bacs à sable sont interrompues peu après ;
 - les invitations en attente envoyées par cette personne sont révoquées ;
-- les bacs à sable de cette personne continuent de fonctionner ;
+- les bacs à sable OwnSand ordinaires de cette personne continuent de fonctionner (les bacs à sable créés pour SandCrew sont supprimés lorsque leur propriétaire perd l’accès) ;
 - les clés API personnelles et les jetons d’inscription inutilisés de cette personne cessent de fonctionner ;
 - les clés API de l’organisation créées par cette personne restent valides. Révoquez les clés dont elle a connaissance.
 
@@ -83,7 +84,7 @@ Seul le propriétaire peut supprimer l’équipe sous **Paramètres** → **Memb
 
 ## Événements d’audit {#audit}
 
-OwnSand enregistre les modifications apportées aux appareils, aux jetons d’inscription, aux clés API et aux politiques, ainsi que le démarrage et l’arrêt des bacs à sable. Ces enregistrements sont conservés pendant 90 jours. Ils ne contiennent ni commandes, ni sorties, ni fichiers, ni étiquettes. Cette version ne propose aucune page, commande ou API permettant de les consulter.
+OwnSand enregistre les modifications apportées aux appareils, aux jetons d’inscription, aux clés API et aux politiques, ainsi que le démarrage et l’arrêt des bacs à sable. Ces enregistrements sont conservés pendant 90 jours. Ils ne contiennent ni commandes, ni sorties, ni fichiers, ni étiquettes. Vous ne pouvez pas consulter les événements d’audit dans la console, la CLI ni l’API dans cette version.
 
 ## Étapes suivantes
 

@@ -82,7 +82,7 @@ The CLI and the SDK use the Apache License 2.0. The device agent and the guest h
 
 ## Report a security problem
 
-Do not open a public issue. [Send a private report on GitHub](https://github.com/delinoio/mono/security/advisories/new).
+Do not report a security problem in public. [Send a private report on GitHub](https://github.com/delinoio/mono/security/advisories/new).
 
 ## Next steps
 

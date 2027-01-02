@@ -34,28 +34,30 @@ sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096
 
 ## Options de création {#options}
 
-| Option               | Options de la CLI                       | Obligatoire | Règles                                                                                                                     |
-| -------------------- | --------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Source               | `--image`, `--template` ou `--snapshot` | oui         | Une seule option. `--image` accepte `linux`, `macos` ou `windows`                                                          |
-| vCPU                 | `--vcpu`                                | oui         | Au moins 1, sans dépasser la limite de vCPU de l’appareil                                                                  |
-| Mémoire              | `--memory`                              | oui         | En Mio                                                                                                                     |
-| Disque               | `--disk`                                | oui         | En Gio. Au moins la taille de l’image de base ou du disque de l’instantané                                                 |
-| TTL d’inactivité     | `--idle-ttl`                            | oui         | Ne doit pas dépasser le TTL maximal. Sans TTL maximal, 7 jours au maximum                                                  |
-| TTL maximal          | `--max-ttl`                             | non         | 7 jours au maximum (`7d` ou `168h`). Sans cette option, le bac à sable n’a [pas de durée de vie maximale](#no-maximum-ttl) |
-| Priorité             | `--priority`                            | non         | `high`, `normal` (par défaut) ou `low`. Les demandes en file d’attente de priorité plus élevée démarrent en premier        |
-| Attente dans la file | `--max-queue-wait`                      | non         | Durée d’attente d’une capacité, `24h` au maximum. Sans cette option, seul le placement immédiat est tenté                  |
-| Réseau               | `--network`                             | non         | `outbound` (par défaut) ou `none`. Les bacs à sable Windows nécessitent `none`                                             |
-| Appareil             | `--device`                              | non         | Identifiant de l’appareil à utiliser                                                                                       |
-| Filtres d’appareils  | `--os`, `--arch`                        | non         | `linux`, `macos` ou `windows`, et `amd64` ou `arm64`                                                                       |
-| Étiquettes           | `--label <key>=<value>`                 | non         | 32 au maximum. Une clé comporte de 1 à 63 octets, une valeur de 255 octets au maximum                                      |
+| Option               | Options de la CLI                       | Obligatoire | Règles                                                                                                                                     |
+| -------------------- | --------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Source               | `--image`, `--template` ou `--snapshot` | oui         | Une seule option. `--image` accepte `linux`, `macos` ou `windows`                                                                          |
+| vCPU                 | `--vcpu`                                | oui         | Au moins 1, sans dépasser la limite de vCPU de l’appareil                                                                                  |
+| Mémoire              | `--memory`                              | oui         | En Mio                                                                                                                                     |
+| Disque               | `--disk`                                | oui         | En Gio. Au moins la taille de l’image de base ou du disque de l’instantané                                                                 |
+| TTL d’inactivité     | `--idle-ttl`                            | oui         | Ne doit pas dépasser le TTL maximal. Sans TTL maximal, 7 jours au maximum                                                                  |
+| TTL maximal          | `--max-ttl`                             | non         | 7 jours au maximum (`7d` ou `168h`). Sans cette option, le bac à sable n’a [pas de durée de vie maximale](#no-maximum-ttl)                 |
+| Priorité             | `--priority`                            | non         | `high`, `normal` (par défaut) ou `low`. Les demandes en file d’attente de priorité plus élevée démarrent en premier. CLI et SDK uniquement |
+| Attente dans la file | `--max-queue-wait`                      | non         | Durée d’attente d’une capacité, `24h` au maximum. Sans cette option, seul le placement immédiat est tenté. CLI et SDK uniquement           |
+| Réseau               | `--network`                             | non         | `outbound` (par défaut) ou `none`. Les bacs à sable Windows nécessitent `none`                                                             |
+| Appareil             | `--device`                              | non         | Identifiant de l’appareil à utiliser                                                                                                       |
+| Filtres d’appareils  | `--os`, `--arch`                        | non         | `linux`, `macos` ou `windows`, et `amd64` ou `arm64`                                                                                       |
+| Étiquettes           | `--label <key>=<value>`                 | non         | 32 au maximum. Une clé comporte de 1 à 63 octets, une valeur de 255 octets au maximum                                                      |
 
-La CLI accepte des durées telles que `90s`, `30m`, `8h` et `7d`.
+La CLI accepte des durées telles que `90s`, `30m`, `8h` et `7d`. La priorité (`--priority`) et l’attente dans la file (`--max-queue-wait`) sont des options réservées à la CLI et au SDK et n’apparaissent pas dans la boîte de dialogue **Créer un bac à sable** de la console.
 
 **Avertissement :** Ne placez pas de secrets dans les étiquettes. Tous les membres et toutes les clés API peuvent les lire.
 
 Une fois le bac à sable créé, vous ne pouvez plus modifier ses ressources, ses limites de durée, son réseau ni ses étiquettes. La CLI ne permet pas de filtrer par étiquette. Dans la console, la recherche sur la page **Bacs à sable** porte également sur les étiquettes.
 
 ## Comment OwnSand sélectionne un appareil {#placement}
+
+Avant un placement à froid, `CreateSandbox` vérifie d’abord si une machine virtuelle en cours d’exécution correspondante est disponible dans un pool préchauffé de l’organisation. Si aucune ne correspond, OwnSand sélectionne un appareil pour le placement à froid.
 
 Sans `--device`, OwnSand prend en compte tous les appareils qui :
 

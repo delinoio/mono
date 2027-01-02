@@ -117,7 +117,7 @@ If the sandbox ends in the state `failed`, see [Troubleshooting](/guide/ownsand/
 - `systemd` does not run. Commands such as `systemctl` fail, and packages do not start their services. Start a service with its own command.
 - `HOME` is `/root`. A guest helper from agent version 0.4.3 or earlier sets it to `/`. With such a helper, use `--env HOME=/root` if a program needs the home directory of root.
 - Commands run as `root`. To run a program as another user, create the user in the Dockerfile and use a command such as `runuser`.
-- The kernel stays the same as before and has no modules. Docker, FUSE file systems and VPN programs that need a kernel module do not work.
+- The kernel is unchanged and has no loadable modules. Docker, FUSE file systems and VPN programs that need a kernel module do not work.
 - `/tmp` is in memory and can use at most half of the sandbox's memory. For large temporary files, set `TMPDIR` to a directory on the disk, such as `/var/tmp`.
 
 ## Add tools later

@@ -62,7 +62,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 8. `.\ownsand-agent.exe status` でデバイスの状態を確認します。接続状態が `connected`、`hyper-v` のチェック結果が `passed` になっていることを確認してください。
 9. コンソールで **デバイス** を開き、対象のデバイスを選択して上限を設定します。
 
-`service install` はエージェントを `C:\Program Files\OwnSand Agent` にコピーします。サービスはこのコピーを実行し、更新時にはこのコピーが置き換えられます。
+`service install` は、復旧ランチャー（`ownsand-service.exe`）とバージョン付きのエージェントコピーを `C:\Program Files\OwnSand Agent` にインストールします。サービスはこのランチャーを起動し、更新時にはエージェントのペイロードが置き換えられます。
 
 ## Linux ベースイメージの追加
 

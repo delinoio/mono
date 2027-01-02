@@ -69,4 +69,8 @@ A distribution of the command must contain `LICENSE`, `NOTICE`, the license of t
 
 BYOA is not affiliated with OpenAI, Anthropic, xAI, Google or the OpenCode project. If you ship an application that runs one of these agents, read its vendor's terms. For Claude Code, see [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance).
 
+## Support
+
+See the [BYOA troubleshooting guide](https://docs.delino.io/guide/byoa/troubleshooting) for common errors. To report an issue, email [support@delino.io](mailto:support@delino.io) with the output of `byoa version`, the agent and its version, the operating system, the error code and the log. Remove account names and private data.
+
 License: [Apache-2.0](LICENSE).

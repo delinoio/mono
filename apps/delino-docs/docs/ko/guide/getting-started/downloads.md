@@ -6,7 +6,7 @@
 
 데스크톱 앱에 대해서는 [DeliDev 설치](/ko/guide/delidev/installation)를 참조하세요. `byoa` 명령어에 대해서는 [BYOA 가이드](/ko/guide/byoa/command-line)를 참조하세요. [SandCrew](/ko/guide/sandcrew)와 [SandFlow](/ko/guide/sandflow)는 CLI를 설치하지 않고도 브라우저에서 사용할 수 있습니다.
 
-도구마다 릴리스가 별도로 제공됩니다. 릴리스 이름은 도구 이름, `@` 문자, 버전으로 구성됩니다. 예를 들면 `delino-cli@<version>`입니다. GitHub에서는 모든 도구의 릴리스 중 가장 최근에 나온 릴리스에만 **Latest** 라벨이 표시되므로 필요한 도구의 릴리스를 선택하세요.
+도구마다 릴리스가 별도로 제공됩니다. 릴리스 이름은 도구 이름, `@` 문자, 버전으로 구성됩니다. 예를 들면 `delino-cli@<version>`입니다. GitHub에서는 모든 도구의 릴리스 중 가장 최근에 나온 릴리스에만 **Latest** 레이블이 표시되므로 필요한 도구의 릴리스를 선택하세요.
 
 | 도구                  | 릴리스                                                                                     | 라이선스                                   |
 | --------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------ |
@@ -138,7 +138,7 @@ Windows용 파일에는 코드 서명이 없으므로 브라우저로 다운로�
 
 기기 에이전트는 Windows 서비스로 실행됩니다. 설치 방법은 [OwnSand 가이드](/ko/guide/ownsand)를 참조하세요.
 
-## 도구에 액세스 권한 부여 {#access}
+## 도구에 접근 권한 부여 {#access}
 
 Delino CLI는 서비스별로 API 키를 사용합니다.
 
@@ -153,7 +153,7 @@ read -rs -p 'API key: ' OWNSAND_API_KEY
 export OWNSAND_API_KEY
 ```
 
-CLI에는 모든 서비스에 한 번에 로그인하는 `delino login` 명령어도 있지만, 현재 배포된 파일에서는 아직 작동하지 않습니다. `logto: the tenant endpoint and the application ID are required`로 시작하는 오류 메시지가 표시되면서 실행이 중단됩니다. API 키를 사용하거나 콘솔에서 작업을 수행하세요.
+CLI에는 모든 서비스에 한 번에 로그인하는 `delino login` 명령어도 있습니다. 배포된 실행 파일에는 기본 Logto 설정이 포함되어 있지 않으므로, 등록된 테넌트와 애플리케이션에 맞게 `DELINO_LOGTO_ENDPOINT`와 `DELINO_LOGTO_APP_ID`를 설정하지 않으면 `delino login`은 `logto: the tenant endpoint and the application ID are required` 오류와 함께 중단됩니다. 그렇지 않으면 API 키를 사용하거나 콘솔에서 작업을 수행하세요.
 
 ## 업데이트 {#update}
 

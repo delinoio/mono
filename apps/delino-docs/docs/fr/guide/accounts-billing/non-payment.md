@@ -4,23 +4,24 @@ Une organisation OwnSand doit être associée à un compte de facturation dont l
 
 ## Phases
 
-| Phase          | Début                                                                                                    | Effet                                                                                                                                         |
-| -------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Blocage**    | Immédiatement                                                                                            | OwnSand refuse les nouveaux bacs à sable, instantanés, modèles et appareils. Les bacs à sable en cours d’exécution continuent de fonctionner. |
-| **Suspension** | 3 jours après le début du blocage, ou immédiatement en cas de nouvelle dissociation en moins de 30 jours | OwnSand met également en pause les bacs à sable en cours d’exécution et refuse les commandes et les transferts de fichiers.                   |
+| Phase          | Début                                                                                                    | Effet                                                                                                                                                                     |
+| -------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Blocage**    | Immédiatement                                                                                            | OwnSand refuse les nouveaux bacs à sable, pools à chaud (warm pools), instantanés, modèles et appareils. Les bacs à sable en cours d’exécution continuent de fonctionner. |
+| **Suspension** | 3 jours après le début du blocage, ou immédiatement en cas de nouvelle dissociation en moins de 30 jours | OwnSand met également en pause les bacs à sable en cours d’exécution et refuse les commandes et les transferts de fichiers.                                               |
 
 Ce tableau indique ce que vous pouvez faire à chaque phase :
 
-| Action                                                                                  | Blocage | Suspension |
-| --------------------------------------------------------------------------------------- | ------- | ---------- |
-| Créer ou reprendre un bac à sable                                                       | Non     | Non        |
-| Créer ou exporter un instantané, créer un modèle                                        | Non     | Non        |
-| Créer un jeton d’inscription, inscrire un appareil                                      | Non     | Non        |
-| Exécuter une commande, lire ou écrire un fichier                                        | Oui     | Non        |
-| Mettre un bac à sable en pause                                                          | Oui     | Oui        |
-| Lister et consulter les ressources                                                      | Oui     | Oui        |
-| Supprimer des bacs à sable, des instantanés et des modèles, retirer des appareils       | Oui     | Oui        |
-| Modifier l’association au compte de facturation, transférer ou supprimer l’organisation | Oui     | Oui        |
+| Action                                                                                            | Blocage | Suspension |
+| ------------------------------------------------------------------------------------------------- | ------- | ---------- |
+| Créer ou reprendre un bac à sable                                                                 | Non     | Non        |
+| Créer un pool à chaud (warm pool) ou augmenter sa taille cible                                    | Non     | Non        |
+| Créer ou exporter un instantané, créer un modèle                                                  | Non     | Non        |
+| Créer un jeton d’inscription, approuver une inscription via le navigateur ou inscrire un appareil | Non     | Non        |
+| Exécuter une commande, lire ou écrire un fichier                                                  | Oui     | Non        |
+| Mettre un bac à sable en pause                                                                    | Oui     | Oui        |
+| Lister et consulter les ressources                                                                | Oui     | Oui        |
+| Supprimer des bacs à sable, des instantanés et des modèles, retirer des appareils                 | Oui     | Oui        |
+| Modifier l’association au compte de facturation, transférer ou supprimer l’organisation           | Oui     | Oui        |
 
 - Une nouvelle organisation sans compte de facturation est bloquée dès sa création, puis suspendue 3 jours plus tard.
 - Si un compte de facturation est de nouveau dissocié moins de 30 jours après la dernière dissociation, l’organisation est immédiatement suspendue. Dans les autres cas, une organisation à jour de ses paiements dispose de 72 heures avant la suspension.

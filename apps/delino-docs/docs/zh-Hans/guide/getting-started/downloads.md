@@ -153,7 +153,7 @@ read -rs -p 'API key: ' OWNSAND_API_KEY
 export OWNSAND_API_KEY
 ```
 
-CLI 还提供 `delino login` 命令，可让您一次登录所有服务，但该命令在已发布的文件中尚不可用。运行该命令时，程序会停止并显示以 `logto: the tenant endpoint and the application ID are required` 开头的错误消息。请使用 API 密钥，或在控制台中完成操作。
+CLI 还提供 `delino login` 命令，可让您一次登录所有服务。已发布的二进制文件不含内置 Logto 设置，因此除非您为已注册的租户和应用程序设置了 `DELINO_LOGTO_ENDPOINT` 和 `DELINO_LOGTO_APP_ID`，否则 `delino login` 会因 `logto: the tenant endpoint and the application ID are required` 而停止运行。否则，请使用 API 密钥，或在控制台中完成操作。
 
 ## 更新 {#update}
 

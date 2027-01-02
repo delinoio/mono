@@ -23,6 +23,19 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-guest/guest"
 )
 
+func init() {
+	// Match openServiceLog before the startup fixture opens the active log.
+	// The state lock cannot repair a legacy ACL while that writer is open.
+	openStartupTestLog = func(dir string, limit int64) (logOutput, error) {
+		path, release, err := guest.PrepareServiceStateDir(dir)
+		if err != nil {
+			return logOutput{}, err
+		}
+		defer release()
+		return openLogFile(path, limit)
+	}
+}
+
 func TestServiceLogSetupFailurePreservesExitCode(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

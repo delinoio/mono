@@ -12,7 +12,7 @@ Die Geräteliste in der Konsole und `delino ownsand device list` zeigen folgende
 | Offline  | Der Agent ist nicht verbunden. Seine Sandboxes werden als **Nicht erreichbar** angezeigt und das Gerät erhält keine neuen Sandboxes |
 | Entfernt | Das Gerät wurde aus der Organisation entfernt                                                                                       |
 
-OwnSand markiert ein Gerät als offline, sobald die Verbindung geschlossen wird oder 45 Sekunden seit der letzten Nachricht des Agenten vergangen sind. Auf der Geräteseite sehen Sie außerdem die Kapazität des Hosts, die unterstützten Gastbetriebssysteme und den Zeitpunkt des letzten Kontakts.
+OwnSand markiert ein Gerät als offline, sobald die Verbindung geschlossen wird oder 45 Sekunden seit der letzten Nachricht des Agenten vergangen sind. Auf der Geräteseite sehen Sie außerdem die Kapazität des Hosts, die unterstützten Gastbetriebssysteme und den Zeitpunkt des letzten Kontakts. `delino ownsand device list` und `delino ownsand device get` zeigen zudem die aktuelle Host-Auslastung (`CPU_BUSY`, `AVAILABLE_MEMORY`) sowie an, ob neue Aufträge lokal pausiert sind (`NEW_WORK_PAUSED`).
 
 Wenn ein Gerät offline ist, können seine Sandboxes weiterlaufen. Der Agent setzt ihre Zeitlimits auch ohne Verbindung durch. Sobald das Gerät wieder verbunden ist, zeigt OwnSand den tatsächlichen Status jeder Sandbox an.
 
@@ -35,11 +35,11 @@ Die Limits legen fest, wie viele Ressourcen alle Sandboxes auf dem Gerät zusamm
 - Snapshots und Basis-Images werden nicht auf das Festplattenlimit angerechnet, belegen aber Festplattenspeicher. Zusätzlich zum Limit prüft OwnSand den freien Festplattenspeicher, den das Gerät meldet.
 - Nutzen Sie die Überbuchung, wenn Sandboxes die meiste Zeit im Leerlauf sind, etwa bei Programmieragenten, die auf ein Modell warten. Arbeitsspeicher und Festplattenspeicher können Sie nicht überbuchen.
 - Sie können ein Limit unterhalb der aktuellen Nutzung festlegen. Bestehende Sandboxes laufen weiter und das Gerät erhält keine neuen Sandboxes, bis wieder genügend Kapazität frei ist.
-- Sandboxes belegen Kapazität, während sie erstellt werden, laufen, pausiert sind oder gelöscht werden. Eine pausierte Sandbox behält ihre vCPUs und ihren Arbeitsspeicher, sofern der Agent nicht [ihren Arbeitsspeicher auf der Festplatte speichert](/de/guide/ownsand/sandboxes#pause).
+- Sandboxes belegen Kapazität, während sie erstellt werden, laufen, pausiert sind oder gelöscht werden. Eine pausierte Sandbox behält ihre vCPUs und ihren Arbeitsspeicher, sofern der Agent nicht [ihren Arbeitsspeicher auf der Festplatte speichert](/de/guide/ownsand/sandboxes#pause). Nicht beanspruchte Warm-Pool-Sandboxes zählen ebenfalls zu den Gerätelimits und weichen regulären Workloads.
 
 ## Gerät leeren {#drain}
 
-In OwnSand gibt es keinen Schalter zum Deaktivieren eines Geräts. Damit das Gerät keine neuen Sandboxes erhält, setzen Sie die Limits auf 0:
+In der Konsole und der CLI gibt es keinen Fernschalter zum Deaktivieren eines Geräts (lokale Desktop-Apps wie Lino können neue Aufträge lokal auf dem Gerät pausieren). Damit das Gerät aus der Ferne keine neuen Sandboxes erhält, setzen Sie die Limits auf 0:
 
 1. Notieren Sie sich die aktuellen Limits.
 2. Setzen Sie die Limits für vCPUs, Arbeitsspeicher und Festplattenspeicher auf `0` und speichern Sie die Änderungen. Neue Sandboxes werden anderen Geräten zugewiesen.
@@ -53,7 +53,7 @@ In OwnSand gibt es keinen Schalter zum Deaktivieren eines Geräts. Damit das Ger
 
 Der Agent kann sich selbst aktualisieren. Er lädt eine signierte Version herunter, prüft die Signatur und den Hashwert und installiert die Version, sobald sich das Gerät im Leerlauf befindet. Eine Sandbox blockiert das Update, es sei denn, sie ist pausiert und ihr Arbeitsspeicherzustand wurde vollständig gespeichert. Auch die Übertragung und Wiederherstellung von Snapshots blockieren die Installation. Anschließend startet der Dienst die neue Version.
 
-Die Richtlinie der Organisation legt fest, welche Version die Geräte erhalten. Der Inhaber oder ein Administrator kann sie unter **Einstellungen**, **Allgemein & Richtlinie**, **Richtlinie für die Agent-Version** ändern:
+Die Richtlinie der Organisation legt fest, welche Version die Geräte erhalten. Der Inhaber oder ein Administrator kann sie unter **Einstellungen** → **Allgemein & Richtlinie** → **Richtlinie für die Agent-Version** ändern:
 
 | Updatemodus                    | Auswirkung                                                                                                                                      |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |

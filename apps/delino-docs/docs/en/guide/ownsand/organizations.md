@@ -9,6 +9,7 @@ The owner has admin access to every product. Everyone else, including organizati
 | Action                                                              | Owner | Admin | Member | API key |
 | ------------------------------------------------------------------- | ----- | ----- | ------ | ------- |
 | Create, use, pause and delete sandboxes                             | Yes   | Yes   | Yes    | Yes     |
+| Manage warm pools                                                   | Yes   | Yes   | Yes    | Yes     |
 | Create, export and delete snapshots and templates                   | Yes   | Yes   | Yes    | Yes     |
 | See devices and the agent version policy                            | Yes   | Yes   | Yes    | Yes     |
 | See the billing status                                              | Yes   | Yes   | Yes    | Yes     |
@@ -35,7 +36,7 @@ When you remove a member:
 
 - the person immediately loses access to the organization, and their open connections to sandboxes end shortly after,
 - pending invitations from this person are revoked,
-- the person's sandboxes keep running,
+- the person's ordinary OwnSand sandboxes keep running (sandboxes created for SandCrew are deleted when their owner loses access),
 - the person's personal API keys and unused enrollment tokens stop working,
 - organization API keys that the person created keep working. Revoke any keys that the person knows.
 
@@ -83,7 +84,7 @@ Only the owner can delete a team under **Settings** → **Members**. This perman
 
 ## Audit events {#audit}
 
-OwnSand records changes to devices, enrollment tokens, API keys and policies, as well as when sandboxes start and end. It keeps these records for 90 days. They do not contain commands, output, files or labels. In this version, no page, command or API shows them.
+OwnSand records changes to devices, enrollment tokens, API keys and policies, as well as when sandboxes start and end. It keeps these records for 90 days. They do not contain commands, output, files or labels. You cannot view audit events in the console, CLI, or API in this version.
 
 ## Next steps
 

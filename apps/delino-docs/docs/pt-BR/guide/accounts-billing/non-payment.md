@@ -4,23 +4,24 @@ Uma organização do OwnSand precisa de uma conta de faturamento vinculada com u
 
 ## Fases
 
-| Fase          | Início                                                                                       | Efeito                                                                                                                |
-| ------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| **Bloqueada** | Imediatamente                                                                                | O OwnSand rejeita novos sandboxes, snapshots, modelos e dispositivos. Os sandboxes em execução continuam funcionando. |
-| **Suspensa**  | 3 dias após o início do bloqueio ou imediatamente ao desvincular de novo em menos de 30 dias | O OwnSand também pausa os sandboxes em execução e rejeita comandos e transferências de arquivos.                      |
+| Fase          | Início                                                                                       | Efeito                                                                                                                                              |
+| ------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Bloqueada** | Imediatamente                                                                                | O OwnSand rejeita novos sandboxes, pools aquecidos (warm pools), snapshots, modelos e dispositivos. Os sandboxes em execução continuam funcionando. |
+| **Suspensa**  | 3 dias após o início do bloqueio ou imediatamente ao desvincular de novo em menos de 30 dias | O OwnSand também pausa os sandboxes em execução e rejeita comandos e transferências de arquivos.                                                    |
 
 Esta tabela mostra o que você pode fazer em cada fase:
 
-| Ação                                                                           | Bloqueada | Suspensa |
-| ------------------------------------------------------------------------------ | --------- | -------- |
-| Criar ou retomar um sandbox                                                    | Não       | Não      |
-| Criar ou exportar um snapshot, criar um modelo                                 | Não       | Não      |
-| Criar um token de registro, registrar um dispositivo                           | Não       | Não      |
-| Executar um comando, ler ou gravar um arquivo                                  | Sim       | Não      |
-| Pausar um sandbox                                                              | Sim       | Sim      |
-| Listar e obter recursos                                                        | Sim       | Sim      |
-| Excluir sandboxes, snapshots e modelos, remover dispositivos                   | Sim       | Sim      |
-| Alterar o vínculo da conta de faturamento, transferir ou excluir a organização | Sim       | Sim      |
+| Ação                                                                                    | Bloqueada | Suspensa |
+| --------------------------------------------------------------------------------------- | --------- | -------- |
+| Criar ou retomar um sandbox                                                             | Não       | Não      |
+| Criar um pool aquecido (warm pool) ou aumentar seu tamanho desejado                     | Não       | Não      |
+| Criar ou exportar um snapshot, criar um modelo                                          | Não       | Não      |
+| Criar um token de registro, aprovar registro pelo navegador ou registrar um dispositivo | Não       | Não      |
+| Executar um comando, ler ou gravar um arquivo                                           | Sim       | Não      |
+| Pausar um sandbox                                                                       | Sim       | Sim      |
+| Listar e obter recursos                                                                 | Sim       | Sim      |
+| Excluir sandboxes, snapshots e modelos, remover dispositivos                            | Sim       | Sim      |
+| Alterar o vínculo da conta de faturamento, transferir ou excluir a organização          | Sim       | Sim      |
 
 - Uma nova organização sem conta de faturamento é bloqueada no momento da criação e suspensa 3 dias depois.
 - Se uma conta de faturamento for desvinculada novamente antes de se completarem 30 dias desde a última desvinculação, a organização será suspensa imediatamente. Nos demais casos, uma organização com o faturamento em dia tem 72 horas antes da suspensão.

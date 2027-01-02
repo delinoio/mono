@@ -179,6 +179,13 @@ describe("mobile CSS cascade and responsive layout", () => {
     expect(css).toMatch(/\.chat-tool \{[^}]*overflow-wrap:\s*anywhere;/);
   });
 
+  test("wraps a long selected credential file name inside the compact dialog", () => {
+    expect(css).toMatch(/\.file-field \{[^}]*min-width:\s*0;/);
+    expect(css).toMatch(
+      /\.file-field \.muted \{[^}]*overflow-wrap:\s*anywhere;/,
+    );
+  });
+
   test("shows the read-only policy row in the compact header without clipping", () => {
     expect(css).toMatch(
       /\.chat-page > \.page-header\.chat-context-bar\.chat-context-bar-readonly \{\s*flex-wrap:\s*wrap;\s*\}/,

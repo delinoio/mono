@@ -22,8 +22,7 @@ func ctxDeadline(ctx context.Context) time.Time {
 }
 
 // Pause flushes the guest page cache and then stops the vCPUs and keeps the
-// memory. The flush makes a later disk copy of the paused VM hold every
-// write completed before the pause.
+// memory. Only a confirmed freeze through the pause permits a disk copy.
 //
 // Pause starts no native call once ctx has ended: the check runs before the
 // flush and again after it, because the flush can return late (or fail) when
@@ -42,7 +41,7 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
-	live, err := v.reconcileState(ctx, sys)
+	live, err := r.reconcileState(ctx, v, sys)
 	if err != nil {
 		return err
 	}
@@ -52,6 +51,10 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 		// flush while its vCPUs are stopped.
 		r.logger.Info("VM already paused", "sandbox_id", v.id)
 		return nil
+	}
+	if v.freeze.Pending {
+		// A transitional HCS readback cannot confirm whether the guest can thaw.
+		return fmt.Errorf("%w: guest disk recovery is pending", vmruntime.ErrStateUncertain)
 	}
 	flush := r.flushGuest
 	if r.flushGuestFn != nil {
@@ -63,12 +66,31 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	expires, err := r.freezeBeforePause(ctx, v)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, r.thaw(context.WithoutCancel(ctx), v))
+	}
 	// The native wait ends with ctx, so a pause started with little budget
 	// left (a rollback after a failed record update) does not hold the caller
 	// for the default HCS operation timeout.
 	if err := sys.pause(ctxDeadline(ctx)); err != nil {
 		v.recordTransitionError(err)
+		if errors.Is(err, vmruntime.ErrStateUncertain) {
+			// Keep the generation for recovery. A late pause is not proof
+			// that the guest was still frozen when the vCPUs stopped.
+			return err
+		}
+		if thawErr := r.thaw(context.WithoutCancel(ctx), v); thawErr != nil {
+			return errors.Join(err, thawErr)
+		}
 		return err
+	}
+	v.freeze.confirmPause(expires, time.Now())
+	if v.freeze.Pending && !v.freeze.Held {
+		r.logger.Warn("guest disk freeze expired before confirmed pause", "sandbox_id", v.id)
 	}
 	v.recordTransition(true)
 	r.logger.Info("VM paused", "sandbox_id", v.id)
@@ -89,7 +111,7 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
-	live, err := v.reconcileState(ctx, sys)
+	live, err := r.reconcileState(ctx, v, sys)
 	if err != nil {
 		return err
 	}
@@ -106,10 +128,18 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 		return err
 	}
 	if err := sys.resume(ctxDeadline(ctx)); err != nil {
+		// A timed-out resume can still apply after a Paused readback.
+		// Retain the generation for thaw, but never reuse its disk boundary.
+		if errors.Is(err, vmruntime.ErrStateUncertain) {
+			v.freeze.Held = false
+		}
 		v.recordTransitionError(err)
 		return err
 	}
 	v.recordTransition(false)
+	if err := r.thaw(context.WithoutCancel(ctx), v); err != nil {
+		return err
+	}
 	r.logger.Info("VM resumed", "sandbox_id", v.id)
 	return nil
 }
@@ -152,7 +182,7 @@ func (v *vm) recordTransitionError(err error) {
 // uncertain, so a later command reads the live state again. An absent or
 // stopped compute system returns its own error: the VM is gone and the exit
 // watcher ends the sandbox.
-func (v *vm) reconcileState(ctx context.Context, sys *system) (string, error) {
+func (r *Runtime) reconcileState(ctx context.Context, v *vm, sys *system) (string, error) {
 	v.mu.Lock()
 	uncertain := v.stateUncertain
 	v.mu.Unlock()
@@ -177,6 +207,9 @@ func (v *vm) reconcileState(ctx context.Context, sys *system) (string, error) {
 		v.recordTransition(true)
 	case hcsStateRunning:
 		v.recordTransition(false)
+		if err := r.thaw(ctx, v); err != nil {
+			return "", err
+		}
 	default:
 		return "", nil
 	}
@@ -213,14 +246,17 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (vmr
 	// stale record would capture a running disk unpaused or resume a source
 	// that was paused before the snapshot.
 	if sys, serr := v.system(); serr == nil {
-		if _, rerr := v.reconcileState(ctx, sys); rerr != nil {
+		if _, rerr := r.reconcileState(ctx, v, sys); rerr != nil {
 			return vmruntime.SnapshotInfo{SourceStateUncertain: errors.Is(rerr, vmruntime.ErrStateUncertain)}, rerr
 		}
 	}
 	v.mu.Lock()
-	wasPaused := v.paused
+	wasPaused, uncertain := v.paused, v.stateUncertain
 	v.mu.Unlock()
-	// A paused VM was flushed by its Pause; Pause flushes a running one. A
+	if uncertain {
+		return vmruntime.SnapshotInfo{SourceStateUncertain: true}, fmt.Errorf("%w: snapshot source is in transition", vmruntime.ErrStateUncertain)
+	}
+	// Only a pause with a confirmed freeze can supply the disk. A
 	// failed resume after a completed capture fails the snapshot, so no READY
 	// record is saved for a VM that stays paused.
 	info, err := vmruntime.SnapshotWithPause(r.logger, v.id, wasPaused,
@@ -257,6 +293,9 @@ func (v *vm) exitConfirmed() bool {
 // captureDisk copies the disk of the paused VM v into dir. The copy ends
 // early when ctx ends; the resume of the VM does not depend on ctx.
 func (r *Runtime) captureDisk(ctx context.Context, v *vm, dir string) (vmruntime.SnapshotInfo, error) {
+	if !v.freeze.Held {
+		return vmruntime.SnapshotInfo{}, vmruntime.ErrSnapshotBoundary
+	}
 	start := time.Now()
 	src, dst := filepath.Join(v.dir, diskFile), filepath.Join(dir, snapDisk)
 	if v.guestOS == ownsandv1.GuestOs_GUEST_OS_WINDOWS {

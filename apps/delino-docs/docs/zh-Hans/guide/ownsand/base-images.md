@@ -4,7 +4,7 @@
 
 ## 可用镜像
 
-| 镜像    | 设备                  | 获取方式                                                                                 | 沙箱磁盘最小容量 |
+| 镜像    | 设备                  | 来源                                                                                     | 沙箱磁盘最小容量 |
 | ------- | --------------------- | ---------------------------------------------------------------------------------------- | ---------------- |
 | Linux   | Linux、macOS、Windows | 使用 `ownsand-agent image install`、源代码仓库中的构建脚本，或使用自己的磁盘镜像         | 镜像大小         |
 | macOS   | macOS                 | [`ownsand-agent image build`](/zh-Hans/guide/ownsand/macos-devices#macos-base-image)     | 默认 64 GiB      |
@@ -35,7 +35,7 @@ Linux 镜像包含两个文件：
 sudo ownsand-agent image install
 ```
 
-代理程序会下载适合该设备处理器的镜像并进行验证，然后输出 `Linux base image ready`。如果设备上已有 Linux 镜像，该命令会保留现有镜像。
+代理程序会下载适合该设备处理器的镜像并进行验证，然后输出 `Linux base image ready`。如果设备上已有 Linux 镜像，`ownsand-agent image install` 会保留现有镜像，而不会就地升级。要更新旧镜像（例如，为 Firecracker 仅包含磁盘的快照获取客户机文件系统冻结支持），请先替换或删除旧文件。
 
 该镜像是一个 Debian 系统，包含 Bash、`apt-get`、Git、`curl` 和 TLS 证书。使用该镜像创建的沙箱至少需要 1 GiB 磁盘。
 
@@ -71,7 +71,6 @@ cmds/ownsand-agent/images/linux/build-image.sh <amd64|arm64> <output-directory> 
 要替换 Linux 设备上的 Linux 镜像，请将新文件复制到旧文件所在的目录，然后重命名新文件。这样，即使有沙箱在同一时刻启动，也不会读取到不完整的文件。
 
 ```sh
-cd /
 sudo install -m 0600 "$HOME/ownsand-image/rootfs.ext4" /var/lib/ownsand-agent/images/linux/rootfs.ext4.new
 sudo mv /var/lib/ownsand-agent/images/linux/rootfs.ext4.new /var/lib/ownsand-agent/images/linux/rootfs.ext4
 ```

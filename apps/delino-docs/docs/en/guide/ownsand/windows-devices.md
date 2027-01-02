@@ -39,7 +39,7 @@ Do all steps in PowerShell as administrator.
    Select-String -Path .\SHA256SUMS -Pattern 'ownsand-agent-windows-amd64.exe'
    ```
 
-4. Rename the file, and move it to a folder that only administrators can change. The next steps use `ownsand-agent.exe` in the current folder.
+4. Rename the file and move it to a folder that only administrators can change. The next steps use `ownsand-agent.exe` in the current folder.
 
    ```powershell
    Rename-Item .\ownsand-agent-windows-amd64.exe ownsand-agent.exe
@@ -62,7 +62,7 @@ Do all steps in PowerShell as administrator.
 8. Check the device with `.\ownsand-agent.exe status`. The connection is `connected`, and the check `hyper-v` is `passed`.
 9. In the console, open **Devices**, select the device, and set its limits.
 
-`service install` copies the agent into `C:\Program Files\OwnSand Agent`. The service runs this copy, and updates replace it.
+`service install` installs the recovery launcher (`ownsand-service.exe`) and a versioned copy of the agent in `C:\Program Files\OwnSand Agent`. The service starts the launcher, and updates replace the agent payload.
 
 ## Add the Linux base image
 

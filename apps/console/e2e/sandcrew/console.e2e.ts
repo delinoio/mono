@@ -362,6 +362,58 @@ async function expectCheckboxLabelWraps(
   expect(layout.pageOverflow).toBe(0);
 }
 
+async function expectSelectedCredentialFileFits(
+  browser: WebFixtures["browser"],
+  filename: string,
+  width: number,
+) {
+  const layout = await browser.evaluate(async (name) => {
+    await document.fonts.ready;
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    const dialogElement = document.querySelector(".dui-dialog-content");
+    const paragraph = Array.from(
+      dialogElement?.querySelectorAll(".file-field .muted") ?? [],
+    ).find((element) => element.textContent === `Selected: ${name}`);
+    if (!dialogElement || !paragraph) {
+      throw new Error(
+        "Could not find the selected credential file name in the dialog",
+      );
+    }
+    const range = document.createRange();
+    range.selectNodeContents(paragraph);
+    const lines = Array.from(range.getClientRects());
+    const paragraphBounds = paragraph.getBoundingClientRect();
+    const dialogBounds = dialogElement.getBoundingClientRect();
+    return {
+      viewportWidth: window.innerWidth,
+      pageOverflow:
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+      dialogFitsViewport:
+        dialogBounds.left >= -0.5 &&
+        dialogBounds.right <= document.documentElement.clientWidth + 0.5,
+      dialogOverflow: dialogElement.scrollWidth - dialogElement.clientWidth,
+      paragraphFitsDialog:
+        paragraphBounds.left >= dialogBounds.left - 0.5 &&
+        paragraphBounds.right <= dialogBounds.right - 0.5,
+      lineCount: new Set(lines.map((line) => Math.round(line.top))).size,
+      textFitsParagraph: lines.every(
+        (line) =>
+          line.left >= paragraphBounds.left - 0.5 &&
+          line.right <= paragraphBounds.right + 0.5,
+      ),
+    };
+  }, filename);
+  expect(layout.viewportWidth).toBe(width);
+  expect(layout.pageOverflow).toBeLessThanOrEqual(0);
+  expect(layout.dialogFitsViewport).toBe(true);
+  expect(layout.dialogOverflow).toBeLessThanOrEqual(0);
+  expect(layout.paragraphFitsDialog).toBe(true);
+  expect(layout.textFitsParagraph).toBe(true);
+  return layout;
+}
+
 async function expectWrappedChatTitle({
   browser,
   screen,
@@ -4702,20 +4754,79 @@ describe("settings", () => {
     await app.screenshot("codex-invalid-utf8-personal");
 
     await selectFile("pending");
-    await save.tap();
+    const reading = screen.getByText("Reading fixture.json…");
+    await expect(reading).toBeVisible();
+    await expect(save).toBeDisabled();
     const chooseFile = screen.getByText("Choose the auth.json file.");
-    await expect(chooseFile).toBeVisible();
+    await expect(chooseFile).not.toBeVisible();
     await browser.evaluate(() =>
       document.dispatchEvent(new Event("release-fixture-read")),
     );
     await expect(screen.getByText("Selected: fixture.json")).toBeVisible();
-    await expect(chooseFile).not.toBeVisible();
+    await expect(reading).not.toBeVisible();
+    await expect(save).toBeEnabled();
     await app.screenshot("codex-file-ready-personal");
 
     await save.tap();
     await expect(
       screen.getByRole("list", "Your vendor credentials"),
     ).toContainText("Codex auth.json · set");
+  });
+
+  test("wraps a long selected Codex auth.json filename in the credential dialog at 320 and 390 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/settings");
+    await screen.getByRole("button", "Set the OpenAI Codex credential").tap();
+    const dialog = screen.getByRole("dialog", "Your OpenAI Codex credential");
+    await expect(dialog).toBeVisible();
+    await screen.getByRole("combobox", "Kind").tap();
+    await screen.getByRole("option", "Codex auth.json").tap();
+
+    const selectFile = (name: string) =>
+      browser.evaluate((filename) => {
+        const input =
+          document.querySelector<HTMLInputElement>("#codex-auth-json")!;
+        const file = new File(["{}"], filename, {
+          type: "application/json",
+        });
+        const transfer = new DataTransfer();
+        transfer.items.add(file);
+        input.files = transfer.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        return null;
+      }, name);
+
+    await selectFile("sample.json");
+    await expect(screen.getByText("Selected: sample.json")).toBeVisible();
+    for (const width of [320, 390]) {
+      await browser.setViewport({ width, height: 720 });
+      await waitForCompactTopBar(browser);
+      const shortLayout = await expectSelectedCredentialFileFits(
+        browser,
+        "sample.json",
+        width,
+      );
+      expect(shortLayout.lineCount).toBe(1);
+    }
+
+    const longName = "f".repeat(208);
+    await selectFile(longName);
+    await expect(screen.getByText(`Selected: ${longName}`)).toBeVisible();
+    for (const width of [320, 390]) {
+      await browser.setViewport({ width, height: 720 });
+      await waitForCompactTopBar(browser);
+      const layout = await expectSelectedCredentialFileFits(
+        browser,
+        longName,
+        width,
+      );
+      expect(layout.lineCount).toBeGreaterThan(1);
+    }
+    // The dialog stays open; do not submit the selected file.
+    await expect(screen.getByRole("button", "Save credential")).toBeVisible();
   });
 
   test("guides a new Codex session to personal setup and preserves its draft", async ({

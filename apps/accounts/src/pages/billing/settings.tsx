@@ -21,6 +21,7 @@ import {
   type FormEvent,
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -78,17 +79,114 @@ import { sameBillingAccountId } from "../../uuid.ts";
 const autoTopUpMutationKey = ["accounts", "updateAutoTopUpSettings"] as const;
 const updateNameMutationKey = ["accounts", "updateBillingAccountName"] as const;
 
+/**
+ * Keeps a focused Settings field fully visible when a background refresh adds
+ * notices above it and pushes it below a compact viewport.
+ */
+function useKeepFocusedFieldVisible() {
+  const sectionRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const section = sectionRef.current;
+    if (section === null || typeof ResizeObserver === "undefined") return;
+    // Observe the page column as well, because the billing account refresh
+    // notice is above this section instead of inside it.
+    const pageColumn = section.closest("main") ?? section;
+    let observedHeight = pageColumn.getBoundingClientRect().height;
+    let visible = false;
+    const focusedField = () => {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        (active instanceof HTMLInputElement ||
+          active instanceof HTMLTextAreaElement ||
+          active instanceof HTMLSelectElement) &&
+        section.contains(active)
+      ) {
+        return active;
+      }
+      return null;
+    };
+    const isFullyVisible = (field: HTMLElement) => {
+      const rect = field.getBoundingClientRect();
+      return rect.top >= 0 && rect.bottom <= window.innerHeight;
+    };
+    const remember = () => {
+      const field = focusedField();
+      visible = field !== null && isFullyVisible(field);
+    };
+    const observer = new ResizeObserver(() => {
+      observedHeight = pageColumn.getBoundingClientRect().height;
+      const field = focusedField();
+      if (field === null) return;
+      if (visible && !isFullyVisible(field)) {
+        field.scrollIntoView?.({ block: "nearest" });
+        // A fractional layout position can leave the border past the viewport.
+        const rect = field.getBoundingClientRect();
+        if (rect.bottom > window.innerHeight) {
+          window.scrollBy?.(0, Math.ceil(rect.bottom - window.innerHeight));
+        } else if (rect.top < 0) {
+          window.scrollBy?.(0, -Math.ceil(-rect.top));
+        }
+      }
+      visible = isFullyVisible(field);
+    });
+    // A layout shift can fire a scroll event before ResizeObserver reports the
+    // size change. Ignore that scroll so it cannot hide the field's previous
+    // position before the observer reveals the field again.
+    const onScroll = () => {
+      if (pageColumn.getBoundingClientRect().height !== observedHeight) return;
+      remember();
+    };
+    observer.observe(pageColumn);
+    section.addEventListener("focusin", remember);
+    section.addEventListener("input", remember);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", remember);
+    remember();
+    return () => {
+      observer.disconnect();
+      section.removeEventListener("focusin", remember);
+      section.removeEventListener("input", remember);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", remember);
+    };
+  }, []);
+  return sectionRef;
+}
+
 /** The settings tab: name, automatic top-up, alerts and deletion. */
 export function SettingsSection() {
   const { role } = useBillingAccount();
+  const sectionRef = useKeepFocusedFieldVisible();
   return (
-    <div className="stack">
+    <div ref={sectionRef} className="stack">
       <NameSettings />
       <AutoTopUpSection />
       <AlertSection />
       {can(role, Permission.DeleteAccount) ? <DeleteSection /> : null}
     </div>
   );
+}
+
+/** The last control before Save that can take keyboard focus. */
+function lastFormControlBeforeSave(
+  form: HTMLFormElement,
+  save: HTMLButtonElement | null,
+): HTMLElement | null {
+  let target: HTMLElement | null = null;
+  const controls = form.querySelectorAll<HTMLElement>(
+    "button, a[href], input, select, textarea, [tabindex]",
+  );
+  for (const control of controls) {
+    if (control === save) continue;
+    if (control.matches('[type="hidden"]')) continue;
+    if (control.tabIndex < 0) continue;
+    if (control.matches(":disabled")) continue;
+    if (control.getAttribute("aria-hidden") === "true") continue;
+    if (control.closest("[inert], [hidden]") !== null) continue;
+    target = control;
+  }
+  return target;
 }
 
 /** A settings form; read-only for roles that may not change it. */
@@ -116,14 +214,43 @@ function SettingsForm({
   const [pending, setPending] = useState(false);
   const busy = pending || pendingOutside;
   const formRef = useRef<HTMLFormElement>(null);
+  // Disabling Save during a submission drops focus to the page body in a
+  // browser. After a failed save, return it to the form unless the user moved
+  // focus to another control meanwhile.
+  const restoreFocus = useRef(false);
   const { t } = useI18n();
+  useLayoutEffect(() => {
+    if (busy || error === undefined || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    const form = formRef.current;
+    if (form === null) return;
+    const save = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+    const active = document.activeElement;
+    const focusLost =
+      active === null ||
+      active === document.body ||
+      active === document.documentElement ||
+      !active.isConnected ||
+      active === save ||
+      (active instanceof HTMLElement && active.matches(":disabled"));
+    if (!focusLost) return;
+    lastFormControlBeforeSave(form, save)?.focus({ preventScroll: true });
+  }, [busy, error]);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
+    const form = formRef.current;
+    const active = document.activeElement;
+    restoreFocus.current =
+      form !== null &&
+      active !== null &&
+      form.contains(active) &&
+      !(active instanceof HTMLElement && active.matches(":disabled"));
     setPending(true);
     setError(undefined);
     try {
       await onSubmit();
+      restoreFocus.current = false;
       const invalidField = formRef.current?.querySelector<HTMLElement>(
         '[aria-invalid="true"]',
       );
@@ -153,7 +280,12 @@ function SettingsForm({
         {editable && error !== undefined ? <ErrorNotice error={error} /> : null}
         {editable ? (
           <div className="actions">
-            <Button type="submit" disabled={busy}>
+            <Button
+              id={`${id}-save`}
+              type="submit"
+              disabled={busy}
+              aria-labelledby={`${id}-save ${id}`}
+            >
               {t("common.save")}
             </Button>
           </div>
@@ -735,6 +867,7 @@ function AlertForm({
     value: bigint;
     readVersion: number;
   }>();
+  const [saving, setSaving] = useState(false);
   const [invalidSubmission, setInvalidSubmission] = useState<string>();
   const awaitingRead =
     savedThreshold !== undefined && readVersion <= savedThreshold.readVersion;
@@ -766,21 +899,28 @@ function AlertForm({
           return;
         }
         setInvalidSubmission(undefined);
-        const saved = await update.mutateAsync({
-          billingAccountId,
-          settings: { lowBalanceThresholdUsdMicros: checked.value },
-        });
-        // Snapshot the cache version after the confirmed save before starting
-        // confirmation.
-        setSavedThreshold({
-          value: saved.settings?.lowBalanceThresholdUsdMicros ?? checked.value,
-          readVersion:
-            queryClient.getQueryState(queryKey)?.dataUpdateCount ?? readVersion,
-        });
-        // Each edit creates a separate draft, even if its text is the same.
-        setDraft((latest) => (latest === draft ? undefined : latest));
-        await invalidateServices(queryClient, CreditService);
-        toast.success(currentI18n.current.t("alert.saved"));
+        setSaving(true);
+        try {
+          const saved = await update.mutateAsync({
+            billingAccountId,
+            settings: { lowBalanceThresholdUsdMicros: checked.value },
+          });
+          // Snapshot the cache version after the confirmed save before starting
+          // confirmation.
+          setSavedThreshold({
+            value:
+              saved.settings?.lowBalanceThresholdUsdMicros ?? checked.value,
+            readVersion:
+              queryClient.getQueryState(queryKey)?.dataUpdateCount ??
+              readVersion,
+          });
+          // Each edit creates a separate draft, even if its text is the same.
+          setDraft((latest) => (latest === draft ? undefined : latest));
+          await invalidateServices(queryClient, CreditService);
+          toast.success(currentI18n.current.t("alert.saved"));
+        } finally {
+          setSaving(false);
+        }
       }}
     >
       <TextField
@@ -794,7 +934,16 @@ function AlertForm({
           i18n,
         )}
         value={threshold}
-        onChange={(event) => setDraft({ value: event.target.value })}
+        onChange={(event) => {
+          const value = event.target.value;
+          // During a save or its refresh, matching the fetched threshold can
+          // still be a new edit because the fetched threshold may be stale.
+          setDraft(
+            !saving && !awaitingRead && value === savedText
+              ? undefined
+              : { value },
+          );
+        }}
         error={validation?.ok === false ? validation.error : undefined}
         disabled={!editable}
         inputMode="numeric"

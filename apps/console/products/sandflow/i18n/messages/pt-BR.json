@@ -110,5 +110,11 @@
   "resolveAgentText": "Um resultado de agente exige um text não vazio.",
   "resolveNewAttempt": "Há uma tentativa mais recente. Revise a tentativa {attempt} antes de enviar este resultado para ela.",
   "resolveReviewAttempt": "Revisei a tentativa {attempt}",
-  "close": "Fechar"
+  "close": "Fechar",
+  "discardNew": "Descartar este rascunho?",
+  "discardNewConfirm": "Iniciar um novo fluxo de trabalho descarta o rascunho atual e qualquer erro de salvamento. Continue editando para manter o rascunho.",
+  "discardNewAction": "Descartar e começar de novo",
+  "continueEditing": "Continuar editando",
+  "requestQueued": "Sem conexão. A solicitação fica na fila até a reconexão.",
+  "decisionChanged": "A execução mudou. Revise-a novamente. A solicitação na fila não foi enviada."
 }

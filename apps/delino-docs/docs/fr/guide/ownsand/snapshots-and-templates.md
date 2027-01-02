@@ -50,7 +50,7 @@ Dans la console, ouvrez le bac à sable et sélectionnez **Créer un instantané
 
 - Un instantané contient l’intégralité du disque. Un bac à sable créé à partir d’un instantané démarre depuis le disque, comme un ordinateur que vous allumez. Aucun programme n’y est donc encore en cours d’exécution.
 - Dans un bac à sable Linux, les répertoires `/tmp`, `/run` et `/dev/shm` résident en mémoire. Leurs fichiers disparaissent donc lors d’un nouveau démarrage.
-- Un bac à sable en cours d’exécution se met brièvement en pause pendant que l’appareil copie le disque, puis reprend son exécution. Les fichiers qu’un programme n’a pas encore écrits sur le disque peuvent manquer. Pour les bases de données, arrêtez d’abord le programme.
+- Un bac à sable en cours d’exécution se met brièvement en pause pendant que l’appareil copie le disque, puis reprend son exécution. Sur les appareils Linux en mode `OUTBOUND`, les instantanés de disque seul effectuent une synchronisation au mieux et gèlent le système de fichiers racine de l’invité via `ownsand-guest`. Cela nécessite une image Linux dotée d’un utilitaire invité compatible ; sinon, la capture échoue avec `FAILED_PRECONDITION`. Les fichiers qu’un programme n’a pas encore écrits sur le disque peuvent toujours manquer. Pour garantir une cohérence applicative dans les bases de données, arrêtez d’abord le programme.
 - Vous pouvez créer un instantané d’un bac à sable en cours d’exécution ou en pause.
 
 ### État de la mémoire
@@ -78,18 +78,19 @@ Un nouvel instantané reste sur l’appareil qui l’a créé. Seul cet appareil
 2. Attendez que la console affiche **Exporté**. En ligne de commande, `export_state` vaut `SNAPSHOT_EXPORT_STATE_EXPORTED`.
 3. Créez un bac à sable à partir de l’instantané ou de son modèle. Si l’appareil sélectionné ne dispose pas d’une copie, il télécharge d’abord l’instantané. Le bac à sable reste à l’état de création pendant le téléchargement. Le téléchargement doit se terminer dans les 2 heures et avant l’expiration de la durée de vie maximale (TTL) du bac à sable, si elle est définie.
 
-| État de l’exportation                   | Signification                                                                                            |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| **Uniquement sur l’appareil d’origine** | L’instantané est local                                                                                   |
-| **Exportation en cours**                | L’appareil transfère l’instantané vers le cloud                                                          |
-| **Exporté**                             | La copie est terminée                                                                                    |
-| **Échec de l’exportation**              | Le transfert s’est interrompu, par exemple parce que l’appareil était hors ligne. Relancez l’exportation |
+| État de l’exportation                   | Signification                                                                                                                                                      |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Uniquement sur l’appareil d’origine** | L’instantané est local                                                                                                                                             |
+| **Exportation en cours**                | L’appareil transfère l’instantané vers le cloud                                                                                                                    |
+| **Exporté**                             | La copie est terminée                                                                                                                                              |
+| **Échec de l’exportation**              | Le transfert s’est interrompu, par exemple parce que l’appareil était hors ligne ou que l’exportation est restée inachevée pendant 7 jours. Relancez l’exportation |
 
 Avant d’exporter, tenez compte des points suivants :
 
 - Un instantané exporté ne fonctionne que sur des appareils dotés du même système d’exploitation et de la même architecture que l’appareil d’origine. Un instantané macOS nécessite également un Mac compatible avec son modèle matériel.
 - La taille de l’exportation correspond à la taille totale du disque, et non à celle de la seule partie utilisée. L’instantané d’un bac à sable doté d’un disque de 20 Gio occupe au moins 20 Gio. Le [stockage](/fr/guide/accounts-billing/prices) vous est facturé jusqu’à la suppression de l’instantané, et au minimum pendant 24 heures pour chaque exportation. Pour les modèles que vous exportez, utilisez un disque de petite taille.
 - L’appareil doit disposer de suffisamment d’espace disque libre pour stocker une copie temporaire lors d’une exportation ou d’un téléchargement.
+- Les exportations d’instantanés inachevées échouent automatiquement au bout de 7 jours, et OwnSand nettoie les parties transférées.
 - Un instantané exporté est conservé lorsque son appareil est retiré. Un instantané local est perdu avec son appareil.
 
 Vous ne pouvez pas supprimer uniquement la copie exportée. Supprimez plutôt l’instantané.

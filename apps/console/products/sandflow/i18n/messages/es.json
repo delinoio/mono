@@ -110,5 +110,11 @@
   "resolveAgentText": "Un resultado de agente requiere un text no vacío.",
   "resolveNewAttempt": "Hay un intento más reciente. Revise el intento {attempt} antes de enviar este resultado para él.",
   "resolveReviewAttempt": "He revisado el intento {attempt}",
-  "close": "Cerrar"
+  "close": "Cerrar",
+  "discardNew": "¿Descartar este borrador?",
+  "discardNewConfirm": "Iniciar un nuevo flujo de trabajo descarta el borrador actual y cualquier error de guardado. Continúe editando para conservar el borrador.",
+  "discardNewAction": "Descartar y empezar de nuevo",
+  "continueEditing": "Seguir editando",
+  "requestQueued": "Sin conexión. La solicitud queda en cola hasta que vuelva a conectarse.",
+  "decisionChanged": "La ejecución ha cambiado. Revísela de nuevo. No se ha enviado la solicitud en cola."
 }

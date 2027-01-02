@@ -8,7 +8,7 @@ You need a device that is online, has its limits set, and has the base image, sn
 
 ### In the console
 
-1. Open **Sandboxes**, and select **Create sandbox**.
+1. Open **Sandboxes** and select **Create sandbox**.
 2. Choose the **Source**: a base image, a template or a snapshot.
 3. Change the resources, time limits, network and device as needed. The form starts with 2 vCPUs, 4096 MiB of memory, 20 GiB of disk, an idle TTL of 60 minutes, a maximum TTL of 24 hours and outbound network access.
 4. Select **Create**. The new sandbox shows **Creating**, and then **Running**.
@@ -34,28 +34,30 @@ sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096
 
 ## Create options {#options}
 
-| Option         | CLI flags                               | Required | Rules                                                                                               |
-| -------------- | --------------------------------------- | -------- | --------------------------------------------------------------------------------------------------- |
-| Source         | `--image`, `--template` or `--snapshot` | yes      | Exactly one. `--image` is `linux`, `macos` or `windows`                                             |
-| vCPUs          | `--vcpu`                                | yes      | At least 1, and at most the device's vCPU limit                                                     |
-| Memory         | `--memory`                              | yes      | In MiB                                                                                              |
-| Disk           | `--disk`                                | yes      | In GiB. At least the size of the base image or the snapshot disk                                    |
-| Idle TTL       | `--idle-ttl`                            | yes      | Not longer than the maximum TTL. Without a maximum TTL, at most 7 days                              |
-| Maximum TTL    | `--max-ttl`                             | no       | At most 7 days (`7d` or `168h`). Without it, the sandbox has [no maximum lifetime](#no-maximum-ttl) |
-| Priority       | `--priority`                            | no       | `high`, `normal` (default) or `low`. Queued requests with a higher priority start first             |
-| Queue wait     | `--max-queue-wait`                      | no       | How long to wait for capacity, at most `24h`. Without it, only immediate placement is attempted     |
-| Network        | `--network`                             | no       | `outbound` (default) or `none`. Windows sandboxes need `none`                                       |
-| Device         | `--device`                              | no       | ID of the device to use                                                                             |
-| Device filters | `--os`, `--arch`                        | no       | `linux`, `macos` or `windows`, and `amd64` or `arm64`                                               |
-| Labels         | `--label <key>=<value>`                 | no       | At most 32. A key has 1 to 63 bytes, a value has at most 255 bytes                                  |
+| Option         | CLI flags                               | Required | Rules                                                                                                             |
+| -------------- | --------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------- |
+| Source         | `--image`, `--template` or `--snapshot` | yes      | Exactly one. `--image` is `linux`, `macos` or `windows`                                                           |
+| vCPUs          | `--vcpu`                                | yes      | At least 1, and at most the device's vCPU limit                                                                   |
+| Memory         | `--memory`                              | yes      | In MiB                                                                                                            |
+| Disk           | `--disk`                                | yes      | In GiB. At least the size of the base image or the snapshot disk                                                  |
+| Idle TTL       | `--idle-ttl`                            | yes      | Not longer than the maximum TTL. Without a maximum TTL, at most 7 days                                            |
+| Maximum TTL    | `--max-ttl`                             | no       | At most 7 days (`7d` or `168h`). Without it, the sandbox has [no maximum lifetime](#no-maximum-ttl)               |
+| Priority       | `--priority`                            | no       | `high`, `normal` (default) or `low`. Queued requests with a higher priority start first. CLI and SDK only         |
+| Queue wait     | `--max-queue-wait`                      | no       | How long to wait for capacity, at most `24h`. Without it, only immediate placement is attempted. CLI and SDK only |
+| Network        | `--network`                             | no       | `outbound` (default) or `none`. Windows sandboxes need `none`                                                     |
+| Device         | `--device`                              | no       | ID of the device to use                                                                                           |
+| Device filters | `--os`, `--arch`                        | no       | `linux`, `macos` or `windows`, and `amd64` or `arm64`                                                             |
+| Labels         | `--label <key>=<value>`                 | no       | At most 32. A key has 1 to 63 bytes, a value has at most 255 bytes                                                |
 
-The CLI accepts durations such as `90s`, `30m`, `8h` and `7d`.
+The CLI accepts durations such as `90s`, `30m`, `8h` and `7d`. Priority (`--priority`) and queue wait (`--max-queue-wait`) are CLI and SDK options and are not shown in the console **Create a sandbox** dialog.
 
 **Warning:** Do not put secrets in labels. All members and API keys can read them.
 
 After you create a sandbox, you cannot change its resources, time limits, network or labels. The CLI cannot filter by label. In the console, the search on the **Sandboxes** page also covers labels.
 
 ## How OwnSand selects a device {#placement}
+
+Before cold placement, `CreateSandbox` first checks for a matching running VM in an organization warm pool. If none matches, OwnSand selects a device for cold placement.
 
 Without `--device`, OwnSand considers every device that:
 

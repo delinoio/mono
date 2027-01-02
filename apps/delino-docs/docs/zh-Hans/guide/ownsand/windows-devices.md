@@ -62,7 +62,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 8. 使用 `.\ownsand-agent.exe status` 检查设备。连接状态应为 `connected`，`hyper-v` 检查结果应为 `passed`。
 9. 在控制台中打开**设备**，选择该设备并设置其资源限额。
 
-`service install` 会将代理程序复制到 `C:\Program Files\OwnSand Agent`。服务运行的是此副本，更新时会替换此副本。
+`service install` 会在 `C:\Program Files\OwnSand Agent` 中安装恢复启动器（`ownsand-service.exe`）以及带版本号的代理程序副本。服务会启动该启动器，更新时会替换代理程序载荷。
 
 ## 添加 Linux 基础镜像
 

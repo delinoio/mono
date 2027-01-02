@@ -92,4 +92,4 @@ SandRun は起動を 3 回試みました。コンソールには詳しい原因
 
 ## サポートを受ける
 
-問題が解決しない場合は、[GitHub の Delino リポジトリ](https://github.com/delinoio/mono/issues)で Issue を作成してください。CLI のバージョン、リクエストまたはランナーの ID、発生時刻を記載してください。ID は**ランナー**ページと `delino sandrun session get` で確認できます。キーやシークレットを含む出力は記載しないでください。
+問題が解決しない場合は、[support@delino.io](mailto:support@delino.io) までメールでお問い合わせください。CLI のバージョン、リクエストまたはランナーの ID、発生時刻を記載してください。ID は**ランナー**ページと `delino sandrun session get` で確認できます。キーやシークレットを含む出力は記載しないでください。

@@ -18,21 +18,21 @@ Wählen Sie das passende Produkt für Ihre Aufgabe aus, bereiten Sie Ihr Konto u
 
 ## Voraussetzungen prüfen
 
-| Produkt        | Delino-Konto | Abrechnungskonto       | Weitere Voraussetzungen                                                                                                                                                                                |
-| -------------- | ------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Delino Gateway | Nein         | Nein                   | Ein Linux-Host und eine PostgreSQL-Datenbank                                                                                                                                                           |
-| Gateway Cloud  | Ja           | Für gehostete Inferenz | Ihre eigenen Anbieterzugangsdaten für gehostete Inferenz oder ein lokales Gateway für den Hybridmodus                                                                                                  |
-| OwnSand        | Ja           | Ja                     | Ein Linux-, macOS- oder Windows-Computer mit Unterstützung für Hardwarevirtualisierung                                                                                                                 |
-| SandRun        | Ja           | Über OwnSand           | Eine OwnSand-Organisation mit mindestens einem Gerät. Für GitHub-Actions-Jobs sind außerdem eine GitHub-Organisation und [verknüpfte Dienste](/de/guide/accounts-billing#set-up-billing) erforderlich. |
-| SandCrew       | Ja           | Über OwnSand           | Ein freigegebenes SandRun-Profil für Entwicklungssitzungen und Zugangsdaten eines Anbieters                                                                                                            |
-| SandFlow       | Ja           | Über OwnSand           | Ein Linux-Runner-Profil, [verknüpfte Dienste](/de/guide/accounts-billing#set-up-billing), SJE für Skripte und eine SandCrew-Einrichtung für Aufgaben mit Agenten                                       |
-| DeliDev        | Ja           | Je nach Produkt        | Ein Installationsprogramm für die Desktop-App und Zugriff auf die Produkte, die Sie verwenden                                                                                                          |
-| Lino           | Ja           | Je nach Aufgabe        | Ein Lino-Build. Für die Einrichtung eines Computers für Modellinteraktionen ist die Abrechnung über OwnSand erforderlich.                                                                              |
-| BYOA           | Nein         | Nein                   | Ein installierter Programmieragent. Zum Erstellen einer Anwendung sind außerdem Rust, Node.js und Tauri 3 erforderlich.                                                                                |
+| Produkt        | Delino-Konto | Abrechnungskonto       | Weitere Voraussetzungen                                                                                                                                                                                                                                 |
+| -------------- | ------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Delino Gateway | Nein         | Nein                   | Ein Linux-Host und eine PostgreSQL-Datenbank                                                                                                                                                                                                            |
+| Gateway Cloud  | Ja           | Für gehostete Inferenz | Ihre eigenen Anbieterzugangsdaten für gehostete Inferenz oder ein lokales Gateway für den Hybridmodus                                                                                                                                                   |
+| OwnSand        | Ja           | Ja                     | Ein Linux-, macOS- oder Windows-Computer mit Unterstützung für Hardwarevirtualisierung                                                                                                                                                                  |
+| SandRun        | Ja           | Über OwnSand           | Eine OwnSand-Organisation mit mindestens einem Gerät. Für GitHub-Actions-Jobs sind außerdem eine GitHub-Organisation und [verknüpfte Dienste](/de/guide/accounts-billing#set-up-billing) erforderlich.                                                  |
+| SandCrew       | Ja           | Über OwnSand           | Zugangsdaten eines Anbieters sowie entweder ein freigegebenes SandRun-Profil für Entwicklungssitzungen oder eine OwnSand-Sandbox (über CLI oder MCP)                                                                                                    |
+| SandFlow       | Ja           | Über OwnSand           | [Verknüpfte Dienste](/de/guide/accounts-billing#set-up-billing), ein Linux-Runner-Profil (mit der SJE-JavaScript-Laufzeitumgebung im Linux-Image für TypeScript-Workflows) oder direkt OwnSand sowie eine SandCrew-Einrichtung für Aufgaben mit Agenten |
+| DeliDev        | Ja           | Je nach Produkt        | Ein Installationsprogramm für die Desktop-App und Zugriff auf die Produkte, die Sie verwenden                                                                                                                                                           |
+| Lino           | Ja           | Für KI-Aufgaben        | Ein Lino-Build. Für die Einrichtung eines Computers für KI-Aufgaben ist die Abrechnung über OwnSand erforderlich.                                                                                                                                       |
+| BYOA           | Nein         | Nein                   | Ein installierter Programmieragent. Zum Erstellen einer Anwendung sind außerdem Rust, Node.js und Tauri 3 erforderlich.                                                                                                                                 |
 
 Für ein Abrechnungskonto ist ein Abonnement für 10 US-Dollar pro Monat erforderlich. Unter [Konten und Abrechnung](/de/guide/accounts-billing) finden Sie eine Beschreibung des Abrechnungskontos und unter [Preise und Nutzung](/de/guide/accounts-billing/prices) eine Preisübersicht.
 
-Wenn Sie Gateway selbst hosten oder BYOA verwenden, gehen Sie direkt zur jeweiligen Produktanleitung. Informationen zu gehosteten Produkten finden Sie unter [Zugriff auf Delino Console](/de/guide/getting-started/console). Führen Sie die Schritte zur Einrichtung der Abrechnung für OwnSand nur aus, wenn Ihre Organisation Geräte benötigt.
+Wenn Sie Gateway selbst hosten oder BYOA verwenden, gehen Sie direkt zur jeweiligen Produktanleitung. Informationen zu gehosteten Produkten finden Sie unter [Zugriff auf Delino Console](/de/guide/getting-started/console). Führen Sie die Schritte zur Einrichtung der Abrechnung nur aus, wenn Ihre Organisation OwnSand, SandRun, SandFlow oder die gehostete Inferenz von Gateway Cloud verwendet.
 
 ## Anmelden {#sign-in}
 
@@ -79,7 +79,7 @@ Unter [Downloads](/de/guide/getting-started/downloads) finden Sie eine Liste der
 
 ## Hilfe erhalten {#get-help}
 
-Um ein Problem zu melden, [erstellen Sie ein GitHub-Issue](https://github.com/delinoio/mono/issues/new). GitHub-Issues sind öffentlich. Geben Sie folgende Informationen an:
+Um ein Problem zu melden oder Hilfe anzufordern, senden Sie eine E-Mail an [support@delino.io](mailto:support@delino.io). Geben Sie folgende Informationen an:
 
 - Das Produkt und seine Version oder den Namen der Konsole.
 - Das Betriebssystem und die Prozessorarchitektur, falls Sie ein Befehlszeilentool oder einen Agenten verwenden.
@@ -88,4 +88,4 @@ Um ein Problem zu melden, [erstellen Sie ein GitHub-Issue](https://github.com/de
 
 Geben Sie keine API-Schlüssel, Token, Einladungslinks, Rechnungen oder sonstigen privaten Daten an.
 
-Erstellen Sie bei einem Sicherheitsproblem kein öffentliches Issue. [Senden Sie stattdessen einen privaten Bericht auf GitHub](https://github.com/delinoio/mono/security/advisories/new).
+Melden Sie ein Sicherheitsproblem nicht öffentlich und nicht per regulärer Support-E-Mail. [Senden Sie stattdessen einen privaten Bericht auf GitHub](https://github.com/delinoio/mono/security/advisories/new).

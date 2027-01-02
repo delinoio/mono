@@ -4,23 +4,24 @@ Eine OwnSand-Organisation benötigt ein verknüpftes Abrechnungskonto mit einem 
 
 ## Phasen
 
-| Phase          | Beginn                                                                                  | Auswirkung                                                                                         |
-| -------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| **Gesperrt**   | Sofort                                                                                  | OwnSand lehnt neue Sandboxes, Snapshots, Vorlagen und Geräte ab. Laufende Sandboxes laufen weiter. |
-| **Ausgesetzt** | 3 Tage nach Beginn der Sperre oder sofort bei erneuter Aufhebung innerhalb von 30 Tagen | OwnSand pausiert zusätzlich die laufenden Sandboxes und lehnt Befehle und Dateiübertragungen ab.   |
+| Phase          | Beginn                                                                                  | Auswirkung                                                                                                     |
+| -------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| **Gesperrt**   | Sofort                                                                                  | OwnSand lehnt neue Sandboxes, Warm Pools, Snapshots, Vorlagen und Geräte ab. Laufende Sandboxes laufen weiter. |
+| **Ausgesetzt** | 3 Tage nach Beginn der Sperre oder sofort bei erneuter Aufhebung innerhalb von 30 Tagen | OwnSand pausiert zusätzlich die laufenden Sandboxes und lehnt Befehle und Dateiübertragungen ab.               |
 
 Diese Tabelle zeigt, welche Aktionen in den einzelnen Phasen möglich sind:
 
-| Aktion                                                                                    | Gesperrt | Ausgesetzt |
-| ----------------------------------------------------------------------------------------- | -------- | ---------- |
-| Eine Sandbox erstellen oder fortsetzen                                                    | Nein     | Nein       |
-| Einen Snapshot erstellen oder exportieren, eine Vorlage erstellen                         | Nein     | Nein       |
-| Ein Registrierungstoken erstellen, ein Gerät registrieren                                 | Nein     | Nein       |
-| Einen Befehl ausführen, eine Datei lesen oder schreiben                                   | Ja       | Nein       |
-| Eine Sandbox pausieren                                                                    | Ja       | Ja         |
-| Ressourcen auflisten und abrufen                                                          | Ja       | Ja         |
-| Sandboxes, Snapshots und Vorlagen löschen, Geräte entfernen                               | Ja       | Ja         |
-| Die Verknüpfung mit dem Abrechnungskonto ändern, die Organisation übertragen oder löschen | Ja       | Ja         |
+| Aktion                                                                                                     | Gesperrt | Ausgesetzt |
+| ---------------------------------------------------------------------------------------------------------- | -------- | ---------- |
+| Eine Sandbox erstellen oder fortsetzen                                                                     | Nein     | Nein       |
+| Einen Warm Pool erstellen oder seine Zielgröße erhöhen                                                     | Nein     | Nein       |
+| Einen Snapshot erstellen oder exportieren, eine Vorlage erstellen                                          | Nein     | Nein       |
+| Ein Registrierungstoken erstellen, eine Browser-Geräteregistrierung genehmigen oder ein Gerät registrieren | Nein     | Nein       |
+| Einen Befehl ausführen, eine Datei lesen oder schreiben                                                    | Ja       | Nein       |
+| Eine Sandbox pausieren                                                                                     | Ja       | Ja         |
+| Ressourcen auflisten und abrufen                                                                           | Ja       | Ja         |
+| Sandboxes, Snapshots und Vorlagen löschen, Geräte entfernen                                                | Ja       | Ja         |
+| Die Verknüpfung mit dem Abrechnungskonto ändern, die Organisation übertragen oder löschen                  | Ja       | Ja         |
 
 - Eine neue Organisation ohne Abrechnungskonto ist ab ihrer Erstellung gesperrt und wird 3 Tage später ausgesetzt.
 - Wird die Verknüpfung mit einem Abrechnungskonto weniger als 30 Tage nach der letzten Aufhebung erneut aufgehoben, wird die Organisation sofort ausgesetzt. Andernfalls hat eine Organisation mit aktiver Abrechnung 72 Stunden Zeit, bevor sie ausgesetzt wird.

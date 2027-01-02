@@ -31,9 +31,10 @@ func newPauseTestRuntime(t *testing.T, paused bool, flush func(context.Context, 
 	sys.resumeFn = func(time.Time) error { calls.resume.Add(1); return nil }
 	v := &vm{id: "sb", sys: sys, paused: paused, exited: make(chan struct{}), stopping: make(chan struct{})}
 	r := &Runtime{
-		logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
-		vms:          map[string]*vm{"sb": v},
-		flushGuestFn: flush,
+		logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		vms:           map[string]*vm{"sb": v},
+		flushGuestFn:  flush,
+		diskControlFn: func(context.Context, *vm, diskCommand) error { return nil },
 	}
 	return r, v, calls
 }

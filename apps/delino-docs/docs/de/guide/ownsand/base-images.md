@@ -4,7 +4,7 @@ Ein Basis-Image ist die Festplatte, von der eine neue Sandbox startet. Jedes Ger
 
 ## Verfügbare Images
 
-| Image   | Geräte                | Bezugsquelle                                                                                               | Mindestgröße der Sandbox-Festplatte |
+| Image   | Geräte                | Quelle                                                                                                     | Mindestgröße der Sandbox-Festplatte |
 | ------- | --------------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------- |
 | Linux   | Linux, macOS, Windows | `ownsand-agent image install`, ein Build-Skript im Quellcode-Repository oder ein eigenes Festplattenabbild | Größe des Images                    |
 | macOS   | macOS                 | [`ownsand-agent image build`](/de/guide/ownsand/macos-devices#macos-base-image)                            | Standardmäßig 64 GiB                |
@@ -35,7 +35,7 @@ Führen Sie auf dem Gerät diesen Befehl aus. Unter Windows führen Sie `.\ownsa
 sudo ownsand-agent image install
 ```
 
-Der Agent lädt das Image für den Prozessor des Geräts herunter, überprüft es und gibt `Linux base image ready` aus. Wenn das Gerät bereits ein Linux-Image hat, behält der Befehl es bei.
+Der Agent lädt das Image für den Prozessor des Geräts herunter, überprüft es und gibt `Linux base image ready` aus. Wenn das Gerät bereits ein Linux-Image hat, behält `ownsand-agent image install` es bei und aktualisiert es nicht direkt. Um ein älteres Image zu aktualisieren (beispielsweise um die Unterstützung für das Einfrieren des Gastdateisystems bei reinen Festplatten-Snapshots unter Firecracker zu erhalten), ersetzen oder entfernen Sie zuerst die alten Dateien.
 
 Das Image ist ein Debian-System mit Bash, `apt-get`, Git, `curl` und TLS-Zertifikaten. Eine daraus erstellte Sandbox benötigt mindestens 1 GiB Festplattenspeicher.
 
@@ -71,7 +71,6 @@ Ein neues Image wird nur für neue Sandboxes verwendet. Bestehende Sandboxes, Sn
 Um das Linux-Image auf einem Linux-Gerät zu ersetzen, kopieren Sie die neue Datei in das Verzeichnis der alten Datei und benennen Sie sie dann um. So liest eine Sandbox, die im selben Moment startet, nie eine unvollständige Datei.
 
 ```sh
-cd /
 sudo install -m 0600 "$HOME/ownsand-image/rootfs.ext4" /var/lib/ownsand-agent/images/linux/rootfs.ext4.new
 sudo mv /var/lib/ownsand-agent/images/linux/rootfs.ext4.new /var/lib/ownsand-agent/images/linux/rootfs.ext4
 ```

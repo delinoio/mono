@@ -110,5 +110,11 @@
   "resolveAgentText": "An agent result requires nonempty text.",
   "resolveNewAttempt": "A newer attempt is available. Review Attempt {attempt} before submitting this result for it.",
   "resolveReviewAttempt": "I reviewed Attempt {attempt}",
-  "close": "Close"
+  "close": "Close",
+  "discardNew": "Discard this draft?",
+  "discardNewConfirm": "Starting a new workflow discards the current draft and any save error. Continue editing to keep the draft.",
+  "discardNewAction": "Discard and start new",
+  "continueEditing": "Continue editing",
+  "requestQueued": "Offline. Request queued until you reconnect.",
+  "decisionChanged": "The run changed. Review it again. The queued request was not sent."
 }
