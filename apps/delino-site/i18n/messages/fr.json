@@ -59,7 +59,7 @@
   "home.why.boundaries.title": "Des limites claires",
   "home.why.boundaries.body": "Lino fonctionne dans un bac à sable en lecture seule et n’effectue jamais d’actions externes en votre nom. Chaque découverte est accompagnée d’un lien vers sa source.",
   "home.why.open.title": "Ouverture et transparence",
-  "home.why.open.body": "Les clients, les SDK, BYOA et Delino Gateway sont open source sous licence Apache 2.0. Le code source des services backend est consultable.",
+  "home.why.open.body": "Les clients, les SDK, BYOA et Delino Gateway sont open source sous licence Apache 2.0. Le code source des services backend et de l’agent d’appareil OwnSand est consultable.",
   "home.why.privacyCta": "Confidentialité et matériel",
   "home.why.aboutCta": "À propos de Delino",
   "lino.preview.eyebrow": "Assistant personnel · Ordinateur et mobile",

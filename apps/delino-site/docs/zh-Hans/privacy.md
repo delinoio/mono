@@ -22,7 +22,7 @@ outline: false
 | SandCrew 智能体对话                        | SandCrew 存储会话记录。智能体在沙箱中运行，并向选定的模型提供商发送请求。                                                                                                                                     |
 | SandFlow 工作流                            | SandFlow 存储工作流定义、触发器、记忆修订版本和运行历史记录，包括审批记录和步骤结果。                                                                                                                         |
 | 自托管的 Delino Gateway 数据库、密钥和日志 | 完全保留在您自己的 Delino Gateway 安装实例中。                                                                                                                                                                |
-| Gateway Cloud                              | 托管服务存储工作区设置、加密的提供商凭据和用量记录。                                                                                                                                                          |
+| Gateway Cloud                              | 托管服务存储工作区设置、加密的提供商凭据、请求元数据、用量记录和审计日志。                                                                                                                                    |
 | BYOA 智能体提示词和会话                    | 仅保留在用户的计算机和智能体自身的模型提供商处。Delino 不会收到任何数据。                                                                                                                                     |
 | 结算账户、余额和发票                       | 由 [Delino Accounts](https://accounts.delino.io) 管理。Paddle 负责处理付款并保管支付信息。                                                                                                                    |
 

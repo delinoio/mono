@@ -35,9 +35,9 @@ features:
     details: 데스크톱 앱 하나로 에이전트 세션을 이어가고, 대기열을 확인하며, 샌드박스를 관리하세요. 모바일 빌드는 내부 테스트 중입니다.
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
-    details: 서비스별 API 키를 사용해 터미널에서 OwnSand 샌드박스, SandCrew 세션, SandFlow 워크플로, 공용 MCP 서버를 관리하세요.
+    details: 터미널에서 API 키로 OwnSand 샌드박스를 관리하고 공용 MCP 서버를 실행하세요. CLI 로그인이 구성된 환경에서는 SandCrew 세션과 SandFlow 워크플로도 관리할 수 있습니다.
     link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
-    details: 데스크톱 애플리케이션에 코딩 에이전트를 통합하여 각 사용자가 자신의 로그인 정보와 요금제로 에이전트를 실행하게 하세요.
+    details: 데스크톱 애플리케이션에 코딩 에이전트를 통합하여 각 사용자가 본인의 로그인과 요금제로 에이전트를 실행할 수 있도록 하세요.
     link: https://docs.delino.io/guide/byoa
 ---

@@ -15,7 +15,7 @@ Empiece con un equipo que esté bajo su control. Regístrelo una sola vez y util
 
 ### Delino Gateway
 
-Ofrezca a sus aplicaciones un único endpoint para todos sus proveedores de modelos. Gestione los alias de modelos, las claves del espacio de trabajo, la rotación de credenciales, los presupuestos y la visibilidad de las solicitudes sin modificar el código de sus aplicaciones. Disponible como versión preliminar de desarrollo autoalojada bajo la licencia Apache 2.0 y como versión preliminar alojada (Gateway Cloud).
+Ofrezca a sus aplicaciones un único endpoint para todos sus proveedores de modelos. Gestione los alias de modelos, las claves virtuales, la rotación de credenciales, los presupuestos y los registros de solicitudes sin modificar el código de sus aplicaciones. Disponible como versión preliminar de desarrollo autoalojada bajo la licencia Apache 2.0 y como versión preliminar alojada (Gateway Cloud).
 
 [Leer la guía de Delino Gateway](https://docs.delino.io/guide/gateway) · [Abrir Gateway Cloud](https://console.delino.io/products/gateway)
 
@@ -51,10 +51,10 @@ Utilice una sola aplicación nativa de escritorio para continuar una conversaci�
 
 ### Delino CLI
 
-La CLI disponible para descargar aún no admite `delino login`. Use una clave de API distinta para cada servicio:
+Los binarios publicados de la CLI no incluyen una configuración integrada de Logto, por lo que `delino login` requiere su propia configuración de Logto para la CLI. Use una clave de API distinta para cada servicio:
 
-- Use una clave de API personal o de organización de OwnSand (`OWNSAND_API_KEY`) con `delino ownsand` para listar los dispositivos y gestionar los sandboxes.
-- Use `delino sandcrew` (`SANDCREW_API_KEY`) para gestionar sesiones de agentes de programación y `delino sandflow` (`SANDFLOW_API_KEY`) para gestionar flujos de trabajo.
+- Cree una clave de API personal o de organización de OwnSand (`OWNSAND_API_KEY`) en Delino Console para listar los dispositivos y gestionar los sandboxes con `delino ownsand` (también puede crear una `SANDRUN_API_KEY` personal en Console para sesiones de desarrollo de SandRun).
+- Use `delino sandcrew` (`SANDCREW_API_KEY`) para gestionar sesiones de agentes de programación y `delino sandflow` (`SANDFLOW_API_KEY`) para gestionar flujos de trabajo con claves creadas mediante una sesión configurada de `delino login`. Si no dispone de ella, utilice SandCrew y SandFlow en [Delino Console](https://console.delino.io).
 - Use `delino mcp` para ejecutar el servidor MCP compartido entre los servicios configurados. Consulte los trabajos de GitHub Actions de SandRun en [Delino Console](https://console.delino.io/products/sandrun).
 
 [Instalar Delino CLI](https://docs.delino.io/guide/getting-started/downloads) · [Configurar las claves de API](https://docs.delino.io/guide/getting-started/downloads#access)

@@ -19,7 +19,7 @@ Delino möchte Ihnen die Nutzung von KI-Tools erleichtern, ohne Ihnen die Kontro
 
 ## Möglichkeiten zur Zusammenarbeit im Team
 
-Mit [Delino Console](https://console.delino.io) können Sie innerhalb einer Organisation zwischen Produkten wechseln und SandRun-Jobs überprüfen. Setzen Sie eine Agentensitzung in [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) fort oder nutzen Sie die [Delino CLI](https://docs.delino.io/guide/getting-started/downloads), um OwnSand-Sandboxes, SandCrew-Sitzungen und SandFlow-Workflows vom Terminal aus zu verwalten.
+Mit [Delino Console](https://console.delino.io) können Sie innerhalb einer Organisation zwischen Produkten wechseln und SandRun-Jobs überprüfen. Setzen Sie eine Agentensitzung in [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) fort oder nutzen Sie die [Delino CLI](https://docs.delino.io/guide/getting-started/downloads) im Terminal, um OwnSand-Sandboxes zu verwalten und den gemeinsamen MCP-Server zu betreiben sowie SandCrew-Sitzungen und SandFlow-Workflows zu verwalten, sofern die CLI-Anmeldung konfiguriert ist.
 
 ## Open Source und öffentlich einsehbarer Quellcode
 

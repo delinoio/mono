@@ -49,7 +49,7 @@ Os aplicativos do Lino ainda não têm download público. Por isso, você precis
 
 1. Crie ou gerencie sua conta e seu saldo no [Delino Accounts](https://accounts.delino.io).
 2. Instale o Lino Desktop no macOS, no Windows ou no Linux e entre pelo navegador.
-3. No macOS ou no Windows, escolha **Apenas conversar** para salvar e pesquisar memórias sem instalar o OwnSand. Para executar tarefas, escolha **Meu computador** e siga as etapas de configuração. Você precisa de uma assinatura ativa e de saldo positivo no Delino Accounts.
+3. No macOS ou no Windows, abra **Meu computador** e escolha **Apenas conversar** para salvar e pesquisar memórias sem instalar o OwnSand. Para executar tarefas, escolha **Conversar e executar tarefas** ou **Apenas executar tarefas** e siga as etapas de configuração. Você precisa de uma assinatura ativa e de saldo positivo no Delino Accounts.
 4. Para executar tarefas em segundo plano, escolha no [Delino Console](https://console.delino.io) uma organização com acesso ao OwnSand, ao SandRun e ao SandCrew e conecte seu provedor de IA no SandCrew. As verificações podem continuar depois que você fechar o Lino Desktop, desde que um dispositivo dessa organização permaneça online com o serviço do OwnSand.
 
 Quer saber como a Delino lida com seus arquivos, dispositivos e permissões? Leia [Privacidade e hardware](/pt-BR/privacy) ou explore as [Ferramentas para desenvolvedores](/pt-BR/developers) se estiver procurando gateways, sandboxes e executores de CI.
