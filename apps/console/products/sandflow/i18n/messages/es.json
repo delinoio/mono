@@ -55,6 +55,8 @@
   "search": "Buscar revisiones",
   "searchTooLong": "La búsqueda supera los 512 bytes. Acórtela y vuelva a buscar.",
   "empty": "No se encontraron revisiones.",
+  "revisionsFound.one": "{count} revisión encontrada",
+  "revisionsFound.other": "{count} revisiones encontradas",
   "changed": "Hay una versión más reciente. Copie sus cambios antes de descartar el borrador.",
   "savedNotRefreshed": "Su cambio se guardó, pero no se pudo actualizar el historial de cambios.",
   "conflictNotRefreshed": "Esta memoria se modificó en otro lugar, pero no se pudo cargar la versión actual. Reintente para cargar la versión actual. Su borrador se conserva.",

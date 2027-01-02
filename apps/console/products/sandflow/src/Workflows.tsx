@@ -207,7 +207,7 @@ export function Workflows({
   function created(workflow: Workflow) {
     setUncertainCreate(false);
     focusViewTab.current = View.Runs;
-    open(workflow);
+    open(workflow, true);
     setUnrevealed(workflow.workflowId);
   }
   // The library keeps its scroll position when a workflow is added to it.
@@ -239,7 +239,10 @@ export function Workflows({
   // A save can finish after the owner opened another view. Stay in that view.
   function stored(workflow: Workflow) {
     select(workflow);
-    if (latestView.current === View.Edit) focusViewTab.current = View.Runs;
+    if (latestView.current === View.Edit) {
+      focusViewTab.current = View.Runs;
+      setOpenedView((count) => count + 1);
+    }
     setView((current) => (current === View.Edit ? View.Runs : current));
   }
   const items = list.data?.pages.flatMap((p) => p.workflows) ?? [];

@@ -132,10 +132,13 @@ export function ConnectAccountForm({
   const [attempt, setAttempt] = useState(0);
   const [service, setService] = useState(initial?.Service ?? "");
   const [localError, setLocalError] = useState("");
+  const serviceSelect = useRef<HTMLSelectElement>(null);
+  const focusServiceAfterRetry = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
     setLoadError("");
+    setServices(undefined);
     execute(session, "catalog.search", {}, controller.signal).then(
       ({ data }) => {
         if (!controller.signal.aborted)
@@ -148,13 +151,21 @@ export function ConnectAccountForm({
     return () => controller.abort();
   }, [attempt]);
 
+  useLayoutEffect(() => {
+    if (!focusServiceAfterRetry.current || services === undefined) return;
+    focusServiceAfterRetry.current = false;
+    serviceSelect.current?.focus();
+  }, [services]);
+
   const preset = services?.find((item) => item.ID === service);
   const tiers = preset?.Plans ?? [];
   const feeSeparator = decimalSeparator();
+  const noServices =
+    !reconnect && services !== undefined && services.length === 0;
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || blocked) return;
+    if (pending || blocked || noServices) return;
     setLocalError("");
     const form = event.currentTarget;
     const value = (name: string) => {
@@ -227,9 +238,10 @@ export function ConnectAccountForm({
           <label>
             <span>{t("accounts.fieldService")}</span>
             <select
+              ref={serviceSelect}
               name="Service"
               required
-              disabled={pending}
+              disabled={pending || noServices}
               value={service}
               onChange={(event) => {
                 if (pending) return;
@@ -237,11 +249,13 @@ export function ConnectAccountForm({
               }}
             >
               <option value="">
-                {services
-                  ? t("accounts.chooseYourSubscription")
-                  : loadError
-                    ? t("accounts.servicesUnavailable")
-                    : t("accounts.loadingServices")}
+                {services?.length === 0
+                  ? t("accounts.noSupportedServices")
+                  : services
+                    ? t("accounts.chooseYourSubscription")
+                    : loadError
+                      ? t("accounts.servicesUnavailable")
+                      : t("accounts.loadingServices")}
               </option>
               {services?.map((item) => (
                 <option key={item.ID} value={item.ID}>
@@ -250,6 +264,22 @@ export function ConnectAccountForm({
               ))}
             </select>
           </label>
+          {noServices && (
+            <div className="notice" role="alert">
+              <p>{t("accounts.noSupportedServicesHelp")}</p>
+              <button
+                type="button"
+                className="small mt-sm"
+                disabled={pending}
+                onClick={() => {
+                  focusServiceAfterRetry.current = !reconnect;
+                  setAttempt((n) => n + 1);
+                }}
+              >
+                {t("accounts.retry")}
+              </button>
+            </div>
+          )}
           <div className="form-grid-2">
             <label>
               <span>{t("accounts.fieldName")}</span>
@@ -288,7 +318,10 @@ export function ConnectAccountForm({
             type="button"
             className="small mt-sm"
             disabled={pending}
-            onClick={() => setAttempt((n) => n + 1)}
+            onClick={() => {
+              focusServiceAfterRetry.current = !reconnect;
+              setAttempt((n) => n + 1);
+            }}
           >
             {t("accounts.retry")}
           </button>
@@ -390,7 +423,7 @@ export function ConnectAccountForm({
         >
           {t("common.cancel")}
         </button>
-        <button className="primary" disabled={pending || blocked}>
+        <button className="primary" disabled={pending || blocked || noServices}>
           {reconnect ? t("common.reconnect") : t("accounts.connectAccount")}
         </button>
       </div>

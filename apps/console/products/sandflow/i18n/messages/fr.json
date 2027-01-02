@@ -55,6 +55,8 @@
   "search": "Rechercher des versions",
   "searchTooLong": "La recherche dépasse 512 octets. Raccourcissez-la et relancez la recherche.",
   "empty": "Aucune version trouvée.",
+  "revisionsFound.one": "{count} version trouvée",
+  "revisionsFound.other": "{count} versions trouvées",
   "changed": "Une nouvelle version existe. Copiez vos modifications avant d’abandonner le brouillon.",
   "savedNotRefreshed": "Votre modification a été enregistrée, mais l’historique des versions n’a pas pu être actualisé.",
   "conflictNotRefreshed": "Cette mémoire a été modifiée ailleurs, mais la version actuelle n’a pas pu être chargée. Réessayez pour charger la version actuelle. Votre brouillon est conservé.",

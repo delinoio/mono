@@ -1152,6 +1152,91 @@ test.each(["wide", "compact"])(
   },
 );
 
+test.each(["wide", "compact"])(
+  "brings the saved workflow heading and run controls into view after Save leaves a long editor on %s",
+  async (viewport) => {
+    if (viewport === "compact")
+      stubMatchMedia((query) => query === "(max-width: 900px)");
+    let head = create(WorkflowSchema, {
+      ...savedWorkflow("one", "Nightly audit"),
+      mode: Mode.TYPESCRIPT,
+      source: "export default async function workflow() { return 'ok' }",
+    });
+    const longText = "x".repeat(20_000);
+    const run = {
+      runId: "run-long",
+      status: Status.SUCCEEDED,
+      steps: [
+        {
+          stepId: "step-long",
+          kind: Kind.AGENT,
+          name: "Long result",
+          status: Status.SUCCEEDED,
+          resultJson: JSON.stringify({
+            sessionId: "session-long",
+            text: longText,
+          }),
+        },
+      ],
+    };
+    const scrolled: {
+      target: Element;
+      options?: ScrollIntoViewOptions;
+    }[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (
+      options?: ScrollIntoViewOptions,
+    ) {
+      scrolled.push({ target: this, options });
+    };
+    try {
+      mount(<Workflows organizationId="studio" />, {
+        listWorkflows: () => ({ workflows: [head] }),
+        listRunnerProfiles: () => ({
+          profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+        }),
+        listRuns: () => ({ runs: [{ runId: run.runId, status: run.status }] }),
+        getRun: () => ({ run }),
+        saveWorkflow: ({ workflow }) => {
+          if (!workflow) throw new Error("missing workflow");
+          head = create(WorkflowSchema, {
+            ...workflow,
+            workflowId: "one",
+            revision: workflow.revision + 1,
+          });
+          return { workflow: head };
+        },
+      });
+      await screen.findByRole("heading", { name: "Nightly audit" });
+      await screen.findByRole("heading", { name: messages.timeline });
+      tab(messages.edit);
+      await screen.findByText("Linux dev");
+      enter(messages.name, "Renamed audit");
+      fireEvent.click(screen.getByText(messages.sdk));
+      scrolled.length = 0;
+      fireEvent.click(screen.getByRole("button", { name: messages.save }));
+      const heading = await screen.findByRole("heading", {
+        name: "Renamed audit",
+      });
+      await waitFor(() =>
+        expect(scrolled).toContainEqual({
+          target: heading,
+          options: { block: "nearest" },
+        }),
+      );
+      expect(
+        screen.getByRole("button", { name: messages.runs, pressed: true }),
+      ).toBeTruthy();
+      expect(screen.getByRole("button", { name: messages.start })).toBeTruthy();
+      expect(
+        screen.getByRole("heading", { name: messages.timeline }),
+      ).toBeTruthy();
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  },
+);
+
 test("requires a listed profile when the saved profile is no longer available", async () => {
   const saved: string[] = [];
   const workflow = create(WorkflowSchema, {
@@ -4059,9 +4144,11 @@ test("retries only the paused instance of a repeated step, retaining its attempt
   expect(screen.getByText("host")).toBeTruthy();
   expect(screen.getByText(/500 ms/)).toBeTruthy();
   expect(screen.getByText(/started/).textContent).toContain("stderr");
-  expect(screen.getByText(/Open conversation/).getAttribute("href")).toBe(
-    "/orgs/org/sandcrew/sessions/session",
-  );
+  expect(
+    screen
+      .getByRole("link", { name: /^Open conversation/ })
+      .getAttribute("href"),
+  ).toBe("/orgs/org/sandcrew/sessions/session");
   fireEvent.click(
     screen.getByRole("button", { name: /^Retry 3 Check Command Paused$/ }),
   );
@@ -4184,6 +4271,67 @@ test("names the run input and repeated event inputs for their control and step",
   });
   expect(new Set([runInput, first, second]).size).toBe(3);
   expect(screen.getAllByRole("textbox")).toHaveLength(3);
+});
+
+test("names historical conversation links by step and attempt", async () => {
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        organizationId: "pinned",
+        runId: "run",
+        status: Status.WAITING,
+        steps: [
+          {
+            stepId: "agent",
+            kind: Kind.AGENT,
+            name: "Inspect",
+            status: Status.SUCCEEDED,
+            attempts: [
+              { attemptId: "first", sessionId: "synthetic-session-031" },
+              { attemptId: "second", sessionId: "synthetic-session-032" },
+            ],
+          },
+          {
+            stepId: "approval",
+            kind: Kind.APPROVAL,
+            name: "Approve release",
+            status: Status.WAITING,
+          },
+          {
+            stepId: "event",
+            kind: Kind.EVENT,
+            name: "Release event",
+            status: Status.WAITING,
+          },
+        ],
+      },
+    }),
+  });
+  const agent = await screen.findByRole("article", {
+    name: /^1 Inspect Agent Succeeded$/,
+  });
+  fireEvent.click(agent.querySelector("summary")!);
+  expect(screen.getAllByRole("link")).toHaveLength(2);
+  const first = screen.getByRole("link", {
+    name: /^Open conversation 1 Inspect Agent Succeeded Attempt 1$/,
+  });
+  const second = screen.getByRole("link", {
+    name: /^Open conversation 1 Inspect Agent Succeeded Attempt 2$/,
+  });
+  expect(first.getAttribute("href")).toBe(
+    "/orgs/pinned/sandcrew/sessions/synthetic-session-031",
+  );
+  expect(second.getAttribute("href")).toBe(
+    "/orgs/pinned/sandcrew/sessions/synthetic-session-032",
+  );
+  expect(
+    within(agent)
+      .getAllByRole("link")
+      .map((link) => link.getAttribute("href")),
+  ).toEqual([
+    "/orgs/pinned/sandcrew/sessions/synthetic-session-031",
+    "/orgs/pinned/sandcrew/sessions/synthetic-session-032",
+  ]);
 });
 
 test("checks a queued approval against its original run after switching workflows", async () => {
@@ -5482,10 +5630,14 @@ test("an owner can supply an agent result without inventing a session or repeati
     },
   });
   const result = await screen.findByRole("button", { name: messages.resolve });
-  expect(screen.getByText(/Open conversation/).getAttribute("href")).toContain(
-    "/orgs/pinned/",
+  expect(
+    screen
+      .getByRole("link", { name: /^Open conversation/ })
+      .getAttribute("href"),
+  ).toContain("/orgs/pinned/");
+  expect(screen.getByText("Attempt 2").closest("small")?.textContent).toContain(
+    messages.suppliedResult,
   );
-  expect(screen.getByText(/Attempt 2 Owner-supplied result/)).toBeTruthy();
   const textarea = screen.getByLabelText(/Result \(JSON/);
   fireEvent.change(textarea, {
     target: { value: '{"sessionId":"other","text":"reviewed"}' },
@@ -8736,6 +8888,56 @@ test("retries a failed memory search when the owner submits the same query again
   expect(queries).toEqual(["Prior", "Prior", "Absent"]);
 });
 
+test("announces an empty revision search and a match count without moving focus", async () => {
+  const held: { query: string; release: () => void }[] = [];
+  mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: async ({ query }) => {
+      if (!query) return { memories: [{ revision: 1, markdown: "Notes" }] };
+      await new Promise<void>((resolve) => {
+        held.push({ query, release: resolve });
+      });
+      return {
+        memories: query === "notes" ? [{ revision: 1, markdown: "Notes" }] : [],
+      };
+    },
+  });
+  await screen.findByDisplayValue("Notes");
+  const input = screen.getByLabelText(messages.search) as HTMLInputElement;
+  input.focus();
+  const submit = (value: string) => {
+    fireEvent.change(input, { target: { value } });
+    fireEvent.submit(input.closest("form")!);
+  };
+
+  submit("absent");
+  await waitFor(() => expect(held).toHaveLength(1));
+  expect(held[0]?.query).toBe("absent");
+  expect(document.activeElement).toBe(input);
+  expect(screen.getByRole("status").textContent).toBe(messages.loading);
+  await act(async () => held[0]?.release());
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toBe(messages.empty),
+  );
+  expect(screen.queryByText("Notes", { selector: "pre" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(document.activeElement).toBe(input);
+
+  submit("notes");
+  await waitFor(() => expect(held).toHaveLength(2));
+  expect(held[1]?.query).toBe("notes");
+  expect(document.activeElement).toBe(input);
+  expect(screen.getByRole("status").textContent).toBe(messages.loading);
+  await act(async () => held[1]?.release());
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toBe(
+      messages["revisionsFound.one"].replace("{count}", "1"),
+    ),
+  );
+  expect(screen.getByText("Notes", { selector: "pre" })).toBeTruthy();
+  expect(screen.queryByText(messages.empty)).toBeNull();
+  expect(document.activeElement).toBe(input);
+});
+
 test.each(["unfiltered", "search"])(
   "shows a failed memory continuation beside Load more and retries that page (%s)",
   async (scenario) => {
@@ -8780,7 +8982,11 @@ test.each(["unfiltered", "search"])(
             ),
           ).toBe(true),
         );
-        await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+        await waitFor(() =>
+          expect(screen.getByRole("status").textContent).toBe(
+            messages["revisionsFound.other"].replace("{count}", "20"),
+          ),
+        );
       }
       await waitFor(() =>
         expect(document.querySelectorAll("details")).toHaveLength(20),
@@ -8939,19 +9145,22 @@ test.each([
     enter(messages.name, "Release check");
     enter(messages.goal, "Check the branch");
     enter(messages.profile, "linux");
-    // Opening the New editor scrolled its heading. This test checks the row.
+    // Opening the New editor scrolled its heading. This test checks the row and
+    // the heading of the saved workflow.
     revealed.length = 0;
     library.scrollTop = 200;
     fireEvent.click(screen.getByRole("button", { name: messages.save }));
-    await screen.findByRole("heading", { name: "Release check" });
+    const heading = await screen.findByRole("heading", {
+      name: "Release check",
+    });
 
     const row = within(library).getByRole("button", { name: /Release check/ });
     expect(row.getAttribute("aria-current")).toBe("true");
     if (compact) {
       expect(library.scrollTop).toBe(0);
-      expect(revealed).toEqual([]);
+      expect(revealed).toEqual([heading]);
     } else {
-      expect(revealed).toEqual([row]);
+      expect(revealed).toEqual([row, heading]);
     }
   } finally {
     Element.prototype.scrollIntoView = original;
