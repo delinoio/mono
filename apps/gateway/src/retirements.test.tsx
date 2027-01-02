@@ -717,6 +717,107 @@ test("the model editor keeps or clears the saved retirement", async () => {
   });
 });
 
+test("the model editor keeps the offset of a repeated hour and rejects ambiguous or nonexistent times", async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const requests = openRetirements({
+      "model.list": [
+        {
+          Provider: "alpha",
+          ID: "repeated-model",
+          Context: 10_000,
+          RetiresAt: "2027-11-07T06:30:00Z",
+        },
+        {
+          Provider: "alpha",
+          ID: "spring-model",
+          Context: 10_000,
+          RetiresAt: "2027-03-13T06:30:00Z",
+        },
+      ],
+    });
+    await (await request(requests, 0)).release([]);
+    openTab(/^Catalog/);
+    const fetched = rs.mocked(globalThis.fetch);
+    const saved = () =>
+      fetched.mock.calls
+        .map(([, options]) => JSON.parse(String(options?.body)))
+        .filter(({ action }) => action === "model.set")
+        .map(({ inputJson }) => JSON.parse(inputJson));
+    const save = () =>
+      fireEvent.submit(screen.getByLabelText(/^Retirement/).closest("form")!);
+
+    const repeated = await editModel("repeated-model");
+    expect(repeated.value).toBe("2027-11-07T01:30");
+    fireEvent.change(repeated, { target: { value: "2027-11-07T01:31" } });
+    fireEvent.change(screen.getByLabelText(/^Context limit/), {
+      target: { value: "10001" },
+    });
+    save();
+    await expect.poll(() => saved().length).toBe(1);
+    expect(saved()[0]).toEqual({
+      Provider: "alpha",
+      ID: "repeated-model",
+      Context: 10_001,
+      RetiresAt: "2027-11-07T06:31:00.000Z",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+    // An unchanged retirement keeps its saved instant in a repeated hour.
+    await editModel("repeated-model");
+    fireEvent.change(screen.getByLabelText(/^Context limit/), {
+      target: { value: "10002" },
+    });
+    save();
+    await expect.poll(() => saved().length).toBe(2);
+    expect(saved()[1]).toEqual({
+      Provider: "alpha",
+      ID: "repeated-model",
+      Context: 10_002,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+    // A local time skipped by a forward clock change is rejected locally.
+    const spring = await editModel("spring-model");
+    fireEvent.change(spring, { target: { value: "2027-03-14T02:30" } });
+    fireEvent.change(screen.getByLabelText(/^Context limit/), {
+      target: { value: "10003" },
+    });
+    save();
+    await new Promise((done) => setTimeout(done, 0));
+    expect(screen.getByRole("alert").textContent).toContain(
+      "The time in Retirement does not exist on this date in your local time zone. Choose another time.",
+    );
+    expect(saved()).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await new Promise((done) => setTimeout(done, 0));
+
+    // A repeated hour without a saved instant is rejected instead of guessed.
+    fireEvent.click(screen.getByRole("button", { name: "+ Update model" }));
+    fireEvent.change(screen.getByLabelText(/^Provider name/), {
+      target: { value: "alpha" },
+    });
+    fireEvent.change(screen.getByLabelText(/^Upstream model ID/), {
+      target: { value: "new-model" },
+    });
+    fireEvent.change(screen.getByLabelText(/^Retirement/), {
+      target: { value: "2027-11-07T01:30" },
+    });
+    save();
+    await new Promise((done) => setTimeout(done, 0));
+    expect(screen.getByRole("alert").textContent).toContain(
+      "The time in Retirement occurs twice on this date in your local time zone. Choose another time.",
+    );
+    expect(saved()).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await new Promise((done) => setTimeout(done, 0));
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
+
 test("the model editor cannot change the provider or ID of a model", async () => {
   const requests = openRetirements({
     "model.list": [{ Provider: "alpha", ID: "fixed-model", Context: 10_002 }],

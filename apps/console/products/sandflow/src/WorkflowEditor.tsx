@@ -286,19 +286,24 @@ export function Editor({
       // create. Refresh the list; warn even when this editor unmounted, so that
       // another create needs the owner's confirmation.
       if (!workflow) setUncertain(true);
-      return refresh();
+      // Complete the save while reads such as the runner profile list refresh
+      // in the background.
+      void refresh();
     },
     onError: (error, request) => {
       setCreatePending?.(false);
       // A conflict means that the cached revision is stale. Read the newer one,
-      // so that the next editor starts from it. Keep the mutation pending until
-      // the recovery read finishes, so Save stays disabled and the rejected
-      // draft survives a view change while the read is in flight.
-      if (error.code === Code.Aborted)
-        return reload({
+      // A conflict means that the cached revision is stale. Read the newer one,
+      // so that the next editor starts from it. Report the rejection without
+      // waiting for background reads such as the runner profile list; the
+      // recovery keeps the rejected revision blocked until the current one loads.
+      if (error.code === Code.Aborted) {
+        void reload({
           workflowId: request.workflow?.workflowId,
           revision: request.workflow?.revision,
         });
+        return;
+      }
       if (request.workflow?.workflowId || storedNothing.has(error.code)) return;
       setUncertain(true);
       // Show the workflow if it was stored. Do not delay the warning for this.

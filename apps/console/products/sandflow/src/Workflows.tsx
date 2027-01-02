@@ -140,9 +140,11 @@ export function Workflows({
     const target = rejected?.workflowId
       ? { workflowId: rejected.workflowId, revision: rejected.revision ?? 0 }
       : undefined;
+    // Block the rejected revision before the read starts, so Save stays
+    // disabled if the owner leaves Edit while the recovery read is pending.
+    if (target) setUnresolvedConflict(target);
     const loaded = await refreshSelected(target);
-    if (!loaded && target) setUnresolvedConflict(target);
-    else if (loaded && target)
+    if (loaded && target)
       setUnresolvedConflict((current) =>
         current?.workflowId === target.workflowId &&
         current.revision <= target.revision
