@@ -1299,6 +1299,68 @@ describe("settings", () => {
     );
   });
 
+  test("blocks a stale Replace dialog when the secret was removed elsewhere", async () => {
+    const base = createMockTransport();
+    let removed = false;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessionSecrets") {
+          const response = await base.unary(method, ...rest);
+          return {
+            ...response,
+            message: create(ListSessionSecretsResponseSchema, {
+              secrets: removed
+                ? []
+                : [
+                    create(SessionSecretSchema, {
+                      sessionSecretId: "synthetic-session-secret",
+                      name: "SYNTHETIC_TOKEN",
+                      valueSetAt: create(TimestampSchema, { seconds: 1n }),
+                    }),
+                  ],
+            }),
+          } as never;
+        }
+        if (method.name === "SetSessionSecret") {
+          throw new ConnectError(
+            "intercepted session secret write",
+            Code.FailedPrecondition,
+          );
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    renderConsole(`/orgs/${ACME}/settings`, { transport: recorded });
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    await within(list).findByText("SYNTHETIC_TOKEN");
+    await click(
+      screen.getByRole("button", {
+        name: "Replace the value of SYNTHETIC_TOKEN",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await type(within(dialog).getByLabelText("Value"), "inert-fixture-value");
+
+    removed = true;
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(await screen.findByText("No session secrets")).toBeTruthy();
+    expect(screen.getByRole("dialog")).toBe(dialog);
+
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    expect(
+      await within(dialog).findByText(
+        "This secret is no longer in the list. Close this dialog and use Add secret to create it again.",
+      ),
+    ).toBeTruthy();
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(0);
+  });
+
   test("keeps Add unavailable until the first secret list is complete", async () => {
     const base = createMockTransport();
     const held = holdResponse();

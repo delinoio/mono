@@ -875,6 +875,18 @@ export function createMockTransport(): Transport {
   return {
     ...base,
     async unary(method, signal, timeout, header, input, contextValues) {
+      const apiKeyListError = sessionStorage.getItem(
+        "ownsand-e2e-api-key-list-error",
+      );
+      if (method.name === "ListApiKeys" && apiKeyListError !== null) {
+        throw new ConnectError(apiKeyListError, Code.FailedPrecondition);
+      }
+      const apiKeyCreateError = sessionStorage.getItem(
+        "ownsand-e2e-api-key-create-error",
+      );
+      if (method.name === "CreateApiKey" && apiKeyCreateError !== null) {
+        throw new ConnectError(apiKeyCreateError, Code.InvalidArgument);
+      }
       const meterMode = sessionStorage.getItem(DEVICE_METER_FIXTURE);
       const meterTransform =
         meterMode === "empty-vcpu"

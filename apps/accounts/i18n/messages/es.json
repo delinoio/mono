@@ -309,7 +309,7 @@
   "usage.pageDescription": "Consumo mensual de las organizaciones vinculadas e historial completo del saldo.",
   "organizations.openInService": "Abrir en {service}",
   "organizations.manage": "Administrar",
-  "members.pageDescription": "Personas con acceso a esta cuenta de facturación, sus facturas y la configuración de crédito.",
+  "members.pageDescription": "Propietarios, administradores y usuarios de solo lectura con acceso a esta cuenta de facturación y su configuración de crédito. Solo los propietarios y administradores pueden ver sus facturas.",
   "settings.description.owner": "Gestione el nombre de la cuenta, las reglas de recarga automática, las alertas de saldo y la eliminación de la cuenta.",
   "settings.description.admin": "Gestione el nombre de la cuenta, las reglas de recarga automática y las alertas de saldo. Solo el propietario de la cuenta puede eliminar la cuenta.",
   "settings.description.viewer": "Consulte el nombre de la cuenta, las reglas de recarga automática y las alertas de saldo. Solo los propietarios y administradores pueden cambiar esta configuración.",
