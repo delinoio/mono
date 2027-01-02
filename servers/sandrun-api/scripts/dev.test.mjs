@@ -16,7 +16,9 @@ import {
   envRecord,
   fakeGo as writeFakeGo,
   runningPids,
+  stripAnsi,
 } from "../../internal/devlauncher/common-test-fixtures.mjs";
+import { renderDiagnostic } from "../../internal/devlauncher/diagnostics.mjs";
 import {
   CleanupTimeout,
   failingBuildScript,
@@ -35,6 +37,7 @@ const Timeout = 120_000;
 // The tests that put a fake `go` first on PATH run a POSIX shell script, so
 // Windows is skipped like the accounts-api launcher tests.
 const skip = process.platform === "win32";
+const ANSI_SGR = /\x1b\[[0-9;]*m/;
 const ProductionOrigin = "https://console.delino.io";
 const DefaultCorsOrigins = [
   ProductionOrigin,
@@ -48,6 +51,15 @@ const DefaultSettings = {
   CORS_ORIGINS: DefaultCorsOrigins,
   METRICS_ADDR: "127.0.0.1:19400",
 };
+
+function withoutVariables(env, names) {
+  const copy = { ...env };
+  for (const key of Object.keys(copy)) {
+    const name = process.platform === "win32" ? key.toUpperCase() : key;
+    if (names.includes(name)) delete copy[key];
+  }
+  return copy;
+}
 
 const {
   start,
@@ -134,17 +146,87 @@ test("POSIX keeps differently cased settings distinct", () => {
 });
 
 test("skips without DATABASE_URL", { timeout: Timeout }, async (t) => {
-  const env = { ...process.env };
-  // Windows looks up environment variables without regard to case.
-  for (const key of Object.keys(env)) {
-    const name = process.platform === "win32" ? key.toUpperCase() : key;
-    if (name === "DATABASE_URL") delete env[key];
-  }
+  const env = withoutVariables(process.env, ["DATABASE_URL"]);
   const run = start(t, env);
   const { code } = await run.closed;
   assert.equal(code, 0);
   assert.match(run.output(), /sandrun_api_dev_skipped/);
 });
+
+for (const [label, noColor, expectColor] of [
+  ["colors the skipped diagnostic by default", undefined, true],
+  ["honors NO_COLOR for the skipped diagnostic", "1", false],
+]) {
+  test(label, { timeout: Timeout }, async (t) => {
+    const env = withoutVariables(process.env, ["DATABASE_URL", "NO_COLOR"]);
+    if (noColor !== undefined) env.NO_COLOR = noColor;
+    const run = start(t, env);
+    const { code } = await run.closed;
+    assert.equal(code, 0);
+    const stderr = run.stderr();
+    assert.match(stderr, /sandrun_api_dev_skipped/);
+    if (expectColor) assert.match(stderr, ANSI_SGR);
+    else assert.doesNotMatch(stderr, ANSI_SGR);
+  });
+}
+
+const DiagnosticRecords = [
+  {
+    event: "sandrun_api_dev_skipped",
+    reason: "DATABASE_URL is not set",
+  },
+  {
+    event: "sandrun_api_dev_prerequisite_missing",
+    prerequisite: "ps",
+    reason: "`ps` was not found on PATH",
+    action:
+      "Install a POSIX `ps` that supports `-A -o pid= -o pgid= -o stat=`.",
+  },
+  {
+    event: "sandrun_api_dev_failed",
+    error: "Error: Could not inspect the server process group",
+  },
+  {
+    event: "sandrun_api_dev_signal",
+    signal: "SIGINT",
+  },
+  {
+    event: "sandrun_api_dev_launcher_gone",
+  },
+  {
+    event: "sandrun_api_dev_group_still_live",
+    phase: "build",
+    processGroupId: 12345,
+    buildDir: "/tmp/sandrun-api-dev-test",
+    reason:
+      "The build process group 12345 still has a live member after SIGKILL",
+    action: "Remove the build directory once the process exits.",
+  },
+  {
+    event: "sandrun_api_dev_group_exit_unconfirmed",
+    phase: "server",
+    processGroupId: 23456,
+    buildDir: "/tmp/sandrun-api-dev-test",
+    reason: "The exit of the server process group 23456 is not confirmed",
+    action: "Check that `ps` works and that the process group has no member.",
+  },
+];
+
+for (const record of DiagnosticRecords) {
+  test(`colors the ${record.event} diagnostic unless NO_COLOR is non-empty`, () => {
+    const colored = renderDiagnostic(record, {});
+    assert.match(colored, ANSI_SGR);
+    assert.equal(stripAnsi(colored), JSON.stringify(record));
+
+    const emptyNoColor = renderDiagnostic(record, { NO_COLOR: "" });
+    assert.match(emptyNoColor, ANSI_SGR);
+    assert.equal(stripAnsi(emptyNoColor), JSON.stringify(record));
+
+    const plain = renderDiagnostic(record, { NO_COLOR: "1" });
+    assert.doesNotMatch(plain, ANSI_SGR);
+    assert.equal(plain, JSON.stringify(record));
+  });
+}
 
 // A fake `go` whose "build" writes a program that prints the variables it
 // received and exits.
@@ -168,12 +250,15 @@ JS
 // Runs the launcher with a test-owned TMPDIR, so a build directory is visible.
 async function runLauncher(t, { env, goDir }) {
   const tmp = mkdtempSync(join(tmpdir(), "sandrun-api-dev-test-"));
-  const childEnv = {
-    ...process.env,
-    PATH: `${goDir}${delimiter}${process.env.PATH}`,
-    TMPDIR: tmp,
-    FIXTURE_NODE: process.execPath,
-  };
+  const childEnv = withoutVariables(
+    {
+      ...process.env,
+      PATH: `${goDir}${delimiter}${process.env.PATH}`,
+      TMPDIR: tmp,
+      FIXTURE_NODE: process.execPath,
+    },
+    ["NO_COLOR"],
+  );
   delete childEnv.DATABASE_URL;
   delete childEnv.CORS_ORIGINS;
   delete childEnv.ALLOW_DIRECT_CLIENT_ADDRESS;
@@ -387,46 +472,59 @@ test(
   },
 );
 
-test(
-  "a missing ps stops the launcher with one prerequisite diagnostic before any phase starts",
-  { skip, timeout: Timeout },
-  async (t) => {
-    const marker = join(
-      mkdtempSync(join(tmpdir(), "sandrun-api-go-ran-")),
-      "ran",
-    );
-    t.after(() => rmSync(join(marker, ".."), { recursive: true, force: true }));
-    // The fake `go` uses only shell built-ins, and PATH holds only its
-    // directory, so no `ps` can be found.
-    const goDir = fakeGo(t, ': > "$GO_RAN_MARKER"');
-    const started = performance.now();
-    const { code, output, tmp } = await runLauncher(t, {
-      env: {
-        DATABASE_URL: "postgres://launcher-test",
-        GO_RAN_MARKER: marker,
-        PATH: goDir,
-      },
-      goDir,
-    });
+for (const [label, noColor, expectColor] of [
+  ["colored by default", undefined, true],
+  ["plain with NO_COLOR", "1", false],
+]) {
+  test(
+    `a missing ps stops the launcher with one prerequisite diagnostic before any phase starts (${label})`,
+    { skip, timeout: Timeout },
+    async (t) => {
+      const marker = join(
+        mkdtempSync(join(tmpdir(), "sandrun-api-go-ran-")),
+        "ran",
+      );
+      t.after(() =>
+        rmSync(join(marker, ".."), { recursive: true, force: true }),
+      );
+      // The fake `go` uses only shell built-ins, and PATH holds only its
+      // directory, so no `ps` can be found.
+      const goDir = fakeGo(t, ': > "$GO_RAN_MARKER"');
+      const started = performance.now();
+      const { code, output, tmp } = await runLauncher(t, {
+        env: {
+          DATABASE_URL: "postgres://launcher-test",
+          GO_RAN_MARKER: marker,
+          PATH: goDir,
+          ...(noColor === undefined ? {} : { NO_COLOR: noColor }),
+        },
+        goDir,
+      });
 
-    assert.equal(code, 1, output);
-    const records = output
-      .split("\n")
-      .filter((line) => line.includes("sandrun_api_dev_prerequisite_missing"));
-    assert.equal(records.length, 1, output);
-    const record = JSON.parse(records[0]);
-    assert.equal(record.prerequisite, "ps");
-    assert.match(record.reason, /not found on PATH/);
-    assert.match(record.action, /Install a POSIX `ps`/);
-    assert.deepEqual(failureRecords(output), [], output);
-    assert.equal(existsSync(marker), false, "the build started without ps");
-    assert.deepEqual(readdirSync(tmp), [], "a build directory was created");
-    assert.ok(
-      performance.now() - started < 4_000,
-      "the launcher waited instead of failing fast",
-    );
-  },
-);
+      assert.equal(code, 1, output);
+      const records = output
+        .split("\n")
+        .filter((line) =>
+          line.includes("sandrun_api_dev_prerequisite_missing"),
+        );
+      assert.equal(records.length, 1, output);
+      if (expectColor) assert.match(records[0], ANSI_SGR);
+      else assert.doesNotMatch(records[0], ANSI_SGR);
+      const record = JSON.parse(stripAnsi(records[0]));
+      assert.equal(record.event, "sandrun_api_dev_prerequisite_missing");
+      assert.equal(record.prerequisite, "ps");
+      assert.match(record.reason, /not found on PATH/);
+      assert.match(record.action, /Install a POSIX `ps`/);
+      assert.deepEqual(failureRecords(output), [], output);
+      assert.equal(existsSync(marker), false, "the build started without ps");
+      assert.deepEqual(readdirSync(tmp), [], "a build directory was created");
+      assert.ok(
+        performance.now() - started < 4_000,
+        "the launcher waited instead of failing fast",
+      );
+    },
+  );
+}
 
 test(
   "a ps that fails after the prerequisite check never counts as an empty group",
@@ -459,6 +557,7 @@ test(
     // descendant is gone before the build directory is removed.
     assert.equal(code, 37, output);
     assert.ok(failureRecords(output).length > 0, output);
+    assert.match(failureRecords(output)[0], ANSI_SGR);
     const pid = descendantPid(pidsFile);
     assert.ok(pid > 1, "the fake build did not publish its descendant");
     assert.equal(
@@ -522,7 +621,8 @@ test(
     assert.equal(code, 1, output);
     const records = liveGroupRecords(output);
     assert.equal(records.length, 1, output);
-    const record = JSON.parse(records[0]);
+    assert.match(records[0], ANSI_SGR);
+    const record = JSON.parse(stripAnsi(records[0]));
     assert.equal(record.phase, "build");
     assert.equal(
       record.processGroupId,
