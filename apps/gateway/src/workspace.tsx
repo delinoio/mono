@@ -239,7 +239,8 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
   const [route, setRoute] = useState(readRoute);
   const { page, tab } = route;
   const lang = useLanguage()?.lang;
-  const [revision, setRevision] = useState(0);
+  // Keep the confirmed creation with its reload, even if the dialog closes first.
+  const [reload, setReload] = useState<{ created?: MessageKey }>({});
   const [usageQuery, setUsageQuery] = useState<UsageQuery>();
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [loading, setLoading] = useState(true);
@@ -287,9 +288,9 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
     setMobileNavOpen(false);
   }
 
-  function refresh() {
+  function refresh(created?: MessageKey) {
     setLoading(true);
-    setRevision((n) => n + 1);
+    setReload({ created });
   }
 
   function loadPage(next: Route, { keepSnapshot = false } = {}) {
@@ -452,6 +453,19 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
               dataError: page === "Requests" ? failure : undefined,
             };
           });
+        } else if (
+          reload.created &&
+          !(
+            error instanceof ManagementError &&
+            error.code === "permission_denied"
+          )
+        ) {
+          const reason = t("access.directoryRefreshFailed");
+          setProblem(
+            error instanceof ManagementError && error.requestId
+              ? t("form.reasonWithRequestId", { reason, id: error.requestId })
+              : reason,
+          );
         } else {
           setProblem(friendly(error));
         }
@@ -461,7 +475,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
     }
     void load();
     return () => controller.abort();
-  }, [session, page, method, revision, usageQuery]);
+  }, [session, page, method, reload, usageQuery]);
 
   useEffect(() => {
     if (!isMobileNav && mobileNavOpen) {
@@ -673,7 +687,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
       id="refresh"
       type="button"
       className="secondary small"
-      onClick={refresh}
+      onClick={() => refresh()}
     >
       <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
         <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
@@ -809,6 +823,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
           )}
           {problem && (
             <p className="notice" id="problem" role="alert">
+              {reload.created && <strong>{t(reload.created)} · </strong>}
               {problem}
             </p>
           )}
@@ -980,6 +995,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
           onOpen={setDialog}
           onClose={() => setDialog(undefined)}
           onRefresh={refresh}
+          refreshProblem={reload.created ? problem : undefined}
           onReset={onReset}
         />
       )}

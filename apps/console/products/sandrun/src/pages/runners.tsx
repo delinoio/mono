@@ -16,7 +16,7 @@ import { Checkbox } from "delino-ui/checkbox";
 import { Select, SelectOption } from "delino-ui/select";
 import { shortIdText } from "delino-ui/short-id";
 import { StatCard, StatGrid } from "delino-ui/stat-card";
-import { RunnerState } from "@delino/sandrun-protos/v1/common_pb";
+import { RunnerState, WorkloadKind } from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import {
   type ListRunnersResponse,
@@ -66,6 +66,7 @@ import {
   TERMINAL_RUNNER_STATES,
   WARM_RUNNER_STATES,
 } from "../format.ts";
+import { useGitHubInstallations } from "../github-installations.ts";
 import { useI18n } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
 import { FilterParam, useListFilters } from "../use-list-filters.ts";
@@ -150,6 +151,31 @@ function RunnerId({
     <ShortId id={runnerId} />
   ) : (
     <code className="id-full">{idLabel}</code>
+  );
+}
+
+/**
+ * The GitHub installation that owns a GitHub job runner's pool. The runner
+ * keeps a numeric installation ID when the installation name is unavailable.
+ */
+function RunnerInstallation({
+  runner,
+  installationLogins,
+}: {
+  runner: Runner;
+  installationLogins: ReadonlyMap<bigint, string>;
+}) {
+  if (
+    runner.kind !== WorkloadKind.GITHUB_JOB ||
+    runner.githubInstallationId <= 0n
+  ) {
+    return <>—</>;
+  }
+  const login = installationLogins.get(runner.githubInstallationId);
+  return login ? (
+    <>{login}</>
+  ) : (
+    <code className="id-full">{runner.githubInstallationId.toString()}</code>
   );
 }
 
@@ -248,6 +274,26 @@ export function RunnersPage() {
   const loadedRunners = useMemo(
     () => (loadedData === undefined ? undefined : runnersById(loadedData)),
     [loadedData],
+  );
+  const needsInstallationNames =
+    loadedRunners?.some(
+      (runner) =>
+        runner.kind === WorkloadKind.GITHUB_JOB &&
+        runner.githubInstallationId > 0n,
+    ) ?? false;
+  const installations = useGitHubInstallations(organizationId, {
+    enabled: needsInstallationNames,
+  });
+  const usableInstallations = usableQueryData(installations);
+  const installationLogins = useMemo(
+    () =>
+      new Map(
+        (usableInstallations ?? []).map((installation) => [
+          installation.githubInstallationId,
+          installation.githubAccountLogin,
+        ]),
+      ),
+    [usableInstallations],
   );
   const deletingRunner =
     deletingId === undefined
@@ -393,6 +439,15 @@ export function RunnersPage() {
       ) : devices.error != null ? (
         <RefreshFailedNotice query={devices} />
       ) : null}
+      {needsInstallationNames && showsFullError(installations) ? (
+        <ErrorNotice
+          title={t("runners.installationNamesLoadFailed")}
+          error={installations.error}
+          onRetry={() => installations.refetch()}
+        />
+      ) : needsInstallationNames && installations.error != null ? (
+        <RefreshFailedNotice query={installations} />
+      ) : null}
       <QueryBoundary query={list} loading={t("runners.loading")}>
         {(data) => {
           const runners = runnersById(data);
@@ -438,6 +493,15 @@ export function RunnersPage() {
                         <dd>
                           {t(enumLabel(labels.workloadKind, r.kind))} ·{" "}
                           {guestOsName(r.guestOs, t)}
+                        </dd>
+                      </div>
+                      <div className="data-card-field">
+                        <dt>{t("common.column.installation")}</dt>
+                        <dd>
+                          <RunnerInstallation
+                            runner={r}
+                            installationLogins={installationLogins}
+                          />
                         </dd>
                       </div>
                       <div className="data-card-field">
@@ -509,6 +573,7 @@ export function RunnersPage() {
                     <th scope="col">{t("enum.auditTargetKind.runner")}</th>
                     <th scope="col">{t("common.column.profile")}</th>
                     <th scope="col">{t("common.column.kind")}</th>
+                    <th scope="col">{t("common.column.installation")}</th>
                     <th scope="col">{t("common.column.device")}</th>
                     <th scope="col">{t("common.column.state")}</th>
                     <th scope="col">{t("common.column.endReason")}</th>
@@ -536,6 +601,12 @@ export function RunnersPage() {
                         <td>
                           {t(enumLabel(labels.workloadKind, r.kind))} ·{" "}
                           {guestOsName(r.guestOs, t)}
+                        </td>
+                        <td>
+                          <RunnerInstallation
+                            runner={r}
+                            installationLogins={installationLogins}
+                          />
                         </td>
                         <td>
                           {r.ownsandDeviceId === ""

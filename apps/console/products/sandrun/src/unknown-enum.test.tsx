@@ -323,11 +323,11 @@ describe.each(LANGUAGES)(
 
       const rows = bodyRows(await screen.findByRole("table"));
       expect(rows[0]![2]!.textContent).toContain(`${unknown} · `);
-      expect(texts(rows[0]!, 4, 5)).toEqual([unknown, "—"]);
+      expect(texts(rows[0]!, 5, 6)).toEqual([unknown, "—"]);
       expect(within(rows[0]!.at(-1)!).queryByRole("button")).toBeNull();
-      expect(rows[1]![5]!.textContent).toBe(unknown);
-      expect(rows[2]![5]!.textContent).toContain(unknown);
-      expect(rows[2]![5]!.textContent).toContain("host detail");
+      expect(rows[1]![6]!.textContent).toBe(unknown);
+      expect(rows[2]![6]!.textContent).toContain(unknown);
+      expect(rows[2]![6]!.textContent).toContain("host detail");
       expect(within(rows[3]!.at(-1)!).queryByRole("button")).toBeNull();
       expect(within(rows[4]!.at(-1)!).getByRole("button")).toBeTruthy();
     });

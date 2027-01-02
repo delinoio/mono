@@ -20,8 +20,19 @@
   background: var(--app-background);
 }
 
-* {
+/* The unlayered reset beats delino-ui's layered rules. Keep it off the toast
+   region so the package's box model applies, including the content-box
+   sizing that keeps the expanded region's shadow-bleed padding outside its
+   scrollport. */
+*:where(:not(.dui-toast-region)) {
   box-sizing: border-box;
+}
+
+/* The Console shell also has an unlayered universal reset, which wins over
+   the layered package rule while OwnSand is embedded. Restore the package's
+   expanded sizing at higher specificity. */
+.dui-toast-region[data-expanded] {
+  box-sizing: content-box;
 }
 
 html {
