@@ -57,12 +57,11 @@ export function useSessionTranscript(
   const lastSequence = useRef(0n);
 
   const addEvents = useCallback((added: readonly TranscriptEvent[]) => {
-    setEvents((current) => {
-      const next = mergeEvents(current, added);
-      const last = next.at(-1)?.sequence ?? 0n;
-      if (last > lastSequence.current) lastSequence.current = last;
-      return next;
-    });
+    // A clean stream can reopen before React applies the queued updates.
+    for (const { sequence } of added) {
+      if (sequence > lastSequence.current) lastSequence.current = sequence;
+    }
+    setEvents((current) => mergeEvents(current, added));
   }, []);
 
   useEffect(() => {
