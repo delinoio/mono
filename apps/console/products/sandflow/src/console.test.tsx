@@ -2921,6 +2921,77 @@ test("reuses a delivery ID when retrying a lost start response", async () => {
 });
 
 test.each([
+  ["wide", ""],
+  ["compact", "release"],
+])(
+  "keeps a confirmed retry when both run reads fail on a %s viewport",
+  async (viewport, eventName) => {
+    if (viewport === "compact")
+      stubMatchMedia((query) => query.includes("max-width: 900px"));
+    const requests: StartRunRequest[] = [];
+    const run = {
+      runId: "original-run-12345678",
+      status: Status.SUCCEEDED,
+      outputJson: '"Recovered"',
+    };
+    const nextRun = { runId: "next", status: Status.SUCCEEDED };
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({
+        workflows: [{ workflowId: "one", name: "Check", eventName }],
+      }),
+      listRuns: () => {
+        if (requests.length < 2) return { runs: [] };
+        if (requests.length === 2)
+          throw new ConnectError("list refresh failed");
+        return { runs: [nextRun, run] };
+      },
+      getRun: ({ runId }) => {
+        if (runId === run.runId)
+          throw new ConnectError("detail refresh failed");
+        return { run: { ...nextRun, outputJson: '"Fresh detail"' } };
+      },
+      startRun: (request) => {
+        requests.push(request);
+        if (requests.length === 1)
+          throw new ConnectError("response lost", Code.Unavailable);
+        return { run: requests.length === 2 ? run : nextRun };
+      },
+    });
+    await screen.findByText(messages.noRuns);
+    if (eventName) enter(messages.triggers, "event");
+    const start = screen.getByRole("button", { name: messages.start });
+    fireEvent.click(start);
+    await screen.findByText(/response lost/);
+    fireEvent.click(start);
+    await screen.findByText(/list refresh failed/);
+    await screen.findByText(/detail refresh failed/);
+    expect(screen.queryByText(/response lost/)).toBeNull();
+    expect(requests[0].eventName).toBe(eventName);
+    expect(requests[1]).toEqual(requests[0]);
+    const timeline = screen.getByRole("region", { name: messages.timeline });
+    expect(within(timeline).getByText(run.runId)).toBeTruthy();
+    expect(within(timeline).getByText(messages.succeeded)).toBeTruthy();
+    expect(within(timeline).getByText(run.outputJson)).toBeTruthy();
+    expect(within(timeline).getByRole("alert").textContent).toContain(
+      "detail refresh failed",
+    );
+
+    fireEvent.click(start);
+    await screen.findByText('"Fresh detail"');
+    const next = screen.getByRole("region", { name: messages.timeline });
+    expect(within(next).getByText("next")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(run.outputJson)).toBeNull();
+    expect(requests).toHaveLength(3);
+    expect(requests[2].requestId).not.toBe(requests[0].requestId);
+    expect(requests[2]).toEqual({
+      ...requests[0],
+      requestId: requests[2].requestId,
+    });
+  },
+);
+
+test.each([
   ["wide", false],
   ["compact", true],
 ])(
@@ -5992,6 +6063,86 @@ test("closes the compact navigation drawer for New and for a workflow", async ()
   await closed();
   expect(screen.getByRole("heading", { name: "Old check" })).toBeTruthy();
 });
+
+test.each([messages.edit, messages.memory])(
+  "focuses a rejected workflow save after the compact navigation drawer closes from %s",
+  async (view) => {
+    stubMatchMedia((query) => query === "(max-width: 900px)");
+    let finish: (() => void) | undefined;
+    mount(
+      <AppShellNavProvider>
+        <AppTopBar />
+        <Workflows organizationId="studio" />
+      </AppShellNavProvider>,
+      {
+        listWorkflows: () => ({ workflows: [savedWorkflow("one", "Check")] }),
+        listRunnerProfiles: () => ({
+          profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+        }),
+        listRuns: () => ({ runs: [] }),
+        listMemory: () => ({
+          memories: [{ workflowId: "one", revision: 1, markdown: "Notes" }],
+        }),
+        saveWorkflow: async () => {
+          await new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+          throw new ConnectError("invalid workflow text", Code.InvalidArgument);
+        },
+      },
+    );
+    await screen.findByRole("heading", { name: "Check" });
+    tab(messages.edit);
+    await screen.findByLabelText(messages.name);
+    enter(messages.name, "Release check");
+    const save = screen.getByRole("button", {
+      name: messages.save,
+    }) as HTMLButtonElement;
+    save.focus();
+    fireEvent.click(save);
+    await waitFor(() => expect(finish).toBeDefined());
+    await waitFor(() => expect(save.disabled).toBe(true));
+    if (view === messages.memory) tab(messages.memory);
+
+    const trigger = screen.getByRole("button", {
+      name: "Open navigation menu",
+    });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const drawer = await screen.findByRole("dialog", {
+      name: messages.workflows,
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByLabelText(messages.name).closest("[inert]"),
+      ).not.toBeNull(),
+    );
+
+    await act(async () => finish?.());
+    await screen.findByText(/invalid workflow text/);
+    const errorArea = screen
+      .getByText(/invalid workflow text/)
+      .closest("div[tabindex='-1']") as HTMLElement;
+    expect(errorArea).not.toBeNull();
+    expect(drawer.contains(document.activeElement)).toBe(true);
+
+    await act(async () => {
+      fireEvent.keyDown(drawer, { key: "Escape" });
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: messages.workflows }),
+      ).toBeNull(),
+    );
+    if (view === messages.edit) {
+      await waitFor(() => expect(document.activeElement).toBe(errorArea));
+    } else {
+      expect(document.activeElement).not.toBe(errorArea);
+      tab(messages.edit);
+      await waitFor(() => expect(document.activeElement).toBe(errorArea));
+    }
+  },
+);
 
 test("shows the heading and name field of the new workflow editor from a scrolled compact Memory view", async () => {
   stubMatchMedia((query) => query === "(max-width: 900px)");

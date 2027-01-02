@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { equals, type MessageInitShape } from "@bufbuild/protobuf";
+import { create, equals, type MessageInitShape } from "@bufbuild/protobuf";
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
-import { Code, ConnectError } from "@connectrpc/connect";
+import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import {
   callUnaryMethod,
   createConnectQueryKey,
@@ -13,6 +13,7 @@ import {
 } from "@connectrpc/connect-query";
 import {
   Action,
+  GetRunResponseSchema,
   type InterveneRequestSchema,
   Kind,
   RunSchema,
@@ -59,7 +60,6 @@ import {
   pagination,
   Problem,
   useCompactViewport,
-  useRefresh,
   useResume,
 } from "./ui.tsx";
 
@@ -114,6 +114,15 @@ function State({ value }: { value: Status }) {
 
 function terminal(status?: Status) {
   return status === Status.SUCCEEDED || status === Status.CANCELLED;
+}
+
+function runQueryKey(runId: string, transport: Transport) {
+  return createConnectQueryKey({
+    schema: methods.getRun,
+    input: { runId },
+    cardinality: "finite",
+    transport,
+  });
 }
 
 // Shortest ID suffix of at least 8 characters that no other run shares, so
@@ -413,7 +422,7 @@ function Start({
   selectionVersion: { current: number };
 }) {
   const { t } = useI18n();
-  const refresh = useRefresh();
+  const transport = useTransport();
   const client = useQueryClient();
   const startKey = ["startRun", workflowId] as const;
   // Another mount can hold the pending start after a workflow switch, so the
@@ -423,12 +432,20 @@ function Start({
   // must not hold the start pending.
   const start = useConnectMutation(methods.startRun, {
     mutationKey: startKey,
-    onSuccess: (_response, variables) => {
+    onSuccess: async ({ run }, variables) => {
       const id = variables.workflowId ?? workflowId;
       const attempts = startAttemptsOf(client);
       const attempt = attempts.get(id);
       if (attempt && attempt.id === variables.requestId) attempts.delete(id);
-      void refresh();
+      // A retry can return a completed run. Cancel older reads before
+      // caching its history so a failed refresh leaves the result visible.
+      await client.cancelQueries();
+      if (run && terminal(run.status))
+        client.setQueryData(
+          runQueryKey(run.runId, transport),
+          create(GetRunResponseSchema, { run }),
+        );
+      void client.invalidateQueries();
     },
     onError: (error, variables) => {
       const id = variables.workflowId ?? workflowId;
@@ -885,13 +902,7 @@ export function Timeline({
     },
   );
   const runKey = useMemo(
-    () =>
-      createConnectQueryKey({
-        schema: methods.getRun,
-        input: { runId },
-        cardinality: "finite",
-        transport,
-      }),
+    () => runQueryKey(runId, transport),
     [runId, transport],
   );
   const cancelRun = useCallback(
@@ -910,25 +921,12 @@ export function Timeline({
     if (markedStale.current) return;
     markedStale.current = true;
     void client.invalidateQueries({
-      queryKey: createConnectQueryKey({
-        schema: methods.getRun,
-        input: { runId },
-        cardinality: "finite",
-        transport,
-      }),
+      queryKey: runKey,
       exact: true,
       refetchType:
         visible && query.fetchStatus !== "fetching" ? "active" : "none",
     });
-  }, [
-    summaryEnded,
-    cachedStatus,
-    visible,
-    query.fetchStatus,
-    client,
-    transport,
-    runId,
-  ]);
+  }, [summaryEnded, cachedStatus, visible, query.fetchStatus, client, runKey]);
   // Keep a pending action locked when the run unmounts during another
   // selection and mounts again before the request settles.
   const pendingKey = ["intervene", runId] as const;
