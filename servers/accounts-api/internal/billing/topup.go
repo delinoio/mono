@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
+	"github.com/delinoio/mono/servers/accounts-api/internal/db"
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
 )
 
@@ -122,6 +123,86 @@ func ValidateTopUpAmount(amount int64) error {
 	return nil
 }
 
+// topUpLimits are the single-charge and combined monthly top-up limits that
+// apply to a billing account at a point in time. MonthlyTotalCap is 0 for a
+// mature account, which has no new-account combined monthly cap.
+type topUpLimits struct {
+	Mature          bool
+	MaxSingle       int64
+	MonthlyTotalCap int64
+}
+
+// accountTopUpLimits reports whether accountID has graduated past the
+// new-account top-up limits at now and returns the applicable limits. A
+// billing account is mature only when it has a recorded credit grant created
+// at least NewAccountMaturityAge ago, no open dispute on a recorded grant,
+// and no unreversed chargeback exposure on a recorded grant.
+func accountTopUpLimits(ctx context.Context, q db.Querier, accountID string, now time.Time) (topUpLimits, error) {
+	immature := topUpLimits{
+		Mature:          false,
+		MaxSingle:       NewAccountMaxTopUpUSDMicros,
+		MonthlyTotalCap: NewAccountMonthlyTopUpCapUSDMicros,
+	}
+	var hasMatureGrant bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM credit_grants
+		WHERE billing_account_id = $1 AND account_match = $2 AND create_time <= $3)`,
+		accountID, grantMatchRecorded, now.Add(-NewAccountMaturityAge)).Scan(&hasMatureGrant)
+	if err != nil {
+		return topUpLimits{}, fmt.Errorf("check account maturity: %w", err)
+	}
+	if !hasMatureGrant {
+		return immature, nil
+	}
+	disputed, err := hasOpenDispute(ctx, q, accountID)
+	if err != nil {
+		return topUpLimits{}, err
+	}
+	if disputed {
+		return immature, nil
+	}
+	var hasUnreversedChargeback bool
+	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM credit_grants g
+		WHERE g.billing_account_id = $1 AND g.account_match = $2
+			AND `+chargebackExposureSQL("g.credit_grant_id")+` > 0)`,
+		accountID, grantMatchRecorded).Scan(&hasUnreversedChargeback)
+	if err != nil {
+		return topUpLimits{}, fmt.Errorf("check unreversed chargebacks: %w", err)
+	}
+	if hasUnreversedChargeback {
+		return immature, nil
+	}
+	return topUpLimits{
+		Mature:          true,
+		MaxSingle:       MaxTopUpUSDMicros,
+		MonthlyTotalCap: 0,
+	}, nil
+}
+
+// totalMonthlyTopUps returns the combined manual and automatic top-up total
+// reserved or completed for accountID in the UTC calendar month of now.
+// Failed top-ups do not count unless they failed by timeout, because Paddle
+// can still complete a timed-out charge. Automatic top-ups use
+// COALESCE(cap_time, create_time); manual top-ups use create_time. An empty
+// exceptID excludes nothing.
+func totalMonthlyTopUps(ctx context.Context, q db.Querier, accountID string, now time.Time, exceptID string) (int64, error) {
+	start := MonthStart(now)
+	end := start.AddDate(0, 1, 0)
+	var sum int64
+	err := q.QueryRow(ctx, `SELECT COALESCE(SUM(amount_usd_micros), 0)::bigint FROM top_ups
+		WHERE billing_account_id = $1
+			AND (status <> 'failed' OR failure_reason = 'timed_out')
+			AND (
+				(kind = 'auto' AND COALESCE(cap_time, create_time) >= $2 AND COALESCE(cap_time, create_time) < $3)
+				OR (kind = 'manual' AND create_time >= $2 AND create_time < $3)
+			)
+			AND ($4::text = '' OR top_up_id::text <> $4::text)`,
+		accountID, start, end, exceptID).Scan(&sum)
+	if err != nil {
+		return 0, fmt.Errorf("sum monthly top-ups: %w", err)
+	}
+	return sum, nil
+}
+
 // queuedAutoTopUp contains the queue-time fields of the inserted top-up.
 type queuedAutoTopUp struct {
 	accountID   string
@@ -171,6 +252,22 @@ func (s *Service) queueAutoTopUp(ctx context.Context, tx pgx.Tx, acct *accountSt
 	}
 	if !capAllows(mtd, st.AutoAmount, st.AutoCap) {
 		return skip("monthly_cap")
+	}
+	limits, err := accountTopUpLimits(ctx, tx, acct.ID, now)
+	if err != nil {
+		return nil, err
+	}
+	if !limits.Mature {
+		if st.AutoAmount > limits.MaxSingle {
+			return skip("new_account_limit")
+		}
+		monthlyTotal, err := totalMonthlyTopUps(ctx, tx, acct.ID, now, "")
+		if err != nil {
+			return nil, err
+		}
+		if !capAllows(monthlyTotal, st.AutoAmount, limits.MonthlyTotalCap) {
+			return skip("new_account_limit")
+		}
 	}
 	id, err := newID()
 	if err != nil {
@@ -259,11 +356,27 @@ func (s *Service) CreateTopUp(ctx context.Context, accountID, actorUserID, key s
 		} else if disputed {
 			return failedPrecondition("a payment on the billing account is disputed; you can top up after the dispute is decided")
 		}
+		recordedAt := s.timestamp()
+		limits, err := accountTopUpLimits(ctx, tx, accountID, recordedAt)
+		if err != nil {
+			return err
+		}
+		if !limits.Mature {
+			if amount > limits.MaxSingle {
+				return failedPrecondition("new billing accounts are limited to 100,000 credits per top-up until 14 days after their first paid charge")
+			}
+			monthlyTotal, err := totalMonthlyTopUps(ctx, tx, accountID, recordedAt, "")
+			if err != nil {
+				return err
+			}
+			if !capAllows(monthlyTotal, amount, limits.MonthlyTotalCap) {
+				return failedPrecondition("new billing accounts are limited to 200,000 credits in monthly top-ups until 14 days after their first paid charge")
+			}
+		}
 		id, err := newID()
 		if err != nil {
 			return err
 		}
-		recordedAt := s.timestamp()
 		t = topUp{ID: id, BillingAccountID: accountID, Kind: TopUpManual, Amount: amount, Status: TopUpCharging,
 			PaddleSubscriptionID: sub.PaddleSubscriptionID, CreateTime: recordedAt}
 		if _, err := tx.Exec(ctx, `INSERT INTO top_ups (top_up_id, billing_account_id, kind, idempotency_key, actor_user_id,
@@ -705,6 +818,21 @@ func (s *Service) claimPendingAutoTopUp(ctx context.Context, tx pgx.Tx, observat
 		return nil, err
 	} else if disputed {
 		return nil, s.failTopUp(ctx, tx, observations, acct, claimed.ID, FailureOpenDispute, now)
+	}
+	if limits, err := accountTopUpLimits(ctx, tx, acct.ID, now); err != nil {
+		return nil, err
+	} else if !limits.Mature {
+		exceeded := claimed.Amount > limits.MaxSingle
+		if !exceeded {
+			monthlyTotal, err := totalMonthlyTopUps(ctx, tx, acct.ID, now, claimed.ID)
+			if err != nil {
+				return nil, err
+			}
+			exceeded = !capAllows(monthlyTotal, claimed.Amount, limits.MonthlyTotalCap)
+		}
+		if exceeded {
+			return nil, s.failTopUp(ctx, tx, observations, acct, claimed.ID, FailureNewAccountLimit, now)
+		}
 	}
 	// Paddle locks subscription changes in the last 30 minutes before renewal.
 	// Keep the same queue entry and revalidate settings and the cap after renewal.
