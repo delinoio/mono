@@ -35,7 +35,7 @@
   "cloud.register": "등록",
   "cloud.registerHelp": "이 설치 환경의 자격 증명은 등록한 뒤 한 번만 표시됩니다.",
   "cloud.rotateCredentials": "자격 증명 교체",
-  "cloud.rotateHelp": "현재 자격 증명 두 개가 즉시 작동을 멈춥니다. 설치 환경의 모든 복제본을 업데이트해 주세요. 마지막 리스가 만료될 때까지는 요청을 계속 처리하며, 최대 5분이 걸립니다.",
+  "cloud.rotateHelp": "현재 자격 증명 두 개는 즉시 사용할 수 없게 됩니다. 설치 환경의 모든 복제본을 업데이트해 주세요. 마지막 리스가 만료되기 전까지(최대 5분)는 요청을 계속 처리합니다.",
   "cloud.rotateConfirm": "자격 증명 두 개 모두 교체",
   "cloud.revokeInstallation": "설치 환경 폐기",
   "cloud.revokeHelp": "이 작업은 되돌릴 수 없습니다. 정책 갱신과 사용량 보고가 중단됩니다. 마지막 정책은 최대 5분 동안 계속 적용될 수 있습니다.",

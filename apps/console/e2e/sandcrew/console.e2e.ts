@@ -5263,7 +5263,7 @@ describe("settings", () => {
     await waitForDialogExit(browser);
     await expect(subscriptions.getByRole("listitem")).toHaveCount(0);
     await expect(
-      screen.getByText("No browser gets notifications"),
+      screen.getByText("No browsers receive notifications"),
     ).toBeVisible();
   });
 
