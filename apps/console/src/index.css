@@ -1290,3 +1290,13 @@ a:where(:not(.dui-button)):focus-visible {
 .console-enroll-choice:hover {
   background: var(--dui-color-surface);
 }
+
+/* The current-row dot in the organization and product switchers is drawn with
+   a background only, which forced colors replace with the menu surface. Use
+   the Highlight system color so the current row stays visible while another
+   row is highlighted. */
+@media (forced-colors: active) {
+  .console-menu-current-dot {
+    background: Highlight;
+  }
+}
