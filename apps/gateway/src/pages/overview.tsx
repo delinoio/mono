@@ -451,7 +451,10 @@ export function OverviewPage({
                 {t("overview.configureProvidersCredentialsAndAliases")}
               </p>
             </div>
+            {/* The mounted status badge announces changes such as an
+                expiring key without moving keyboard focus. */}
             <Badge
+              status
               tone={
                 setupFailed
                   ? BadgeTone.Warning

@@ -821,6 +821,76 @@ test("Overview setup failures show the request ID and unavailable guidance", asy
   expect(screen.getByText("Effective policy active")).toBeTruthy();
 });
 
+test("Overview announces a readiness change when a key version expires without moving focus", async () => {
+  const now = Date.parse("2027-01-02T00:00:00Z");
+  rs.useFakeTimers({ now, toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const revokedAt = new Date(now + 3000).toISOString();
+  results = {
+    ...results,
+    "provider.list": [{ Name: "openai" }],
+    "credential.list": [
+      {
+        ID: "credential-1",
+        Provider: "openai",
+        Status: { LastAttempt: new Date(now).toISOString(), Verified: true },
+      },
+    ],
+    "alias.list": [
+      { Name: "chat", Routes: [{ Provider: "openai", Model: "m" }] },
+    ],
+    "policy.get": { Inherited: [{ Limits: { RPM: 60 } }] },
+    "key.list": [
+      {
+        ID: "primary",
+        Name: "primary",
+        Owner: "alice",
+        Versions: [{ ID: "v1", RevokedAt: revokedAt }],
+      },
+      {
+        ID: "derived",
+        Name: "derived",
+        Owner: "alice",
+        ParentID: "primary",
+        Versions: [{ ID: "v1" }],
+      },
+    ],
+    "usage.get": {},
+  };
+  open();
+  // Settle the directory and Overview requests while timers stay fake.
+  for (
+    let round = 0;
+    round < 5 && !screen.queryByText("5 / 6 ready");
+    round++
+  ) {
+    await act(async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    });
+  }
+  expect(screen.getByText("2 active keys")).toBeTruthy();
+  expect(screen.getByText("5 / 6 ready")).toBeTruthy();
+  const readiness = screen
+    .getByText("5 / 6 ready")
+    .closest<HTMLElement>('[role="status"]');
+  expect(readiness).not.toBeNull();
+  expect(readiness?.getAttribute("aria-live")).toBe("polite");
+
+  const providers = screen.getByRole("button", {
+    name: "Providers 1 configured",
+  });
+  providers.focus();
+  expect(document.activeElement).toBe(providers);
+
+  act(() => rs.advanceTimersByTime(3000));
+  expect(screen.getByText("Issue client tokens")).toBeTruthy();
+  expect(screen.getByText("4 / 6 ready")).toBeTruthy();
+  expect(screen.getByText("4 / 6 ready").closest('[role="status"]')).toBe(
+    readiness,
+  );
+  expect(readiness?.textContent).toBe("4 / 6 ready");
+  expect(document.activeElement).toBe(providers);
+});
+
 test("a run trace links to a request only if the host offers Requests", async () => {
   const runs = [{ ID: "run-1", KeyID: "key-1" }];
   const event = { RunID: "run-1", At: "2026-01-02T00:00:00Z", DurationMS: 4 };

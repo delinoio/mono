@@ -17,17 +17,24 @@ export function Badge({
   tone = BadgeTone.Neutral,
   dot = false,
   mono = false,
+  status = false,
 }: {
   children: ReactNode;
   tone?: BadgeTone;
   dot?: boolean;
   mono?: boolean;
+  /** Exposes the badge as a polite status live region. */
+  status?: boolean;
 }) {
   const classes = ["badge"];
   if (tone !== BadgeTone.Neutral) classes.push(`badge-${tone}`);
   if (mono) classes.push("mono");
   return (
-    <span className={classes.join(" ")}>
+    <span
+      className={classes.join(" ")}
+      role={status ? "status" : undefined}
+      aria-live={status ? "polite" : undefined}
+    >
       {dot && <span className="badge-dot" aria-hidden="true" />}
       {children}
     </span>
