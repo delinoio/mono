@@ -139,6 +139,7 @@ export function OverviewPage({
   directory,
   permissions,
   data,
+  dataPending = false,
   dataFailed = false,
   navigate,
 }: PageContext) {
@@ -160,6 +161,9 @@ export function OverviewPage({
     readable && !outcomes[check];
   const isFailed = (check: keyof ReadinessSummary) =>
     outcomes[check] === ReadOutcome.Failed;
+  // A pending refresh hides the failure of the earlier request until its own
+  // reply settles.
+  const usageFailed = dataFailed && !dataPending;
   const usage = asRecord(data);
   const unpriced =
     typeof usage.Unpriced === "number" && usage.Unpriced > 0
@@ -257,7 +261,9 @@ export function OverviewPage({
       return { done: false, pending: true, hint: t("models.loadingStatus") };
     const info = lastKnownStatus(step);
     if (step.page === "Requests") {
-      if (!dataFailed) return info;
+      if (dataPending)
+        return { done: false, pending: true, hint: t("models.loadingStatus") };
+      if (!usageFailed) return info;
       if (data === undefined)
         return {
           done: false,
@@ -390,7 +396,7 @@ export function OverviewPage({
   const readyCount = stepStatuses.filter((item) => item.info.done).length;
   const unknownSteps = stepStatuses.filter((item) => item.info.unknown).length;
   const setupFailed =
-    dataFailed ||
+    usageFailed ||
     stepStatuses.some(({ step }) => step.check && isFailed(step.check));
   const setupFailures = stepStatuses.flatMap(({ step }) => {
     if (!step.check || !isFailed(step.check)) return [];
