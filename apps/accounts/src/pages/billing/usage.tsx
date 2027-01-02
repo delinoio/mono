@@ -27,6 +27,7 @@ import {
   formatMonth,
   formatQuantity,
   formatTime,
+  formatUtcTime,
   labels,
   meterFromId,
   meterLabel,
@@ -335,6 +336,11 @@ function ledgerDetails(entry: LedgerEntry, text: Text): string {
     entry.organizationId,
     meterLabel(entry.meter, text),
     formatQuantity(entry.quantity, meterFromId(entry.meter), text),
+    // The posting time is in the browser time zone, so a late report can show
+    // a later month than the window it bills. Name that UTC window here.
+    text.t("ledger.usageWindow", {
+      window: formatUtcTime(entry.windowStart, text.lang),
+    }),
   ]
     .filter((part) => part !== "")
     .join(" · ");

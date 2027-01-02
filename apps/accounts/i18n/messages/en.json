@@ -222,6 +222,7 @@
   "ledger.empty": "No ledger entries yet",
   "ledger.list": "Ledger entries",
   "ledger.balance": "Balance {amount}",
+  "ledger.usageWindow": "Usage window {window}",
   "ledger.showOlder": "Show older entries",
   "members.title": "Members",
   "members.leave": "Leave billing account",

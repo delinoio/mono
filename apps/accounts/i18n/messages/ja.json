@@ -197,6 +197,7 @@
   "ledger.empty": "残高履歴はまだありません",
   "ledger.list": "残高の変動明細",
   "ledger.balance": "残高：{amount}",
+  "ledger.usageWindow": "利用ウィンドウ {window}",
   "ledger.showOlder": "古い明細を表示",
   "members.title": "メンバー",
   "members.leave": "請求先アカウントから退出",

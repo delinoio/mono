@@ -158,11 +158,11 @@ const lists = [
       // Newest first. The generated Nov 2 entries share a timestamp, so
       // their IDs put them in descending order between the two seeded entries.
       return [
-        "OwnSand · org-1 · Relay egress · 1,048,576 bytes",
+        "OwnSand · org-1 · Relay egress · 1,048,576 bytes · Usage window Nov 3, 2026, 12:00 AM UTC",
         ...Array.from(
           { length: generatedCount },
           (_, i) =>
-            `OwnSand · org-${numbered(generatedCount - i)} · Relay egress · 1 byte`,
+            `OwnSand · org-${numbered(generatedCount - i)} · Relay egress · 1 byte · Usage window Nov 2, 2026, 12:00 AM UTC`,
         ),
         "Paddle txn_sub1",
       ];

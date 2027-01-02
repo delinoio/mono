@@ -197,6 +197,7 @@
   "ledger.empty": "Noch keine Buchungen",
   "ledger.list": "Buchungen",
   "ledger.balance": "Kontostand: {amount}",
+  "ledger.usageWindow": "Nutzungsfenster {window}",
   "ledger.showOlder": "Ältere Buchungen anzeigen",
   "members.title": "Mitglieder",
   "members.leave": "Abrechnungskonto verlassen",

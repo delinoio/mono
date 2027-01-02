@@ -197,6 +197,7 @@
   "ledger.empty": "Aún no hay movimientos",
   "ledger.list": "Movimientos del saldo",
   "ledger.balance": "Saldo: {amount}",
+  "ledger.usageWindow": "Ventana de consumo {window}",
   "ledger.showOlder": "Mostrar movimientos anteriores",
   "members.title": "Miembros",
   "members.leave": "Salir de la cuenta de facturación",
