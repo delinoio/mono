@@ -8404,3 +8404,109 @@ test("renders unified sidebar context header and canvas-first PageHeader with wo
   expect(within(sidebar).getByText("SandFlow")).toBeTruthy();
   expect(within(sidebar).getByText("Studio · /orgs/studio")).toBeTruthy();
 });
+
+test.each([
+  ["start", "another workflow", "wide"],
+  ["start", "another workflow", "compact"],
+  ["start", "Edit", "wide"],
+  ["start", "Edit", "compact"],
+  ["approve", "another workflow", "wide"],
+  ["approve", "another workflow", "compact"],
+  ["approve", "Edit", "wide"],
+  ["approve", "Edit", "compact"],
+] as const)(
+  "reports a delayed %s failure after switching to %s on a %s viewport and returning",
+  async (action, leave, viewport) => {
+    if (viewport === "compact")
+      stubMatchMedia((query) => query.includes("max-width: 900px"));
+    let rejectAction: ((error: unknown) => void) | undefined;
+    let calls = 0;
+    const client = mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({
+        workflows: [
+          savedWorkflow("one", "First"),
+          savedWorkflow("two", "Second"),
+        ],
+      }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listRuns: ({ workflowId }) => ({
+        runs: [
+          {
+            runId: workflowId === "one" ? "run-first" : "run-second",
+            status: Status.WAITING,
+          },
+        ],
+      }),
+      getRun: ({ runId }) => ({
+        run: {
+          organizationId: "studio",
+          runId,
+          status: Status.WAITING,
+          steps: [
+            {
+              stepId: "gate",
+              kind: Kind.APPROVAL,
+              name: `Gate ${runId}`,
+              status: Status.WAITING,
+            },
+          ],
+        },
+      }),
+      startRun: async () => {
+        calls += 1;
+        await new Promise<void>((_, reject) => {
+          rejectAction = reject;
+        });
+        return {};
+      },
+      intervene: async () => {
+        calls += 1;
+        await new Promise<void>((_, reject) => {
+          rejectAction = reject;
+        });
+        return {};
+      },
+    });
+    await screen.findByText("Gate run-first");
+    if (action === "start")
+      fireEvent.click(screen.getByRole("button", { name: messages.start }));
+    else
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /^Approve 1 Gate run-first Approval Waiting$/,
+        }),
+      );
+    await waitFor(() => expect(calls).toBe(1));
+    await waitFor(() => expect(rejectAction).toBeDefined());
+    if (leave === "another workflow") {
+      fireEvent.click(screen.getByRole("button", { name: /^Second/ }));
+      await screen.findByText("Gate run-second");
+    } else {
+      tab(messages.edit);
+      await waitFor(() =>
+        expect(
+          screen
+            .getByRole("button", { name: messages.edit })
+            .getAttribute("aria-pressed"),
+        ).toBe("true"),
+      );
+    }
+    await act(async () => {
+      rejectAction?.(
+        new ConnectError("run action failed", Code.FailedPrecondition),
+      );
+    });
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(screen.queryByRole("alert")).toBeNull();
+    if (leave === "another workflow") {
+      fireEvent.click(screen.getByRole("button", { name: /^First/ }));
+      await screen.findAllByText("Gate run-first");
+    } else {
+      tab(messages.runs);
+    }
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("run action failed");
+  },
+);

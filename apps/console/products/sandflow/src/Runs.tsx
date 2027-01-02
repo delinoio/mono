@@ -618,6 +618,60 @@ function useStaleRun(client: QueryClient, runId: string) {
   return useSyncExternalStore(subscribe, snapshot);
 }
 
+interface ActionFailures {
+  errors: Map<string, Error>;
+  listeners: Set<() => void>;
+}
+
+// A failed action stays reported on its run when the timeline unmounts during
+// a workflow, view or run change.
+const actionFailures = new WeakMap<QueryClient, ActionFailures>();
+
+function actionFailuresOf(client: QueryClient) {
+  let failures = actionFailures.get(client);
+  if (!failures) {
+    failures = { errors: new Map(), listeners: new Set() };
+    actionFailures.set(client, failures);
+  }
+  return failures;
+}
+
+function publishActionFailures(failures: ActionFailures) {
+  for (const listener of [...failures.listeners]) listener();
+}
+
+function reportActionFailure(client: QueryClient, runId: string, error: Error) {
+  const failures = actionFailuresOf(client);
+  if (failures.errors.get(runId) === error) return;
+  failures.errors.set(runId, error);
+  publishActionFailures(failures);
+}
+
+function clearActionFailure(client: QueryClient, runId: string) {
+  const failures = actionFailures.get(client);
+  if (!failures || !failures.errors.has(runId)) return;
+  failures.errors.delete(runId);
+  publishActionFailures(failures);
+}
+
+function useActionFailure(client: QueryClient, runId: string) {
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const failures = actionFailuresOf(client);
+      failures.listeners.add(listener);
+      return () => {
+        failures.listeners.delete(listener);
+      };
+    },
+    [client],
+  );
+  const snapshot = useCallback(
+    () => actionFailures.get(client)?.errors.get(runId),
+    [client, runId],
+  );
+  return useSyncExternalStore(subscribe, snapshot);
+}
+
 function requestId() {
   const ms = Date.now().toString(16).padStart(12, "0");
   const random = crypto.randomUUID();
@@ -848,9 +902,11 @@ export function Timeline({
   const pendingKey = ["intervene", runId] as const;
   const sharedPending =
     useIsMutating({ mutationKey: pendingKey, exact: true }) > 0;
+  const storedActionFailure = useActionFailure(client, runId);
   const action = useMutation(methods.intervene, {
     mutationKey: pendingKey,
     onSuccess: async ({ run }) => {
+      clearActionFailure(client, runId);
       // Show the run that the server acknowledged even if the following read
       // fails, so a cancelled run does not keep its actions.
       await client.cancelQueries();
@@ -861,7 +917,8 @@ export function Timeline({
         );
       await client.invalidateQueries();
     },
-    onError: (error) => {
+    onError: (error, variables) => {
+      reportActionFailure(client, variables.runId ?? runId, error);
       if (error.code !== Code.FailedPrecondition) return;
       // A step-state conflict means the cached run is stale. Read the run
       // again, and keep the action controls locked until that read succeeds.
@@ -880,6 +937,7 @@ export function Timeline({
       })();
     },
   });
+  const actionError = action.error ?? storedActionFailure ?? null;
   const staleMarker = useStaleRun(client, runId);
   const decisionStale =
     staleMarker !== undefined &&
@@ -925,7 +983,7 @@ export function Timeline({
   useEffect(() => {
     if (!visible || mutationPending) return;
     const target = actionFocus.current;
-    if (target && (action.error || action.status === "success")) {
+    if (target && (actionError || action.status === "success")) {
       const trigger = target.trigger;
       const control =
         trigger?.isConnected &&
@@ -941,24 +999,24 @@ export function Timeline({
             ? summary
             : null,
         ) ||
-        (!action.error && focusIfAvailable(timelineSection.current));
+        (!actionError && focusIfAvailable(timelineSection.current));
       if (focused) {
         actionFocus.current = null;
-        if (action.error) revealedActionError.current = action.error;
+        if (actionError) revealedActionError.current = actionError;
         return;
       }
     }
     if (
-      !action.error ||
-      revealedActionError.current === action.error ||
+      !actionError ||
+      revealedActionError.current === actionError ||
       !actionErrorArea.current
     )
       return;
     actionFocus.current = null;
-    revealedActionError.current = action.error;
+    revealedActionError.current = actionError;
     actionErrorArea.current.focus({ preventScroll: true });
     actionErrorArea.current.scrollIntoView({ block: "nearest" });
-  }, [visible, mutationPending, action.error, action.status]);
+  }, [visible, mutationPending, actionError, action.status]);
   const run = query.data?.run;
   if (!run)
     return query.isPending ? (
@@ -976,6 +1034,7 @@ export function Timeline({
       actionFocus.current = stepId
         ? { stepId, trigger: trigger ?? null }
         : null;
+      clearActionFailure(client, runId);
       action.mutate({ runId, action: actionType, stepId, valueJson });
     }
   };
@@ -1048,10 +1107,10 @@ export function Timeline({
       <small>
         <code>{run.runId}</code> · <DateTime value={run.createdAt} />
       </small>
-      {(query.error || action.error) && (
+      {(query.error || actionError) && (
         <div ref={actionErrorArea} tabIndex={-1}>
           <Problem error={query.error} />
-          <Problem error={action.error} />
+          <Problem error={actionError} />
         </div>
       )}
       <Failure error={run.error} announce={alerts.has("run")} />
