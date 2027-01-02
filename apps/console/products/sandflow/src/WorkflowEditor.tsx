@@ -294,6 +294,8 @@ export function Editor({
   });
   const pending = save.isPending || Boolean(createPending);
   function send() {
+    // A profile refresh can invalidate the selection while the warning is open.
+    if (profileMissing) return;
     drafting?.();
     // A save of the unchanged form still submits the loaded revision. Pin that
     // draft so a conflict keeps the submitted definition for copying instead of
@@ -715,6 +717,7 @@ await agent('Analyze', 'Summarize: ' + files.stdout, { parent: 1 })`}</pre>
             <AlertDialogClose
               value="confirm"
               variant={ButtonVariant.Danger}
+              disabled={profileMissing}
               action={() => {
                 send();
                 setConfirmCopy(false);
