@@ -106,6 +106,46 @@ func TestReferencePrecedence(t *testing.T) {
 	}
 }
 
+func TestReferenceOnlyProvidersHaveEmptySyncStatus(t *testing.T) {
+	t.Parallel()
+	var s State
+	reference := &Reference{Providers: map[string]Section{
+		"vendor-a": {RefreshedAt: day, Models: map[string]Update{"a": {ID: "a", Context: 1000}}},
+		"vendor-b": {RefreshedAt: day, Models: map[string]Update{"b": {ID: "b", Context: 2000}}},
+	}}
+	mappings := map[string]Mapping{"p": {"vendor-a", Metered}, "q": {"vendor-b", Metered}}
+	s.Attach(reference, func(string) map[string]Mapping { return mappings })
+	setModel(t, &s, `{"Provider":"p","ID":"a","Context":4096}`, day.Add(time.Hour))
+	status := func(provider string) (SyncStatus, error) {
+		t.Helper()
+		result, err := s.Execute("w", "model.status", json.RawMessage(`{"Provider":"`+provider+`"}`), day)
+		if err != nil {
+			return SyncStatus{}, err
+		}
+		return result.(SyncStatus), nil
+	}
+	for _, provider := range []string{"p", "q"} {
+		got, err := status(provider)
+		if err != nil || got != (SyncStatus{}) {
+			t.Fatalf("%s: %+v %v", provider, got, err)
+		}
+	}
+	if inv := s.Workspaces["w"]["q"]; inv != nil {
+		t.Fatalf("status lookup created inventory: %+v", inv)
+	}
+	if _, err := status("unknown"); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("unknown provider: %v", err)
+	}
+	// An actual attempt replaces the empty status.
+	attempt := day.Add(2 * time.Hour)
+	if err := s.Sync("w", "q", []Update{{ID: "b"}}, attempt); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := status("q"); err != nil || !got.LastAttempt.Equal(attempt) || !got.LastSuccess.Equal(attempt) || got.Failed {
+		t.Fatalf("after sync: %+v %v", got, err)
+	}
+}
+
 func TestPartialProviderImageFeaturesPreserveReferenceFeatures(t *testing.T) {
 	t.Parallel()
 	want := []string{"streaming", "tools", "structured_outputs", "reasoning", "images"}

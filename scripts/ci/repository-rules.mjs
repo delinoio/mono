@@ -166,6 +166,46 @@ const CommentExtensions = new Set([
 const NonEnglishScriptPattern =
   /[\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 
+// Removes Markdown code spans from a comment line. A code span opens with a
+// run of backticks and closes with the next run of the same length; content
+// may hold shorter backtick runs. A run without a matching closing run stays
+// literal text.
+function withoutCodeSpans(text) {
+  let result = "";
+  let index = 0;
+  while (index < text.length) {
+    if (text[index] !== "`") {
+      result += text[index];
+      index += 1;
+      continue;
+    }
+    let delimiterLength = 0;
+    while (text[index + delimiterLength] === "`") delimiterLength += 1;
+    let search = index + delimiterLength;
+    let closing = -1;
+    while (search < text.length) {
+      if (text[search] !== "`") {
+        search += 1;
+        continue;
+      }
+      let runLength = 0;
+      while (text[search + runLength] === "`") runLength += 1;
+      if (runLength === delimiterLength) {
+        closing = search;
+        break;
+      }
+      search += runLength;
+    }
+    if (closing === -1) {
+      result += text.slice(index, index + delimiterLength);
+      index += delimiterLength;
+    } else {
+      index = closing + delimiterLength;
+    }
+  }
+  return result;
+}
+
 // Top-level directories whose children are components that a project index
 // or a repository contract must name.
 const ComponentRoots = Object.freeze([
@@ -1205,7 +1245,7 @@ export function checkNonEnglishComments(repo) {
     // Most files have no such character, so they need no comment scan.
     if (!NonEnglishScriptPattern.test(text)) continue;
     for (const [line, comment] of commentLines(text, extensionOf(path))) {
-      if (NonEnglishScriptPattern.test(comment.replace(/`[^`]*`/g, ""))) {
+      if (NonEnglishScriptPattern.test(withoutCodeSpans(comment))) {
         problems.push(
           problem(
             RuleKind.NonEnglishComment,
