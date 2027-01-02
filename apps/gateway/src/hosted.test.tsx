@@ -1240,7 +1240,9 @@ test("reselecting Requests keeps the Playground draft in the current workspace",
 test("Overview links only to the pages that the host offers", async () => {
   open();
   await screen.findByRole("button", { name: "Open Playground" });
-  expect(screen.getByRole("button", { name: /3 recorded/ })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: /Metered requests: 3/ }),
+  ).toBeTruthy();
   expect(await screen.findByText("1 / 6 ready")).toBeTruthy();
   cleanup();
 
