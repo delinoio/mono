@@ -1017,6 +1017,42 @@ test("the dialog reports a failed service list and tries again", async () => {
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
+test("an empty service catalog explains that no supported service is available", async () => {
+  const { calls, results } = openAccounts({
+    "account.usage": { Accounts: [], Pools: [] },
+    "catalog.search": [],
+  });
+  await screen.findByRole("heading", { name: "No accounts yet" });
+  fireEvent.click(button("+ Connect account"));
+  const service = (await screen.findByLabelText(
+    "Service",
+  )) as HTMLSelectElement;
+  const alert = await screen.findByRole("alert");
+  within(alert).getByText("No supported service is available to connect.");
+  expect(service.disabled).toBe(true);
+  expect(
+    within(service)
+      .getAllByRole("option")
+      .map((item) => item.textContent),
+  ).toEqual(["No supported services available"]);
+  const submit = button("Connect account") as HTMLButtonElement;
+  expect(submit.disabled).toBe(true);
+  expect(screen.queryByText("Choose your subscription")).toBeNull();
+  expect(sent(calls, "account.connect")).toEqual([]);
+
+  results["catalog.search"] = presets;
+  fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+  await screen.findByRole("option", { name: "OpenCode Go" });
+  expect(service.disabled).toBe(false);
+  expect(submit.disabled).toBe(false);
+  expect(
+    within(service)
+      .getAllByRole("option")
+      .map((item) => item.textContent),
+  ).toEqual(["Choose your subscription", "Kimi Code", "OpenCode Go"]);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("Reconnect asks only for the new key", async () => {
   const { calls } = openAccounts({
     "account.usage": { Accounts: four, Pools: [pool] },

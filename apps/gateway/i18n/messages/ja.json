@@ -387,6 +387,8 @@
   "accounts.enterANewKeyFor": "{account}の新しい{serviceName}キーを入力してください。プールとプランは変わりません。",
   "accounts.chooseYourSubscription": "サブスクリプションを選択",
   "accounts.servicesUnavailable": "サービスを利用できません",
+  "accounts.noSupportedServices": "サポート対象のサービスなし",
+  "accounts.noSupportedServicesHelp": "接続できるサポート対象のサービスはありません。",
   "accounts.loadingServices": "サービスを読み込み中…",
   "accounts.retry": "再試行",
   "accounts.createAKeyAt": "{name}でキーを作成",

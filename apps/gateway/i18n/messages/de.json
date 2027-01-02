@@ -387,6 +387,8 @@
   "accounts.enterANewKeyFor": "Geben Sie einen neuen {serviceName}-Schlüssel für {account} ein. Pool und Tarif bleiben gleich.",
   "accounts.chooseYourSubscription": "Wählen Sie Ihr Abonnement",
   "accounts.servicesUnavailable": "Dienste nicht verfügbar",
+  "accounts.noSupportedServices": "Keine unterstützten Dienste verfügbar",
+  "accounts.noSupportedServicesHelp": "Kein unterstützter Dienst ist zum Verbinden verfügbar.",
   "accounts.loadingServices": "Dienste werden geladen…",
   "accounts.retry": "Erneut versuchen",
   "accounts.createAKeyAt": "Schlüssel bei {name} erstellen",
