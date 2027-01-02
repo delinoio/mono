@@ -319,8 +319,9 @@ function isPlainObject(value) {
 // a single skill directory directly under `.agents/skills/`. The check runs
 // before any file system access for the key, because `join` would resolve a key
 // such as `../../outside` to a path outside the skills directory, and a NUL
-// byte makes the file system calls throw. A name such as `__proto__` is a
-// valid single segment.
+// byte makes the file system calls throw. ASCII control characters, DEL and C1
+// control characters (U+007F through U+009F, including U+0085) are rejected. A
+// name such as `__proto__` is a valid single segment.
 function lockKeyProblem(name) {
   if (name === "" || name === "." || name === "..") {
     return "the key is not a skill directory name";
@@ -328,7 +329,7 @@ function lockKeyProblem(name) {
   if (/[/\\]/u.test(name)) {
     return "the key contains a path separator";
   }
-  if (/[\u0000-\u001f\u007f]/u.test(name)) {
+  if (/[\u0000-\u001f\u007f-\u009f]/u.test(name)) {
     return "the key contains a control character";
   }
   return undefined;
