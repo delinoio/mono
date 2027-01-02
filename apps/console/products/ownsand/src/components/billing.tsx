@@ -11,7 +11,7 @@ import { formatTime, formatCredits } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { Link, RouteId, routePath } from "../router.tsx";
 import type { Text } from "../text.ts";
-import { showsFullError } from "./ui.tsx";
+import { ErrorNotice, showsFullError } from "./ui.tsx";
 
 /** The host name of the billing site, which link texts show. */
 export const ACCOUNTS_HOST = new URL(ACCOUNTS_URL).host;
@@ -19,10 +19,14 @@ export const ACCOUNTS_HOST = new URL(ACCOUNTS_URL).host;
 /** The heading of the billing section of Settings, which billing links name. */
 export const BILLING_SECTION_TITLE_ID = "billing-title";
 
-export function useOrganizationBilling(organizationId: string) {
-  const status = useQuery(BillingService.method.getBillingStatus, {
+function useBillingStatus(organizationId: string) {
+  return useQuery(BillingService.method.getBillingStatus, {
     organizationId,
   });
+}
+
+export function useOrganizationBilling(organizationId: string) {
+  const status = useBillingStatus(organizationId);
   return showsFullError(status) ? undefined : status.data?.billing;
 }
 
@@ -52,7 +56,11 @@ function reasonText(billing: OrganizationBilling, text: Text): string {
  * The billing banner of every organization page. Every member sees it while
  * the organization is `BLOCKED` or `SUSPENDED`. It reads `GetBillingStatus`,
  * which the console reads again after any call fails with a billing reason
- * (`watchBillingErrors` in `src/api.ts`).
+ * (`watchBillingErrors` in `src/api.ts`). When the first status read fails,
+ * the banner area shows a scoped error notice with a retry so the workspace
+ * stays open and the member can recover without a reload. After a loaded
+ * status, a terminal refresh error hides the banner and a transient refresh
+ * error keeps the last loaded banner.
  */
 export function BillingBanner({
   mockBilling,
@@ -65,7 +73,21 @@ export function BillingBanner({
 }) {
   const i18n = useI18n();
   const { t, lang } = i18n;
-  const billing = useOrganizationBilling(organizationId);
+  const status = useBillingStatus(organizationId);
+  if (
+    status.data === undefined &&
+    status.error !== null &&
+    status.error !== undefined
+  ) {
+    return (
+      <ErrorNotice
+        error={status.error}
+        onRetry={() => void status.refetch()}
+        subject={t("billing.title")}
+      />
+    );
+  }
+  const billing = showsFullError(status) ? undefined : status.data?.billing;
   if (billing === undefined || !billingBlocksCreation(billing.phase)) {
     return null;
   }
