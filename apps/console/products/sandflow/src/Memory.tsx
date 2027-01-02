@@ -182,7 +182,7 @@ export function MemoryPanel({
   mode: Mode;
   visible?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, plural } = useI18n();
   const [autoFocus] = useState(shouldAutoFocus);
   // The revision that the owner reviewed when the deletion prompt opened. The
   // confirmation deletes only that revision.
@@ -635,18 +635,32 @@ export function MemoryPanel({
               {t("retry")}
             </Button>
           )}
-          {revisions.isPending ? (
-            <p role="status">{t("loading")}</p>
-          ) : history.length ? (
+          {/* A failed read has no result, so it is not an empty result. */}
+          <p
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            className={
+              revisions.isSuccess && history.length ? "dui-sr-only" : undefined
+            }
+          >
+            {revisions.isPending ? (
+              t("loading")
+            ) : revisions.isSuccess ? (
+              history.length ? (
+                plural("revisionsFound", history.length)
+              ) : (
+                <small>{t("empty")}</small>
+              )
+            ) : null}
+          </p>
+          {!revisions.isPending && history.length ? (
             <RevisionHistory
               key={search}
               history={history}
               hasNextPage={revisions.hasNextPage}
             />
-          ) : (
-            // A failed read has no result, so it is not an empty result.
-            revisions.isSuccess && <small>{t("empty")}</small>
-          )}
+          ) : null}
           <div className="row">
             <More list={revisions} />
             {continuationError && (
