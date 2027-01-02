@@ -2415,6 +2415,12 @@
     border-bottom: 1px solid var(--dui-color-border-subtle);
   }
 
+  /* A sticky bar at least as tall as the viewport covers the whole scrollport
+     even at the end of the page. AppTopBar marks it so it scrolls away. */
+  .dui-topbar[data-overflows-viewport] {
+    position: static;
+  }
+
   .dui-topbar-minimal {
     justify-content: space-between;
   }

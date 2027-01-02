@@ -734,6 +734,82 @@ describe("AppShell and suite primitives", () => {
     ).toBe("nowrap");
   });
 
+  test("scrolls an AppTopBar at least as tall as the viewport away with the page", () => {
+    const observers: Array<() => void> = [];
+    class StubResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        observers.push(() => callback([], {} as ResizeObserver));
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    const original = {
+      resize: globalThis.ResizeObserver,
+      rect: HTMLElement.prototype.getBoundingClientRect,
+      innerHeight: window.innerHeight,
+    };
+    let barHeight = 219;
+    globalThis.ResizeObserver =
+      StubResizeObserver as unknown as typeof ResizeObserver;
+    HTMLElement.prototype.getBoundingClientRect = () =>
+      new DOMRect(0, 0, 320, barHeight);
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      writable: true,
+      value: 180,
+    });
+    try {
+      render(<AppTopBar left={<DelinoBrand product="Accounts" />} />);
+      const header = document.querySelector<HTMLElement>(".dui-topbar")!;
+      const publishedHeight = () =>
+        document.documentElement.style.getPropertyValue("--topbar-height");
+      expect(header.hasAttribute("data-overflows-viewport")).toBe(true);
+      expect(publishedHeight()).toBe("0px");
+
+      barHeight = 120;
+      act(() => observers.forEach((notify) => notify()));
+      expect(header.hasAttribute("data-overflows-viewport")).toBe(false);
+      expect(publishedHeight()).toBe("120px");
+
+      barHeight = 219;
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        writable: true,
+        value: 240,
+      });
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(header.hasAttribute("data-overflows-viewport")).toBe(false);
+      expect(publishedHeight()).toBe("219px");
+
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        writable: true,
+        value: 180,
+      });
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(header.hasAttribute("data-overflows-viewport")).toBe(true);
+      expect(publishedHeight()).toBe("0px");
+
+      expect(block(".dui-topbar")).toContain("position: sticky");
+      expect(block(".dui-topbar[data-overflows-viewport]")).toContain(
+        "position: static",
+      );
+    } finally {
+      globalThis.ResizeObserver = original.resize;
+      HTMLElement.prototype.getBoundingClientRect = original.rect;
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        writable: true,
+        value: original.innerHeight,
+      });
+    }
+  });
+
   test("renders AppSidebarContextHeader with product mark, subtitle and trailing slot", () => {
     const { container } = render(
       <AppSidebarContextHeader
