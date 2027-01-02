@@ -133,8 +133,18 @@ export function ProviderKeysPage({
   // filtered, so the filter goes away with the option.
   if (providerFilter !== ALL_PROVIDERS && !providers.includes(providerFilter))
     setProviderFilter(ALL_PROVIDERS);
+  // Match the routing home: a quota pool belongs to its primary provider,
+  // owner and group, so shared and owned pools with the same group differ.
   const quotaGroups = new Set(
-    rows.map((r) => String(r.QuotaGroup ?? "")).filter(Boolean),
+    rows
+      .filter((row) => String(row.QuotaGroup ?? ""))
+      .map((row) =>
+        JSON.stringify([
+          String(row.Provider ?? ""),
+          String(row.Owner ?? ""),
+          String(row.QuotaGroup),
+        ]),
+      ),
   );
   const states = rows.map((row) => keyState(row, now));
   const coolingCount = states.filter((s) => s === KeyState.Cooldown).length;
