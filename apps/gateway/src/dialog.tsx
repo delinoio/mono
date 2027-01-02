@@ -35,6 +35,7 @@ import {
   operationFor,
   operations,
   presetProvider,
+  teamTargetLabel,
   type Action,
   type Directory,
   type Field,
@@ -1459,6 +1460,13 @@ export function OperationDialog({
                 helpOf(view.action) && (
                   <p className="dialog-help">{helpOf(view.action)}</p>
                 )
+              )}
+              {view.action === "workspace.create" && scopeParentValue && (
+                <p className="dialog-help dialog-target-team">
+                  {t("access.team", {
+                    name: teamTargetLabel(directory, scopeParentValue),
+                  })}
+                </p>
               )}
               {operationFor(view.action).fields.map((field) => {
                 const fieldError =

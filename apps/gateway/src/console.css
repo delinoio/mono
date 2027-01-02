@@ -1874,6 +1874,13 @@ strong.value {
   color: var(--gw-text-muted);
 }
 
+/* Keep the target team name and its distinguishing ID suffix inside a
+   compact creation dialog, including when the team label contains a full ID. */
+.dialog-target-team {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .dialog-footer {
   display: flex;
   flex-wrap: wrap;
