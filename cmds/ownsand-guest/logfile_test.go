@@ -395,7 +395,12 @@ func TestRunReportsFailedLogRotationInTheActiveLog(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(envLogLevel, tc.envLevel)
 			processor := &guestLogProcessor{}
-			stateDir := t.TempDir()
+			// Service startup resolves the state directory, including the
+			// on-disk spelling of Windows short names and path components.
+			stateDir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
 			path := filepath.Join(stateDir, logFile)
 			const oldLog = "old log line\n"
 			writeFile(t, path, oldLog)
