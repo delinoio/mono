@@ -322,6 +322,8 @@
   "routing.replacement": "권장 대체 모델: {model}",
   "routing.noReplacement": "지정된 대체 모델 없음",
   "routing.affectedAliases": "영향받는 별칭: {aliases}",
+  "routing.recentKeys": "최근 사용 키: {keys}",
+  "routing.potentialKeys": "잠재 영향 키: {keys}",
   "routing.quotaRequests": "요청 {requests}",
   "routing.quotaTokens": "토큰 {tokens}",
   "accounts.strategyResetSoonest": "초기화 빠른 순",

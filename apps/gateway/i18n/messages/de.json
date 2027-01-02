@@ -322,6 +322,8 @@
   "routing.replacement": "Empfohlener Ersatz: {model}",
   "routing.noReplacement": "Kein Ersatz angegeben",
   "routing.affectedAliases": "Betroffene Aliasse: {aliases}",
+  "routing.recentKeys": "Kürzlich genutzte Schlüssel: {keys}",
+  "routing.potentialKeys": "Möglicherweise betroffene Schlüssel: {keys}",
   "routing.quotaRequests": "{requests} Anfr.",
   "routing.quotaTokens": "{tokens} Tok.",
   "accounts.strategyResetSoonest": "Früheste Zurücksetzung zuerst",

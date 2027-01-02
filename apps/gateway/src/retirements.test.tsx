@@ -591,6 +591,49 @@ async function editModel(id: string) {
   return screen.getByLabelText<HTMLInputElement>(/^Retirement/);
 }
 
+test("a retirement row shows recent and potential key impact alongside aliases", async () => {
+  const retiring = {
+    Provider: "alpha",
+    ID: "retiring-model",
+    RetiresAt: inDays(5),
+    Replacement: "alpha-next",
+    Aliases: ["coding"],
+    RecentKeys: ["recent-key"],
+    PotentialKeys: ["potential-key"],
+  };
+  const requests = openRetirements({
+    "model.review": [],
+    "model.list": [
+      {
+        Provider: "alpha",
+        ID: "retiring-model",
+        RetiresAt: retiring.RetiresAt,
+        Replacement: "alpha-next",
+      },
+    ],
+  });
+  await (await request(requests, 0)).releaseRows([retiring]);
+  await expect.poll(() => row("retiring-model")).toBeTruthy();
+  const entry = row("retiring-model")!.closest(".inset-row")!;
+  expect(entry.textContent).toContain("Recommended replacement: alpha-next");
+  expect(entry.textContent).toContain("Affected aliases: coding");
+  expect(entry.textContent).toContain("Recent keys: recent-key");
+  expect(entry.textContent).toContain("Potential keys: potential-key");
+
+  // The custom result keeps both key references and their distinct roles.
+  fireEvent.click(pill("Custom window"));
+  const days = await screen.findByLabelText<HTMLInputElement>(/^Days ahead/);
+  fireEvent.submit(days.closest("form")!);
+  const custom = await request(requests, 1);
+  expect(custom.input).toEqual({ Days: 30 });
+  await custom.releaseRows([retiring]);
+  const dialog = await screen.findByRole("dialog");
+  const shown = JSON.parse(
+    dialog.querySelector(".code-block")?.textContent ?? "",
+  );
+  expect(shown).toEqual([retiring]);
+});
+
 test("the model editor keeps or clears the saved retirement", async () => {
   // A time with seconds, which the input does not show.
   const scheduled = {

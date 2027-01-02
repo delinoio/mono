@@ -322,6 +322,8 @@
   "routing.replacement": "Remplacement recommandé : {model}",
   "routing.noReplacement": "Aucun remplacement indiqué",
   "routing.affectedAliases": "Alias concernés : {aliases}",
+  "routing.recentKeys": "Clés utilisées récemment : {keys}",
+  "routing.potentialKeys": "Clés potentiellement concernées : {keys}",
   "routing.quotaRequests": "{requests} req",
   "routing.quotaTokens": "{tokens} jetons",
   "accounts.strategyResetSoonest": "Réinitialisation la plus proche d’abord",

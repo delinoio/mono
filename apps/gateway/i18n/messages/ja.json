@@ -322,6 +322,8 @@
   "routing.replacement": "推奨される代替モデル: {model}",
   "routing.noReplacement": "代替モデルの指定はありません",
   "routing.affectedAliases": "影響を受けるエイリアス: {aliases}",
+  "routing.recentKeys": "最近使用されたキー: {keys}",
+  "routing.potentialKeys": "影響の可能性があるキー: {keys}",
   "routing.quotaRequests": "{requests} req",
   "routing.quotaTokens": "{tokens} tok",
   "accounts.strategyResetSoonest": "リセットが近い順",
