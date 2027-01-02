@@ -380,6 +380,128 @@ test("resolves a later page and preserves the team on switches", async () => {
   ).toBe("/orgs/studio/sandcrew");
 });
 
+test.each([
+  ["1280px", false],
+  ["390px", true],
+] as const)(
+  "distinguishes product activation from selection in the sidebar and product menu at %s",
+  async (_width, compact) => {
+    using _matchMedia = rs
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query: string) => ({
+        matches:
+          compact &&
+          (query === "(max-width: 900px)" || query === "(max-width: 760px)"),
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }));
+
+    const activationCases: {
+      activations: { product: Product }[];
+      ownSandActive: boolean;
+      sandRunActive: boolean;
+      ownSand: string;
+      sandRun: string;
+    }[] = [
+      {
+        activations: [],
+        ownSandActive: false,
+        sandRunActive: false,
+        ownSand: messages.notActivated,
+        sandRun: messages.notActivated,
+      },
+      {
+        activations: [{ product: Product.OWNSAND }],
+        ownSandActive: true,
+        sandRunActive: false,
+        ownSand: messages.active,
+        sandRun: messages.notActivated,
+      },
+      {
+        activations: [
+          { product: Product.OWNSAND },
+          { product: Product.SANDRUN },
+        ],
+        ownSandActive: true,
+        sandRunActive: true,
+        ownSand: messages.active,
+        sandRun: messages.active,
+      },
+    ];
+
+    for (const fixture of activationCases) {
+      const org = { ...team, activations: fixture.activations };
+      const listOrganizations = () => ({
+        organizations: [personal, org],
+      });
+
+      mount("/orgs/studio/", { listOrganizations });
+      await screen.findByRole("heading", { name: "Studio", level: 1 });
+      if (compact) {
+        fireEvent.click(
+          screen.getByRole("button", { name: messages.openMenu }),
+        );
+      }
+      const sidebar = await screen.findByRole("navigation", {
+        name: messages.consoleNavigation,
+      });
+      for (const [name, description, active] of [
+        ["OwnSand", fixture.ownSand, fixture.ownSandActive],
+        ["SandRun", fixture.sandRun, fixture.sandRunActive],
+      ] as const) {
+        const link = within(sidebar).getByRole("link", {
+          name,
+          description,
+        });
+        expect(link.querySelectorAll(".console-active-dot")).toHaveLength(
+          active ? 1 : 0,
+        );
+      }
+      cleanup();
+      client.clear();
+
+      mount(
+        "/orgs/studio/sandrun",
+        { listOrganizations },
+        { sandrun: () => <p>Empty SandRun workspace</p> },
+      );
+      await screen.findByText("Empty SandRun workspace");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Switch product: SandRun" }),
+      );
+      const ownSandItem = await screen.findByRole("menuitem", {
+        name: "OwnSand",
+        description: fixture.ownSand,
+      });
+      const sandRunItem = screen.getByRole("menuitem", {
+        name: "SandRun",
+        description: fixture.sandRun,
+      });
+      expect(ownSandItem.getAttribute("aria-current")).toBeNull();
+      expect(sandRunItem.getAttribute("aria-current")).toBe("true");
+      expect(
+        ownSandItem.querySelectorAll(".console-menu-current-dot"),
+      ).toHaveLength(0);
+      expect(
+        sandRunItem.querySelectorAll(".console-menu-current-dot"),
+      ).toHaveLength(1);
+      expect(ownSandItem.querySelectorAll(".console-active-dot")).toHaveLength(
+        fixture.ownSandActive ? 1 : 0,
+      );
+      expect(sandRunItem.querySelectorAll(".console-active-dot")).toHaveLength(
+        fixture.sandRunActive ? 1 : 0,
+      );
+      cleanup();
+      client.clear();
+    }
+  },
+);
+
 test("mounts only the selected product with a single-row breadcrumb product switcher", async () => {
   using assign = rs
     .spyOn(window.location, "assign")

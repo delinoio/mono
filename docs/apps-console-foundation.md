@@ -40,7 +40,7 @@ While a team rename or an invitation is pending, only the button for that reques
 
 ## Interfaces and Contracts
 
-The home link in the top bar and the sign-in, loading and authentication error cards show the Delino Console logo. The product switcher and catalog show each product’s own logo. Each catalog shortcut shows “Open”, and its accessible name also contains the product name, so the links list tells the shortcuts apart. An inaccessible product card shows one “No access” status and no “Open” shortcut.
+The home link in the top bar and the sign-in, loading and authentication error cards show the Delino Console logo. The product switcher and catalog show each product’s own logo. Each catalog shortcut shows “Open”, and its accessible name also contains the product name, so the links list tells the shortcuts apart. An inaccessible product card shows one “No access” status and no “Open” shortcut. Each product entry in the Console sidebar and product switcher exposes its activation status to assistive technology as “Active” or “Not activated”, independently of selection. The current product keeps its selection marker and also shows its activation indicator when it is activated, and assistive technology receives `aria-current` together with the activation status.
 
 The organization switcher shows each organization’s name and full slug. Long slugs wrap in the menu so their distinguishing suffix remains visible before switching.
 
