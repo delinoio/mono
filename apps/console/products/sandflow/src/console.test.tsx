@@ -3875,7 +3875,12 @@ test("retries only the paused instance of a repeated step, retaining its attempt
   expect(screen.getAllByText("Check")).toHaveLength(2);
   expect(screen.getByText("host")).toBeTruthy();
   expect(screen.getByText(/500 ms/)).toBeTruthy();
-  expect(screen.getByText(/started/).textContent).toContain("stderr");
+  expect(screen.getByText(/started/).closest("pre")?.textContent).toBe(
+    "started",
+  );
+  expect(screen.getByText("error").closest("pre")?.textContent).toBe("error");
+  expect(screen.getByText("stdout")).toBeTruthy();
+  expect(screen.getByText("stderr")).toBeTruthy();
   expect(screen.getByText(/Open conversation/).getAttribute("href")).toBe(
     "/orgs/org/sandcrew/sessions/session",
   );
@@ -8938,11 +8943,13 @@ test("shows every field of a step result instead of only its compact shape", asy
     }),
   });
   // An exact shape keeps its compact view, including a big integer token.
-  const exactCommand = (await screen.findByText(/exitCode 0/)).closest("pre");
+  const exactCommand = (await screen.findByText(/exitCode 0/)).closest(
+    ".command-output",
+  );
   expect(exactCommand?.textContent).toContain("built");
   const bigCommand = screen
     .getByText(/exitCode 9007199254740993/)
-    .closest("pre");
+    .closest(".command-output");
   expect(bigCommand?.textContent).toContain("keep the code");
   expect(bigCommand?.textContent).not.toContain("9007199254740992");
   expect(screen.getByText("all good").tagName).toBe("PRE");
@@ -8993,17 +9000,33 @@ test("keeps the stored exitCode token in a compact command result", async () => 
   const output = async (name: RegExp) => {
     const article = await screen.findByRole("article", { name });
     fireEvent.click(article.querySelector("summary")!);
-    return article.querySelector("pre")?.textContent ?? "";
+    return {
+      exitCode: article.querySelector("pre")?.textContent ?? "",
+      stdout:
+        within(article)
+          .getByRole("region", { name: "stdout" })
+          .querySelector("pre")?.textContent ?? "",
+      stderr:
+        within(article)
+          .getByRole("region", { name: "stderr" })
+          .querySelector("pre")?.textContent ?? "",
+    };
   };
-  expect(await output(/^1 Big exit Command Succeeded$/)).toBe(
-    "exitCode 9007199254740993\nstdout\nok\nstderr\n",
-  );
-  expect(await output(/^2 Decimal exit Command Succeeded$/)).toBe(
-    "exitCode 1.0\nstdout\nok\nstderr\n",
-  );
-  expect(await output(/^3 Negative zero exit Command Succeeded$/)).toBe(
-    "exitCode -0\nstdout\nok\nstderr\n",
-  );
+  expect(await output(/^1 Big exit Command Succeeded$/)).toEqual({
+    exitCode: "exitCode 9007199254740993",
+    stdout: "ok",
+    stderr: "",
+  });
+  expect(await output(/^2 Decimal exit Command Succeeded$/)).toEqual({
+    exitCode: "exitCode 1.0",
+    stdout: "ok",
+    stderr: "",
+  });
+  expect(await output(/^3 Negative zero exit Command Succeeded$/)).toEqual({
+    exitCode: "exitCode -0",
+    stdout: "ok",
+    stderr: "",
+  });
 });
 
 test("keeps stored numeric tokens verbatim in event results", async () => {
@@ -9057,22 +9080,106 @@ test("keeps stored numeric tokens verbatim in event results", async () => {
   const outputOf = async (name: RegExp) => {
     const article = await screen.findByRole("article", { name });
     fireEvent.click(article.querySelector("summary")!);
-    return article.querySelector("pre")?.textContent ?? "";
+    return article;
   };
-  const big = await outputOf(/Big exit code Event Succeeded$/);
-  expect(big).toBe("exitCode 9007199254740993\nstdout\nQAo\nstderr\nQAe");
-  expect(big).not.toContain("9007199254740992");
-  expect(await outputOf(/Extra key Event Succeeded$/)).toContain(
+  const streams = (article: HTMLElement) => ({
+    exitCode: article.querySelector("pre")?.textContent ?? "",
+    stdout:
+      within(article)
+        .getByRole("region", { name: "stdout" })
+        .querySelector("pre")?.textContent ?? "",
+    stderr:
+      within(article)
+        .getByRole("region", { name: "stderr" })
+        .querySelector("pre")?.textContent ?? "",
+  });
+  const bigArticle = await outputOf(/Big exit code Event Succeeded$/);
+  const big = streams(bigArticle);
+  expect(big).toEqual({
+    exitCode: "exitCode 9007199254740993",
+    stdout: "QAo",
+    stderr: "QAe",
+  });
+  expect(big.exitCode).not.toContain("9007199254740992");
+  expect((await outputOf(/Extra key Event Succeeded$/)).textContent).toContain(
     '"extra": true',
   );
-  const infinite = await outputOf(/Infinite exit code Event Succeeded$/);
+  const infinite = (await outputOf(/Infinite exit code Event Succeeded$/))
+    .textContent;
   expect(infinite).toContain('"exitCode": 1e400');
   expect(infinite).not.toContain("Infinity");
-  expect(await outputOf(/Decimal exit code Event Succeeded$/)).toContain(
-    "exitCode 1.0\nstdout\nQAo\nstderr\nQAe",
+  expect(streams(await outputOf(/Decimal exit code Event Succeeded$/))).toEqual(
+    {
+      exitCode: "exitCode 1.0",
+      stdout: "QAo",
+      stderr: "QAe",
+    },
   );
-  expect(await outputOf(/Negative zero exit code Event Succeeded$/)).toContain(
-    "exitCode -0\nstdout\nQAo\nstderr\nQAe",
+  expect(
+    streams(await outputOf(/Negative zero exit code Event Succeeded$/)),
+  ).toEqual({
+    exitCode: "exitCode -0",
+    stdout: "QAo",
+    stderr: "QAe",
+  });
+});
+
+test("keeps command stdout and stderr in separate labeled blocks", async () => {
+  mount(<Runs workflow={savedWorkflow("one", "Check")} />, {
+    listRuns: () => ({
+      runs: [{ runId: "run", status: Status.SUCCEEDED }],
+    }),
+    getRun: () => ({
+      run: {
+        organizationId: "studio",
+        runId: "run",
+        status: Status.SUCCEEDED,
+        steps: [
+          {
+            stepId: "stdout-match",
+            kind: Kind.COMMAND,
+            name: "Stdout match",
+            status: Status.SUCCEEDED,
+            resultJson: JSON.stringify({
+              exitCode: 0,
+              stdout: "build\nstderr\nskip",
+              stderr: "warning",
+            }),
+          },
+          {
+            stepId: "stderr-match",
+            kind: Kind.COMMAND,
+            name: "Stderr match",
+            status: Status.SUCCEEDED,
+            resultJson: JSON.stringify({
+              exitCode: 0,
+              stdout: "build",
+              stderr: "skip\nstderr\nwarning",
+            }),
+          },
+        ],
+      },
+    }),
+  });
+  const stream = async (stepName: RegExp, streamName: string) => {
+    const article = await screen.findByRole("article", { name: stepName });
+    fireEvent.click(article.querySelector("summary")!);
+    const section = within(article).getByRole("region", {
+      name: streamName,
+    });
+    return section.querySelector("pre")?.textContent ?? "";
+  };
+  expect(await stream(/^1 Stdout match Command Succeeded$/, "stdout")).toBe(
+    "build\nstderr\nskip",
+  );
+  expect(await stream(/^1 Stdout match Command Succeeded$/, "stderr")).toBe(
+    "warning",
+  );
+  expect(await stream(/^2 Stderr match Command Succeeded$/, "stdout")).toBe(
+    "build",
+  );
+  expect(await stream(/^2 Stderr match Command Succeeded$/, "stderr")).toBe(
+    "skip\nstderr\nwarning",
   );
 });
 
@@ -9137,14 +9244,14 @@ test("retains a failed attempt output when the final result repeats it", async (
     expect(article.querySelector("details")?.open).toBe(true);
     const attempts = article.querySelectorAll(".attempt");
     expect(attempts).toHaveLength(2);
-    const attemptOutput = attempts[0].querySelector("pre");
+    const attemptOutput = attempts[0].querySelector(".command-output");
     if (item.attempt === null) {
       expect(attemptOutput).toBeNull();
     } else {
       expect(attemptOutput?.textContent).toContain(item.attempt);
     }
-    expect(attempts[1].querySelector("pre")).toBeNull();
-    const results = article.querySelectorAll(".stack > pre");
+    expect(attempts[1].querySelector(".command-output")).toBeNull();
+    const results = article.querySelectorAll(".stack > .command-output");
     expect(results).toHaveLength(1);
     expect(results[0].textContent).toContain("built");
   }

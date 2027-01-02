@@ -1563,13 +1563,13 @@ function Output({ json, id }: { json: string; id?: string }) {
     );
     if (exitCode !== undefined) {
       return (
-        <pre id={id}>
-          <code>exitCode {exitCode}</code>
-          {"\nstdout\n"}
-          {value.stdout}
-          {"\nstderr\n"}
-          {value.stderr}
-        </pre>
+        <div id={id} className="command-output">
+          <pre>
+            <code>exitCode {exitCode}</code>
+          </pre>
+          <CommandStream name="stdout" text={value.stdout} />
+          <CommandStream name="stderr" text={value.stderr} />
+        </div>
       );
     }
   }
@@ -1587,6 +1587,24 @@ function Output({ json, id }: { json: string; id?: string }) {
   // service stored, and a JSON string keeps its quotes, so it stays distinct
   // from null, booleans and numbers.
   return <pre id={id}>{formatJson(json)}</pre>;
+}
+
+// A command result shows each stream in its own labeled block, so a stream
+// line that matches a label cannot make the stream boundary ambiguous.
+function CommandStream({
+  name,
+  text,
+}: {
+  name: "stdout" | "stderr";
+  text: string;
+}) {
+  const labelId = useId();
+  return (
+    <section className="command-stream" aria-labelledby={labelId}>
+      <small id={labelId}>{name}</small>
+      <pre>{text}</pre>
+    </section>
+  );
 }
 
 // A compact command result prints the stored exitCode token verbatim, so an
