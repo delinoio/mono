@@ -762,6 +762,36 @@ test("Settle charge refreshes the selected request", async () => {
   expect(selectedRow()).toContain("req-1");
 });
 
+test("a refreshed log withdraws settlement while the previous trace stays visible", async () => {
+  const detail = held("ID");
+  let listed = request("req-b", { Attempts: [] });
+  const calls = mockGateway({
+    "request.list": () => [request("req-a"), listed],
+    "request.get": detail.reply,
+  });
+  await open("requests");
+  select("req-b");
+  await detail.settle("req-b", request("req-b"));
+  const settle = () =>
+    within(panel()).queryByRole("button", { name: "Settle charge" });
+  expect(settle()).toBeTruthy();
+
+  listed = request("req-b", {
+    Status: "reconciled",
+    Unsettled: false,
+    ReconciliationEligible: false,
+    Attempts: [],
+  });
+  await refresh(calls, "request.get");
+  expect(selectedRow()).toContain("reconciled");
+  expect(panel().textContent).toContain("provider-req-b");
+  expect(settle()).toBeNull();
+
+  await detail.settle("req-b", listed);
+  expect(within(panel()).getByText("reconciled")).toBeTruthy();
+  expect(settle()).toBeNull();
+});
+
 test("an unchanged refresh keeps the selected request panel", async () => {
   const rows = [request("req-a"), request("req-b")];
   const calls = mockGateway({
