@@ -55,8 +55,8 @@ const fixtureInputs = new Set([
 ]);
 
 // Inputs of validate-changesets.sh and the deploy planner it invokes.
-// Workspace manifests, pending changesets and declared release files are
-// discovered separately. A tooling test change alone needs no release dry run.
+// Workspace manifests, pending changesets, native version files and declared
+// release files are selected separately.
 const changesetInputs = new Set([
   ".github/workflows/ci-changesets.yml",
   ".github/workflows/deploy.yml",
@@ -66,8 +66,6 @@ const changesetInputs = new Set([
   "scripts/ci/native-version.mjs",
   "scripts/ci/workspace-node.mjs",
   "scripts/ci/workspace-packages.mjs",
-  // `deploy-plan.mjs --check` reads the app identifier of a native app.
-  "apps/delidev/src-tauri/tauri.conf.json",
 ]);
 
 // Files that select fixed tooling tests in addition to what the rules of
@@ -145,12 +143,7 @@ const fixtureTestInputs = new Map([
       "scripts/ci/delidev-release.test.mjs",
       "scripts/ci/deploy-plan-cli.test.mjs",
       "scripts/ci/deploy-plan-packages.test.mjs",
-      "scripts/ci/native-version.test.mjs",
     ],
-  ],
-  [
-    "apps/lino/src-tauri/tauri.conf.json",
-    ["scripts/ci/native-version.test.mjs"],
   ],
   // The Node.js version guard test runs these entry points.
   ["scripts/ci/imported-skills.mjs", [workspaceNodeTest]],
@@ -193,10 +186,10 @@ const fixtureTestInputs = new Map([
   ],
 ]);
 
-// The files of a Tauri app, besides `package.json` and `tauri.conf.json`, that
-// hold its version. The native version test compares them in this repository.
+// The files that native-version.mjs reads and syncs after changeset version.
+// The frozen pnpm install already selects the workspace package manifests.
 const nativeVersionInput =
-  /^(?:Cargo\.lock|apps\/[^/]+\/src-tauri\/(?:Cargo\.toml|gen\/apple\/(?:project\.yml|[^/]+\/Info\.plist)))$/;
+  /^(?:Cargo\.lock|apps\/[^/]+\/src-tauri\/(?:Cargo\.toml|tauri\.conf\.json|gen\/apple\/(?:project\.yml|[^/]+\/Info\.plist)))$/;
 
 // The real API suites. A Turbo fixture checks that the TypeScript tasks of
 // their package declare the files that they import from outside it.
@@ -1330,6 +1323,7 @@ export function plan(
   const changesets = selects(
     (path) =>
       changesetInputs.has(path) ||
+      nativeVersionInput.test(path) ||
       path.startsWith(".changeset/") ||
       isPnpmJobInput(path) ||
       releaseInputs.has(path) ||

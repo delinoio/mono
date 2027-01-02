@@ -723,10 +723,24 @@ test("release validator inputs select pending changeset validation", (t) => {
     "scripts/ci/entitlements-plist.mjs",
     "scripts/ci/workspace-node.mjs",
     "apps/delidev/src-tauri/tauri.conf.json",
+    "apps/lino/src-tauri/tauri.conf.json",
+    "apps/delidev/src-tauri/Cargo.toml",
+    "apps/lino/src-tauri/gen/apple/project.yml",
+    "apps/lino/src-tauri/gen/apple/lino_iOS/Info.plist",
+    "Cargo.lock",
   ]) {
     f.write(path);
     const head = f.commit();
     assert.equal(plan(f.cwd, base, head).changesets, true, path);
     base = head;
   }
+});
+
+test("deleting a native version file still selects pending changeset validation", (t) => {
+  const f = fixture(t);
+  const path = "apps/lino/src-tauri/gen/apple/lino_iOS/Info.plist";
+  f.write(path);
+  const base = f.commit();
+  f.git("rm", path);
+  assert.equal(plan(f.cwd, base, f.commit()).changesets, true);
 });
