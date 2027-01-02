@@ -1063,7 +1063,7 @@ describe("settings", () => {
     expect(within(reopened).queryByRole("alert")).toBeNull();
   });
 
-  test("clears an early Save prompt and submits only the current file", async () => {
+  test("waits for a pending file read and submits only the current file", async () => {
     const { transport, calls } = recording(createMockTransport());
     renderConsole(`/orgs/${ACME}/settings`, { transport });
     await click(
@@ -1097,22 +1097,88 @@ describe("settings", () => {
     await act(async () =>
       fireEvent.change(input, { target: { files: [second] } }),
     );
-    await click(form.getByRole("button", { name: "Save credential" }));
+    const save = form.getByRole("button", { name: "Save credential" });
+    expect(form.getByText("Reading current.json…")).toBeTruthy();
+    expect(isDisabled(save)).toBe(true);
+    await click(save);
     expect(form.queryByText("Selected: previous.json")).toBeNull();
-    expect(form.getByRole("alert").textContent).toBe(
-      "Choose the auth.json file.",
-    );
+    expect(form.getByText("Reading current.json…")).toBeTruthy();
+    expect(form.queryByRole("alert")).toBeNull();
     expect(calls.some((c) => c.method === "SetVendorCredential")).toBe(false);
 
     await act(async () => release());
     expect(await form.findByText("Selected: current.json")).toBeTruthy();
+    expect(form.queryByText("Reading current.json…")).toBeNull();
     expect(form.queryByRole("alert")).toBeNull();
-    await click(form.getByRole("button", { name: "Save credential" }));
+    expect(isDisabled(save)).toBe(false);
+    await click(save);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     const writes = calls.filter((c) => c.method === "SetVendorCredential");
     expect(writes).toHaveLength(1);
     const inputBytes = (writes[0]!.input as { value: Uint8Array }).value;
     expect(new TextDecoder().decode(inputBytes)).toBe('{"account":"current"}');
+  });
+
+  test("disables Save while an empty auth.json object is still being read", async () => {
+    const base = createMockTransport();
+    const writeHeld = holdResponse();
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "SetVendorCredential") await writeHeld.promise;
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    renderConsole(`/orgs/${ACME}/settings`, { transport: recorded });
+    await click(
+      await screen.findByRole("button", {
+        name: "Set the OpenAI Codex credential",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const form = within(dialog);
+    await choose(
+      form.getByRole("combobox", { name: "Kind" }),
+      "Codex auth.json",
+    );
+    const input = form.getByLabelText("auth.json file") as HTMLInputElement;
+    const file = new File(["{}"], "auth.json", { type: "application/json" });
+    const readHeld = holdResponse();
+    const read = file.arrayBuffer.bind(file);
+    file.arrayBuffer = async () => {
+      await readHeld.promise;
+      return read();
+    };
+    await act(async () =>
+      fireEvent.change(input, { target: { files: [file] } }),
+    );
+    const save = form.getByRole("button", { name: "Save credential" });
+    expect(form.getByText("Reading auth.json…")).toBeTruthy();
+    expect(isDisabled(save)).toBe(true);
+    expect(form.queryByRole("alert")).toBeNull();
+    const credentialWrites = () =>
+      calls.filter((c) => c.method === "SetVendorCredential");
+    expect(credentialWrites()).toHaveLength(0);
+
+    await click(save);
+    expect(form.queryByRole("alert")).toBeNull();
+    expect(credentialWrites()).toHaveLength(0);
+
+    await act(async () => readHeld.resolve());
+    expect(await form.findByText("Selected: auth.json")).toBeTruthy();
+    expect(form.queryByText("Reading auth.json…")).toBeNull();
+    expect(form.queryByRole("alert")).toBeNull();
+    expect(isDisabled(save)).toBe(false);
+
+    await click(save);
+    await waitFor(() => expect(credentialWrites()).toHaveLength(1));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    const inputBytes = (credentialWrites()[0]!.input as { value: Uint8Array })
+      .value;
+    expect(new TextDecoder().decode(inputBytes)).toBe("{}");
+    await act(async () => writeHeld.resolve());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   test.each(["replacement", "kind change", "dismissal"] as const)(

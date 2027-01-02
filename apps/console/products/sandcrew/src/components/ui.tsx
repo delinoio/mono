@@ -62,9 +62,9 @@ export function PageHeader({
   );
 }
 
-/** Shows a failed action in a toast. */
-function toastError(error: unknown, t: Translate): void {
-  toast.error(errorMessageWithCode(error, t));
+/** Shows a failed action in a toast and returns its ID. */
+function toastError(error: unknown, t: Translate): string {
+  return toast.error(errorMessageWithCode(error, t));
 }
 
 /** Shows direct action feedback for the visit that started the action. */
@@ -76,10 +76,31 @@ export function useActionSignInNotice() {
   const t = useLatestTranslate();
   const nextAttempt = useRef(0);
   const latestOutcome = useRef(0);
+  const activeVisit = useRef<typeof isCurrentVisit>(undefined);
+  const toastIds = useRef<Set<string>>(new Set());
   const [failure, setFailure] = useState<{
     visit: typeof isCurrentVisit;
     error: ConnectError;
   }>();
+
+  // Failure feedback belongs only to the visit that showed it. A batched
+  // leave and return can reuse this component for a new visit, so the cleanup
+  // follows the visit identity as well as unmounting.
+  useLayoutEffect(() => {
+    activeVisit.current = isCurrentVisit;
+    const ids = new Set<string>();
+    toastIds.current = ids;
+    return () => {
+      if (activeVisit.current === isCurrentVisit) {
+        activeVisit.current = undefined;
+      }
+      for (const id of ids) toast.dismiss(id);
+      if (toastIds.current === ids) toastIds.current = new Set();
+    };
+  }, [isCurrentVisit]);
+
+  const isActiveVisit = () =>
+    activeVisit.current === isCurrentVisit && isCurrentVisit();
 
   async function runAction(action: () => Promise<void>) {
     const attempt = ++nextAttempt.current;
@@ -92,16 +113,16 @@ export function useActionSignInNotice() {
     };
     try {
       await action();
-      if (isCurrentVisit()) recordOutcome();
+      if (isActiveVisit()) recordOutcome();
     } catch (error) {
-      if (!isCurrentVisit()) return;
+      if (!isActiveVisit()) return;
       if (
         error instanceof ConnectError &&
         error.code === Code.Unauthenticated
       ) {
         recordOutcome(error);
       } else {
-        toastError(error, t);
+        toastIds.current.add(toastError(error, t));
       }
     }
   }
