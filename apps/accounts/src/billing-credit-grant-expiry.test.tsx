@@ -151,6 +151,41 @@ describe("credit grant expiry", () => {
     expect(balanceReads(api)).toBe(2);
   });
 
+  test("keeps a later grant expiry armed after overdue recovery ends", async () => {
+    useCreditClock();
+    const api = creditApi();
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    const secondAtMs = NOW + 120_000;
+    account.grants = [
+      account.grants[0]!,
+      {
+        ...account.grants[1]!,
+        expireTime: timestampFromMs(secondAtMs),
+      },
+    ];
+    await renderOverview(api);
+    expect(balanceReads(api)).toBe(1);
+
+    // The first grant stays overdue through the expiry refresh and all five
+    // recovery reads, so the bounded recovery budget is spent before the
+    // second deadline.
+    await advance(60_000);
+    expect(balanceReads(api)).toBe(7);
+    expect(balanceNow()).toBe("32,500 credits");
+    expect(grantRows()).toHaveLength(2);
+
+    // The later grant still reaches its own expiry and refreshes the page.
+    account.balance = 0n;
+    account.grants = [];
+    const untilSecond = secondAtMs - Date.now();
+    expect(untilSecond).toBeGreaterThan(0);
+    await advance(untilSecond);
+    await advance(SETTLE_MS);
+    expect(balanceReads(api)).toBe(8);
+    expect(balanceNow()).toBe("0 credits");
+    expect(screen.queryByRole("list", { name: "Credit grants" })).toBeNull();
+  });
+
   test.each(["document", "window"] as const)(
     "refreshes an expired balance after a skipped clock jump on the %s visibility event",
     async (target) => {

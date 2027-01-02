@@ -839,11 +839,8 @@ function CreditGrants() {
 
     function advanceAfterRefresh() {
       if (cancelled) return;
-      if (hasOverdueExpiry()) {
-        scheduleOverdue();
-      } else {
-        armNextExpiry();
-      }
+      armNextExpiry();
+      if (hasOverdueExpiry()) scheduleOverdue();
     }
 
     const refreshAtExpiry = () =>
