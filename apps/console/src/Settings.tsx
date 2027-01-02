@@ -208,12 +208,14 @@ function QueuedChangeBanner({ onCancel }: { onCancel: () => void }) {
 
 function InvitationLink({
   invitation,
+  focusRequest,
   isRevoking,
   isRevocationPending,
   revokeDisabled,
   onRevoke,
 }: {
   invitation: OrganizationInvitation;
+  focusRequest: { invitationId: string } | null;
   isRevoking: boolean;
   isRevocationPending: () => boolean;
   revokeDisabled: boolean;
@@ -233,6 +235,11 @@ function InvitationLink({
   const now = useExpiryClock(expiryFloor === null ? [] : [expiryFloor]);
   const expired = expiryFloor !== null && expiryFloor <= now;
   const expiry = formatDateTime(invitation.expireTime, lang);
+
+  useEffect(() => {
+    if (!focusRequest) return;
+    link.current?.focus();
+  }, [focusRequest]);
 
   useEffect(() => {
     if (clipboardStatus !== ClipboardStatus.Copied) return;
@@ -373,6 +380,20 @@ function permissionControlFor(element: Element | null) {
     : null;
 }
 
+function revealPermissionControl(combobox: HTMLElement, region: HTMLElement) {
+  const view = region.getBoundingClientRect();
+  const item = combobox.getBoundingClientRect();
+  // Reveal the whole control in the horizontal matrix scroller without
+  // changing the page's vertical anchor. The browser scrolls a focused control
+  // into view only when it is fully outside the scroller, so a partially
+  // clipped control remains cut off during keyboard navigation.
+  const horizontalDelta = Math.min(
+    item.left - view.left,
+    Math.max(0, item.right - view.right),
+  );
+  if (horizontalDelta !== 0) region.scrollLeft += horizontalDelta;
+}
+
 export function Settings({
   api,
   org,
@@ -393,6 +414,8 @@ export function Settings({
     const productPath = wrapper.dataset.permissionProduct;
     const combobox = wrapper.querySelector<HTMLElement>('[role="combobox"]');
     if (!memberId || !productPath || !combobox) return;
+    const region = combobox.closest<HTMLElement>(".console-permissions-region");
+    if (region) revealPermissionControl(combobox, region);
     permissionControlFocus.current = {
       memberId,
       productPath,
@@ -448,15 +471,9 @@ export function Settings({
         ".console-permissions-region",
       );
       if (region) {
-        const view = region.getBoundingClientRect();
-        const item = combobox.getBoundingClientRect();
         // Reveal the restored selector in the horizontal matrix scroller
         // without changing the page's vertical anchor.
-        const horizontalDelta = Math.min(
-          item.left - view.left,
-          Math.max(0, item.right - view.right),
-        );
-        if (horizontalDelta !== 0) region.scrollLeft += horizontalDelta;
+        revealPermissionControl(combobox, region);
       }
       const delta = combobox.getBoundingClientRect().top - target.viewportTop;
       if (delta !== 0) window.scrollBy(0, delta);
@@ -508,6 +525,12 @@ export function Settings({
   const [inviteFieldKey, setInviteFieldKey] = useState(0);
   const [inviteEmailFailure, setInviteEmailFailure] =
     useState<InviteEmailFailure | null>(null);
+  // The invitation that a successful submit added. It identifies the link to
+  // focus and the address to announce when the result appears.
+  const [newInvitation, setNewInvitation] = useState<{
+    invitationId: string;
+    email: string;
+  } | null>(null);
   // The edited name and the directory name the edit started from. A draft
   // that restores the name it started from is not a pending rename, so the
   // field follows a later directory rename and Save cannot revert it.
@@ -1437,6 +1460,7 @@ export function Settings({
               ) {
                 setInviteEmailFailure(null);
               }
+              setNewInvitation(null);
               change.mutate({
                 kind: SettingsChangeKind.Invite,
                 run: async () => {
@@ -1479,6 +1503,10 @@ export function Settings({
                   );
                   setInviteEmail("");
                   setInviteFieldKey((key) => key + 1);
+                  setNewInvitation({
+                    invitationId: res.invitationId,
+                    email: emailKey,
+                  });
                 },
               });
             }}
@@ -1530,6 +1558,12 @@ export function Settings({
             </Button>
           </form>
 
+          <p role="status" className="visually-hidden">
+            {newInvitation
+              ? t("inviteLinkReady", { email: newInvitation.email })
+              : ""}
+          </p>
+
           {invitations.isPending ? <p role="status">{t("loading")}</p> : null}
           {invitations.isError ? (
             <Banner
@@ -1552,6 +1586,11 @@ export function Settings({
               <InvitationLink
                 key={invitation.invitationId}
                 invitation={invitation}
+                focusRequest={
+                  newInvitation?.invitationId === invitation.invitationId
+                    ? newInvitation
+                    : null
+                }
                 isRevoking={revokingInvitationIds.includes(
                   invitation.invitationId,
                 )}
