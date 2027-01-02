@@ -627,6 +627,75 @@ test.each([
   },
 );
 
+test("a stored limit that Guided cannot display opens Advanced JSON", async () => {
+  const stored = record({
+    Limits: { ...(record().Limits as Values), RPM: "not-a-number" },
+  });
+  const form = await openForm({ workspace: stored });
+  expect(form.alert()).toBe(
+    "The value of RPM cannot be displayed in Guided mode.",
+  );
+  expect(
+    form.dialog
+      .getByRole("button", { name: "Advanced JSON" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(form.field("Limits (JSON)").value).toBe(
+    JSON.stringify(stored.Limits, null, 2),
+  );
+  expect(form.dialog.queryByLabelText("Requests / min (RPM)")).toBeNull();
+
+  form.mode("Guided");
+  expect(form.alert()).toBe(
+    "The value of RPM cannot be displayed in Guided mode.",
+  );
+  expect(
+    form.dialog
+      .getByRole("button", { name: "Guided" })
+      .getAttribute("aria-pressed"),
+  ).toBe("false");
+  expect(form.sent).toEqual([]);
+
+  form.type(
+    "Limits (JSON)",
+    JSON.stringify({ ...(stored.Limits as Values), RPM: 300 }),
+  );
+  form.mode("Guided");
+  expect(form.alert()).toBeUndefined();
+  expect(form.field("Requests / min (RPM)").value).toBe("300");
+});
+
+test("invalid typed limits and lists typed in JSON name each field", async () => {
+  const stored = record();
+  const form = await openForm({ workspace: stored });
+  form.mode("Advanced JSON");
+  const limits = { ...(stored.Limits as Values), RPM: "not-a-number" };
+  const access = { ...(stored.Access as Values), Providers: "other" };
+  form.type("Limits (JSON)", JSON.stringify(limits));
+  form.type("Access rules (JSON)", JSON.stringify(access));
+  form.mode("Guided");
+  expect(form.alert()).toBe(
+    "The value of RPM cannot be displayed in Guided mode.",
+  );
+  expect(
+    form.dialog
+      .getByRole("button", { name: "Advanced JSON" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(form.field("Limits (JSON)").value).toBe(JSON.stringify(limits));
+  expect(form.field("Access rules (JSON)").value).toBe(JSON.stringify(access));
+  expect(form.dialog.queryByLabelText("Requests / min (RPM)")).toBeNull();
+  expect(form.reads).toEqual(["", ""]);
+
+  form.type("Limits (JSON)", JSON.stringify({ ...limits, RPM: 300 }));
+  form.mode("Guided");
+  expect(form.alert()).toBe(
+    "The Allowed providers list cannot be displayed in Guided mode. Use Advanced JSON to edit it.",
+  );
+  expect(form.field("Access rules (JSON)").value).toBe(JSON.stringify(access));
+  expect(form.sent).toEqual([]);
+});
+
 test("invalid JSON names its field in the selected language", async () => {
   const form = await openForm({ workspace: record() });
   const confirm = () => {

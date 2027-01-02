@@ -119,7 +119,7 @@ When a route targets an account pool, hide earlier validation feedback and its r
 
 An incomplete or fractional guided numeric limit keeps Guided open with a localized whole-number error and removes nothing; only an intentionally empty guided input removes its limit.
 
-A limit value in Limits JSON that a guided number field cannot show keeps the Advanced JSON editor open with the typed JSON intact and a localized error that names the field.
+A limit value in Limits JSON that a guided number field cannot show, whether typed in Advanced JSON or loaded from the stored policy, keeps the form in Advanced JSON with the JSON intact and a localized error that names the field. Guided opens only when every guided limit can be shown, and a replacement never sends an invalid hidden value.
 
 A model or provider list entry that cannot appear as one guided comma-separated entry, such as a provider name with a comma, keeps the form in Advanced JSON with a localized error that names the list. Guided opens only when every entry can be shown, and a submission keeps the stored entry intact.
 
