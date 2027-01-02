@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
-import { useMutation, useTransport } from "@connectrpc/connect-query";
-import { useQueryClient } from "@tanstack/react-query";
+import {
+  createConnectQueryKey,
+  useMutation,
+  useTransport,
+} from "@connectrpc/connect-query";
+import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { NumberInput, type NumberInputDraft } from "delino-ui/number-input";
@@ -204,7 +208,25 @@ export function ProfilesPage() {
   const admin = can(role, Permission.ManageRunnerProfiles);
   const list = useRunnerProfiles(organizationId);
   const transport = useTransport();
+  // Only the ID is kept: the confirmation names the profile as the current list
+  // has it, not as it was when the dialog opened.
+  const [deletingId, setDeletingId] = useState<string>();
+  // The mutation cache survives a closed dialog and navigation, so a reopened
+  // confirmation of the same profile stays locked while its request runs.
+  const deleteInput =
+    deletingId === undefined
+      ? undefined
+      : { organizationId, runnerProfileId: deletingId };
+  const deleteMutationKey = createConnectQueryKey({
+    schema: RunnerProfileService.method.deleteRunnerProfile,
+    input: deleteInput,
+    transport,
+    cardinality: "finite",
+  });
+  const deleteFilter = { mutationKey: deleteMutationKey, exact: true };
+  const deletePending = useIsMutating(deleteFilter) > 0;
   const remove = useMutation(RunnerProfileService.method.deleteRunnerProfile, {
+    mutationKey: deleteMutationKey,
     transport,
     onMutate: () => transport,
     onSuccess: async (
@@ -234,9 +256,6 @@ export function ProfilesPage() {
     },
   });
   const [editing, setEditing] = useState<RunnerProfile | "new">();
-  // Only the ID is kept: the confirmation names the profile as the current list
-  // has it, not as it was when the dialog opened.
-  const [deletingId, setDeletingId] = useState<string>();
   // A failed clipboard write asks the user to copy the identifier from the
   // page, so show the full value on the card of the last failed copy.
   const [copyFailedId, setCopyFailedId] = useState<string>();
@@ -554,14 +573,16 @@ export function ProfilesPage() {
         }
         description={t("profiles.deleteDialog.description")}
         confirmLabel={t("profiles.deleteDialog.confirm")}
-        pendingKey={deleteTarget?.runnerProfileId}
+        confirmDisabled={deletePending}
         onConfirm={async () => {
-          if (deleteTarget === undefined || !currentProfile(deleteTarget))
+          if (
+            deleteInput === undefined ||
+            deleteTarget === undefined ||
+            queryClient.isMutating(deleteFilter) > 0 ||
+            !currentProfile(deleteTarget)
+          )
             return;
-          await remove.mutateAsync({
-            organizationId,
-            runnerProfileId: deleteTarget.runnerProfileId,
-          });
+          await remove.mutateAsync(deleteInput);
         }}
       />
     </>

@@ -194,6 +194,48 @@ describe("integrations", () => {
     expect(calls).toHaveLength(1);
   });
 
+  test("keeps the unlink confirmation disabled after Audit and Back while the request is pending", async () => {
+    const { transport, calls } = gatedTransport(
+      GitHubService.method.unlinkGitHubInstallation.name,
+      createMockTransport(),
+    );
+    renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, { transport });
+    const open = async () => {
+      const installation = (
+        await screen.findByText("acme-robotics · Active")
+      ).closest("li")!;
+      await click(within(installation).getByRole("button", { name: "Unlink" }));
+      return screen.findByRole("alertdialog", {
+        name: "Unlink acme-robotics?",
+      });
+    };
+    const dialog = await open();
+    await click(within(dialog).getByRole("button", { name: "Unlink" }));
+    expect(calls).toHaveLength(1);
+
+    await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await click(screen.getByRole("link", { name: /Audit/ }));
+    await screen.findByRole("table", { name: "Audit events" });
+    await act(async () => window.history.back());
+
+    const reopened = await open();
+    const confirm = within(reopened).getByRole<HTMLButtonElement>("button", {
+      name: "Unlink",
+    });
+    expect(confirm.disabled).toBe(true);
+    await click(confirm);
+    expect(calls).toHaveLength(1);
+
+    await act(async () =>
+      calls[0].settle(new ConnectError("Unavailable", Code.Unavailable)),
+    );
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    await click(confirm);
+    expect(calls).toHaveLength(2);
+    await act(async () => calls[1].settle());
+  });
+
   test("keeps a confirmed GitHub unlink when the list refresh fails", async () => {
     const mock = createMockTransport();
     const unlinks: UnlinkGitHubInstallationRequest[] = [];

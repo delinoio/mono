@@ -217,6 +217,42 @@ describe("runner profile deletion confirmation", () => {
     expect(calls).toHaveLength(1);
   });
 
+  test("keeps the delete confirmation disabled after Audit and Back while deletion is pending", async () => {
+    const { transport, calls } = gatedTransport("DeleteRunnerProfile");
+    renderProfiles(transport);
+    const open = async () => {
+      await click(
+        await screen.findByRole("button", { name: "Delete linux-build" }),
+      );
+      return screen.findByRole("alertdialog", { name: "Delete linux-build?" });
+    };
+    const dialog = await open();
+    await click(within(dialog).getByRole("button", { name: "Delete profile" }));
+    expect(calls).toHaveLength(1);
+
+    await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await click(screen.getByRole("link", { name: /Audit/ }));
+    await screen.findByRole("table", { name: "Audit events" });
+    await act(async () => window.history.back());
+
+    const reopened = await open();
+    const confirm = within(reopened).getByRole<HTMLButtonElement>("button", {
+      name: "Delete profile",
+    });
+    expect(confirm.disabled).toBe(true);
+    await click(confirm);
+    expect(calls).toHaveLength(1);
+
+    await act(async () =>
+      calls[0].settle(new ConnectError("Unavailable", Code.Unavailable)),
+    );
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    await click(confirm);
+    expect(calls).toHaveLength(2);
+    await act(async () => calls[1].settle());
+  });
+
   test("closes when the refreshed list no longer has the profile", async () => {
     const fixture = await openDeleteConfirmation();
     await fixture.otherTab.deleteRunnerProfile({

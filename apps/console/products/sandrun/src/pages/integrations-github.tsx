@@ -93,7 +93,23 @@ export function GitHubSection({
   const installUrl = useMutation(GitHubService.method.createGitHubInstallUrl, {
     mutationKey: connectMutationKey,
   });
+  const [unlinking, setUnlinking] = useState<GitHubInstallation>();
+  // The mutation cache survives a closed dialog and navigation, so a reopened
+  // confirmation of the same installation stays locked while its request runs.
+  const unlinkInput =
+    unlinking === undefined
+      ? undefined
+      : { organizationId, installationId: unlinking.installationId };
+  const unlinkMutationKey = createConnectQueryKey({
+    schema: GitHubService.method.unlinkGitHubInstallation,
+    input: unlinkInput,
+    transport,
+    cardinality: "finite",
+  });
+  const unlinkFilter = { mutationKey: unlinkMutationKey, exact: true };
+  const unlinkPending = useIsMutating(unlinkFilter) > 0;
   const unlink = useMutation(GitHubService.method.unlinkGitHubInstallation, {
+    mutationKey: unlinkMutationKey,
     onMutate: () => ({ transport, queryKey: listOptions.queryKey }),
     onSuccess: async (
       _response,
@@ -139,7 +155,6 @@ export function GitHubSection({
       ]);
     },
   });
-  const [unlinking, setUnlinking] = useState<GitHubInstallation>();
   const [grouping, setGrouping] = useState<{
     installation: GitHubInstallation;
     trigger: HTMLElement;
@@ -331,19 +346,17 @@ export function GitHubSection({
         }
         description={t("integrations.github.unlinkDialog.description")}
         confirmLabel={t("integrations.github.unlink")}
-        pendingKey={unlinking?.installationId}
+        confirmDisabled={unlinkPending}
         onConfirm={async () => {
           if (
             !admin ||
-            unlinking === undefined ||
-            currentInstallation(unlinking.installationId) === undefined
+            unlinkInput === undefined ||
+            queryClient.isMutating(unlinkFilter) > 0 ||
+            currentInstallation(unlinkInput.installationId) === undefined
           ) {
             return;
           }
-          await unlink.mutateAsync({
-            organizationId,
-            installationId: unlinking.installationId,
-          });
+          await unlink.mutateAsync(unlinkInput);
         }}
       />
     </section>
