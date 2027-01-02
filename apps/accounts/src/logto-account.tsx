@@ -23,7 +23,8 @@ export enum PasskeyKind {
 
 export interface LogtoPasskey {
   id: string;
-  name: string;
+  /** The user or provider name. Omitted when the record has no name. */
+  name?: string;
   kind: PasskeyKind;
   createdAt?: string;
   lastUsedAt?: string;
@@ -113,7 +114,8 @@ export interface LogtoSession {
 
 export interface LogtoAuthorizedApp {
   id: string;
-  name: string;
+  /** The provider name. Omitted when the grant has no application name. */
+  name?: string;
   scopes: string;
   authorizedAt?: string;
 }
@@ -417,6 +419,22 @@ export function sessionDeviceLabel(
   });
 }
 
+/** A passkey name in the selected language when the record has none. */
+export function passkeyDisplayName(
+  passkey: Pick<LogtoPasskey, "name">,
+  text: Text = englishText,
+): string {
+  return passkey.name || text.t("account.security.passkeys.fallbackName");
+}
+
+/** An authorized application name in the selected language when the grant has none. */
+export function authorizedAppDisplayName(
+  app: Pick<LogtoAuthorizedApp, "name">,
+  text: Text = englishText,
+): string {
+  return app.name || text.t("account.sessions.fallbackAppName");
+}
+
 function formatEpochTimestamp(value: number | undefined): string | undefined {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
     return undefined;
@@ -584,7 +602,7 @@ export function createLogtoAccountClient(
         .filter((item) => item.type === "WebAuthn")
         .map((item) => ({
           id: item.id,
-          name: item.name || item.agent || "Passkey",
+          name: item.name || item.agent || undefined,
           kind: classifyPasskeyKind(item.agent, item.name),
           createdAt: item.createdAt,
           lastUsedAt: item.lastUsedAt,
@@ -680,7 +698,7 @@ export function createLogtoAccountClient(
               item.clientName ||
               item.payload?.clientName ||
               item.payload?.clientId ||
-              "Authorized app",
+              undefined,
             scopes,
             authorizedAt,
           };

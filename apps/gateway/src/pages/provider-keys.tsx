@@ -407,6 +407,7 @@ export function ProviderKeysPage({
                               {t("providerKeys.until", {
                                 cooldownUntil: formatDateTime(
                                   asRecord(safe.Block).Until,
+                                  { second: "2-digit" },
                                 ),
                               })}
                             </span>

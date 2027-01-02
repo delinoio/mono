@@ -87,6 +87,9 @@ impl State {
 impl Connections {
     /// Starts `byoa` for a webview. `emit` gets the events in their order.
     ///
+    /// A close never waits for an in-flight call to `emit`. A webview may
+    /// need the closing thread to finish that call.
+    ///
     /// The connection belongs to the webview from the start of this call, also
     /// while `policy` runs. When the webview ends in this time, the call
     /// returns [`CloseReason::Closed`], or the new process stops at once.
@@ -157,15 +160,16 @@ impl Connections {
         connection.lines.send(line).map_err(|_| NotConnected)
     }
 
-    /// Closes stdin. `byoa` then stops its runs and exits, and the `Closed`
-    /// event follows.
+    /// Stops passing lines and closes stdin. `byoa` then stops its runs and
+    /// exits, and the `Closed` event follows.
     pub fn close(&self, webview: &str, id: u32) {
         let mut open = self.0.open();
-        if open
+        if let Some(connection) = open
             .get(&id)
-            .is_some_and(|connection| connection.owner.webview == webview)
+            .filter(|connection| connection.owner.webview == webview)
         {
-            close(open.remove(&id));
+            connection.closing.store(true, Ordering::Release);
+            open.remove(&id);
         }
     }
 
@@ -186,21 +190,16 @@ impl Connections {
     }
 
     fn close_where(&self, matches: impl Fn(&Connection) -> bool) {
-        let ended: Vec<_> = self
-            .0
-            .open()
-            .extract_if(|_, connection| matches(connection))
-            .collect();
-        for (_, connection) in ended {
-            close(Some(connection));
-        }
-    }
-}
-
-fn close(connection: Option<Connection>) {
-    if let Some(connection) = connection {
-        // The writer thread closes stdin when the sender is dropped.
-        connection.closing.store(true, Ordering::Release);
+        // A line callback may be waiting for this same thread to run the
+        // webview event loop. Mark the connection before dropping its stdin
+        // sender, but never wait here for a callback already in progress.
+        self.0.open().retain(|_, connection| {
+            if matches(connection) {
+                connection.closing.store(true, Ordering::Release);
+                return false;
+            }
+            true
+        });
     }
 }
 
@@ -291,8 +290,8 @@ fn supervise(
     let code = loop {
         match lines.recv_timeout(POLL_INTERVAL) {
             Ok(line) => {
-                pass(line);
                 if !closing.load(Ordering::Acquire) {
+                    pass(line);
                     continue;
                 }
             }
@@ -322,7 +321,9 @@ fn supervise(
     };
     let end = Instant::now() + DRAIN_TIMEOUT;
     while let Ok(line) = lines.recv_timeout(end.saturating_duration_since(Instant::now())) {
-        pass(line);
+        if !closing.load(Ordering::Acquire) {
+            pass(line);
+        }
     }
     code
 }
