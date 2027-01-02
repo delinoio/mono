@@ -90,6 +90,8 @@ const nameByteLimit = 200;
 // The SandFlow worker builds a program only from a module whose first
 // statement is an async default export. This mirrors ENTRY in
 // servers/sandflow-api/worker/src/replay.rs: keep both in step.
+// Rust's \s uses Unicode White_Space and its \b after "async" excludes
+// every Unicode word character. JavaScript's \s and \b differ on both.
 // The worker uses Rust's linear-time regex engine, but JavaScript backtracks.
 // A nested `\s+` inside the repeated group, or a block comment that can grow to
 // a later `*/`, makes a failed match take exponential time. So the pattern
@@ -99,7 +101,7 @@ const nameByteLimit = 200;
 // after a block comment now ends the prefix, where the worker could extend the
 // comment to it; such a source is not valid TypeScript.
 const typescriptEntry =
-  /^(?:\s|\/\/[^\n]*\n|(?=(\/\*[\s\S]*?\*\/))\1)*export\s+default\s+async\b/;
+  /^(?:\p{White_Space}|\/\/[^\n]*\n|(?=(\/\*[\s\S]*?\*\/))\1)*export\p{White_Space}+default\p{White_Space}+async(?![\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control}])/u;
 // SaveWorkflow stores nothing when it fails with one of these codes. Any other
 // failure, such as a lost response, can follow a stored workflow.
 const storedNothing: ReadonlySet<Code> = new Set([
