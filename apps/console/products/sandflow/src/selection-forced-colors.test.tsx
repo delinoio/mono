@@ -107,8 +107,10 @@ function ruleDeclarations(source: string, selector: string): string {
   throw new Error(`missing rule for ${selector}`);
 }
 
+const SELECTED_RUN =
+  '.sandflow-root button:not(.dui-button):not(.sandflow-workflow-btn)[aria-current="true"]';
 const SELECTED_CONTROLS = [
-  '.sandflow-root button:not(.dui-button):not(.sandflow-workflow-btn)[aria-current="true"]',
+  SELECTED_RUN,
   '.sandflow-root button:not(.dui-button):not(.sandflow-workflow-btn)[aria-pressed="true"]',
 ];
 
@@ -125,6 +127,13 @@ test("keeps the active view and selected run visible in forced colors", () => {
       "outline-color: CanvasText;",
     );
   }
+  const timestamp = ruleDeclarations(forced, `${SELECTED_RUN} small`);
+  expect(timestamp, "selected run timestamp").toContain(
+    "color: HighlightText;",
+  );
+  const badge = ruleDeclarations(forced, `${SELECTED_RUN} .state`);
+  expect(badge, "selected run status badge").toContain("background: Canvas;");
+  expect(badge, "selected run status badge").toContain("color: CanvasText;");
   // Light and dark colors keep the ordinary active cue.
   expect(css).toContain("background: var(--dui-color-accent-subtle);");
   expect(css).toContain("color: var(--dui-color-accent-text);");
@@ -208,6 +217,10 @@ test.each(["wide", "compact"])(
             ".history aside.choices button[title]",
           ),
         );
+    if (!compact) {
+      expect(historyRows[0]!.querySelector("small")).not.toBeNull();
+      expect(historyRows[0]!.querySelector(".state")).not.toBeNull();
+    }
     const picker = compact
       ? (screen.getByLabelText(messages.runs) as HTMLSelectElement)
       : undefined;
