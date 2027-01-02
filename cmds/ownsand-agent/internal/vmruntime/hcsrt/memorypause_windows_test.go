@@ -75,6 +75,7 @@ func newMemoryPauseFixture(t *testing.T) *memoryPauseFixture {
 	})
 	f.spec.Resources = &ownsandv1.Resources{VcpuCount: 2, MemoryMib: 511, DiskGib: 1}
 	f.spec.NetworkMode = ownsandv1.NetworkMode_NETWORK_MODE_NONE
+	f.r.diskControlFn = func(context.Context, *vm, diskCommand) error { return nil }
 	f.r.flushGuestFn = func(context.Context, *vm) error { f.step("flush"); return nil }
 	f.r.waitGuestFn = func(context.Context, *vm, time.Duration) error { f.step("guest"); return nil }
 	f.r.setGuestClockFn = func(context.Context, *vm) { f.step("clock") }
@@ -362,12 +363,19 @@ func TestRestoreFromMemoryState(t *testing.T) { //nolint:paralleltest // Not par
 				f.requireComplete(false)
 				return nil
 			}
+			f.r.diskControlFn = func(_ context.Context, v *vm, op diskCommand) error {
+				if op != thawDisk || v.freeze.Generation != 1 {
+					t.Fatalf("restore disk control=%v generation=%d", op, v.freeze.Generation)
+				}
+				f.step("thaw")
+				return nil
+			}
 			v, err := f.r.restoreFromMemoryState(t.Context(), f.spec, f.stateDir, f.ops)
 			if err != nil {
 				t.Fatal(err)
 			}
 			want := append([]string{"grant vhd", "grant vmrs", "create", "start"}, tc.extra...)
-			f.requireSteps(append(want, "guest", "clock")...)
+			f.requireSteps(append(want, "thaw", "guest", "clock")...)
 			rs := f.docs[0].VirtualMachine.RestoreState
 			if len(f.docs) != 1 || rs == nil || rs.SaveStateFilePath != filepath.Join(f.stateDir, s.StateFile) {
 				t.Fatalf("documents = %+v", f.docs)
@@ -380,7 +388,13 @@ func TestRestoreFromMemoryState(t *testing.T) { //nolint:paralleltest // Not par
 			}
 			f.requireTracked(true)
 			f.requireDisk()
-			// The restored VM can pause again.
+			// The restored VM can pause again with a new generation.
+			f.r.diskControlFn = func(_ context.Context, v *vm, op diskCommand) error {
+				if op != freezeDisk || v.freeze.Generation != 2 {
+					t.Fatalf("next pause disk control=%v generation=%d", op, v.freeze.Generation)
+				}
+				return nil
+			}
 			if _, err := f.pause(v); err != nil {
 				t.Fatalf("pause of the restored VM = %v", err)
 			}
@@ -580,6 +594,21 @@ func TestSnapshotFromSavedState(t *testing.T) { //nolint:paralleltest // Not par
 			f.requireComplete(true)
 		})
 	}
+	t.Run("legacy state without receipt", func(t *testing.T) {
+		f := newMemoryPauseFixture(t)
+		f.paused()
+		state, _, err := readSavedState(f.stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(f.stateDir, state.StateFile+".freeze")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.r.SnapshotFromSavedState(t.Context(), f.spec, f.stateDir, t.TempDir()); !errors.Is(err, vmruntime.ErrSnapshotBoundary) {
+			t.Fatalf("legacy capture=%v", err)
+		}
+		f.requireComplete(true)
+	})
 	t.Run("partial state", func(t *testing.T) {
 		f := newMemoryPauseFixture(t)
 		dst := filepath.Join(t.TempDir(), "snapshot")

@@ -132,6 +132,9 @@ func (r *Runtime) pauseToMemoryState(ctx context.Context, m vmruntime.VM, stateD
 		err = sys.save(path, savedStateTimeout(v.memoryMiB))
 	}
 	if err == nil {
+		err = v.freeze.save(stateDir, state)
+	}
+	if err == nil {
 		err = reserveSavedState(stateDir, state)
 	}
 	if err != nil {
@@ -293,6 +296,9 @@ func (r *Runtime) restoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 		return nil, err
 	}
 	v := newVM(spec)
+	if v.freeze, err = savedDiskFreeze(stateDir, saved); err != nil {
+		return nil, err
+	}
 	if v.gatewayMAC, err = saved.gatewayMAC(); err != nil {
 		return nil, err
 	}
@@ -340,7 +346,12 @@ func (r *Runtime) restoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 			startAllowed = true
 			return nil
 		},
-		started: func(sys *system) error { return r.continueRestored(ctx, v, sys, ops) },
+		started: func(sys *system) error {
+			if err := r.continueRestored(ctx, v, sys, ops); err != nil {
+				return err
+			}
+			return r.thawRestored(ctx, v)
+		},
 	}, func() error {
 		if stopErr = r.stopVM(v); stopErr != nil {
 			r.logger.Error("failed restore keeps the VM registration because the stop is not confirmed", "sandbox_id", v.id, "error", stopErr)
@@ -401,19 +412,23 @@ func (r *Runtime) stoppedSavedState(spec vmruntime.Spec, stateDir string) (saved
 }
 
 // SnapshotFromSavedState implements vmruntime.MemoryStatePauser. Like every
-// Hyper-V snapshot it holds the disk only. The pause flushed the guest before
-// it saved the state, and no VM runs, so the disk is copied as it is.
+// Hyper-V snapshot it holds the disk only. The stopped VM must have a confirmed freeze.
 func (r *Runtime) SnapshotFromSavedState(ctx context.Context, spec vmruntime.Spec, stateDir, dstDir string) (vmruntime.SnapshotInfo, error) {
 	ctx, release, err := r.creates.Admit(ctx, spec.SandboxID, errRuntimeClosed)
 	if err != nil {
 		return vmruntime.SnapshotInfo{}, err
 	}
 	defer release()
-	if _, _, err := r.stoppedSavedState(spec, stateDir); err != nil {
+	saved, _, err := r.stoppedSavedState(spec, stateDir)
+	if err != nil {
 		return vmruntime.SnapshotInfo{}, err
 	}
 	if err := os.MkdirAll(dstDir, 0o700); err != nil {
 		return vmruntime.SnapshotInfo{}, err
 	}
-	return r.captureDisk(ctx, newVM(spec), dstDir)
+	v := newVM(spec)
+	if v.freeze, err = savedDiskFreeze(stateDir, saved); err != nil {
+		return vmruntime.SnapshotInfo{}, err
+	}
+	return r.captureDisk(ctx, v, dstDir)
 }

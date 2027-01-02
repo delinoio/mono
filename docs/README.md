@@ -97,6 +97,7 @@
 - [Local device management](cmds-ownsand-local-management.md)
 - [Independent service installers](cmds-ownsand-packaging.md)
 - [Signed Linux images](cmds-ownsand-linux-image.md)
+- [Hyper-V disk snapshots](cmds-ownsand-hyperv-snapshots.md)
 - [Command-line interface foundation](cmds-ownsand-cli-foundation.md)
 - [Web console foundation](apps-ownsand-console-foundation.md)
 - [Connect RPC API contract](protos-ownsand-api-contract.md)

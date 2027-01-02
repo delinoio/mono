@@ -67,6 +67,8 @@ type Runtime struct {
 	// flushGuestFn replaces flushGuest in tests, so they need no guest. It is
 	// nil in production.
 	flushGuestFn func(ctx context.Context, v *vm) error
+	// diskControlFn replaces guest disk RPCs in tests.
+	diskControlFn func(context.Context, *vm, diskCommand) error
 	// waitGuestFn replaces the wait for the guest helper in tests, so they
 	// need no guest. It is nil in production.
 	waitGuestFn func(ctx context.Context, v *vm, timeout time.Duration) error
@@ -238,6 +240,7 @@ type vm struct {
 	net         *netstack.Network
 	netDone     chan struct{}
 	paused      bool
+	freeze      diskFreeze
 	// stateUncertain is set when a pause or resume returned
 	// vmruntime.ErrStateUncertain, so paused may not match the compute system.
 	// reconcileState clears it after it reads the live state. It is guarded by
