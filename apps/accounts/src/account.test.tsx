@@ -606,7 +606,14 @@ describe("account management pages", () => {
 
       fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
       fireEvent.click(await screen.findByRole("option", { name: "Deutsch" }));
-      await waitFor(() => expect(document.documentElement.lang).toBe("de"));
+      // Wait for the commit that installs the German catalog, not only the
+      // document language attribute, before the pending write settles.
+      await waitFor(() => {
+        expect(document.documentElement.lang).toBe("de");
+        expect(
+          screen.getByRole("button", { name: "Konto-ID kopieren" }),
+        ).toBeTruthy();
+      });
       expect(screen.queryByText("Konto-ID kopiert.")).toBeNull();
 
       const previousTitles = new Set(
