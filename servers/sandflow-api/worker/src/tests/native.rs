@@ -46,7 +46,7 @@ fn stream(method: &'static str, events: Vec<impl Message>) -> Reply {
 // Serve real Connect envelopes and record protobuf requests on a loopback
 // socket.
 fn fixture(replies: Vec<Reply>, crew: bool) -> (Service, thread::JoinHandle<Vec<Vec<u8>>>) {
-    let _ = sandflow_worker::rustls_provider::install_default();
+    let _ = rustls_provider::install_default();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}/", listener.local_addr().unwrap());
     let clients = Clients::from_env(Client::builder().no_proxy().build().unwrap(), |key| {

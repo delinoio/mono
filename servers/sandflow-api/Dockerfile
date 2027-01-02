@@ -9,6 +9,8 @@ FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c86
 COPY dist/sandflow-api /usr/local/bin/sandflow-api
 COPY dist/sandflow-worker /usr/local/bin/sandflow-worker
 COPY dist/LICENSES.txt dist/STANDARD-LIBRARY.html /usr/share/licenses/sandflow-api/rust/
+# Apache-2.0 terms and notice for the workspace Rustls provider.
+COPY dist/LICENSE-APACHE dist/NOTICE /usr/share/licenses/sandflow-api/rust/
 # FSL-1.1-ALv2 terms and copyright notice (servers/LICENSE).
 COPY LICENSE /usr/share/licenses/sandflow-api/LICENSE
 # BSD-3-Clause notice of the statically linked Go standard library and runtime.

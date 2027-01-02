@@ -7,7 +7,7 @@
 //! provider to avoid a second cryptography library, which the lockfile already
 //! contains. Construct the equivalent provider from rustls's public components
 //! so the workspace does not call the deprecated constructor. Remove this
-//! module when the workspace moves to `aws_lc_rs`.
+//! crate when the workspace moves to `aws_lc_rs`.
 
 use std::sync::Arc;
 

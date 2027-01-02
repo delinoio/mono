@@ -4,7 +4,6 @@
 mod decision;
 pub mod payload;
 pub mod replay;
-pub mod rustls_provider;
 mod state;
 use chrono::Duration;
 pub use state::*;
