@@ -283,7 +283,8 @@ export function browserLabel(userAgent: string): string {
       ? "Firefox"
       : // Opera and Samsung Internet are Chromium forks whose user agents also
         // contain "Chrome/", so they must be matched before the Chrome branch.
-        /OPR\//.test(userAgent)
+        // Opera on iOS uses the OPT marker and a Safari compatibility marker.
+        /OPR\/|OPT\//.test(userAgent)
         ? "Opera"
         : /SamsungBrowser\//.test(userAgent)
           ? "Samsung Internet"

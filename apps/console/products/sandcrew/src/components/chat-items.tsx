@@ -380,6 +380,9 @@ function optionKind(kind: PermissionOptionKind): ByoaOptionKind {
   }
 }
 
+// A rendered label collapses whitespace runs.
+const renderedText = (text: string) => text.replace(/\s+/g, " ").trim();
+
 function permissionOptionLabel(
   option: Pick<PermissionOption, "kind" | "name">,
   t: ReturnType<typeof useI18n>["t"],
@@ -399,6 +402,64 @@ function permissionOptionLabel(
   }
 }
 
+/** The scope of a permission choice, or undefined for an unknown kind. */
+function permissionOptionScope(
+  option: Pick<PermissionOption, "kind">,
+  t: ReturnType<typeof useI18n>["t"],
+): string | undefined {
+  switch (option.kind) {
+    case PermissionOptionKind.ALLOW_ONCE:
+    case PermissionOptionKind.REJECT_ONCE:
+      return t("chat.permission.scope.once");
+    case PermissionOptionKind.ALLOW_ALWAYS:
+    case PermissionOptionKind.REJECT_ALWAYS:
+      return t("chat.permission.scope.always");
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The visible and accessible labels of the permission choices, by option ID.
+ * When choices share a rendered label, each one adds the scope of its kind in
+ * parentheses, and its option ID when the scope does not separate them, until
+ * no two labels match. A choice with a unique label keeps it. The option value
+ * stays the option ID.
+ */
+function permissionOptionLabels(
+  options: readonly PermissionOption[],
+  t: ReturnType<typeof useI18n>["t"],
+): Map<string, string> {
+  let labels = options.map((option) =>
+    renderedText(permissionOptionLabel(option, t)),
+  );
+  const scopes = options.map((option) => permissionOptionScope(option, t));
+  for (let round = 0; round <= options.length; round += 1) {
+    const counts = new Map<string, number>();
+    for (const label of labels) {
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    const shared = new Set<string>();
+    for (const [label, count] of counts) {
+      if (count > 1) shared.add(label);
+    }
+    if (shared.size === 0) break;
+    labels = labels.map((label, index) => {
+      if (!shared.has(label)) return label;
+      const option = options[index]!;
+      const detail =
+        round === 0 && scopes[index] !== undefined && scopes[index] !== ""
+          ? scopes[index]!
+          : renderedText(option.optionId) ||
+            t("chat.permission.option.unknown");
+      return `${label} (${detail})`;
+    });
+  }
+  return new Map(
+    options.map((option, index) => [option.optionId, labels[index]!]),
+  );
+}
+
 function PermissionView({
   item,
   actions,
@@ -409,6 +470,11 @@ function PermissionView({
   const { t } = useI18n();
   const { answer, acceptedOption, pendingOption, ended } = actions;
   const accepted = acceptedOption?.(item.permissionRequestId);
+  const options = answerableOptions(item.options);
+  const optionLabels = permissionOptionLabels(options, t);
+  const optionLabel = (option: PermissionOption) =>
+    optionLabels.get(option.optionId) ??
+    renderedText(permissionOptionLabel(option, t));
   const subject =
     item.toolTitle.trim() !== ""
       ? item.toolTitle
@@ -436,9 +502,7 @@ function PermissionView({
             />
           ) : null}{" "}
           {t("chat.permission.answer", {
-            option: option
-              ? permissionOptionLabel(option, t)
-              : response.optionId,
+            option: option ? optionLabel(option) : response.optionId,
           })}
         </p>
       );
@@ -473,7 +537,7 @@ function PermissionView({
                 const option = item.options.find(
                   (o) => o.optionId === accepted,
                 );
-                return option ? permissionOptionLabel(option, t) : accepted;
+                return option ? optionLabel(option) : accepted;
               })(),
             })}
           </p>
@@ -484,9 +548,9 @@ function PermissionView({
         ) : (
           <Run.PermissionOptions
             className="chat-permission-options"
-            options={answerableOptions(item.options).map((option) => ({
+            options={options.map((option) => ({
               id: option.optionId,
-              label: permissionOptionLabel(option, t),
+              label: optionLabel(option),
               kind: optionKind(option.kind),
             }))}
             onAnswer={(id) => answer(item.permissionRequestId, id)}

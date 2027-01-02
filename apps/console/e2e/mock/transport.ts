@@ -41,7 +41,8 @@ const shared = { acme: MOCK_IDS.acme, northwind: MOCK_IDS.northwind };
 function directory() {
   Object.assign(sandrunIds, shared);
   Object.assign(sandcrewIds, { ...shared, globex: sandrunIds.globex });
-  const userId = "mock-user-owner";
+  const userId =
+    sessionStorage.getItem("console.viewerUserId") ?? "mock-user-owner";
   const membership = {
     membershipId: "owner",
     userId,

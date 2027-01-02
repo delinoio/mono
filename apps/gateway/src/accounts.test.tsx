@@ -1081,6 +1081,94 @@ test("Reconnect recognizes a service base URL with a /v1 suffix", async () => {
   );
 });
 
+test("Reconnect keeps a subscription flow when the catalog fails and recovers", async () => {
+  const { results } = openAccounts({
+    "provider.list": [
+      { Name: "kimi-code", BaseURL: "https://api.kimi.ai/coding" },
+    ],
+    "catalog.search": presets,
+    "account.usage": {
+      Accounts: [
+        account("red", {
+          Providers: ["kimi-code"],
+          Pools: [],
+          Status: "reconnect_needed",
+        }),
+      ],
+      Pools: [],
+    },
+  });
+  const reconnect = () => button("Reconnect red");
+  fireEvent.click(await screen.findByRole("button", { name: "Reconnect red" }));
+  screen.getByRole("heading", { name: "Reconnect red" });
+  fireEvent.click(button("Cancel"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  results["catalog.search"] = Response.json(
+    { code: "unavailable", requestId: "catalog-reply" },
+    { status: 503 },
+  );
+  fireEvent.click(button("Refresh"));
+  await screen.findByText(/Request ID catalog-reply/);
+  fireEvent.click(reconnect());
+  screen.getByRole("heading", { name: "Reconnect red" });
+  expect(
+    screen.queryByRole("heading", { name: "Save provider key" }),
+  ).toBeNull();
+  fireEvent.click(button("Cancel"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  results["catalog.search"] = presets;
+  fireEvent.click(button("Refresh"));
+  await waitFor(() =>
+    expect(screen.queryByText(/Request ID catalog-reply/)).toBeNull(),
+  );
+  fireEvent.click(reconnect());
+  screen.getByRole("heading", { name: "Reconnect red" });
+  expect(
+    screen.queryByRole("heading", { name: "Save provider key" }),
+  ).toBeNull();
+});
+
+test("Reconnect asks for a catalog retry before choosing a form", async () => {
+  const { results } = openAccounts({
+    "provider.list": [
+      { Name: "kimi-code", BaseURL: "https://api.kimi.ai/coding" },
+    ],
+    "catalog.search": Response.json(
+      { code: "unavailable", requestId: "catalog-reply" },
+      { status: 503 },
+    ),
+    "account.usage": {
+      Accounts: [
+        account("red", {
+          Providers: ["kimi-code"],
+          Pools: [],
+          Status: "reconnect_needed",
+        }),
+      ],
+      Pools: [],
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Reconnect red" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    screen.queryByRole("heading", { name: "Save provider key" }),
+  ).toBeNull();
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Some details could not be loaded. Refresh to try again.",
+  );
+
+  results["catalog.search"] = presets;
+  fireEvent.click(button("Refresh"));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  fireEvent.click(button("Reconnect red"));
+  screen.getByRole("heading", { name: "Reconnect red" });
+  expect(
+    screen.queryByRole("heading", { name: "Save provider key" }),
+  ).toBeNull();
+});
+
 test("an account of an uncurated provider reconnects with a provider key", async () => {
   const { calls } = openAccounts({
     "credential.set": {},
