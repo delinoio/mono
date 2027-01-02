@@ -1009,19 +1009,37 @@ function userMessageText(item: ContentItem): string {
   return text;
 }
 
-/** Counts the turns that ended after a user message with this exact text. */
-function completedTurnCount(transcript: Transcript, message: string): number {
-  let count = 0;
+function itemSequence(key: string): bigint | undefined {
+  const match = /^e(\d+)$/.exec(key);
+  return match === null ? undefined : BigInt(match[1]!);
+}
+
+/**
+ * Whether a user message with this exact text that started after the sequence
+ * finished a turn. A turn that was already running at submission does not
+ * confirm the submitted operation.
+ */
+function submittedTurnCompleted(
+  transcript: Transcript,
+  message: string,
+  afterSequence: bigint,
+): boolean {
   let matching = false;
   for (const item of transcript.items) {
     if (item.kind === ChatItemKind.UserMessage) {
-      if (userMessageText(item) === message) matching = true;
+      const sequence = itemSequence(item.key);
+      if (
+        sequence !== undefined &&
+        sequence > afterSequence &&
+        userMessageText(item) === message
+      ) {
+        matching = true;
+      }
     } else if (item.kind === ChatItemKind.TurnEnded && matching) {
-      count += 1;
-      matching = false;
+      return true;
     }
   }
-  return count;
+  return false;
 }
 
 function Composer({
@@ -1102,21 +1120,21 @@ function Composer({
   // pending after its send fails, even when another message is sent next. A
   // retry of the same text reuses its ID, so the API deduplicates a message
   // whose response was lost; an interleaved send of another text must not
-  // make this retry start a duplicate. Once the transcript shows that text
-  // finishing a turn, an edited draft with the same text is a new operation,
-  // while an unchanged draft retry and a failed-message retry action still
-  // repeat the original ID. The entry also keeps the session snapshot of the
-  // first attempt: the API answers a retry with the stored first result,
-  // which a session update in between has superseded. The matching
-  // completed-turn count at creation keeps an earlier identical turn from
-  // confirming this attempt.
+  // make this retry start a duplicate. Once the transcript shows the
+  // submitted input's own turn finishing, an edited draft with the same text
+  // is a new operation, while an unchanged draft retry and a failed-message
+  // retry action still repeat the original ID. The entry also keeps the
+  // session snapshot of the first attempt: the API answers a retry with the
+  // stored first result, which a session update in between has superseded. It
+  // keeps the transcript sequence at submission so an earlier identical turn
+  // that ends later does not confirm this send.
   const unconfirmed = useRef(
     new Map<
       string,
       {
         clientMessageId: string;
         since: SessionSnapshot;
-        completedTurns: number;
+        submittedSequence: bigint;
         submittedRevision: number;
       }
     >(),
@@ -1146,17 +1164,18 @@ function Composer({
     if (!historyLoaded || send.isPending) return;
     setError(undefined);
     const submittedRevision = draftRevision.current;
-    const completedTurns = completedTurnCount(transcript, message);
     const previous = unconfirmed.current.get(message);
     const retyped = previous?.submittedRevision !== submittedRevision;
-    const attempt =
+    const completed =
       previous !== undefined &&
-      (!fromDraft || !retyped || completedTurns <= previous.completedTurns)
+      submittedTurnCompleted(transcript, message, previous.submittedSequence);
+    const attempt =
+      previous !== undefined && (!fromDraft || !retyped || !completed)
         ? previous
         : {
             clientMessageId: uuidV7(),
             since: snapshotSession(),
-            completedTurns,
+            submittedSequence: transcript.lastSequence,
             submittedRevision,
           };
     if (fromDraft && attempt === previous) {
