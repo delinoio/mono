@@ -661,14 +661,19 @@ func TestNewOrgRelayEgressQuotaConcurrentFlushConsistency(t *testing.T) {
 
 func TestNewOrgRelayEgressQuotaSharedAcrossConcurrentStreams(t *testing.T) {
 	t.Parallel()
+	// Cap at 2000 bytes with 1200-byte incompressible stdout chunks: one chunk
+	// plus both streams' control envelopes (Accepted, Started, Exited) and the
+	// losing stream's resource_exhausted end-of-stream envelope (~1650 bytes
+	// total) always fits regardless of write ordering, while two chunks
+	// (~2500+ bytes) cannot both fit.
 	quotas := api.DefaultNewOrgQuotas()
-	quotas.DailyRelayEgressBytes = 1000
+	quotas.DailyRelayEgressBytes = 2000
 	env := testenv.New(t, withNewOrgQuotas(quotas))
 	ctx := context.Background()
 	org, agent, sandboxID := runningSandbox(t, env)
 	key := env.Clients(org.APIKey)
 
-	chunk := incompressibleBytes(600)
+	chunk := incompressibleBytes(1200)
 	var acceptedCount atomic.Int32
 	bothAccepted := make(chan struct{})
 	var closeOnce sync.Once
@@ -731,7 +736,7 @@ func TestNewOrgRelayEgressQuotaSharedAcrossConcurrentStreams(t *testing.T) {
 
 	totalChunks := results[0].stdoutChunks + results[1].stdoutChunks
 	if totalChunks != 1 {
-		t.Fatalf("total stdout chunks across 2 concurrent streams = %d (results=%+v), want 1 so combined egress stays within 1000-byte cap", totalChunks, results)
+		t.Fatalf("total stdout chunks across 2 concurrent streams = %d (results=%+v), want 1 so combined egress stays within 2000-byte cap", totalChunks, results)
 	}
 	quotaErrs := 0
 	for i, r := range results {
