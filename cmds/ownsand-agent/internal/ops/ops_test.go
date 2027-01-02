@@ -1997,6 +1997,14 @@ func (e *env) requireGuestNotFound(req *ownsandv1.ReadFileRequest) {
 	}
 }
 
+func (e *env) requireRead(req *ownsandv1.ReadFileRequest) {
+	e.t.Helper()
+	out, frames, accepted := e.handle(req, nil)
+	if !accepted || out.Error != nil || !out.Finished {
+		e.t.Fatalf("expected a successful read: outcome %+v, frames %v, accepted %v", out, frames, accepted)
+	}
+}
+
 func (e *env) requireFileOpError(req proto.Message, code ownsandv1.ErrorCode, message string) {
 	e.t.Helper()
 	out, frames, accepted := e.handle(req, nil)
@@ -2022,20 +2030,23 @@ const (
 func TestFileOpHeldLimitEvictsOldestIdle(t *testing.T) {
 	t.Parallel()
 	e := newEnvWith(t, envOptions{maxHeldFileOps: 2})
-	path := filepath.Join(t.TempDir(), "missing")
+	path := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(path, []byte("content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	first, second := e.readReq(path), e.readReq(path)
-	e.requireGuestNotFound(first)
+	e.requireRead(first)
 	e.clk.Advance(time.Second)
-	e.requireGuestNotFound(second)
+	e.requireRead(second)
 	// Reuse the first record, so it was created first but used last. Evicting
 	// by creation order would then expire the first record, and only eviction
 	// by last use expires the second.
 	e.clk.Advance(time.Second)
-	e.requireGuestNotFound(first)
+	e.requireRead(first)
 	e.clk.Advance(time.Second)
-	e.requireGuestNotFound(e.readReq(path))
+	e.requireRead(e.readReq(path))
 	e.requireFileOpError(second, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, fileOpExpiredMessage)
-	e.requireGuestNotFound(first)
+	e.requireRead(first)
 }
 
 type holdFileReadSink struct {

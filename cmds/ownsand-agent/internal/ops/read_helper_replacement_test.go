@@ -66,6 +66,14 @@ func (l *cuttableListener) cut() {
 // abruptly: it can no longer update a read marker and its streams break.
 func startHelper(t *testing.T, stateDir string, now func() time.Time) (*guestclient.Client, func()) {
 	t.Helper()
+	_, client, stop := startHelperServer(t, stateDir, now)
+	return client, stop
+}
+
+// startHelperServer is startHelper with the server, so that a test can run a
+// guest sweep at its controllable clock.
+func startHelperServer(t *testing.T, stateDir string, now func() time.Time) (*guest.Server, *guestclient.Client, func()) {
+	t.Helper()
 	srv, err := guest.New(guest.Config{
 		Version: "test", StateDir: stateDir, Clock: guest.ClockModeIgnore, Now: now,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -93,7 +101,7 @@ func startHelper(t *testing.T, stateDir string, now func() time.Time) (*guestcli
 	})
 	t.Cleanup(stop)
 	addr := tcp.Addr().String()
-	return guestclient.New(func(ctx context.Context) (net.Conn, error) {
+	return srv, guestclient.New(func(ctx context.Context) (net.Conn, error) {
 		var d net.Dialer
 		return d.DialContext(ctx, "tcp", addr)
 	}), stop

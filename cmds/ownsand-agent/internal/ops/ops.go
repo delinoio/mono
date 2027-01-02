@@ -29,7 +29,10 @@ import (
 )
 
 // Retention of the file operation records on the agent: the guest helper
-// keeps a read snapshot or a write for 15 minutes after its last use.
+// keeps a read snapshot or a write for 15 minutes after its last use. A call
+// that the guest answers with not_found does not extend the record, so
+// failed retries cannot keep an expired ID alive past the helper's 30-minute
+// memory of expired IDs.
 const fileOpRetention = 15 * time.Minute
 
 const (
@@ -154,8 +157,10 @@ const (
 type fileOp struct {
 	sandboxID string
 	digest    []byte
-	lastUse   time.Time
-	open      int
+	// lastUse is the end of the last call that did not end with the guest
+	// answering not_found, or the record creation time before a call ends.
+	lastUse time.Time
+	open    int
 }
 
 // persistedExec is the record of one accepted exec_id in execs.json.
