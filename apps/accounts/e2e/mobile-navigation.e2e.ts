@@ -1,98 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { setTimeout as delay } from "node:timers/promises";
-import { create, toBinary } from "@bufbuild/protobuf";
-import {
-  BillingAccountRole,
-  GetBillingAccountResponseSchema,
-} from "@delino/accounts-protos/v1/billing_account_pb";
-import {
-  GetAlertSettingsResponseSchema,
-  GetAutoTopUpSettingsResponseSchema,
-  GetBalanceResponseSchema,
-  GetSubscriptionResponseSchema,
-  SubscriptionStatus,
-} from "@delino/accounts-protos/v1/credit_pb";
-import {
-  ListLinkedOrganizationsResponseSchema,
-  ListUsageSummaryResponseSchema,
-} from "@delino/accounts-protos/v1/usage_pb";
 import { type Browser, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { API_ORIGIN, seedFixtureSession } from "./fixture-session.ts";
+import { ACCOUNT_ID, interceptAccount } from "./fixture-session.ts";
 
-const ACCOUNT_ID = "0193a1b2-0000-7000-8000-000000000001";
 const ACCOUNT_PATH = `/billing/${ACCOUNT_ID}`;
 const SELECTED_LINK = '.dui-sidebar a[aria-current="page"]';
-
-async function interceptAccount(browser: Browser, appOrigin: string) {
-  await seedFixtureSession(browser, appOrigin);
-  const responses: Record<string, Uint8Array> = {
-    GetBillingAccount: toBinary(
-      GetBillingAccountResponseSchema,
-      create(GetBillingAccountResponseSchema, {
-        billingAccount: {
-          billingAccountId: ACCOUNT_ID,
-          name: "Acme Robotics",
-          callerRole: BillingAccountRole.OWNER,
-        },
-      }),
-    ),
-    GetAutoTopUpSettings: toBinary(
-      GetAutoTopUpSettingsResponseSchema,
-      create(GetAutoTopUpSettingsResponseSchema, {
-        settings: {
-          enabled: true,
-          thresholdUsdMicros: 10_000_000n,
-          amountUsdMicros: 25_000_000n,
-          monthlyCapUsdMicros: 100_000_000n,
-          consecutiveFailures: 0,
-          monthToDateUsdMicros: 0n,
-        },
-      }),
-    ),
-    GetAlertSettings: toBinary(
-      GetAlertSettingsResponseSchema,
-      create(GetAlertSettingsResponseSchema, {
-        settings: { lowBalanceThresholdUsdMicros: 10_000_000n },
-      }),
-    ),
-    GetSubscription: toBinary(
-      GetSubscriptionResponseSchema,
-      create(GetSubscriptionResponseSchema, {
-        subscription: { status: SubscriptionStatus.ACTIVE },
-      }),
-    ),
-    GetBalance: toBinary(
-      GetBalanceResponseSchema,
-      create(GetBalanceResponseSchema, { balanceUsdMicros: 50_000_000n }),
-    ),
-    ListUsageSummary: toBinary(
-      ListUsageSummaryResponseSchema,
-      create(ListUsageSummaryResponseSchema, {}),
-    ),
-    ListLinkedOrganizations: toBinary(
-      ListLinkedOrganizationsResponseSchema,
-      create(ListLinkedOrganizationsResponseSchema, {}),
-    ),
-  };
-  await browser.route(`${API_ORIGIN}/**`, async (route) => {
-    const headers = {
-      "access-control-allow-origin": "*",
-      "access-control-allow-methods": "POST",
-      "access-control-allow-headers": "*",
-    };
-    if (route.request.method === "OPTIONS") {
-      await route.fulfill({ status: 204, headers });
-      return;
-    }
-    const method = new URL(route.request.url).pathname.split("/").pop() ?? "";
-    await route.fulfill({
-      contentType: "application/proto",
-      headers,
-      body: responses[method] ?? new Uint8Array(),
-    });
-  });
-}
 
 async function expectSelectedLinkInView(browser: Browser, label: string) {
   await expect(browser.locator(SELECTED_LINK)).toContainText(label);
