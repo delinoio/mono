@@ -103,6 +103,7 @@
   "copyLink": "リンクをコピー",
   "copied": "コピーしました",
   "inviteLinkCopied": "招待リンクをクリップボードにコピーしました。",
+  "inviteLinkReady": "{email} の招待リンクの準備ができました。",
   "copyLinkFailed": "ブラウザーがリンクをコピーできませんでした。招待リンクの欄でリンクを選択して、手動でコピーしてください。",
   "inviteRevoked": "招待を無効にしました。",
   "organizationMembers": "組織メンバー ({count})",

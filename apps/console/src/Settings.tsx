@@ -208,12 +208,14 @@ function QueuedChangeBanner({ onCancel }: { onCancel: () => void }) {
 
 function InvitationLink({
   invitation,
+  focusRequest,
   isRevoking,
   isRevocationPending,
   revokeDisabled,
   onRevoke,
 }: {
   invitation: OrganizationInvitation;
+  focusRequest: { invitationId: string } | null;
   isRevoking: boolean;
   isRevocationPending: () => boolean;
   revokeDisabled: boolean;
@@ -233,6 +235,11 @@ function InvitationLink({
   const now = useExpiryClock(expiryFloor === null ? [] : [expiryFloor]);
   const expired = expiryFloor !== null && expiryFloor <= now;
   const expiry = formatDateTime(invitation.expireTime, lang);
+
+  useEffect(() => {
+    if (!focusRequest) return;
+    link.current?.focus();
+  }, [focusRequest]);
 
   useEffect(() => {
     if (clipboardStatus !== ClipboardStatus.Copied) return;
@@ -518,6 +525,12 @@ export function Settings({
   const [inviteFieldKey, setInviteFieldKey] = useState(0);
   const [inviteEmailFailure, setInviteEmailFailure] =
     useState<InviteEmailFailure | null>(null);
+  // The invitation that a successful submit added. It identifies the link to
+  // focus and the address to announce when the result appears.
+  const [newInvitation, setNewInvitation] = useState<{
+    invitationId: string;
+    email: string;
+  } | null>(null);
   // The edited name and the directory name the edit started from. A draft
   // that restores the name it started from is not a pending rename, so the
   // field follows a later directory rename and Save cannot revert it.
@@ -1447,6 +1460,7 @@ export function Settings({
               ) {
                 setInviteEmailFailure(null);
               }
+              setNewInvitation(null);
               change.mutate({
                 kind: SettingsChangeKind.Invite,
                 run: async () => {
@@ -1489,6 +1503,10 @@ export function Settings({
                   );
                   setInviteEmail("");
                   setInviteFieldKey((key) => key + 1);
+                  setNewInvitation({
+                    invitationId: res.invitationId,
+                    email: emailKey,
+                  });
                 },
               });
             }}
@@ -1540,6 +1558,12 @@ export function Settings({
             </Button>
           </form>
 
+          <p role="status" className="visually-hidden">
+            {newInvitation
+              ? t("inviteLinkReady", { email: newInvitation.email })
+              : ""}
+          </p>
+
           {invitations.isPending ? <p role="status">{t("loading")}</p> : null}
           {invitations.isError ? (
             <Banner
@@ -1562,6 +1586,11 @@ export function Settings({
               <InvitationLink
                 key={invitation.invitationId}
                 invitation={invitation}
+                focusRequest={
+                  newInvitation?.invitationId === invitation.invitationId
+                    ? newInvitation
+                    : null
+                }
                 isRevoking={revokingInvitationIds.includes(
                   invitation.invitationId,
                 )}
