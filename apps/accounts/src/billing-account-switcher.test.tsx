@@ -79,6 +79,41 @@ async function click(element: Element) {
 }
 
 describe("billing account switcher", () => {
+  test("keeps leading U+FEFF in binary account replies and switches from a nonprinting name", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 1);
+    api.accounts.get(ACCOUNT_ID)!.name = "\uFEFF";
+    const other = [...api.accounts.values()].at(-1)!;
+    other.name = "\uFEFFAcme";
+
+    renderApp("/billing", { api });
+    await click(
+      await screen.findByRole("link", { name: new RegExp(ACCOUNT_ID) }),
+    );
+    await screen.findByRole("heading", { name: ACCOUNT_ID, level: 1 });
+    const switcher = () =>
+      screen.getByRole("button", {
+        name: `${ACCOUNT_ID}, Switch billing account`,
+      });
+    expect(switcher()).toBeTruthy();
+
+    await click(screen.getByRole("link", { name: "Settings" }));
+    const nameField = () =>
+      screen.findByRole<HTMLInputElement>("textbox", {
+        name: "Billing account name",
+      });
+    expect((await nameField()).value).toBe("\uFEFF");
+
+    await click(switcher());
+    const item = await screen.findByRole("menuitem", { name: "Acme" });
+    expect(item.textContent).toBe("\uFEFFAcme");
+    await click(item);
+    await waitFor(() =>
+      expect(window.location.pathname).toBe(`/billing/${other.id}/settings`),
+    );
+    expect((await nameField()).value).toBe("\uFEFFAcme");
+  });
+
   test("loads all pages on demand so accounts beyond the first 200 can be selected", async () => {
     const api = createFakeApi();
     addBillingAccounts(api, 200);

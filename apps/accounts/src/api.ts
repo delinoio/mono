@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { DescService } from "@bufbuild/protobuf";
 import {
+  configureTextEncoding,
+  getTextEncoding,
+} from "@bufbuild/protobuf/wire";
+import {
   Code,
   ConnectError,
   createContextKey,
@@ -21,6 +25,20 @@ import {
 } from "@tanstack/react-query";
 import { createAccessTokenInterceptor } from "delino-auth/connect";
 import { sameBillingAccountId } from "./uuid.ts";
+
+// Protobuf strings are length-delimited, so a leading U+FEFF is data even
+// when it is the entire account name. Protobuf-ES defaults to stripping it.
+// Keep it in all Accounts binary fields until Protobuf-ES does so itself.
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+const strictDecoder = new TextDecoder("utf-8", {
+  ignoreBOM: true,
+  fatal: true,
+});
+configureTextEncoding({
+  ...getTextEncoding(),
+  decodeUtf8: (bytes, strict) =>
+    (strict ? strictDecoder : decoder).decode(bytes),
+});
 
 /**
  * Page size of the lists that the pages read in one request. The server
