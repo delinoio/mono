@@ -1673,15 +1673,16 @@ const NO_VALUE = "";
 
 /**
  * The visible label of a configuration option. An agent can advertise an empty
- * name, so the description, the category and finally a generic option label
- * stand in, because the select always needs a nonblank label.
+ * name, so the option ID stands in because the select always needs a label
+ * that identifies the setting. An option ID without visible text falls back to
+ * its category and then a generic label.
  */
 function configOptionLabel(
-  option: Pick<ConfigOption, "name" | "description" | "category">,
+  option: Pick<ConfigOption, "configOptionId" | "name" | "category">,
   t: Translate,
 ): string {
   if (option.name.trim() !== "") return option.name;
-  if (option.description.trim() !== "") return option.description;
+  if (option.configOptionId.trim() !== "") return option.configOptionId;
   switch (option.category) {
     case ConfigOptionCategory.MODE:
       return t("chat.options.category.mode");

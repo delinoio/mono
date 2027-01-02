@@ -3300,6 +3300,40 @@ describe("chat view", () => {
     ).toBeTruthy();
   });
 
+  test("labels a configuration option with an empty name by its option ID", async () => {
+    const options = [
+      create(ConfigOptionSchema, {
+        configOptionId: "quality",
+        name: "",
+        description: "",
+        category: ConfigOptionCategory.OTHER,
+        currentValueId: "low",
+        values: [
+          { valueId: "low", name: "Low" },
+          { valueId: "high", name: "High" },
+        ],
+      }),
+    ];
+    const base = createMockTransport({ agentStepMs: 5 });
+    const { transport, calls } = recording(withConfigOptions(base, options));
+    renderConsole(chatPath, { transport });
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    const quality = await within(dialog).findByRole("combobox", {
+      name: "quality",
+    });
+    expect(quality.textContent).toContain("Low");
+    expect(within(dialog).getByText("quality")).toBeTruthy();
+    await choose(quality, "High");
+    await waitFor(() =>
+      expect(
+        calls.find((c) => c.method === "SetSessionConfigOption")?.input,
+      ).toMatchObject({ configOptionId: "quality", valueId: "high" }),
+    );
+  });
+
   test("labels configuration options that have no name", async () => {
     const options = [
       create(ConfigOptionSchema, {
@@ -3390,13 +3424,15 @@ describe("chat view", () => {
       name: "Mode and model",
     });
     expect(
-      await within(dialog).findByRole("combobox", { name: "Speed" }),
+      await within(dialog).findByRole("combobox", {
+        name: "synthetic-speed",
+      }),
     ).toBeTruthy();
     expect(
-      within(dialog).getByRole("combobox", { name: "Model configuration" }),
+      within(dialog).getByRole("combobox", { name: "synthetic-config" }),
     ).toBeTruthy();
     expect(
-      within(dialog).getByRole("combobox", { name: "Configuration option" }),
+      within(dialog).getByRole("combobox", { name: "synthetic-other" }),
     ).toBeTruthy();
   });
 
