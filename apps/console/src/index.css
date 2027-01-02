@@ -946,6 +946,7 @@ a:where(:not(.dui-button)):focus-visible {
 
 .console-invite-account {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -961,10 +962,11 @@ a:where(:not(.dui-button)):focus-visible {
 }
 
 .console-invite-account-value {
+  min-width: 0;
+  max-width: 100%;
   font-weight: 600;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .console-invite-consent {
