@@ -172,6 +172,8 @@
   "morePages.snapshots.loading": "Chargement d’autres instantanés",
   "morePages.templates.notShown": "Certains modèles ne sont pas encore affichés.",
   "morePages.templates.loading": "Chargement d’autres modèles",
+  "morePages.sandboxes.notShown": "Certains bacs à sable ne sont pas encore affichés.",
+  "morePages.sandboxes.loading": "Chargement d’autres bacs à sable",
   "secret.copied": "Copié",
   "secret.copyFailed": "La copie a échoué. Sélectionnez le texte et copiez-le.",
   "secret.description": "Cette valeur ne s’affiche qu’une seule fois. Copiez-la maintenant et conservez-la en lieu sûr : OwnSand ne pourra pas l’afficher à nouveau.",

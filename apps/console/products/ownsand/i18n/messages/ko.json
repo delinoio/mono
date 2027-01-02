@@ -172,6 +172,8 @@
   "morePages.snapshots.loading": "스냅샷을 더 불러오는 중",
   "morePages.templates.notShown": "아직 표시되지 않은 템플릿이 있습니다.",
   "morePages.templates.loading": "템플릿을 더 불러오는 중",
+  "morePages.sandboxes.notShown": "아직 표시되지 않은 샌드박스가 있습니다.",
+  "morePages.sandboxes.loading": "샌드박스를 더 불러오는 중",
   "secret.copied": "복사됨",
   "secret.copyFailed": "복사하지 못했습니다. 텍스트를 선택해 복사하세요.",
   "secret.description": "한 번만 표시됩니다. 지금 복사해 안전한 곳에 보관하세요. OwnSand에서는 다시 확인할 수 없습니다.",

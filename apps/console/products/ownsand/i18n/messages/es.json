@@ -172,6 +172,8 @@
   "morePages.snapshots.loading": "Cargando más instantáneas",
   "morePages.templates.notShown": "Aún no se muestran todas las plantillas.",
   "morePages.templates.loading": "Cargando más plantillas",
+  "morePages.sandboxes.notShown": "Aún no se muestran todos los sandboxes.",
+  "morePages.sandboxes.loading": "Cargando más sandboxes",
   "secret.copied": "Copiado",
   "secret.copyFailed": "No se pudo copiar. Seleccione el texto y cópielo.",
   "secret.description": "Solo se muestra una vez. Cópielo ahora y guárdelo en un lugar seguro; OwnSand no puede volver a mostrarlo.",
