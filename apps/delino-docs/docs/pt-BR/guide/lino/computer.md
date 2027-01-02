@@ -12,7 +12,7 @@ Use **Meu computador** no macOS ou no Windows para executar tarefas, com ou sem 
 
 Selecione explicitamente a organização. Instale ou repare o OwnSand quando solicitado. Confira os limites antes de aceitá-los. Os valores padrão para um novo dispositivo são duas vCPUs, 4.096 MiB de memória e 32 GiB de espaço em disco. A configuração prepara a imagem do Linux e inicia um sandbox temporário neste computador. Aguarde a conclusão do teste.
 
-A configuração usa o perfil de sessão de desenvolvimento Linux `lino-assistant`, com acesso de saída à rede e sem limite máximo de duração. Autorize esse perfil no SandCrew e conecte sua própria [credencial de agente](/pt-BR/guide/sandcrew/setup). Se a configuração for interrompida, verifique a organização selecionada, o status do dispositivo, a imagem e o perfil antes de tentar novamente. Não substitua o registro de um dispositivo que não tenha relação com essa configuração.
+A configuração usa o perfil de sessão de desenvolvimento Linux `lino-assistant`, com acesso de saída à rede e sem limite máximo de duração. A configuração autoriza `lino-assistant` automaticamente no SandCrew se você tiver permissão; caso contrário, peça a um proprietário ou administrador do SandCrew que o autorize. Conecte sua própria [credencial de agente](/pt-BR/guide/sandcrew/setup) no SandCrew. Se a configuração for interrompida, verifique a organização selecionada, o status do dispositivo, a imagem e o perfil antes de tentar novamente. Não substitua o registro de um dispositivo que não tenha relação com essa configuração.
 
 ## Pausar ou remover
 

@@ -33,6 +33,7 @@ The project has one hosted server deployable (the control plane on the shared VP
 - [Local device management](cmds-ownsand-local-management.md)
 - [Independent service installers](cmds-ownsand-packaging.md)
 - [Signed Linux images](cmds-ownsand-linux-image.md)
+- [Hyper-V disk snapshots](cmds-ownsand-hyperv-snapshots.md)
 - [cmds-ownsand-cli-foundation.md](cmds-ownsand-cli-foundation.md): `delino ownsand` commands.
 - [apps-ownsand-console-foundation.md](apps-ownsand-console-foundation.md): web console.
 - [protos-ownsand-api-contract.md](protos-ownsand-api-contract.md): Connect RPC services, messages and the data path framing.

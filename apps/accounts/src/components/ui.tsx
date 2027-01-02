@@ -89,6 +89,8 @@ export function ErrorNotice({
   retryLabel,
   retryRef,
   onSignIn,
+  noticeRef,
+  focusable = false,
 }: {
   error: unknown;
   /** Names the failed content before the error text. */
@@ -101,6 +103,10 @@ export function ErrorNotice({
   /** Ref to the retry control when it replaces the focused control. */
   retryRef?: Ref<HTMLButtonElement>;
   onSignIn?: () => Promise<void> | void;
+  /** Receives the alert element for a caller that reveals the notice. */
+  noticeRef?: Ref<HTMLDivElement>;
+  /** Makes the alert a programmatic focus target for that reveal. */
+  focusable?: boolean;
 }) {
   const i18n = useI18n();
   const unauthenticated =
@@ -110,7 +116,12 @@ export function ErrorNotice({
   const text =
     title === undefined ? detail : detail === "" ? title : `${title} ${detail}`;
   return (
-    <div className="notice notice-error" role="alert">
+    <div
+      ref={noticeRef}
+      className="notice notice-error"
+      role="alert"
+      tabIndex={focusable ? -1 : undefined}
+    >
       <p>{text}</p>
       {unauthenticated ? (
         <SignInAgainButton onSignIn={onSignIn} />
@@ -147,11 +158,15 @@ export function RefetchNotice({
   title,
   retryLabel,
   onRetry,
+  noticeRef,
+  focusable = false,
 }: {
   error: unknown;
   title?: string;
   retryLabel?: string;
   onRetry: () => Promise<unknown> | void;
+  noticeRef?: Ref<HTMLDivElement>;
+  focusable?: boolean;
 }) {
   return error === undefined || error === null ? null : (
     <ErrorNotice
@@ -159,6 +174,8 @@ export function RefetchNotice({
       title={title}
       retryLabel={retryLabel}
       onRetry={onRetry}
+      noticeRef={noticeRef}
+      focusable={focusable}
     />
   );
 }
@@ -202,26 +219,46 @@ interface InfiniteListState {
  * an `ErrorNotice`. An `Unauthenticated` failure offers the sign-in action
  * in both cases, like `ErrorNotice`. Render it in the same tree position in
  * every state, like `RefetchNotice`.
+ *
+ * A pagination failure appears above rows that the user reads with a button
+ * at the bottom of a long list. Focus the notice and bring it into view when
+ * that failure appears, so the notice and its retry action are visible from
+ * the reading position that requested the failed page. A failed background
+ * refresh keeps its focus behavior.
  */
 export function InfiniteListNotice({ list }: { list: InfiniteListState }) {
+  const paginationError = list.isFetchNextPageError
+    ? list.error
+    : !list.isRefetchError && hasRepeatedToken(list.data)
+      ? REPEATED_TOKEN_ERROR
+      : undefined;
+  const noticeRef = useRef<HTMLDivElement>(null);
+  const shownPaginationError = useRef(paginationError);
+  useLayoutEffect(() => {
+    const previous = shownPaginationError.current;
+    shownPaginationError.current = paginationError;
+    if (paginationError === undefined || paginationError === previous) return;
+    const notice = noticeRef.current;
+    if (notice === null) return;
+    notice.focus({ preventScroll: true });
+    notice.scrollIntoView?.({ block: "nearest" });
+  }, [paginationError]);
   if (list.isFetchNextPageError) {
     return (
       <RefetchNotice
         error={list.error}
         onRetry={() => list.fetchNextPage({ cancelRefetch: false })}
+        noticeRef={noticeRef}
+        focusable
       />
     );
   }
   return (
     <RefetchNotice
-      error={
-        list.isRefetchError
-          ? list.error
-          : hasRepeatedToken(list.data)
-            ? REPEATED_TOKEN_ERROR
-            : undefined
-      }
+      error={list.isRefetchError ? list.error : paginationError}
       onRetry={() => list.refetch({ cancelRefetch: false })}
+      noticeRef={noticeRef}
+      focusable={paginationError !== undefined}
     />
   );
 }

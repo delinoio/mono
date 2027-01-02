@@ -22,7 +22,7 @@ Use o `delino ownsand` para criar e usar sandboxes em um terminal, um script ou 
 
 4. Execute `delino ownsand help`. Esse comando exibe a lista de comandos.
 
-O mesmo arquivo também contém os comandos do [SandRun](/pt-BR/guide/sandrun/cli), do [SandCrew](/pt-BR/guide/sandcrew) e do [SandFlow](/pt-BR/guide/sandflow). O comando `delino version` exibe a versão. A CLI não se atualiza automaticamente. Para atualizá-la, instale o arquivo mais recente.
+O mesmo arquivo também contém os comandos do [SandRun](/pt-BR/guide/sandrun/cli), do [SandCrew](/pt-BR/guide/sandcrew) e do [SandFlow](/pt-BR/guide/sandflow), além de comandos compartilhados como `delino mcp`, `delino whoami` e `delino version`. A CLI não se atualiza automaticamente. Para atualizá-la, instale o arquivo mais recente.
 
 ## Entrar {#sign-in}
 
@@ -108,15 +108,17 @@ O comando `device get --output json` mostra as verificações do hipervisor de u
 
 Gerencie os membros da equipe no [Delino Console](https://console.delino.io) em **Configurações** → **Membros**. Só o proprietário pode nomear administradores ou transferir a propriedade. Um administrador pode remover membros comuns. O proprietário administra todos os produtos. Em **Configurações** → **Permissões**, ele concede acesso por produto aos demais membros, inclusive aos administradores da organização.
 
-| Comando                                      | Acesso       | Opções                                             |
-| -------------------------------------------- | ------------ | -------------------------------------------------- |
-| `delino ownsand billing status`              | Chave de API | Com uma chave de API, não mostra o saldo nem o uso |
-| `delino ownsand org list`                    | usuário      | `--page-size`, `--page-token`                      |
-| `delino ownsand org get`                     | usuário      |                                                    |
-| `delino ownsand api-key create`              | usuário      | `--name` (obrigatória)                             |
-| `delino ownsand api-key list`                | usuário      | `--page-size`, `--page-token`                      |
-| `delino ownsand api-key revoke <api-key-id>` | usuário      |                                                    |
-| `delino login`, `delino logout`              |              | Consulte [Entrar](#sign-in)                        |
+| Comando                                                        | Acesso       | Opções                                                                                             |
+| -------------------------------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------- |
+| `delino ownsand billing status`                                | Chave de API | Com uma chave de API, não mostra o saldo nem o uso                                                 |
+| `delino ownsand org list`                                      | usuário      | `--page-size`, `--page-token`                                                                      |
+| `delino ownsand org get`                                       | usuário      |                                                                                                    |
+| `delino ownsand api-key create`                                | usuário      | `--name` (obrigatória). Apenas chaves de API da organização (proprietário ou administrador)        |
+| `delino ownsand api-key list`                                  | usuário      | `--page-size`, `--page-token`. Apenas chaves de API da organização (proprietário ou administrador) |
+| `delino ownsand api-key revoke <api-key-id>`                   | usuário      | Apenas chaves de API da organização (proprietário ou administrador)                                |
+| `delino login`, `delino logout`, `delino whoami`, `delino mcp` |              | Comandos compartilhados da CLI; consulte [Entrar](#sign-in)                                        |
+
+Os subcomandos `api-key` gerenciam apenas chaves de API da organização. Use o console para gerenciar chaves de API pessoais.
 
 **Aviso:** Os comandos `delete`, `remove` e `revoke` não pedem confirmação.
 

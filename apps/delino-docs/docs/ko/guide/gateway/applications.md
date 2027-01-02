@@ -131,7 +131,7 @@ delino-gateway setup claude-code --undo
 ```
 
 - `--undo`를 실행해도 가상 키는 계속 작동합니다. 명령어가 키 ID를 표시하므로 [키를 폐기](/ko/guide/gateway/virtual-keys)할 수 있습니다.
-- 답변이 길면 [시간제한](/ko/guide/gateway/inference-api#limits)을 늘려야 합니다. 워크스페이스와 각 라우트에서 `TimeoutSeconds`를 `1800` 등으로 설정하세요.
+- 답변이 길면 [시간 제한](/ko/guide/gateway/inference-api#limits)을 늘려야 합니다. 워크스페이스와 각 라우트에서 `TimeoutSeconds`를 `1800` 등으로 설정하세요.
 - Claude Code는 적응형 사고(adaptive thinking)를 사용합니다. 이를 지원하는 모델을 선택하세요.
 - `GET /v1/models`는 별칭을 표시하지 않으므로 클라이언트의 모델 검색 기능을 켜지 마세요. Codex는 이 목록을 스스로 요청하며, 게이트웨이가 거부해도 계속 작동합니다.
 - 이 명령어는 Git 저장소 안에 있는 설정 디렉터리를 변경하지 않습니다. `ANTHROPIC_AUTH_TOKEN`처럼 터미널에 설정된 변수가 설정보다 우선하면 출력에 그 이름이 표시됩니다.

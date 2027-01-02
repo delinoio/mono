@@ -12,7 +12,7 @@ La lista de dispositivos de la consola y `delino ownsand device list` muestran e
 | Sin conexión | El agente no está conectado. Sus sandboxes aparecen como **Inaccesible** y no recibe nuevos sandboxes |
 | Eliminado    | El dispositivo se eliminó de la organización                                                          |
 
-OwnSand marca un dispositivo como sin conexión cuando se cierra la conexión o cuando transcurren 45 segundos desde el último mensaje del agente. La página del dispositivo también muestra la capacidad del host, los sistemas operativos invitados que admite y la hora del último contacto.
+OwnSand marca un dispositivo como sin conexión cuando se cierra la conexión o cuando transcurren 45 segundos desde el último mensaje del agente. La página del dispositivo también muestra la capacidad del host, los sistemas operativos invitados que admite y la hora del último contacto. `delino ownsand device list` y `delino ownsand device get` también muestran la carga en tiempo real del host (`CPU_BUSY`, `AVAILABLE_MEMORY`) y si los trabajos nuevos están pausados localmente (`NEW_WORK_PAUSED`).
 
 Cuando un dispositivo está sin conexión, sus sandboxes pueden seguir ejecutándose. El agente aplica sus límites de tiempo incluso sin conexión. Cuando el dispositivo vuelve a conectarse, OwnSand muestra el estado real de cada sandbox.
 
@@ -35,11 +35,11 @@ Los límites indican el total de recursos que todos los sandboxes del dispositiv
 - Las instantáneas y las imágenes base no cuentan para el límite de disco, pero ocupan espacio en disco. Además del límite, OwnSand comprueba el espacio libre en disco que indica el dispositivo.
 - Use la sobreasignación cuando los sandboxes estén inactivos la mayor parte del tiempo, por ejemplo, en el caso de los agentes de programación que esperan la respuesta de un modelo. No se puede sobreasignar memoria ni espacio en disco.
 - Puede establecer un límite inferior al uso actual. Los sandboxes existentes siguen ejecutándose y el dispositivo no recibe nuevos sandboxes hasta que haya suficiente capacidad libre.
-- Los sandboxes consumen capacidad mientras se crean, se ejecutan, están en pausa o se eliminan. Un sandbox en pausa conserva sus vCPU y su memoria a menos que el agente [guarde su memoria en disco](/es/guide/ownsand/sandboxes#pause).
+- Los sandboxes consumen capacidad mientras se crean, se ejecutan, están en pausa o se eliminan. Un sandbox en pausa conserva sus vCPU y su memoria a menos que el agente [guarde su memoria en disco](/es/guide/ownsand/sandboxes#pause). Los sandboxes sin reclamar de los grupos precalentados también cuentan para los límites del dispositivo y ceden capacidad a las cargas de trabajo ordinarias.
 
 ## Vaciar un dispositivo {#drain}
 
-OwnSand no tiene un interruptor para deshabilitar un dispositivo. Para impedir que reciba nuevos sandboxes, establezca los límites en 0:
+La consola y la CLI no tienen ningún interruptor remoto para deshabilitar un dispositivo (las aplicaciones de escritorio locales, como Lino, pueden pausar los trabajos nuevos localmente en el dispositivo). Para impedir que reciba nuevos sandboxes de forma remota, establezca los límites en 0:
 
 1. Anote los límites actuales.
 2. Establezca los límites de vCPU, memoria y disco en `0` y guárdelos. Los nuevos sandboxes se asignan a otros dispositivos.
@@ -53,7 +53,7 @@ OwnSand no tiene un interruptor para deshabilitar un dispositivo. Para impedir q
 
 El agente puede actualizarse automáticamente. Descarga una versión firmada, verifica la firma y el hash e instala la versión cuando el dispositivo está inactivo. Un sandbox impide la actualización a menos que esté en pausa y tenga un estado de memoria completo guardado. Las transferencias y restauraciones de instantáneas también impiden la instalación. A continuación, el servicio inicia la nueva versión.
 
-La política de la organización determina qué versión reciben los dispositivos. El propietario o un administrador puede cambiarla en **Configuración**, **General y política**, **Política de versión del agente**:
+La política de la organización determina qué versión reciben los dispositivos. El propietario o un administrador puede cambiarla en **Configuración** → **General y política** → **Política de versión del agente**:
 
 | Modo de actualización                | Efecto                                                                                                                                         |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -107,7 +107,7 @@ Al eliminar un dispositivo:
 - se revocan sus credenciales,
 - finalizan sus sandboxes con el motivo **Dispositivo retirado**,
 - se eliminan sus instantáneas y las plantillas que las usan. Se conservan las instantáneas exportadas y las instantáneas copiadas a otro dispositivo,
-- se indica al agente que elimine todos sus datos locales, incluidas las imágenes base. Si el dispositivo está sin conexión, el agente lo hace si vuelve a conectarse en un plazo de 1 año.
+- se indica al agente que elimine todos sus datos locales, incluidas las imágenes base. Si el dispositivo está sin conexión, el agente elimina los datos cuando vuelve a conectarse en un plazo de 1 año.
 
 A continuación, desinstale el agente del dispositivo. En Linux:
 

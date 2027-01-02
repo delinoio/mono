@@ -21,15 +21,17 @@ Alle Befehle akzeptieren `--state-dir <directory>` und `--no-color`. Auch die Va
 
 ### enroll
 
-Führen Sie `ownsand-agent enroll` in einem Terminal aus. Öffnen Sie den Link auf einem vertrauenswürdigen Gerät, melden Sie sich an und wählen Sie die Organisation aus. Überprüfen Sie den Gerätenamen und die Plattform. Geben Sie den Code aus dem Terminal ein und bestätigen Sie die Anfrage innerhalb von 10 Minuten. Bestätigen Sie nur Anfragen, die Sie selbst initiiert haben. Nur der Inhaber und OwnSand-[Administratoren](/de/guide/ownsand/organizations#roles) können ein Gerät bestätigen. Wenn der Link abläuft, führen Sie den Befehl erneut aus.
+Führen Sie `ownsand-agent enroll` in einem Terminal aus. Ohne Token-Option startet eine Terminalsitzung die Bestätigung im Browser, während bei umgeleiteter Eingabe eine Zeile als Registrierungstoken eingelesen wird. Öffnen Sie den Link auf einem vertrauenswürdigen Gerät, melden Sie sich an und wählen Sie die Organisation aus. Überprüfen Sie den Gerätenamen und die Plattform. Geben Sie den Code aus dem Terminal ein und bestätigen Sie die Anfrage innerhalb von 10 Minuten. Bestätigen Sie nur Anfragen, die Sie selbst initiiert haben. Nur der Inhaber und OwnSand-[Administratoren](/de/guide/ownsand/organizations#roles) können ein Gerät bestätigen. Wenn der Link abläuft, führen Sie den Befehl erneut aus.
 
 Verwenden Sie bei SSH-Verbindungen ohne Terminal `--browser`, um den Link auszugeben. Erstellen Sie für die Automatisierung unter **Registrierungstoken** ein Einmaltoken und übergeben Sie es über eine Pipe an den Befehl oder verwenden Sie `--token-file`. Verwenden Sie `--token-stdin`, um ein Token in einem Terminal einzufügen.
 
-| Option         | Standardwert                                                                               | Bedeutung                    |
-| -------------- | ------------------------------------------------------------------------------------------ | ---------------------------- |
-| `--token-file` | Bestätigung im Browser bei Verwendung eines Terminals, eine Zeile bei umgeleiteter Eingabe | Datei, die das Token enthält |
-| `--name`       | Hostname des Computers                                                                     | Name des Geräts in OwnSand   |
-| `--api-url`    | `https://ownsand-relay.api.delino.io`                                                      | Adresse der Steuerungsebene  |
+| Option          | Standardwert                          | Bedeutung                                              |
+| --------------- | ------------------------------------- | ------------------------------------------------------ |
+| `--browser`     | aus                                   | Bestätigung im Browser erzwingen und den Link ausgeben |
+| `--token-stdin` | aus                                   | Registrierungstoken von der Standardeingabe einlesen   |
+| `--token-file`  | keiner                                | Datei, die das Token enthält                           |
+| `--name`        | Hostname des Computers                | Name des Geräts in OwnSand                             |
+| `--api-url`     | `https://ownsand-relay.api.delino.io` | Adresse der Steuerungsebene                            |
 
 Sie können das Token nicht als Argument übergeben, da andere lokale Benutzer die Argumente eines Prozesses lesen können. Wenn während der Registrierung die Netzwerkverbindung ausfällt, führen Sie den Befehl erneut mit demselben Token aus. Mit einem Token können Sie ein Gerät hinzufügen.
 

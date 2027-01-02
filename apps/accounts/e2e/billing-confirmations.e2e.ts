@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { setTimeout as delay } from "node:timers/promises";
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
 import { SubscriptionStatus } from "@delino/accounts-protos/v1/credit_pb";
 import { describe, test, type WebFixtures } from "@e2e-dev/web";
@@ -1315,6 +1316,203 @@ describe("direct top-up", () => {
 });
 
 describe("subscription checkout launch", () => {
+  async function holdCheckout(
+    browser: WebFixtures["browser"],
+    noContent = false,
+  ) {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let navigations = 0;
+    await browser.route(`${FIRST_CHECKOUT}*`, async (route) => {
+      if (++navigations === 1) {
+        await held;
+        if (noContent) {
+          await route.fulfill({ status: 204 });
+          return;
+        }
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "text/html",
+        body: "<h1>Hosted checkout</h1>",
+      });
+    });
+    return { release, count: () => navigations };
+  }
+
+  test("keeps checkout guarded when Overview pushes a history entry", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const checkout = await holdCheckout(browser, true);
+    await app.open(`${FIXTURE}?checkout=hosted&owner`);
+    await browser.evaluate(() => {
+      history.replaceState(null, "", "?source=link");
+      window.addEventListener("keydown", (event) => {
+        if (event.key !== "o") return;
+        const action = document.activeElement as HTMLElement;
+        document
+          .querySelector<HTMLAnchorElement>(`a[href="${location.pathname}"]`)!
+          .click();
+        action.focus();
+      });
+      return null;
+    });
+    await screen.getByRole("button", "Start subscription").focus();
+    try {
+      await browser.keyboard.press("Enter");
+      await expect.poll(checkout.count).toBe(1);
+      await browser.keyboard.press("o");
+      await delay(750);
+      await browser.keyboard.press("Enter");
+    } finally {
+      checkout.release();
+    }
+    expect(await browser.evaluate(() => location.search)).toBe("");
+    expect(
+      await browser.evaluate(() =>
+        window.billingConfirmations.actionRequests("StartSubscription"),
+      ),
+    ).toHaveLength(1);
+    expect(checkout.count()).toBe(1);
+    const continuation = screen.getByRole("button", "Continue checkout");
+    await expect(continuation).toBeFocused();
+    await expect(continuation).toBeDisabled();
+    await browser.keyboard.press("Escape");
+    await expect(continuation).toBeEnabled();
+  });
+
+  test("stops the hosted load when payment access ends before a retry", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const checkout = await holdCheckout(browser);
+    await app.open(`${FIXTURE}?checkout=hosted`);
+    await browser.evaluate((roles) => {
+      window.addEventListener("keydown", (event) => {
+        if (event.key === "v") void window.billingConfirmations.setRoles(roles);
+      });
+      return null;
+    }, toViewer);
+    await screen.getByRole("button", "Start subscription").focus();
+    try {
+      await browser.keyboard.press("Enter");
+      await expect.poll(checkout.count).toBe(1);
+      await browser.keyboard.press("v");
+      await expect(screen.getByText("Your role: Viewer")).toBeVisible();
+    } finally {
+      checkout.release();
+    }
+    await browser.evaluate(
+      (roles) => window.billingConfirmations.setRoles(roles).then(() => null),
+      toAdmin,
+    );
+    const continuation = screen.getByRole("button", "Continue checkout");
+    await expect(continuation).toBeEnabled();
+    await continuation.click();
+    await expect(screen.getByRole("heading", "Hosted checkout")).toBeVisible();
+    expect(checkout.count()).toBe(2);
+  });
+
+  for (const [width, stop] of [
+    [320, true],
+    [1280, false],
+  ] as const) {
+    test(`blocks a second Enter during hosted checkout navigation at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 900 });
+      const checkout = await holdCheckout(browser, true);
+      await app.open(`${FIXTURE}?checkout=hosted&owner`);
+      const start = screen.getByRole("button", "Start subscription");
+      const continuation = screen.getByRole("button", "Continue checkout");
+      await start.focus();
+      // Stop the navigation in the page. The browser driver waits for
+      // navigation to settle before it can evaluate another script.
+      await browser.evaluate((stop) => {
+        let presses = 0;
+        window.addEventListener("keyup", (event) => {
+          if (event.key !== "Enter" || ++presses !== 2) return;
+          const action = document.activeElement;
+          document.body.dataset.checkoutDisabled =
+            action?.getAttribute("aria-disabled") ?? "false";
+          if (stop) window.stop();
+        });
+        return null;
+      }, stop);
+      try {
+        await browser.keyboard.press("Enter");
+        await expect.poll(checkout.count).toBe(1);
+        // Repeat the reported key press while the destination is still loading.
+        await delay(750);
+        await browser.keyboard.press("Enter");
+      } finally {
+        checkout.release();
+      }
+      expect(
+        await browser.evaluate(
+          () => document.body.dataset.checkoutDisabled ?? null,
+        ),
+      ).toBe("true");
+      if (!stop) {
+        // A 204 response leaves the document in place without an abort event.
+        await expect(continuation).toBeDisabled();
+        await browser.keyboard.press("Escape");
+      }
+      await expect(continuation).toBeEnabled();
+      expect(
+        await browser.evaluate(() =>
+          window.billingConfirmations.actionRequests("StartSubscription"),
+        ),
+      ).toHaveLength(1);
+      expect(checkout.count()).toBe(1);
+      await continuation.click();
+      await expect(
+        screen.getByRole("heading", "Hosted checkout"),
+      ).toBeVisible();
+      expect(checkout.count()).toBe(2);
+    });
+
+    test(`stops loading on Escape and allows checkout again after Back at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 900 });
+      const checkout = await holdCheckout(browser);
+      await app.open(`${FIXTURE}?checkout=hosted&owner`);
+      await screen.getByRole("button", "Start subscription").focus();
+      const continuation = screen.getByRole("button", "Continue checkout");
+      try {
+        await browser.keyboard.press("Enter");
+        await expect.poll(checkout.count).toBe(1);
+        await browser.keyboard.press("Escape");
+        await expect(continuation).toBeEnabled();
+      } finally {
+        checkout.release();
+      }
+      // Back may reload the fixture instead of restoring it from memory.
+      await browser.evaluate((path) => {
+        history.replaceState(null, "", path);
+        return null;
+      }, `${FIXTURE}?checkout=hosted&owner&pending`);
+      await continuation.click();
+      const hosted = screen.getByRole("heading", "Hosted checkout");
+      await expect(hosted).toBeVisible();
+      await browser.back();
+      await expect(continuation).toBeEnabled();
+      await continuation.click();
+      await expect(hosted).toBeVisible();
+      expect(checkout.count()).toBe(3);
+    });
+  }
+
   test("opens the checkout while a post-start credit read is pending", async ({
     app,
     browser,

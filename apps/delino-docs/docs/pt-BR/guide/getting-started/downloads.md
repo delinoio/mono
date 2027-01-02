@@ -153,7 +153,7 @@ read -rs -p 'API key: ' OWNSAND_API_KEY
 export OWNSAND_API_KEY
 ```
 
-A CLI também conta com o comando `delino login`, que permite entrar em todos os serviços de uma só vez, mas ainda não funciona nos arquivos publicados. A execução é interrompida com um erro que começa com `logto: the tenant endpoint and the application ID are required`. Use uma chave de API ou realize a tarefa no console.
+A CLI também conta com o comando `delino login`, que permite entrar em todos os serviços de uma só vez. Os binários publicados são distribuídos sem configurações integradas do Logto, portanto `delino login` é interrompido com `logto: the tenant endpoint and the application ID are required`, a menos que `DELINO_LOGTO_ENDPOINT` e `DELINO_LOGTO_APP_ID` estejam definidos para um locatário e um aplicativo registrados. Caso contrário, use uma chave de API ou realize a tarefa no console.
 
 ## Atualizar {#update}
 

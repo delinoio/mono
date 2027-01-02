@@ -12,7 +12,7 @@ La liste des appareils dans la console et la commande `delino ownsand device lis
 | Hors ligne | L’agent n’est pas connecté. Ses bacs à sable s’affichent comme **Inaccessible** et l’appareil ne reçoit aucun nouveau bac à sable |
 | Supprimé   | L’appareil a été supprimé de l’organisation                                                                                       |
 
-OwnSand marque un appareil comme hors ligne lorsque sa connexion se ferme ou 45 secondes après le dernier message de l’agent. La page de l’appareil indique également la capacité de l’hôte, les systèmes d’exploitation invités pris en charge et l’heure du dernier contact.
+OwnSand marque un appareil comme hors ligne lorsque sa connexion se ferme ou 45 secondes après le dernier message de l’agent. La page de l’appareil indique également la capacité de l’hôte, les systèmes d’exploitation invités pris en charge et l’heure du dernier contact. `delino ownsand device list` et `delino ownsand device get` affichent aussi la charge en direct de l’hôte (`CPU_BUSY`, `AVAILABLE_MEMORY`) et indiquent si les nouvelles tâches sont mises en pause localement (`NEW_WORK_PAUSED`).
 
 Lorsqu’un appareil est hors ligne, ses bacs à sable peuvent continuer à fonctionner. L’agent fait respecter leurs limites de durée même sans connexion. Lorsque l’appareil se reconnecte, OwnSand affiche l’état réel de chaque bac à sable.
 
@@ -35,11 +35,11 @@ Les limites correspondent au total des ressources que les bacs à sable de l’a
 - Les instantanés et les images de base ne sont pas pris en compte dans la limite de disque, mais ils occupent de l’espace disque. En plus de la limite, OwnSand vérifie l’espace disque disponible indiqué par l’appareil.
 - Utilisez la surallocation lorsque les bacs à sable sont inactifs la plupart du temps, par exemple dans le cas d’agents de programmation qui attendent la réponse d’un modèle. Vous ne pouvez pas surallouer la mémoire ni le disque.
 - Vous pouvez fixer une limite inférieure à l’utilisation actuelle. Les bacs à sable existants continuent de fonctionner et l’appareil ne reçoit aucun nouveau bac à sable tant que les ressources disponibles ne sont pas suffisantes.
-- Les bacs à sable mobilisent des ressources pendant leur création, leur exécution, leur mise en pause ou leur suppression. Un bac à sable en pause conserve ses vCPU et sa mémoire, sauf si l’agent [enregistre sa mémoire sur le disque](/fr/guide/ownsand/sandboxes#pause).
+- Les bacs à sable mobilisent des ressources pendant leur création, leur exécution, leur mise en pause ou leur suppression. Un bac à sable en pause conserve ses vCPU et sa mémoire, sauf si l’agent [enregistre sa mémoire sur le disque](/fr/guide/ownsand/sandboxes#pause). Les bacs à sable non réclamés des pools préchauffés sont également comptabilisés dans les limites de l’appareil et cèdent la place aux charges de travail ordinaires.
 
 ## Vider un appareil {#drain}
 
-OwnSand ne propose pas de bouton pour désactiver un appareil. Pour empêcher l’arrivée de nouveaux bacs à sable, fixez les limites à 0 :
+La console et la CLI ne proposent pas de bouton distant pour désactiver un appareil (les applications de bureau locales, telles que Lino, peuvent mettre en pause les nouvelles tâches localement sur l’appareil). Pour empêcher l’arrivée de nouveaux bacs à sable à distance, fixez les limites à 0 :
 
 1. Notez les limites actuelles.
 2. Fixez les limites de vCPU, de mémoire et de disque à `0`, puis enregistrez-les. Les nouveaux bacs à sable sont affectés à d’autres appareils.
@@ -53,7 +53,7 @@ OwnSand ne propose pas de bouton pour désactiver un appareil. Pour empêcher l�
 
 L’agent peut se mettre à jour automatiquement. Il télécharge une version signée, vérifie la signature et l’empreinte de hachage, puis installe la version lorsque l’appareil est inactif. Tout bac à sable bloque la mise à jour, sauf s’il est en pause et que l’état de sa mémoire a été intégralement enregistré. Les transferts et les restaurations d’instantanés bloquent également l’installation. Le service démarre ensuite la nouvelle version.
 
-La politique de l’organisation détermine la version que reçoivent les appareils. Le propriétaire ou un administrateur peut la modifier dans **Paramètres**, **Général et politique**, **Politique de version de l’agent** :
+La politique de l’organisation détermine la version que reçoivent les appareils. Le propriétaire ou un administrateur peut la modifier dans **Paramètres** → **Général et politique** → **Politique de version de l’agent** :
 
 | Mode de mise à jour              | Effet                                                                                                                                        |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -107,7 +107,7 @@ La suppression d’un appareil :
 - révoque ses identifiants ;
 - met fin à ses bacs à sable avec le motif **Appareil retiré** ;
 - supprime ses instantanés et les modèles qui les utilisent. Les instantanés exportés et ceux copiés sur un autre appareil sont conservés ;
-- demande à l’agent de supprimer toutes ses données locales, y compris les images de base. Si l’appareil est hors ligne, l’agent effectue cette opération si l’appareil se reconnecte dans un délai d’un an.
+- demande à l’agent de supprimer toutes ses données locales, y compris les images de base. Si l’appareil est hors ligne, l’agent supprime ces données lorsqu’il se reconnecte dans un délai d’un an.
 
 Désinstallez ensuite l’agent sur l’appareil. Sous Linux :
 

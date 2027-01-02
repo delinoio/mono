@@ -328,6 +328,7 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 				BillingAccountID:   n.BillingAccountID,
 				BillingAccountName: name,
 				To:                 user.PrimaryEmail,
+				Subject:            noticeSubject(n),
 				Link:               email.BillingAccountPath(s.webOrigin, n.BillingAccountID),
 				Lines:              recipientLines,
 				IdempotencyKey:     n.DedupKey + "/" + userID,
@@ -729,6 +730,16 @@ func noticeLines(n notification) []string {
 	}
 }
 
+// noticeSubject returns a notification-specific email subject override when
+// the default subject of n.Kind does not describe the recorded transition.
+func noticeSubject(n notification) string {
+	if n.Kind == NotifyOrganizationSuspended &&
+		SuspensionCause(n.Details[notifyDetailSuspensionCause]) == SuspensionCauseOpenDispute {
+		return "A linked organization was suspended for a payment dispute"
+	}
+	return ""
+}
+
 // organizationLines renders the blocked and suspended emails. The
 // organization name comes from the calling service. It appears literally
 // between plain double quotes, without Go escaping, so quotes and backslashes
@@ -744,10 +755,29 @@ func organizationLines(n notification) []string {
 		cause = "the billing account's credit balance was 0 credits or less"
 	}
 	if n.Kind == NotifyOrganizationSuspended {
-		return []string{
-			fmt.Sprintf("%s was suspended after 3 days of non-payment.", org),
-			fmt.Sprintf("At the time of suspension, %s.", cause),
-			"If the suspension is still active, check the subscription and credit balance to restore access.",
+		switch SuspensionCause(n.Details[notifyDetailSuspensionCause]) {
+		case SuspensionCauseOpenDispute:
+			detail := "At the time of suspension, a recorded purchase on the billing account had an open payment dispute."
+			if n.Details[notifyDetailReason] == string(ReasonNoActiveSubscription) {
+				detail = "At the time of suspension, a recorded purchase on the billing account had an open payment dispute and the billing account had no active subscription."
+			}
+			return []string{
+				fmt.Sprintf("%s was suspended immediately because of an open payment dispute.", org),
+				detail,
+				"Access remains suspended until the payment dispute is resolved, the billing account has an active subscription, and its credit balance is positive.",
+			}
+		case SuspensionCauseUnreversedChargeback:
+			return []string{
+				fmt.Sprintf("%s was suspended immediately because of an unreversed chargeback.", org),
+				fmt.Sprintf("At the time of suspension, %s and a recorded purchase had an unreversed chargeback.", cause),
+				"If the suspension is still active, check the subscription and credit balance to restore access.",
+			}
+		default:
+			return []string{
+				fmt.Sprintf("%s was suspended after 3 days of non-payment.", org),
+				fmt.Sprintf("At the time of suspension, %s.", cause),
+				"If the suspension is still active, check the subscription and credit balance to restore access.",
+			}
 		}
 	}
 	suspend := n.Details[notifyDetailSuspendTime]

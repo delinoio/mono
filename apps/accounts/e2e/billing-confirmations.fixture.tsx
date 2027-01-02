@@ -139,8 +139,8 @@ let failNextOpen = false;
 const checkout: Checkout | undefined =
   checkoutMode === "hosted"
     ? {
-        open(url, locale) {
-          hostedCheckout.open(hostedCheckoutUrl ?? url, locale);
+        open(url, locale, signal) {
+          return hostedCheckout.open(hostedCheckoutUrl ?? url, locale, signal);
         },
       }
     : {

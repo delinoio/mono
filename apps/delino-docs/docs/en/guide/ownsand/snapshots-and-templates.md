@@ -8,7 +8,7 @@ Use them to install tools once and have them ready in every later sandbox.
 
 This example needs a [Linux image with a package manager](/guide/ownsand/larger-linux-image).
 
-1. Create a sandbox, and install your tools:
+1. Create a sandbox and install your tools:
 
    ```sh
    delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
@@ -44,14 +44,14 @@ This example needs a [Linux image with a package manager](/guide/ownsand/larger-
 
 You can then delete the first sandbox. The snapshot stays.
 
-In the console, open the sandbox, and select **Take snapshot**. Then open **Snapshots**. Each ready snapshot has the actions **Export**, **Make template** and **Delete**. The template appears in the **Templates** list, and you can choose it as a source in the **Create a sandbox** form.
+In the console, open the sandbox and select **Take snapshot**. Then open **Snapshots**. Each ready snapshot has the actions **Export**, **Make template** and **Delete**. The template appears in the **Templates** list, and you can choose it as a source in the **Create a sandbox** form.
 
 ## What a snapshot contains {#contents}
 
 - A snapshot contains the full disk. When you create a sandbox from it, no programs are running yet, because the sandbox starts from the disk like a computer that you turn on.
 - `/tmp`, `/run` and `/dev/shm` of a Linux sandbox are in memory, so their files are gone after a new start.
-- A running sandbox pauses for a short time while the device copies the disk, then continues. Files that a program has not written to the disk yet can be missing. For databases, stop the program first.
-- You can take a snapshot of a running or a paused sandbox.
+- A running sandbox pauses for a short time while the device copies the disk, then continues. On Linux devices in `OUTBOUND` mode, disk-only snapshots run a best-effort sync and freeze the guest root filesystem through `ownsand-guest`. This requires a Linux image with a compatible guest helper, or capture fails with `FAILED_PRECONDITION`. Files that a program has not written to the disk yet can still be missing. For application-level consistency in databases, stop the program first.
+- You can take a snapshot of a running or paused sandbox.
 
 ### Memory state
 
@@ -61,7 +61,7 @@ For a sandbox with the network mode `none` on a Linux device or a Mac, the snaps
 - It has the same vCPUs, memory and disk size as the snapshot, and the network mode `none`.
 - The hypervisor of the device can read the saved memory.
 
-If one of them does not apply, OwnSand starts the sandbox normally from the disk. The sandbox's `restore_path` field shows what happened: `SANDBOX_RESTORE_PATH_MEMORY_STATE` or `SANDBOX_RESTORE_PATH_DISK_COLD_BOOT`.
+If any condition is not met, OwnSand starts the sandbox normally from the disk. The sandbox's `restore_path` field shows what happened: `SANDBOX_RESTORE_PATH_MEMORY_STATE` or `SANDBOX_RESTORE_PATH_DISK_COLD_BOOT`.
 
 **Warning:** The memory can contain passwords and keys from the programs that were running. Treat such a snapshot like a secret.
 
@@ -78,18 +78,19 @@ A new snapshot stays on the device that took it. Only this device can create san
 2. Wait until the console shows **Exported**. In the CLI, `export_state` is `SNAPSHOT_EXPORT_STATE_EXPORTED`.
 3. Create a sandbox from the snapshot or its template. If the selected device has no copy, it downloads the snapshot first. The sandbox stays in the creating state during the download. The download must finish within 2 hours and, if the sandbox has a maximum TTL, before that TTL ends.
 
-| Export state           | Meaning                                                                         |
-| ---------------------- | ------------------------------------------------------------------------------- |
-| **Only on its device** | The snapshot is local                                                           |
-| **Exporting**          | The device is uploading the snapshot                                            |
-| **Exported**           | The copy is complete                                                            |
-| **Export failed**      | The upload stopped, for example because the device was offline. Export it again |
+| Export state           | Meaning                                                                                                                    |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| **Only on its device** | The snapshot is local                                                                                                      |
+| **Exporting**          | The device is uploading the snapshot                                                                                       |
+| **Exported**           | The copy is complete                                                                                                       |
+| **Export failed**      | The upload stopped, for example because the device was offline or the export stayed unfinished for 7 days. Export it again |
 
 Before you export, consider these points:
 
 - An exported snapshot runs only on devices with the same operating system and architecture as the original device. A macOS snapshot also needs a Mac that supports its hardware model.
 - An export has the full size of the disk, not only the used part. A snapshot of a sandbox with a 20 GiB disk takes up at least 20 GiB. You pay for the [storage](/guide/accounts-billing/prices) until you delete the snapshot, and for at least 24 hours for each export. For templates that you export, use a small disk.
 - The device needs free disk space for a temporary copy during an export or a download.
+- Unfinished snapshot exports automatically fail after 7 days, and OwnSand cleans up the uploaded parts.
 - An exported snapshot is kept when its device is removed. A local snapshot is lost with its device.
 
 You cannot delete only the exported copy. Delete the snapshot instead.

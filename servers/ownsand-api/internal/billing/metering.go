@@ -180,6 +180,32 @@ func (m *Metering) Add(orgID string, meter ownsandv1.BillingMeter, at time.Time,
 // Pending returns the number of in-memory counters that wait for a flush.
 func (m *Metering) Pending() int { return m.rec.Pending() }
 
+// PendingQuantitySince returns the unflushed in-memory quantity of meter for
+// orgID in windows starting at or after since, saturating at math.MaxInt64.
+func (m *Metering) PendingQuantitySince(orgID string, meter ownsandv1.BillingMeter, since time.Time) int64 {
+	return m.rec.PendingQuantitySince(orgID, meter, since)
+}
+
+// PendingSnapshotSince returns a point-in-time snapshot of live and pending
+// flush-batch quantities for orgID and meter in windows starting at or after
+// since, together with the recorder's seal sequence number.
+func (m *Metering) PendingSnapshotSince(orgID string, meter ownsandv1.BillingMeter, since time.Time) PendingSnapshot {
+	return m.rec.PendingSnapshotSince(orgID, meter, since)
+}
+
+// SealSeq returns the number of non-empty flush batches sealed so far.
+func (m *Metering) SealSeq() uint64 {
+	return m.rec.SealSeq()
+}
+
+// WithFlushLock runs fn while holding the flush lock so no flush batch can be
+// sealed or acknowledged concurrently with fn.
+func (m *Metering) WithFlushLock(fn func() error) error {
+	m.flushMu.Lock()
+	defer m.flushMu.Unlock()
+	return fn()
+}
+
 // ReportingEnabled reports whether a Delino Accounts client is configured.
 func (m *Metering) ReportingEnabled() bool { return m.client != nil }
 

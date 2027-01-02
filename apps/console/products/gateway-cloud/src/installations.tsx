@@ -23,6 +23,7 @@ import {
   type InstallationCredentials,
   InstallationSchema,
 } from "@delino/gateway-protos/v1/cloud_pb";
+import { shortIdText } from "delino-ui/short-id";
 import {
   type ReactNode,
   type SubmitEvent,
@@ -65,6 +66,8 @@ type DialogState =
         | DialogKind.Rotate
         | DialogKind.Revoke;
       installation: Installation;
+      /** The installation label shown in the list, including its ID when needed. */
+      label: string;
     }
   | { kind: DialogKind.Credentials; credentials: InstallationCredentials };
 
@@ -98,6 +101,68 @@ function markRevoked(installation: Installation): Installation {
   const confirmed = clone(InstallationSchema, installation);
   confirmed.revoked = true;
   return confirmed;
+}
+
+/** The text that HTML renders for a label: NFC, collapsed spaces and trimmed edges. */
+function renderedLabel(label: string): string {
+  return label.normalize("NFC").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * The displayed label of each installation, keyed by installation ID. An
+ * installation whose rendered name another displayed installation shares gets
+ * its shortened installation ID, or its full ID when two displayed IDs shorten
+ * to the same text, so rows, action names and dialog titles stay distinct. A
+ * name that equals the complete generated label of another installation also
+ * gets its own ID, repeating until no complete rendered label is shared. An
+ * installation with a distinct label keeps its name alone.
+ */
+export function installationLabels(
+  installations: readonly Pick<Installation, "installationId" | "name">[],
+  withId: (name: string, id: string) => string,
+): ReadonlyMap<string, string> {
+  const shortIdCounts = new Map<string, number>();
+  for (const { installationId } of installations) {
+    const shortId = shortIdText(installationId);
+    shortIdCounts.set(shortId, (shortIdCounts.get(shortId) ?? 0) + 1);
+  }
+  const idText = (installationId: string) => {
+    const shortId = shortIdText(installationId);
+    return shortIdCounts.get(shortId) === 1 ? shortId : installationId;
+  };
+  const nameCounts = new Map<string, number>();
+  for (const { name } of installations) {
+    const key = renderedLabel(name);
+    nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
+  }
+  const labeled = new Set<number>();
+  const labels = installations.map(({ installationId, name }, index) => {
+    if ((nameCounts.get(renderedLabel(name)) ?? 0) < 2) return name;
+    labeled.add(index);
+    return withId(name, idText(installationId));
+  });
+  for (let round = 0; round < installations.length; round += 1) {
+    const counts = new Map<string, number>();
+    for (const label of labels) {
+      const key = renderedLabel(label);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    let added = false;
+    for (const [index, { installationId, name }] of installations.entries()) {
+      if (labeled.has(index)) continue;
+      if ((counts.get(renderedLabel(labels[index]!)) ?? 0) < 2) continue;
+      labeled.add(index);
+      labels[index] = withId(name, idText(installationId));
+      added = true;
+    }
+    if (!added) break;
+  }
+  return new Map(
+    installations.map(({ installationId }, index) => [
+      installationId,
+      labels[index]!,
+    ]),
+  );
 }
 
 /** The state that the last report supports. A report can be out of date. */
@@ -239,6 +304,13 @@ export function InstallationsPage({
       ),
     [data?.installations, confirmedRevoked],
   );
+  const labels = useMemo(
+    () =>
+      installationLabels(installations, (name, id) =>
+        t("cloud.installationWithId", { name, id }),
+      ),
+    [installations, t],
+  );
   const currentDialog = dialogs.current;
   const currentState = currentDialog?.state;
   const dialogState =
@@ -349,6 +421,10 @@ export function InstallationsPage({
                     <InstallationRow
                       key={installation.installationId}
                       installation={installation}
+                      label={
+                        labels.get(installation.installationId) ??
+                        installation.name
+                      }
                       onOpen={showDialog}
                     />
                   ))}
@@ -382,36 +458,38 @@ export function InstallationsPage({
 
 function InstallationRow({
   installation,
+  label,
   onOpen,
 }: {
   installation: Installation;
+  label: string;
   onOpen: (dialog: DialogState) => void;
 }) {
   const { t } = useI18n();
   const state = installationState(installation, t);
-  const { name, version, revoked, reportedUnix } = installation;
+  const { version, revoked, reportedUnix } = installation;
   const action = (
     kind:
       | DialogKind.Details
       | DialogKind.Publish
       | DialogKind.Rotate
       | DialogKind.Revoke,
-    label: string,
+    actionLabel: string,
     className: string,
   ) => (
     <button
       type="button"
       className={className}
-      aria-label={t("cloud.actionFor", { action: label, name })}
-      onClick={() => onOpen({ kind, installation })}
+      aria-label={t("cloud.actionFor", { action: actionLabel, name: label })}
+      onClick={() => onOpen({ kind, installation, label })}
     >
-      {label}
+      {actionLabel}
     </button>
   );
   return (
     <tr className="installation-row">
       <td className="installation-cell-name" data-label={t("common.name")}>
-        <div className="installation-name cell-strong">{name}</div>
+        <div className="installation-name cell-strong">{label}</div>
       </td>
       <td className="installation-cell-status" data-label={t("common.status")}>
         <Badge tone={state.tone} dot>
@@ -451,13 +529,13 @@ function dialogTitle(state: DialogState, t: Translate): string {
     case DialogKind.Credentials:
       return t("cloud.copyCredentials");
     case DialogKind.Details:
-      return state.installation.name;
+      return state.label;
     case DialogKind.Publish:
-      return t("cloud.publishPolicyTo", { name: state.installation.name });
+      return t("cloud.publishPolicyTo", { name: state.label });
     case DialogKind.Rotate:
-      return t("cloud.rotateCredentialsOf", { name: state.installation.name });
+      return t("cloud.rotateCredentialsOf", { name: state.label });
     case DialogKind.Revoke:
-      return t("cloud.revokeName", { name: state.installation.name });
+      return t("cloud.revokeName", { name: state.label });
   }
 }
 
@@ -515,6 +593,7 @@ function InstallationDialog({
             submit={t("cloud.register")}
             help={t("cloud.registerHelp")}
             initialProblem={state.failed?.error}
+            focusFieldAfterRejection
             onCancel={close}
             // The API returns the credentials once, so show them also when the
             // user closed this dialog before the reply.
@@ -663,14 +742,29 @@ function InstallationDialog({
 function Confirm({
   children,
   disabled,
+  checked,
+  onChange,
 }: {
   children: ReactNode;
   disabled?: boolean;
+  checked?: boolean;
+  onChange?: (checked: boolean) => void;
 }) {
   return (
     <label className="field-check">
       <span>{children}</span>
-      <input type="checkbox" name="confirm" required disabled={disabled} />
+      <input
+        type="checkbox"
+        name="confirm"
+        required
+        disabled={disabled}
+        checked={checked}
+        onChange={
+          checked === undefined
+            ? undefined
+            : (event) => onChange?.(event.currentTarget.checked)
+        }
+      />
     </label>
   );
 }
@@ -682,6 +776,7 @@ function DialogForm({
   disabled = false,
   initialProblem,
   pending: targetPending = false,
+  focusFieldAfterRejection = false,
   onSubmit,
   onCancel,
   children,
@@ -693,30 +788,51 @@ function DialogForm({
   initialProblem?: unknown;
   /** True while a request for this form's target is still pending. */
   pending?: boolean;
+  /** Move focus to the first field after a rejected submission. */
+  focusFieldAfterRejection?: boolean;
   onSubmit: (form: FormData) => Promise<void>;
   onCancel: () => void;
   children: ReactNode | ((pending: boolean) => ReactNode);
 }) {
   const { t } = useI18n();
+  const form = useRef<HTMLFormElement>(null);
+  const submitButton = useRef<HTMLButtonElement>(null);
+  const rejected = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const pending = submitting || targetPending;
   // Keep the error, not its text, so that the text follows the language menu.
   const [problem, setProblem] = useState<unknown>(initialProblem);
+  useLayoutEffect(() => {
+    if (!rejected.current) return;
+    rejected.current = false;
+    if (!focusFieldAfterRejection) return;
+    const active = document.activeElement;
+    if (active !== submitButton.current && active !== document.body) return;
+    const target = form.current?.querySelector<HTMLElement>(
+      "input:not([disabled]), textarea:not([disabled]), select:not([disabled])",
+    );
+    target?.focus();
+  }, [problem, focusFieldAfterRejection]);
   async function handle(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || disabled) return;
     setSubmitting(true);
     setProblem(undefined);
     try {
       await onSubmit(new FormData(event.currentTarget));
     } catch (error) {
+      rejected.current = true;
       setProblem(error);
     } finally {
       setSubmitting(false);
     }
   }
   return (
-    <form autoComplete="off" onSubmit={(event) => void handle(event)}>
+    <form
+      ref={form}
+      autoComplete="off"
+      onSubmit={(event) => void handle(event)}
+    >
       <p className="dialog-help">{help}</p>
       {typeof children === "function" ? children(pending) : children}
       {pending ? (
@@ -740,8 +856,12 @@ function DialogForm({
           {t("common.cancel")}
         </button>
         <button
+          ref={submitButton}
           className={danger ? "danger" : "primary"}
-          disabled={pending || disabled}
+          // Keep the focused submit button in the keyboard order while the
+          // request runs; native disabled moves focus to the document body.
+          disabled={disabled}
+          aria-disabled={pending || disabled}
         >
           {submit}
         </button>
@@ -807,6 +927,8 @@ function PublishPolicy({
 }) {
   const { t } = useI18n();
   const editor = useRef<HTMLTextAreaElement>(null);
+  // Confirmation applies to the exact policy text the user reviewed.
+  const [confirmed, setConfirmed] = useState(false);
   // Read on every opening, then keep that revision as the base of this draft.
   const { data, error, fetchStatus, isFetchedAfterMount } = useQuery(
     CloudService.method.getInstallation,
@@ -814,7 +936,11 @@ function PublishPolicy({
     { staleTime: Infinity, refetchOnMount: "always" },
   );
   const loading = fetchStatus !== "idle" || !isFetchedAfterMount;
-  const ready = !loading && !error && Boolean(data?.installation);
+  const ready =
+    !loading &&
+    !error &&
+    Boolean(data?.installation) &&
+    !data?.installation?.revoked;
   useLayoutEffect(() => {
     if (ready) onEditorReady(editor.current);
   }, [ready, onEditorReady]);
@@ -837,9 +963,15 @@ function PublishPolicy({
       </p>
     );
   const {
-    installation: { version },
+    installation: { version, revoked },
     configurationJson,
   } = data;
+  if (revoked)
+    return (
+      <p className="notice" role="alert">
+        {t("cloud.installationRevoked")}
+      </p>
+    );
   const formatted = formatPolicy(configurationJson);
   return (
     <DialogForm
@@ -870,9 +1002,16 @@ function PublishPolicy({
                 fitsPolicyLimit(formatted) ? formatted : configurationJson
               }
               placeholder={`{\n  "<${t("cloud.localWorkspaceId")}>": { … }\n}`}
+              onChange={() => setConfirmed(false)}
             />
           </label>
-          <Confirm disabled={pending}>{t("cloud.publishConfirm")}</Confirm>
+          <Confirm
+            disabled={pending}
+            checked={confirmed}
+            onChange={setConfirmed}
+          >
+            {t("cloud.publishConfirm")}
+          </Confirm>
         </>
       )}
     </DialogForm>

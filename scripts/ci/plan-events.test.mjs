@@ -11,6 +11,7 @@ import {
   MAIN_REF,
   OutputReason,
   SCHEDULE_EVENT,
+  isGoDocumentInput,
   isGoInput,
   isLicenseInput,
   isMainPush,
@@ -414,29 +415,167 @@ for (const [path, operations, selected] of [
   }
 }
 
-// `TestClassifyPublishedTable` of ownsand-api reads the RPC table of the
-// OwnSand protos contract, and a test of the `delino` command reads a
-// diagnostic that the OwnSand CLI contract quotes, so a change to either
-// document alone selects the Go checks. Another document stays unselected.
-for (const [path, selected] of [
-  ["docs/cmds-ownsand-cli-foundation.md", true],
-  ["docs/protos-ownsand-api-contract.md", true],
-  ["docs/protos-accounts-api-contract.md", false],
+const billingContractDocument = (
+  rows = "| `SandboxService` | `CreateSandbox` |  |  |",
+  transport = "Transport: HTTP/2.",
+) => `# OwnSand protos contract
+
+## Transport
+
+${transport}
+
+### Billing
+
+Status: the control plane meters calls with this classification.
+
+| Service | Class A (1) | Class B (1) | Not billed |
+| --- | --- | --- | --- |
+${rows}
+
+Billing errors:
+
+- A rejected call returns \`resource_exhausted\`.
+
+## Build and Test
+
+Run the checks.
+`;
+
+// `TestClassifyPublishedTable` of ownsand-api reads the RPC classification
+// table under the "### Billing" heading of the OwnSand protos contract, so a
+// change to that table selects the Go checks and a change to another part of
+// the document does not.
+for (const [name, headDocument, selected] of [
+  [
+    "another section",
+    billingContractDocument(undefined, "Transport: WebSocket."),
+    false,
+  ],
+  [
+    "prose under the Billing heading",
+    billingContractDocument().replace(
+      "Status: the control plane meters calls with this classification.",
+      "Status: enforced.",
+    ),
+    false,
+  ],
+  [
+    "table padding",
+    billingContractDocument().replace(
+      "| Service | Class A (1) |",
+      "| Service  |  Class A (1) |",
+    ),
+    false,
+  ],
+  [
+    "a table row",
+    billingContractDocument("| `SandboxService` | `DeleteSandbox` |  |  |"),
+    true,
+  ],
+  [
+    "the Billing heading",
+    billingContractDocument().replace("### Billing", "### Metering"),
+    true,
+  ],
 ]) {
-  for (const operation of ["edit", "delete", "rename"]) {
+  test(`Go selection for ${name} of the OwnSand protos contract`, (t) => {
+    const f = fixture(t);
+    f.write("docs/protos-ownsand-api-contract.md", billingContractDocument());
+    const base = f.commit();
+    f.write("docs/protos-ownsand-api-contract.md", headDocument);
+    const result = plan(f.cwd, base, f.commit());
+    assert.equal(result.go, selected);
+    assert.equal(result.changesets, false);
+    assert.equal(result.e2e, false);
+    assert.equal(result.fixtures, false);
+    assert.equal(result.rust, false);
+    assert.equal(result.workflows, false);
+    assert.equal(result.workspace, false);
+  });
+}
+
+const cliDiagnostic =
+  "interrupted; the command start was not confirmed: it may or may not be running in the sandbox";
+const cliDiagnosticPath =
+  "cmds/delino/internal/ownsandcmd/exec_interrupt_diagnostics_test.go";
+const cliContractDocument = (
+  quote = cliDiagnostic,
+  prose = "Other behavior.",
+) =>
+  `# OwnSand CLI contract
+
+- Exit status \`130\` on interrupt: prints \`${quote}\` when the start was not confirmed. ${prose}
+`;
+
+// `TestExecUnconfirmedDiagnosticMatchesContract` of `delino` checks that the
+// OwnSand CLI contract quotes the CLI diagnostic, so only a change to that
+// quotation selects the Go checks.
+for (const [name, headDocument, selected] of [
+  [
+    "unrelated prose",
+    cliContractDocument(undefined, "The CLI writes progress to stderr."),
+    false,
+  ],
+  [
+    "the quoted diagnostic",
+    cliContractDocument(
+      "interrupted; the command keeps running in the sandbox",
+    ),
+    true,
+  ],
+]) {
+  test(`Go selection for ${name} of the OwnSand CLI contract`, (t) => {
+    const f = fixture(t);
+    f.write(
+      cliDiagnosticPath,
+      `package ownsandcmd
+
+const execUnconfirmedDiagnostic = "error: ${cliDiagnostic}\\n"
+`,
+    );
+    f.write("docs/cmds-ownsand-cli-foundation.md", cliContractDocument());
+    const base = f.commit();
+    f.write("docs/cmds-ownsand-cli-foundation.md", headDocument);
+    const result = plan(f.cwd, base, f.commit());
+    assert.equal(result.go, selected);
+    assert.equal(result.changesets, false);
+    assert.equal(result.e2e, false);
+    assert.equal(result.fixtures, false);
+    assert.equal(result.rust, false);
+    assert.equal(result.workflows, false);
+    assert.equal(result.workspace, false);
+  });
+}
+
+test("an OwnSand CLI contract change selects the Go checks when the Go test cannot be read", (t) => {
+  const f = fixture(t);
+  f.write("docs/cmds-ownsand-cli-foundation.md", cliContractDocument());
+  const base = f.commit();
+  f.write(
+    "docs/cmds-ownsand-cli-foundation.md",
+    cliContractDocument(undefined, "The CLI writes progress to stderr."),
+  );
+  assert.equal(plan(f.cwd, base, f.commit()).go, true);
+});
+
+// A deleted or renamed document can fail the Go test that reads it. An edit
+// to another document stays unselected.
+for (const path of [
+  "docs/cmds-ownsand-cli-foundation.md",
+  "docs/protos-ownsand-api-contract.md",
+]) {
+  for (const operation of ["delete", "rename"]) {
     test(`Go selection for ${operation} of ${path}`, (t) => {
       const f = fixture(t);
       f.write(path);
       const base = f.commit();
       if (operation === "delete") {
         f.git("rm", "--quiet", path);
-      } else if (operation === "rename") {
-        f.git("mv", path, `${path}.moved`);
       } else {
-        f.write(path, "changed fixture\n");
+        f.git("mv", path, `${path}.moved`);
       }
       const result = plan(f.cwd, base, f.commit());
-      assert.equal(result.go, selected);
+      assert.equal(result.go, true);
       assert.equal(result.changesets, false);
       assert.equal(result.e2e, false);
       assert.equal(result.fixtures, false);
@@ -447,9 +586,33 @@ for (const [path, selected] of [
   }
 }
 
+for (const operation of ["edit", "delete", "rename"]) {
+  test(`Go selection for ${operation} of another document`, (t) => {
+    const f = fixture(t);
+    const path = "docs/protos-accounts-api-contract.md";
+    f.write(path);
+    const base = f.commit();
+    if (operation === "delete") {
+      f.git("rm", "--quiet", path);
+    } else if (operation === "rename") {
+      f.git("mv", path, `${path}.moved`);
+    } else {
+      f.write(path, "changed fixture\n");
+    }
+    const result = plan(f.cwd, base, f.commit());
+    assert.equal(result.go, false);
+    assert.equal(result.changesets, false);
+    assert.equal(result.e2e, false);
+    assert.equal(result.fixtures, false);
+    assert.equal(result.rust, false);
+    assert.equal(result.workflows, false);
+    assert.equal(result.workspace, false);
+  });
+}
+
 // The list of documents above is hand-written, so this check derives it from
 // the Go tests that name a document by a relative path.
-test("every document that a Go test names selects the Go checks", () => {
+test("every document that a Go test names is a Go input", () => {
   const listing = execFileSync("git", ["ls-files", "-z", "--", "*_test.go"], {
     cwd: root,
     encoding: "utf8",
@@ -463,7 +626,8 @@ test("every document that a Go test names selects the Go checks", () => {
       documents.add(document);
   }
   assert.notEqual(documents.size, 0);
-  for (const document of documents) assert.ok(isGoInput(document), document);
+  for (const document of documents)
+    assert.ok(isGoInput(document) || isGoDocumentInput(document), document);
 });
 
 const guestLicenseSources = [

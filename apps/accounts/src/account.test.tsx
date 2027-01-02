@@ -703,7 +703,14 @@ describe("account management pages", () => {
 
       fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
       fireEvent.click(await screen.findByRole("option", { name: "Deutsch" }));
-      await waitFor(() => expect(document.documentElement.lang).toBe("de"));
+      // Wait for the commit that installs the German catalog, not only the
+      // document language attribute, before the pending write settles.
+      await waitFor(() => {
+        expect(document.documentElement.lang).toBe("de");
+        expect(
+          screen.getByRole("button", { name: "Konto-ID kopieren" }),
+        ).toBeTruthy();
+      });
       expect(screen.queryByText("Konto-ID kopiert.")).toBeNull();
 
       const previousTitles = new Set(
@@ -2006,11 +2013,11 @@ describe("account management pages", () => {
     expect(window.location.pathname).toBe("/account/danger");
   });
 
-  test("Sidebar navigation names the personal account sections without billing wording", async () => {
+  test("Sidebar navigation names the accounts navigation landmark", async () => {
     renderApp("/account");
     await screen.findByRole("heading", { name: "Profile", level: 1 });
 
-    const nav = screen.getByRole("navigation", { name: "Account sections" });
+    const nav = screen.getByRole("navigation", { name: "Accounts navigation" });
     expect(within(nav).getByRole("link", { name: "Profile" })).toBeTruthy();
     expect(
       screen.queryByRole("navigation", { name: "Billing account sections" }),

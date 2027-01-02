@@ -12,7 +12,7 @@ The device list in the console and `delino ownsand device list` show these state
 | Offline | The agent is not connected. Its sandboxes show as **Unreachable**, and it gets no new sandboxes |
 | Removed | The device was removed from the organization                                                    |
 
-OwnSand marks a device as offline when its connection closes, or 45 seconds after the last message from the agent. The device page also shows the capacity of the host, its supported guest operating systems and the time of the last contact.
+OwnSand marks a device as offline when its connection closes, or 45 seconds after the last message from the agent. The device page also shows the capacity of the host, its supported guest operating systems and the time of the last contact. `delino ownsand device list` and `delino ownsand device get` also show live host load (`CPU_BUSY`, `AVAILABLE_MEMORY`) and whether new work is paused locally (`NEW_WORK_PAUSED`).
 
 When a device is offline, its sandboxes can continue to run. The agent enforces their time limits even without a connection. When the device reconnects, OwnSand shows the actual state of each sandbox.
 
@@ -20,7 +20,7 @@ When a device is offline, its sandboxes can continue to run. The agent enforces 
 
 The limits are the total resources that all sandboxes on the device can use together. A new device's limits are 0, so it runs no sandboxes.
 
-1. In the console, open **Devices**, and select the device.
+1. In the console, open **Devices** and select the device.
 2. In **Limits**, change the values.
 3. Select **Save limits**.
 
@@ -35,11 +35,11 @@ The limits are the total resources that all sandboxes on the device can use toge
 - Snapshots and base images do not count toward the disk limit, but they take up disk space. In addition to the limit, OwnSand checks the free disk space that the device reports.
 - Use overcommit when sandboxes are idle most of the time, for example for coding agents that wait for a model. You cannot overcommit memory or disk.
 - You can set a limit below the current usage. Existing sandboxes continue, and the device gets no new sandboxes until enough capacity is free.
-- Sandboxes use capacity while they are creating, running, paused or deleting. A paused sandbox keeps its vCPUs and memory unless the agent [saves its memory to disk](/guide/ownsand/sandboxes#pause).
+- Sandboxes use capacity while they are creating, running, paused or deleting. A paused sandbox keeps its vCPUs and memory unless the agent [saves its memory to disk](/guide/ownsand/sandboxes#pause). Unclaimed warm pool sandboxes also count toward device limits and yield to ordinary workloads.
 
 ## Drain a device {#drain}
 
-OwnSand has no switch to disable a device. To stop new sandboxes, set the limits to 0:
+The console and CLI have no remote switch to disable a device (local desktop apps, such as Lino, can pause new work locally on the device). To stop new sandboxes remotely, set the limits to 0:
 
 1. Write down the current limits.
 2. Set the vCPU, memory and disk limits to `0`, and save them. New sandboxes go to other devices.
@@ -53,7 +53,7 @@ OwnSand has no switch to disable a device. To stop new sandboxes, set the limits
 
 The agent can update itself. It downloads a signed release, checks the signature and the hash, and installs the release when the device is idle. A sandbox blocks the update unless it is paused with a complete saved memory state. Snapshot transfers and restores also block installation. Then the service starts the new version.
 
-The organization's policy decides which version the devices get. An owner or admin can change it in **Settings**, **General & Policy**, **Agent version policy**:
+The organization's policy decides which version the devices get. An owner or admin can change it in **Settings** → **General & Policy** → **Agent version policy**:
 
 | Update mode                    | Effect                                                                                                            |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
@@ -99,7 +99,7 @@ If you use the agent's [environment variables](/guide/ownsand/agent#environment-
 
 ## Remove a device {#remove}
 
-1. In the console, open **Devices**, and select the device.
+1. In the console, open **Devices** and select the device.
 2. In **Remove device**, select **Remove device**, and confirm.
 
 Removing a device:
@@ -107,7 +107,7 @@ Removing a device:
 - revokes its credentials,
 - ends its sandboxes with the reason **Device removed**,
 - deletes its snapshots, and the templates that use them. Exported snapshots and snapshots copied to another device are kept,
-- tells the agent to delete all its local data, including the base images. If the device is offline, the agent does this if it reconnects within 1 year.
+- tells the agent to delete all its local data, including the base images. If the device is offline, the agent deletes the data when it reconnects within 1 year.
 
 Then uninstall the agent on the device. On Linux:
 

@@ -4,23 +4,24 @@ Una organización de OwnSand necesita vincularse a una cuenta de facturación co
 
 ## Fases
 
-| Fase           | Inicio                                                                                                   | Efecto                                                                                                                    |
-| -------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| **Bloqueada**  | De inmediato                                                                                             | OwnSand rechaza nuevos sandboxes, instantáneas, plantillas y dispositivos. Los sandboxes en ejecución siguen funcionando. |
-| **Suspendida** | 3 días después de que comience el bloqueo, o de inmediato si se vuelve a desvincular en menos de 30 días | OwnSand también pausa los sandboxes en ejecución y rechaza los comandos y las transferencias de archivos.                 |
+| Fase           | Inicio                                                                                                   | Efecto                                                                                                                                                   |
+| -------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Bloqueada**  | De inmediato                                                                                             | OwnSand rechaza nuevos sandboxes, grupos en espera (warm pools), instantáneas, plantillas y dispositivos. Los sandboxes en ejecución siguen funcionando. |
+| **Suspendida** | 3 días después de que comience el bloqueo, o de inmediato si se vuelve a desvincular en menos de 30 días | OwnSand también pausa los sandboxes en ejecución y rechaza los comandos y las transferencias de archivos.                                                |
 
 Esta tabla muestra lo que usted puede hacer en cada fase:
 
-| Acción                                                                            | Bloqueada | Suspendida |
-| --------------------------------------------------------------------------------- | --------- | ---------- |
-| Crear o reanudar un sandbox                                                       | No        | No         |
-| Crear o exportar una instantánea, crear una plantilla                             | No        | No         |
-| Crear un token de registro, registrar un dispositivo                              | No        | No         |
-| Ejecutar un comando, leer o escribir un archivo                                   | Sí        | No         |
-| Pausar un sandbox                                                                 | Sí        | Sí         |
-| Listar y consultar recursos                                                       | Sí        | Sí         |
-| Eliminar sandboxes, instantáneas y plantillas, retirar dispositivos               | Sí        | Sí         |
-| Cambiar la cuenta de facturación vinculada, transferir o eliminar la organización | Sí        | Sí         |
+| Acción                                                                                        | Bloqueada | Suspendida |
+| --------------------------------------------------------------------------------------------- | --------- | ---------- |
+| Crear o reanudar un sandbox                                                                   | No        | No         |
+| Crear un grupo en espera (warm pool) o aumentar su tamaño objetivo                            | No        | No         |
+| Crear o exportar una instantánea, crear una plantilla                                         | No        | No         |
+| Crear un token de registro, aprobar un registro desde el navegador o registrar un dispositivo | No        | No         |
+| Ejecutar un comando, leer o escribir un archivo                                               | Sí        | No         |
+| Pausar un sandbox                                                                             | Sí        | Sí         |
+| Listar y consultar recursos                                                                   | Sí        | Sí         |
+| Eliminar sandboxes, instantáneas y plantillas, retirar dispositivos                           | Sí        | Sí         |
+| Cambiar la cuenta de facturación vinculada, transferir o eliminar la organización             | Sí        | Sí         |
 
 - Una organización nueva sin cuenta de facturación queda bloqueada desde su creación y se suspende 3 días después.
 - Si se vuelve a desvincular una cuenta de facturación antes de que pasen 30 días desde la última desvinculación, la organización se suspende de inmediato. En los demás casos, una organización al día con sus pagos dispone de 72 horas antes de la suspensión.

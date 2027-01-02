@@ -17,7 +17,7 @@ delino sandrun help
 - [SandRun commands](/guide/sandrun/cli) use a personal key in `SANDRUN_API_KEY` for dev sessions. Set `SANDRUN_ORG` to the organization ID. Test with `delino sandrun session profiles`. Use the console for administration.
 - [SandCrew commands](/guide/sandcrew) use `SANDCREW_API_KEY` and `SANDCREW_ORG`.
 - [SandFlow commands](/guide/sandflow) use `SANDFLOW_API_KEY` and `SANDFLOW_ORG`.
-- The [Delino MCP server](/guide/sandrun/mcp) (`delino mcp`) uses each enabled service's API key.
+- The [Delino MCP server](/guide/sandrun/mcp) (`delino mcp`) serves Gateway (read-only by default) and the configured Sand services. It uses each service's API key (or `delino login` for Sand services, and Gateway credentials for Gateway), and supports `delino mcp install` to register supported clients.
 
 Do not paste a key into a command line. [Read it without echoing it](/guide/getting-started/downloads#access) or supply it through your automation system's secret store. One product's key does not authorize another product.
 

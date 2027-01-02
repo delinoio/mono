@@ -34,28 +34,30 @@ sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096
 
 ## Optionen zum Erstellen {#options}
 
-| Option                         | CLI-Flags                                 | Erforderlich | Regeln                                                                                                                |
-| ------------------------------ | ----------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------- |
-| Quelle                         | `--image`, `--template` oder `--snapshot` | ja           | Genau eine. Für `--image` sind `linux`, `macos` oder `windows` zulässig                                               |
-| vCPUs                          | `--vcpu`                                  | ja           | Mindestens 1 und höchstens das vCPU-Limit des Geräts                                                                  |
-| Arbeitsspeicher                | `--memory`                                | ja           | In MiB                                                                                                                |
-| Festplattenspeicher            | `--disk`                                  | ja           | In GiB. Mindestens so groß wie das Basisimage oder die Festplatte des Snapshots                                       |
-| Inaktivitäts-TTL               | `--idle-ttl`                              | ja           | Nicht länger als die maximale TTL. Ohne maximale TTL höchstens 7 Tage                                                 |
-| Maximale TTL                   | `--max-ttl`                               | nein         | Höchstens 7 Tage (`7d` oder `168h`). Ohne diese Option hat die Sandbox [keine maximale Lebensdauer](#no-maximum-ttl)  |
-| Priorität                      | `--priority`                              | nein         | `high`, `normal` (Standard) oder `low`. Wartende Anfragen mit höherer Priorität starten zuerst                        |
-| Wartezeit in der Warteschlange | `--max-queue-wait`                        | nein         | Wie lange auf Kapazität gewartet wird, höchstens `24h`. Ohne diese Option wird nur die sofortige Platzierung versucht |
-| Netzwerk                       | `--network`                               | nein         | `outbound` (Standard) oder `none`. Windows-Sandboxes erfordern `none`                                                 |
-| Gerät                          | `--device`                                | nein         | ID des zu verwendenden Geräts                                                                                         |
-| Gerätefilter                   | `--os`, `--arch`                          | nein         | `linux`, `macos` oder `windows` und `amd64` oder `arm64`                                                              |
-| Labels                         | `--label <key>=<value>`                   | nein         | Höchstens 32. Ein Schlüssel hat 1 bis 63 Byte, ein Wert höchstens 255 Byte                                            |
+| Option                         | CLI-Flags                                 | Erforderlich | Regeln                                                                                                                                 |
+| ------------------------------ | ----------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Quelle                         | `--image`, `--template` oder `--snapshot` | ja           | Genau eine. Für `--image` sind `linux`, `macos` oder `windows` zulässig                                                                |
+| vCPUs                          | `--vcpu`                                  | ja           | Mindestens 1 und höchstens das vCPU-Limit des Geräts                                                                                   |
+| Arbeitsspeicher                | `--memory`                                | ja           | In MiB                                                                                                                                 |
+| Festplattenspeicher            | `--disk`                                  | ja           | In GiB. Mindestens so groß wie das Basisimage oder die Festplatte des Snapshots                                                        |
+| Inaktivitäts-TTL               | `--idle-ttl`                              | ja           | Nicht länger als die maximale TTL. Ohne maximale TTL höchstens 7 Tage                                                                  |
+| Maximale TTL                   | `--max-ttl`                               | nein         | Höchstens 7 Tage (`7d` oder `168h`). Ohne diese Option hat die Sandbox [keine maximale Lebensdauer](#no-maximum-ttl)                   |
+| Priorität                      | `--priority`                              | nein         | `high`, `normal` (Standard) oder `low`. Wartende Anfragen mit höherer Priorität starten zuerst. Nur CLI und SDK                        |
+| Wartezeit in der Warteschlange | `--max-queue-wait`                        | nein         | Wie lange auf Kapazität gewartet wird, höchstens `24h`. Ohne diese Option wird nur die sofortige Platzierung versucht. Nur CLI und SDK |
+| Netzwerk                       | `--network`                               | nein         | `outbound` (Standard) oder `none`. Windows-Sandboxes erfordern `none`                                                                  |
+| Gerät                          | `--device`                                | nein         | ID des zu verwendenden Geräts                                                                                                          |
+| Gerätefilter                   | `--os`, `--arch`                          | nein         | `linux`, `macos` oder `windows` und `amd64` oder `arm64`                                                                               |
+| Labels                         | `--label <key>=<value>`                   | nein         | Höchstens 32. Ein Schlüssel hat 1 bis 63 Byte, ein Wert höchstens 255 Byte                                                             |
 
-Die CLI akzeptiert Zeitangaben wie `90s`, `30m`, `8h` und `7d`.
+Die CLI akzeptiert Zeitangaben wie `90s`, `30m`, `8h` und `7d`. Priorität (`--priority`) und Wartezeit in der Warteschlange (`--max-queue-wait`) sind reine CLI- und SDK-Optionen und erscheinen nicht im Dialog **Sandbox erstellen** der Konsole.
 
 **Warnung:** Geben Sie in Labels keine Secrets an. Alle Mitglieder können die Labels lesen, ebenso ist dies mit allen API-Schlüsseln möglich.
 
 Nach dem Erstellen einer Sandbox können Sie deren Ressourcen, Zeitlimits, Netzwerk und Labels nicht mehr ändern. Die CLI kann nicht nach Labels filtern. In der Konsole berücksichtigt die Suche auf der Seite **Sandboxes** auch Labels.
 
 ## So wählt OwnSand ein Gerät aus {#placement}
+
+Vor einer Kaltplatzierung prüft `CreateSandbox` zuerst, ob in einem Warm-Pool der Organisation eine passende laufende VM bereitsteht. Ist keine vorhanden, wählt OwnSand ein Gerät für die Kaltplatzierung aus.
 
 Ohne `--device` berücksichtigt OwnSand jedes Gerät, das:
 

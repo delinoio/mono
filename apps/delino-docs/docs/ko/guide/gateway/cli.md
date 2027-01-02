@@ -101,7 +101,7 @@ delino-gateway login --token --save --url https://gateway.example.org < <token-f
 - CLI는 토큰을 저장할 때 사용한 URL로만 토큰을 전송합니다. `DELINO_GATEWAY_TOKEN`이 저장된 로그인 정보보다 우선합니다.
 - `whoami`는 로그인 정보를 확인하고 서버, 계정, 워크스페이스, 만료일을 표시합니다. 토큰은 절대 표시하지 않습니다.
 - `logout`은 서버에서 세션을 종료하고 저장된 로그인 정보를 삭제합니다. 서비스 계정 토큰은 폐기하지 않습니다.
-- `cloud login`, `cloud whoami`, `cloud logout`은 [Gateway Cloud](/ko/guide/gateway/cloud#sign-in)에서 같은 작업을 수행합니다.
+- `cloud login`, `cloud whoami`, `cloud logout`은 [Gateway Cloud](/ko/guide/gateway/cloud#sign-in)에서 같은 역할을 합니다.
 
 ## 터미널에서 세션 유지 {#session}
 

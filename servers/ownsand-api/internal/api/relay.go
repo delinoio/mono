@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -92,6 +93,10 @@ type streamEvents struct {
 // write, sendRequest also returns when the agent ends the stream so the
 // handler can read the terminal frame.
 func (p *DataPlane) sendRequest(ctx context.Context, c *relayCall, f *ownsandv1.DataFrame, deadline time.Time, onWritten func([]relay.WireWrite), acceptance time.Duration) error {
+	return p.sendRequestWithDone(ctx, c, f, deadline, onWritten, nil, acceptance)
+}
+
+func (p *DataPlane) sendRequestWithDone(ctx context.Context, c *relayCall, f *ownsandv1.DataFrame, deadline time.Time, onWritten func([]relay.WireWrite), onWriteDone func(), acceptance time.Duration) error {
 	rctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	var err error
@@ -99,10 +104,21 @@ func (p *DataPlane) sendRequest(ctx context.Context, c *relayCall, f *ownsandv1.
 		err = c.stream.SendConfirmed(rctx, f, onWritten, acceptance)
 	} else {
 		var onDone func()
+		var leaveUsage func()
 		// The relay writer can account for a queued WriteFile after the RPC
 		// ends. Give the frame its own registration before queue admission.
 		if onWritten != nil {
-			onDone = p.S.enterUsage()
+			leaveUsage = p.S.enterUsage()
+		}
+		if leaveUsage != nil || onWriteDone != nil {
+			onDone = func() {
+				if onWriteDone != nil {
+					onWriteDone()
+				}
+				if leaveUsage != nil {
+					leaveUsage()
+				}
+			}
 		}
 		err = c.stream.SendWriteRequest(rctx, f, onWritten, onDone)
 	}
@@ -234,6 +250,31 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 			}
 		}
 	}()
+	// Arm wire-byte egress quota enforcement on the response egress writer for
+	// the duration of serveStream (covering accepted events, keepalives,
+	// payload frames, and their Connect/gRPC envelopes) and disarm it before
+	// returning so Connect can still write a clean resource_exhausted
+	// end-of-stream status envelope.
+	egress := relayEgressFrom(ctx)
+	egress.armQuota(c.egressBudget)
+	defer egress.disarmQuota()
+	sendAndCheck := func(send func() error) error {
+		err := send()
+		if err != nil {
+			if info, exceeded := egress.takeQuotaExceeded(); exceeded {
+				p.S.Logger.WarnContext(ctx, "relay_egress_quota_exceeded",
+					slog.String("organization_id", c.grant.OrgID),
+					slog.String("procedure", c.procedure),
+					slog.Int64("stream_bytes", info.streamBytes),
+					slog.Int64("frame_bytes", info.frameBytes),
+					slog.Int64("used_bytes", info.usedBytes),
+					slog.Int64("daily_limit_bytes", info.limitBytes))
+				return errRelayEgressQuotaExceeded()
+			}
+			return c.responseError(ctx, err)
+		}
+		return c.responseError(ctx, nil)
+	}
 	lastEmit := time.Now()
 	accepted := false
 	rotateAt := c.stream.Started.Add(p.Timing.Rotation)
@@ -292,7 +333,7 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 		}
 		if f == nil {
 			if now.Sub(lastEmit) >= p.Timing.Keepalive {
-				if err := c.responseError(ctx, ev.keepalive()); err != nil {
+				if err := sendAndCheck(ev.keepalive); err != nil {
 					return err
 				}
 				lastEmit = now
@@ -326,7 +367,7 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 				var cancelCredit context.CancelFunc
 				creditCtx, cancelCredit = context.WithDeadline(ctx, rotateAt)
 				defer cancelCredit()
-				if err := c.responseError(ctx, ev.accepted()); err != nil {
+				if err := sendAndCheck(ev.accepted); err != nil {
 					return err
 				}
 				lastEmit = now
@@ -337,11 +378,33 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 		if !ok {
 			return connect.NewError(connect.CodeInternal, errors.New("unexpected frame from the agent"))
 		}
-		if err := c.responseError(ctx, ev.send(resp)); err != nil {
+		frameCost := datapath.FrameCost(f)
+		if egress == nil && c.egressBudget != nil {
+			// Fallback for internal unit tests that invoke serveStream without
+			// MeterRelayEgress middleware.
+			reserveDay, usedBytes, limitBytes, ok := c.egressBudget.reserve(frameCost)
+			if !ok {
+				p.S.Logger.WarnContext(ctx, "relay_egress_quota_exceeded",
+					slog.String("organization_id", c.grant.OrgID),
+					slog.String("procedure", c.procedure),
+					slog.Int64("stream_bytes", c.bytes),
+					slog.Int64("frame_bytes", frameCost),
+					slog.Int64("used_bytes", usedBytes),
+					slog.Int64("daily_limit_bytes", limitBytes))
+				return errRelayEgressQuotaExceeded()
+			}
+			sendErr := sendAndCheck(func() error { return ev.send(resp) })
+			if sendErr == nil {
+				c.egressBudget.commit(reserveDay, frameCost, p.S.now(), frameCost)
+			} else {
+				c.egressBudget.release(reserveDay, frameCost)
+				return sendErr
+			}
+		} else if err := sendAndCheck(func() error { return ev.send(resp) }); err != nil {
 			return err
 		}
 		c.frames++
-		c.bytes += datapath.FrameCost(f)
+		c.bytes += frameCost
 		lastEmit = now
 		// Returning credit can wait for room on the agent connection. Use
 		// the rotation deadline once the agent has accepted the request.
@@ -506,22 +569,67 @@ func (h RelayHandler) WriteFile(ctx context.Context, req *connect.Request[ownsan
 	if err != nil {
 		return nil, err
 	}
+	// Reserve the exact encoded ConnectResponse wire envelope size on the
+	// agent relay connection (including codec, response compression, and the
+	// 5-byte envelope prefix); onWritten settles the reservation to the
+	// metered wire bytes written to the agent stream.
+	var frameCost int64
+	var reserveDay time.Time
+	if c.egressBudget != nil {
+		frameCost, err = c.stream.WireEnvelopeSize(frame)
+		if err != nil {
+			return nil, h.S.internal(ctx, "estimate write file wire size", err)
+		}
+		var usedBytes, limitBytes int64
+		var ok bool
+		reserveDay, usedBytes, limitBytes, ok = c.egressBudget.reserve(frameCost)
+		if !ok {
+			h.S.Logger.WarnContext(ctx, "relay_egress_quota_exceeded",
+				slog.String("organization_id", c.grant.OrgID),
+				slog.String("procedure", c.procedure),
+				slog.Int64("stream_bytes", 0),
+				slog.Int64("frame_bytes", frameCost),
+				slog.Int64("used_bytes", usedBytes),
+				slog.Int64("daily_limit_bytes", limitBytes))
+			return nil, errRelayEgressQuotaExceeded()
+		}
+	}
+	var reservationSettled atomic.Bool
+	var releaseReservation func()
+	if c.egressBudget != nil && !reserveDay.IsZero() && frameCost > 0 {
+		releaseReservation = func() {
+			if reservationSettled.CompareAndSwap(false, true) {
+				c.egressBudget.release(reserveDay, frameCost)
+			}
+		}
+	}
 	// Relay egress toward the agent: the WriteFile request frame leaves the
 	// VPS on the agent's relay connection.
 	orgID := c.grant.OrgID
 	var egress func([]relay.WireWrite)
-	if usage := h.S.Usage; usage != nil {
+	if h.S.Usage != nil || c.egressBudget != nil {
 		egress = func(writes []relay.WireWrite) {
-			byWindow := make(map[time.Time]int64)
-			for _, write := range writes {
-				byWindow[billing.WindowStart(write.At)] += write.Bytes
+			if c.egressBudget != nil {
+				if !reserveDay.IsZero() && reservationSettled.CompareAndSwap(false, true) {
+					c.egressBudget.commitWrites(reserveDay, frameCost, writes)
+				} else {
+					for _, write := range writes {
+						h.S.relayEgress.recordIfTracked(orgID, write.At, write.Bytes)
+					}
+				}
 			}
-			for window, n := range byWindow {
-				usage.Add(orgID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, window, n)
+			if usage := h.S.Usage; usage != nil {
+				byWindow := make(map[time.Time]int64)
+				for _, write := range writes {
+					byWindow[billing.WindowStart(write.At)] += write.Bytes
+				}
+				for window, n := range byWindow {
+					usage.Add(orgID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, window, n)
+				}
 			}
 		}
 	}
-	if err := h.sendRequest(cctx, c, frame, deadline, egress, 0); err != nil {
+	if err := h.sendRequestWithDone(cctx, c, frame, deadline, egress, releaseReservation, 0); err != nil {
 		return nil, err
 	}
 	for {

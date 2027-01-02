@@ -4,7 +4,7 @@
 
 ## 利用可能なイメージ
 
-| イメージ | デバイス              | 入手方法                                                                                          | サンドボックスの最小ディスクサイズ |
+| イメージ | デバイス              | ソース                                                                                            | サンドボックスの最小ディスクサイズ |
 | -------- | --------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------- |
 | Linux    | Linux、macOS、Windows | `ownsand-agent image install`、ソースリポジトリ内のビルドスクリプト、または独自のディスクイメージ | イメージのサイズ                   |
 | macOS    | macOS                 | [`ownsand-agent image build`](/ja/guide/ownsand/macos-devices#macos-base-image)                   | デフォルトで 64 GiB                |
@@ -35,7 +35,7 @@ Linux イメージは 2 つのファイルで構成されます。
 sudo ownsand-agent image install
 ```
 
-エージェントは、デバイスのプロセッサに合ったイメージをダウンロードして検証し、`Linux base image ready` と出力します。デバイスにすでに Linux イメージがある場合は、そのまま残します。
+エージェントは、デバイスのプロセッサに合ったイメージをダウンロードして検証し、`Linux base image ready` と出力します。デバイスにすでに Linux イメージがある場合、`ownsand-agent image install` は既存のイメージを保持し、その場でアップグレードはしません。古いイメージを更新する場合（たとえば、Firecracker のディスクのみのスナップショットでゲストファイルシステム凍結のサポートを利用する場合）は、先に古いファイルを置き換えるか削除してください。
 
 このイメージは、Bash、`apt-get`、Git、`curl`、TLS 証明書を含む Debian システムです。このイメージから作成するサンドボックスには、1 GiB 以上のディスクが必要です。
 
@@ -71,7 +71,6 @@ cmds/ownsand-agent/images/linux/build-image.sh <amd64|arm64> <output-directory> 
 Linux デバイスで Linux イメージを置き換えるには、新しいファイルを古いファイルと同じディレクトリにコピーしてから、名前を変更します。こうすることで、同時に起動するサンドボックスがコピー途中のファイルを読み込むことを防げます。
 
 ```sh
-cd /
 sudo install -m 0600 "$HOME/ownsand-image/rootfs.ext4" /var/lib/ownsand-agent/images/linux/rootfs.ext4.new
 sudo mv /var/lib/ownsand-agent/images/linux/rootfs.ext4.new /var/lib/ownsand-agent/images/linux/rootfs.ext4
 ```

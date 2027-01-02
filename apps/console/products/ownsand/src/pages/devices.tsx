@@ -7,6 +7,7 @@ import {
   useTransport,
 } from "@connectrpc/connect-query";
 import {
+  type InfiniteData,
   useIsMutating,
   useQuery as useReactQuery,
   useQueryClient,
@@ -18,17 +19,31 @@ import { Select, SelectOption } from "delino-ui/select";
 import { StatCard, StatGrid, StatTone } from "delino-ui/stat-card";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { DeviceState, GuestOs } from "@delino/ownsand-protos/v1/common_pb";
+import {
+  AgentUpdateState,
+  Arch,
+  DeviceState,
+  GuestOs,
+  HostOs,
+} from "@delino/ownsand-protos/v1/common_pb";
 import {
   type Device,
   DeviceService,
   type GetDeviceResponse,
   GetDeviceResponseSchema,
+  type ListDevicesResponse,
 } from "@delino/ownsand-protos/v1/device_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
-import { type CSSProperties, type FormEvent, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type FormEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { cancelUncachedSandboxLists, invalidateServices } from "../api.ts";
+import { useOpenerRemovalFocus } from "../components/focus.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
@@ -49,6 +64,7 @@ import {
 import {
   applyConfirmedDeviceRemoval,
   cancelUncachedDeviceList,
+  deviceListOptions,
   useDevices,
   useReconcileRemovedDevice,
 } from "../devices.ts";
@@ -90,20 +106,43 @@ function vcpuSummary(d: Device, text: Text): string {
   });
 }
 
-/** The host OS and architecture of a device, for example `Linux x86-64`. */
+/**
+ * The host OS and architecture of a device, for example `Linux x86-64`.
+ * Absent metadata shows one localized placeholder, and a missing part omits
+ * its separator.
+ */
 function platformText(d: Device, text: Text): string {
-  return text.t("devices.platformValue", {
-    os: enumText(text, labels.hostOs, d.hostOs),
-    arch: enumText(text, labels.arch, d.arch),
-  });
+  const os =
+    d.hostOs === HostOs.UNSPECIFIED
+      ? undefined
+      : enumText(text, labels.hostOs, d.hostOs);
+  const arch =
+    d.arch === Arch.UNSPECIFIED
+      ? undefined
+      : enumText(text, labels.arch, d.arch);
+  if (os === undefined) {
+    return arch ?? enumText(text, labels.hostOs, d.hostOs);
+  }
+  if (arch === undefined) return os;
+  return text.t("devices.platformValue", { os, arch });
 }
 
-/** The agent version and its update state. */
+/**
+ * The agent version and its update state, for example `1.4.2 · Up to date`.
+ * Absent metadata shows one localized placeholder, and a missing version or
+ * state omits its separator.
+ */
 function agentText(d: Device, text: Text): string {
-  return text.t("devices.agentValue", {
-    version: d.agentVersion,
-    state: enumText(text, labels.updateState, d.updateState),
-  });
+  const version = d.agentVersion.trim();
+  const state =
+    d.updateState === AgentUpdateState.UNSPECIFIED
+      ? undefined
+      : enumText(text, labels.updateState, d.updateState);
+  if (version === "") {
+    return state ?? enumText(text, labels.updateState, d.updateState);
+  }
+  if (state === undefined) return version;
+  return text.t("devices.agentValue", { version, state });
 }
 
 /**
@@ -497,6 +536,44 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
   // Another session's removal reaches this page as a GetDevice tombstone.
   // Drop the device from the shared inventory before the next picker mounts.
   useReconcileRemovedDevice(organizationId, query.data?.device);
+  // A cached detail read stays fresh for the console's stale time. When the
+  // shared device inventory already read a newer limits revision or state,
+  // adopt that row before painting and read the current detail, so a reopened
+  // form shows the newer state and carries its limits into the next save. An
+  // older inventory row never replaces a newer detail.
+  useLayoutEffect(() => {
+    const key = createQueryOptions(
+      DeviceService.method.getDevice,
+      { organizationId, deviceId },
+      { transport },
+    ).queryKey;
+    const detail = queryClient.getQueryState<GetDeviceResponse>(key);
+    const cached = detail?.data?.device;
+    if (cached === undefined) return;
+    const inventory = queryClient.getQueryState<
+      InfiniteData<ListDevicesResponse>
+    >(deviceListOptions(transport, organizationId).queryKey);
+    const row = inventory?.data?.pages
+      .flatMap((page) => page.devices)
+      .find((device) => device.deviceId === deviceId);
+    if (row === undefined) return;
+    const newer = keepNewerDevice(row, cached);
+    if (
+      newer === cached ||
+      (newer.state !== DeviceState.REMOVED &&
+        cached.state !== DeviceState.REMOVED &&
+        row.limitsRevision === cached.limitsRevision &&
+        (inventory?.dataUpdatedAt ?? 0) < (detail?.dataUpdatedAt ?? 0))
+    ) {
+      return;
+    }
+    queryClient.setQueryData<GetDeviceResponse>(
+      key,
+      create(GetDeviceResponseSchema, { device: newer }),
+    );
+    // Cancel an older detail read that can still finish with the old state.
+    void queryClient.refetchQueries({ queryKey: key, exact: true });
+  }, [deviceId, organizationId, queryClient, transport]);
   // Identifies a limits save of one device in the shared mutation cache, so
   // the form stays locked when the page unmounts and mounts again during the
   // save and its readback.
@@ -611,6 +688,11 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
   // value, so the effective limit preview must not use that value.
   const [vcpuDraftInvalid, setVcpuDraftInvalid] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  // The Remove device button that opened the confirmation. The response can
+  // arrive after Escape; its refresh removes the button that the focus
+  // returned to, so the page heading takes the focus then.
+  const [removeOpener, setRemoveOpener] = useState<HTMLElement | null>(null);
+  const openerRemovalFocus = useOpenerRemovalFocus(organizationId);
   const device = query.data?.device;
   const showError = query.data === undefined || showsFullError(query);
   const admin =
@@ -1023,7 +1105,10 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
             </div>
             <Button
               variant={ButtonVariant.Danger}
-              onClick={() => setConfirmRemove(true)}
+              onClick={(event) => {
+                setRemoveOpener(event.currentTarget);
+                setConfirmRemove(true);
+              }}
             >
               {t("device.remove.button")}
             </Button>
@@ -1044,6 +1129,7 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
         }
         description={t("device.remove.dialogDescription")}
         confirmLabel={t("device.remove.button")}
+        onClosed={openerRemovalFocus.closed}
         onConfirm={async (opening) => {
           if (!admin) return;
           // The cache can report the device as removed after the last render
@@ -1057,6 +1143,10 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
             }),
           );
           if (cached?.device?.state === DeviceState.REMOVED) return;
+          // Watch before awaiting so Escape while the request runs still
+          // hands the focus to the heading when the late response removes the
+          // opener that the dialog returned the focus to.
+          openerRemovalFocus.watch(removeOpener);
           await remove.mutateAsync({ organizationId, deviceId });
           // Keep the current route if the dialog has closed. The mutation
           // has already started the cache refresh.

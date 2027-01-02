@@ -12,7 +12,7 @@ Verwenden Sie unter macOS oder Windows **Mein Computer**, um Aufgaben mit oder o
 
 Wählen Sie die Organisation ausdrücklich aus. Installieren oder reparieren Sie OwnSand, wenn Sie dazu aufgefordert werden. Prüfen Sie die Grenzwerte, bevor Sie sie akzeptieren. Die Standardwerte für ein neues Gerät sind zwei vCPUs, 4.096 MiB Arbeitsspeicher und 32 GiB Festplattenspeicher. Bei der Einrichtung wird das Linux-Image vorbereitet und eine temporäre Sandbox auf diesem Computer gestartet. Warten Sie, bis der Test abgeschlossen ist.
 
-Für die Einrichtung wird das Profil `lino-assistant` für Linux-Entwicklungssitzungen mit ausgehendem Netzwerkzugriff und unbegrenzter Laufzeit verwendet. Lassen Sie das Profil in SandCrew zu und verknüpfen Sie Ihre eigenen [Agentenzugangsdaten](/de/guide/sandcrew/setup). Wenn die Einrichtung abbricht, prüfen Sie die ausgewählte Organisation, den Gerätestatus, das Image und das Profil, bevor Sie es erneut versuchen. Ersetzen Sie keine Geräteregistrierung, die nicht zu dieser Einrichtung gehört.
+Für die Einrichtung wird das Profil `lino-assistant` für Linux-Entwicklungssitzungen mit ausgehendem Netzwerkzugriff und unbegrenzter Laufzeit verwendet. Die Einrichtung lässt `lino-assistant` in SandCrew automatisch zu, wenn Sie die erforderliche Berechtigung haben; bitten Sie andernfalls einen SandCrew-Inhaber oder -Administrator darum, das Profil zuzulassen. Verknüpfen Sie in SandCrew Ihre eigenen [Agentenzugangsdaten](/de/guide/sandcrew/setup). Wenn die Einrichtung abbricht, prüfen Sie die ausgewählte Organisation, den Gerätestatus, das Image und das Profil, bevor Sie es erneut versuchen. Ersetzen Sie keine Geräteregistrierung, die nicht zu dieser Einrichtung gehört.
 
 ## Gerät pausieren oder entfernen
 

@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Find your message or symptom, and apply the fix. Start with these commands:
+Find your message or symptom and apply the fix. Start with these commands:
 
 - On the device: `ownsand-agent status`, as root or administrator. Then read the [agent log](/guide/ownsand/agent#files).
 - On your computer: run the CLI command again with `--verbose`.
@@ -75,17 +75,17 @@ These reasons have the code `failed_precondition`. Change the request or the dev
 
 These reasons have the code `unavailable`. Try again later:
 
-| Reason                                                                                                                              | Fix                                                                                                            |
-| ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `the device is offline`                                                                                                             | See [Device is offline](#offline)                                                                              |
-| `the device paused new work`                                                                                                        | The device is paused for new work. Resume it when it is ready to accept sandboxes again                        |
-| `running sandboxes hold the vCPU capacity`, and the same for memory and disk                                                        | Wait, or delete sandboxes. Paused sandboxes also use capacity                                                  |
-| `the device does not have enough free disk space`                                                                                   | Delete snapshots, or free up space on the device's disk                                                        |
-| `the host has insufficient available memory`                                                                                        | The computer has less free memory than the sandbox needs. Close programs on the device, or request less memory |
-| `the device already runs two macOS guests`                                                                                          | Wait, or delete a macOS sandbox                                                                                |
-| `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | Only one macOS sandbox from the same original can run at a time. Wait, or delete the other one                 |
-| `the device has not reported its capabilities`                                                                                      | The agent has only just connected. Try again in a minute                                                       |
-| `the device is draining for an agent update`, `the device is installing an agent update`, `the device runs a revoked agent version` | Wait until the current sandboxes end and the [update](/guide/ownsand/manage-devices#updates) is installed      |
+| Reason                                                                                                                               | Fix                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `the device is offline`                                                                                                              | See [Device is offline](#offline)                                                                                                                                  |
+| `the device paused new work`                                                                                                         | New work is paused locally on the device (for example, from a local desktop app such as Lino). Resume it on that device when it is ready to accept sandboxes again |
+| `running sandboxes hold the vCPU capacity`, `running sandboxes hold the memory capacity`, `running sandboxes hold the disk capacity` | Wait, or delete sandboxes. Paused sandboxes also use capacity                                                                                                      |
+| `the device does not have enough free disk space`                                                                                    | Delete snapshots, or free up space on the device's disk                                                                                                            |
+| `the host has insufficient available memory`                                                                                         | The computer has less free memory than the sandbox needs. Close programs on the device, or request less memory                                                     |
+| `the device already runs two macOS guests`                                                                                           | Wait, or delete a macOS sandbox                                                                                                                                    |
+| `a running sandbox uses the macOS machine identifier of the snapshot`                                                                | Only one macOS sandbox from the same original can run at a time. Wait, or delete the other one                                                                     |
+| `the device has not reported its capabilities`                                                                                       | The agent has only just connected. Try again in a minute                                                                                                           |
+| `the device is draining for an agent update`, `the device is installing an agent update`, `the device runs a revoked agent version`  | Wait until the current sandboxes end and the [update](/guide/ownsand/manage-devices#updates) is installed                                                          |
 
 The error `device not found` means that `--device` names a device that does not exist in this organization.
 
@@ -103,7 +103,7 @@ Common causes:
 - **The guest does not answer.** The sandbox stays in the creating state for a while, then fails. In your own Linux image, check that `/sbin/init` is the guest helper, that the helper is a static executable for the device's architecture, and that the image has no partition table.
 - **The jail cannot be set up.** On Linux, the state directory is on a file system mounted with `noexec` or `nodev`, or Firecracker is not a static executable. See [Firecracker jail](/guide/ownsand/linux-devices#jail).
 - **The network cannot start.** On Linux, an interface on the device uses an address in `172.30.0.0/16`, or `nft` reported an error. Test with `--network none`.
-- **The device has no free disk space**, or a limit changed at the same time.
+- **The device has no free disk space or a limit changed.** Check free disk space and device limits.
 - **The download of an exported snapshot failed.** Check that the device can reach `*.r2.cloudflarestorage.com`.
 
 ## Sandbox ends unexpectedly {#ended}
@@ -135,16 +135,16 @@ Common causes:
 
 ## Pause, resume, snapshots and templates {#snapshots}
 
-| Message                                                                              | Cause and fix                                                                         |
-| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
-| `the agent did not confirm the sandbox command`                                      | The device did not answer within 60 seconds. Check the sandbox's state, and try again |
-| `the sandbox's device is offline`                                                    | See [Device is offline](#offline)                                                     |
-| `PauseSandbox is not allowed in state ...`, and similar messages                     | The sandbox is not running or paused                                                  |
-| `only a ready snapshot can be exported`, `only a ready snapshot can back a template` | Wait until the snapshot is ready. If it failed, take a new one                        |
-| `a template references the snapshot`                                                 | Delete the template first                                                             |
-| `a template with this name already exists`                                           | Use another name                                                                      |
-| `no device that holds the snapshot has a live agent channel`                         | The device with the snapshot is offline                                               |
-| `invalid resources.disk_gib: must be at least the snapshot's disk size`              | Request a larger disk                                                                 |
+| Message                                                                                                  | Cause and fix                                                                        |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `the agent did not confirm the sandbox command`, `the agent did not confirm the requested sandbox state` | The device did not answer within 60 seconds. Check the sandbox's state and try again |
+| `the sandbox's device is offline`, `the sandbox's device has no live agent channel`                      | See [Device is offline](#offline)                                                    |
+| `PauseSandbox is not allowed in state ...`, and similar messages                                         | The sandbox is not running or paused                                                 |
+| `only a ready snapshot can be exported`, `only a ready snapshot can back a template`                     | Wait until the snapshot is ready. If it failed, take a new one                       |
+| `a template references the snapshot`                                                                     | Delete the template first                                                            |
+| `a template with this name already exists`                                                               | Use another name                                                                     |
+| `no device that holds the snapshot has a live agent channel`                                             | The device with the snapshot is offline                                              |
+| `invalid resources.disk_gib: must be at least the snapshot's disk size`                                  | Request a larger disk                                                                |
 
 ## Access {#access}
 
@@ -156,7 +156,7 @@ Common causes:
 | `unauthenticated: invalid API key`                         | The key is incorrect or revoked. OwnSand revokes a personal key when its owner leaves the organization                                    |
 | `not_found: organization not found`                        | The key belongs to a different organization than the one in `OWNSAND_ORG`, or the owner of a personal key no longer has access to OwnSand |
 | `permission_denied: API keys cannot perform this action`   | The command needs a signed-in user. Use the console                                                                                       |
-| `rate limit exceeded`                                      | Too many invalid requests, or requests sent too fast. Wait, and check the key                                                             |
+| `rate limit exceeded`                                      | Too many invalid requests, or requests sent too fast. Wait and check the key                                                              |
 
 ## Billing {#billing}
 
@@ -172,4 +172,4 @@ In [Delino Accounts](https://accounts.delino.io), link the organization or renew
 
 ## Get help
 
-If you cannot solve the problem, open an issue in [the GitHub repository](https://github.com/delinoio/mono/issues). Include the agent and operating system versions, the message, and the ID of the sandbox or device. Do not include API keys or enrollment tokens.
+If you cannot solve the problem, email [support@delino.io](mailto:support@delino.io). Include the agent and operating system versions, the message, and the ID of the sandbox or device. Do not include API keys or enrollment tokens.

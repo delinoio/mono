@@ -16,6 +16,20 @@ Sie benötigen weder Firecracker noch einen anderen Hypervisor.
 
 ## Agenten installieren
 
+Sie können das signierte macOS-Paket (`ownsand-agent-darwin-arm64.pkg`) oder die eigenständige Binärdatei (`ownsand-agent-darwin-arm64`) aus der neuesten [Version des Geräteagenten](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true) installieren.
+
+### Mit dem macOS-Paket installieren
+
+1. Führen Sie [Schritt 1](/de/guide/ownsand/quickstart#create-an-organization) und [Schritt 2](/de/guide/ownsand/quickstart#link-billing) der Schnellstartanleitung aus, um Ihre Organisation auszuwählen und ein Abrechnungskonto zu verknüpfen.
+2. Laden Sie `ownsand-agent-darwin-arm64.pkg` herunter und öffnen Sie das Paket auf dem Startvolume, während Sie mit einem Administratorkonto angemeldet sind. Das Installationsprogramm legt den Agenten unter `/Library/PrivilegedHelperTools/io.delino.ownsand-agent` ab und richtet den `launchd`-Dienst (`/Library/LaunchDaemons/io.delino.ownsand-agent.plist`) ein. Es fügt `ownsand-agent` nicht zu `PATH` hinzu und registriert den Mac nicht; eine bestehende Registrierung sowie Sandboxes, Images und Snapshots bleiben bei einer Neuinstallation oder Reparatur mit derselben oder einer neueren Version erhalten.
+3. Registrieren Sie den Mac mit `sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent enroll`.
+4. Installieren Sie mindestens ein Basis-Image aus den folgenden Abschnitten. Da das Paket `ownsand-agent` nicht zu `PATH` hinzufügt, verwenden Sie in den folgenden Befehlen für `image install`, `version`, `image build` und `status` statt `ownsand-agent` den vollständigen Pfad `/Library/PrivilegedHelperTools/io.delino.ownsand-agent`.
+5. Überprüfen Sie das Gerät mit `sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent status`, öffnen Sie dann in der Konsole **Geräte**, wählen Sie den Mac aus und legen Sie seine Limits fest.
+
+Um eine Paketinstallation später zu entfernen, führen Sie `/Library/PrivilegedHelperTools/io.delino.ownsand-uninstall` als Administrator aus (`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-uninstall`).
+
+### Eigenständige Binärdatei installieren
+
 1. Führen Sie [Schritt 1](/de/guide/ownsand/quickstart#create-an-organization) und [Schritt 2](/de/guide/ownsand/quickstart#link-billing) der Schnellstartanleitung aus, um Ihre Organisation auszuwählen und ein Abrechnungskonto zu verknüpfen.
 2. Laden Sie `ownsand-agent-darwin-arm64` und `SHA256SUMS` aus der neuesten [Version des Geräteagenten](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true) herunter.
 3. Überprüfen Sie die Datei und installieren Sie sie:
@@ -47,7 +61,7 @@ Sie benötigen weder Firecracker noch einen anderen Hypervisor.
 
 ## Linux-Basis-Image hinzufügen
 
-Um das [von Delino bereitgestellte Image](/de/guide/ownsand/base-images#download-the-linux-image) zu verwenden, führen Sie `sudo ownsand-agent image install` aus und überspringen Sie die beiden folgenden Schritte. Wenn Sie stattdessen ein kleines Image erstellen möchten, gehen Sie wie folgt vor:
+Um das [von Delino bereitgestellte Image](/de/guide/ownsand/base-images#download-the-linux-image) zu verwenden, führen Sie `sudo ownsand-agent image install` (oder `sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent image install` beim macOS-Paket) aus und überspringen Sie die beiden folgenden Schritte. Wenn Sie stattdessen ein kleines Image erstellen möchten, gehen Sie wie folgt vor:
 
 1. Erstellen Sie auf diesem Mac oder einem anderen Computer ein `arm64`-Image. Dafür benötigen Sie Git, Go 1.26.1 oder höher und Docker.
 
@@ -69,6 +83,8 @@ Um eine vollständige Linux-Distribution zu verwenden, erstellen Sie ein [größ
 ## macOS-Basis-Image hinzufügen {#macos-base-image}
 
 Der Agent installiert macOS in einem neuen Festplatten-Image. Wenn Sie kein Wiederherstellungs-Image bereitstellen, lädt er die neueste macOS-Version, die dieser Mac unterstützt, von Apple herunter. Ihre Organisation ist für die Einhaltung der Lizenzbedingungen von macOS verantwortlich.
+
+Wenn Sie das macOS-Paket installiert haben, verwenden Sie in den folgenden Befehlen für `version` und `image build` `/Library/PrivilegedHelperTools/io.delino.ownsand-agent` anstelle von `ownsand-agent`.
 
 1. Kompilieren Sie das Gast-Hilfsprogramm aus dem Quellcode Ihrer Agentenversion. Der Agent installiert es im Image. Für diesen Schritt benötigen Sie Git und Go 1.26.1 oder höher.
 
@@ -102,13 +118,13 @@ Eine macOS-Sandbox führt Befehle als root aus und verfügt über kein Benutzerk
 
 ## Dienst {#service}
 
-| Aufgabe                | Befehl                                                                                 |
-| ---------------------- | -------------------------------------------------------------------------------------- |
-| Starten                | `sudo launchctl bootstrap system /Library/LaunchDaemons/io.delino.ownsand-agent.plist` |
-| Stoppen                | `sudo launchctl bootout system/io.delino.ownsand-agent`                                |
-| Neu starten            | `sudo launchctl kickstart -k system/io.delino.ownsand-agent`                           |
-| Protokoll lesen        | `sudo tail -f /Library/Logs/ownsand-agent.log`                                         |
-| Agentenstatus abfragen | `sudo ownsand-agent status`                                                            |
+| Aufgabe                | Befehl                                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Starten                | `sudo launchctl bootstrap system /Library/LaunchDaemons/io.delino.ownsand-agent.plist`                                   |
+| Stoppen                | `sudo launchctl bootout system/io.delino.ownsand-agent`                                                                  |
+| Neu starten            | `sudo launchctl kickstart -k system/io.delino.ownsand-agent`                                                             |
+| Protokoll lesen        | `sudo tail -f /Library/Logs/ownsand-agent.log`                                                                           |
+| Agentenstatus abfragen | `sudo ownsand-agent status` (oder `sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent status` beim macOS-Paket) |
 
 Der Dienst startet beim Hochfahren des Mac, noch bevor sich ein Benutzer anmeldet. Konfigurieren Sie den Mac so, dass er nicht in den Ruhezustand wechselt. Im Ruhezustand ist der Mac offline.
 

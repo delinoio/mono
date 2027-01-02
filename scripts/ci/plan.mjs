@@ -832,15 +832,23 @@ const devLauncherModules = "servers/internal/devlauncher/";
 // with `go:embed` are read by `TestGuestLicenseCopyMatchesTheSource`, which
 // pins the copy to the source, so a change to either file alone must select
 // the Go checks. The license of any other command stays unselected.
+// Two documents under `docs/` have Go tests that read only a part of them:
 // `TestClassifyPublishedTable` in `servers/ownsand-api/internal/billing` reads
-// the RPC table of the OwnSand protos contract, so a change to that document
-// alone must select the Go checks. The same applies to the `delino` command:
-// `TestExecUnconfirmedDiagnosticMatchesContract` in
-// `cmds/delino/internal/ownsandcmd` reads a diagnostic that the OwnSand CLI
-// contract quotes. Every other document under `docs/` stays unselected, and
-// plan-events.test.mjs fails when a Go test names a document that does not select the
-// Go checks. `dockerfile_test.go` in `servers/ownsand-api/internal/config`
-// reads the Dockerfile of the service. `install_darwin_test.go` in
+// the RPC classification table under the `### Billing` heading of the OwnSand
+// protos contract, and `TestExecUnconfirmedDiagnosticMatchesContract` in
+// `cmds/delino/internal/ownsandcmd` checks that the OwnSand CLI contract
+// quotes one diagnostic. A change to one of these documents selects the Go
+// checks only when the part that the test reads changes; a deleted, renamed
+// or unreadable document still selects them. Every other document under
+// `docs/` stays unselected, and plan-events.test.mjs fails when a Go test
+// names a document that is neither a Go input nor one of these documents.
+const goDocumentInputs = new Set([
+  "docs/cmds-ownsand-cli-foundation.md",
+  "docs/protos-ownsand-api-contract.md",
+]);
+
+// `dockerfile_test.go` in `servers/ownsand-api/internal/config` reads the
+// Dockerfile of the service. `install_darwin_test.go` in
 // `cmds/ownsand-agent/packaging` runs the macOS `postinstall` script. The
 // OwnSand virtualization Go test reads `cmds/ownsand-agent/entitlements.plist`
 // to sign the agent on macOS.
@@ -859,8 +867,6 @@ const goTestInputs = new Set([
   "cmds/ownsand-agent/entitlements.plist",
   "cmds/ownsand-agent/package.json",
   "cmds/ownsand-agent/packaging/macos/postinstall",
-  "docs/cmds-ownsand-cli-foundation.md",
-  "docs/protos-ownsand-api-contract.md",
   "servers/ownsand-api/Dockerfile",
 ]);
 
@@ -898,8 +904,119 @@ function isGatewayGoInput(path) {
   );
 }
 
+export function isGoDocumentInput(path) {
+  return goDocumentInputs.has(path);
+}
+
+function revisionContent(root, revision, path) {
+  try {
+    return execFileSync("git", ["show", `${revision}:${path}`], {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 32 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return null;
+  }
+}
+
+// The RPC classification table under the `### Billing` heading of the OwnSand
+// protos contract, as `TestClassifyPublishedTable` reads it. Cell padding is
+// removed so that re-aligning the Markdown table alone does not differ.
+export function billingContractTable(document) {
+  const lines = document.split("\n").map((line) => line.trim());
+  const heading = lines.indexOf("### Billing");
+  if (heading < 0) return null;
+  const nextHeading = lines.findIndex(
+    (line, index) => index > heading && line.startsWith("#"),
+  );
+  const section = lines.slice(
+    heading,
+    nextHeading < 0 ? undefined : nextHeading,
+  );
+  const cells = (line) =>
+    line
+      .replace(/^\|+|\|+$/g, "")
+      .split("|")
+      .map((cell) => cell.trim());
+  const header = section.findIndex((line) => {
+    const parts = cells(line);
+    return (
+      parts.length === 4 &&
+      parts[0] === "Service" &&
+      parts[1].startsWith("Class A") &&
+      parts[2].startsWith("Class B") &&
+      parts[3] === "Not billed"
+    );
+  });
+  if (header < 0 || section.length < header + 2) return null;
+  const rows = [];
+  for (const line of section.slice(header + 2)) {
+    if (!line.startsWith("|")) break;
+    rows.push(cells(line).join("|"));
+  }
+  return [cells(section[header]).join("|"), ...rows].join("\n");
+}
+
+const cliDiagnosticTest =
+  "cmds/delino/internal/ownsandcmd/exec_interrupt_diagnostics_test.go";
+
+function decodeGoStringLiteral(literal) {
+  let value = "";
+  for (let index = 0; index < literal.length; index += 1) {
+    const char = literal[index];
+    if (char !== "\\") {
+      value += char;
+      continue;
+    }
+    index += 1;
+    const escaped = literal[index];
+    if (escaped === "n") value += "\n";
+    else if (escaped === "r") value += "\r";
+    else if (escaped === "t") value += "\t";
+    else if (escaped === '"' || escaped === "'" || escaped === "\\")
+      value += escaped;
+    else return null;
+  }
+  return value;
+}
+
+// The diagnostic that TestExecUnconfirmedDiagnosticMatchesContract requires
+// docs/cmds-ownsand-cli-foundation.md to quote. Returns null when the test
+// source cannot be read or does not hold the constant.
+function cliContractDiagnostic(root, revision) {
+  const source = revisionContent(root, revision, cliDiagnosticTest);
+  if (source === null) return null;
+  const match = source.match(
+    /\bexecUnconfirmedDiagnostic\s*=\s*"((?:[^"\\]|\\.)*)"/,
+  );
+  if (match === null) return null;
+  const literal = decodeGoStringLiteral(match[1]);
+  if (literal === null) return null;
+  return literal.replace(/^error: /, "").replace(/\n$/, "");
+}
+
+function goDocumentInputChanged(root, base, head, path) {
+  const baseDocument = revisionContent(root, base, path);
+  const headDocument = revisionContent(root, head, path);
+  // Deleting, renaming or making the document unreadable can fail the Go
+  // test, and missing content leaves nothing to compare.
+  if (baseDocument === null || headDocument === null) return true;
+  if (path === "docs/protos-ownsand-api-contract.md") {
+    return (
+      billingContractTable(baseDocument) !== billingContractTable(headDocument)
+    );
+  }
+  const diagnostic = cliContractDiagnostic(root, head);
+  if (diagnostic === null) return true;
+  const quote = `\`${diagnostic}\``;
+  return baseDocument.includes(quote) !== headDocument.includes(quote);
+}
+
 // Go sources, module files, protobuf schema inputs and the inputs of the
-// OwnSand end-to-end suite select the repository Go checks.
+// OwnSand end-to-end suite select the repository Go checks. The documents in
+// `goDocumentInputs` are selected separately by their changed content.
 export function isGoInput(path) {
   return (
     path.endsWith(".go") ||
@@ -1223,11 +1340,18 @@ export function plan(
   const fixtures = fullValidation
     ? { fixtures: true, fixtureTests: [] }
     : planFixtures(paths, existingSkillTests, root);
+  const go =
+    fullValidation ||
+    paths.some((path) =>
+      isGoDocumentInput(path)
+        ? goDocumentInputChanged(root, base, head, path)
+        : isGoInput(path),
+    );
   return {
     format,
     ...fixtures,
     changesets,
-    go: selects(isGoInput),
+    go,
     rust: selects(isRustInput),
     sandflowWorker: paths.some(isSandflowWorkerTestInput),
     e2e: selects(isE2eInput),

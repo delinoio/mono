@@ -27,12 +27,12 @@ O crate não está disponível no crates.io. Use uma dependência Git com uma ta
 tauri = "=3.0.0-alpha.7"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.3.1" }
+tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.3.2" }
 ```
 
 - Na primeira compilação, o Cargo baixa o repositório `delinoio/mono` inteiro, mas compila apenas o plugin e suas dependências.
 - O arquivo `Cargo.lock` registra o commit exato. Inclua esse arquivo no controle de versão.
-- Para usar um commit em vez de uma tag, substitua `tag` por `rev = "5a2de01c982eb4f2d8c6cbc979834ef1732f72e8"`. Esse é o commit de `byoa@0.3.1`.
+- Para usar um commit em vez de uma tag, substitua `tag` por `rev = "46f9caaa01c29c64052b8c560be0f93e418ba8a5"`. Esse é o commit de `byoa@0.3.2`.
 - A versão do crate é `0.0.0`. A tag indica qual versão lançada você está usando.
 
 Instale o pacote npm para o conteúdo web:

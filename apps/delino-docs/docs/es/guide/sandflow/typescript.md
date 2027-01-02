@@ -29,14 +29,14 @@ Cada `command()` se ejecuta en una sesión desechable. Pase los resultados de fo
 - `waitForEvent(event)` devuelve el JSON que el propietario proporciona al paso en espera.
 - `sand.devices()` enumera los dispositivos de OwnSand de la organización con su estado, límites, asignación, carga del host y estado de admisión.
 - `sand.provision(spec)` crea un sandbox persistente de OwnSand y devuelve `sandboxId`, `deviceId`, `guestOs` y `restorePath`.
-- `sand.exec(sandboxId, argv, options)` ejecuta un comando en ese sandbox y devuelve `exitCode`, `stdout`, `stderr` y un indicador de truncamiento.
-- `sand.readFile(sandboxId, path)` y `sand.writeFile(sandboxId, path, content, options)` leen y escriben archivos UTF-8 en ese sandbox.
+- `sand.exec(sandboxId, argv, execOptions)` ejecuta un comando en ese sandbox y devuelve `exitCode`, `stdout`, `stderr` y un indicador de truncamiento.
+- `sand.readFile(sandboxId, path)` y `sand.writeFile(sandboxId, path, content, fileOptions)` leen y escriben archivos UTF-8 en ese sandbox.
 - `sand.snapshot(sandboxId)`, `sand.pause(sandboxId)`, `sand.resume(sandboxId)` y `sand.release(sandboxId)` crean una instantánea, pausan o reanudan el sandbox, o lo liberan al terminar.
-- `crew.run(options)` inicia una sesión de SandCrew en un sandbox nuevo o existente y devuelve `sessionId`, `text`, `sandboxId` y `deviceId`.
-- `crew.attach(sandboxId, options)` conecta un agente de SandCrew a un sandbox existente y devuelve `sessionId`, `text`, `sandboxId` y `deviceId`.
+- `crew.run(spec)` inicia una sesión de SandCrew en un sandbox nuevo o existente y devuelve `sessionId`, `text`, `sandboxId` y `deviceId`.
+- `crew.attach(sandboxId, spec)` conecta un agente de SandCrew a un sandbox existente y devuelve `sessionId`, `text`, `sandboxId` y `deviceId`.
 - `crew.send(sessionId, prompt)` envía un turno de seguimiento a una sesión de SandCrew y devuelve `sessionId` y `text`.
 
-Todas las llamadas aceptan un objeto de opciones como último argumento. `group` etiqueta los pasos relacionados. `parent` es el número de una llamada anterior, contando a partir de 1. `retries` permite de 0 a 10 intentos adicionales, con un valor predeterminado de 0. Use los reintentos solo cuando sea seguro repetir el trabajo.
+Cada llamada acepta un objeto opcional de opciones de paso al final, después de sus argumentos específicos (como `execOptions`, `fileOptions` o `spec`). `group` etiqueta los pasos relacionados. `parent` es el número de una llamada anterior, contando a partir de 1. `retries` permite de 0 a 10 intentos adicionales, con un valor predeterminado de 0. Use los reintentos solo cuando sea seguro repetir el trabajo.
 
 Use `await` para cada operación. Las llamadas realizadas a la vez forman un lote de hasta 128 operaciones. Cada ejecución admite 4096 operaciones. Los nombres de los pasos, los grupos y las etiquetas de eventos admiten hasta 256 bytes en UTF-8 cada uno. La carga útil de cada operación admite hasta 256 KiB de JSON. No supere los 30 segundos ni los 4 MiB de salida en cada invocación del script, incluidas las operaciones reproducidas.
 

@@ -21,15 +21,17 @@ Todos os comandos aceitam `--state-dir <directory>` e `--no-color`. A variável 
 
 ### enroll
 
-Execute `ownsand-agent enroll` em um terminal. Abra o link em um dispositivo confiável, entre na sua conta e escolha a organização. Confira o nome e a plataforma do dispositivo. Insira o código exibido no terminal e aprove a solicitação em até 10 minutos. Aprove apenas as solicitações que você iniciou. Somente o proprietário e os [administradores](/pt-BR/guide/ownsand/organizations#roles) do OwnSand podem aprovar um dispositivo. Se o link expirar, execute o comando novamente.
+Execute `ownsand-agent enroll` em um terminal. Sem uma opção de token, uma sessão de terminal inicia a aprovação pelo navegador, enquanto uma entrada redirecionada lê uma linha como token de registro. Abra o link em um dispositivo confiável, entre na sua conta e escolha a organização. Confira o nome e a plataforma do dispositivo. Insira o código exibido no terminal e aprove a solicitação em até 10 minutos. Aprove apenas as solicitações que você iniciou. Somente o proprietário e os [administradores](/pt-BR/guide/ownsand/organizations#roles) do OwnSand podem aprovar um dispositivo. Se o link expirar, execute o comando novamente.
 
 Para usar SSH sem terminal, use `--browser` para exibir o link. Para automação, crie um token de uso único em **Tokens de registro** e encaminhe-o para o comando por um pipe ou use `--token-file`. Para colar um token em um terminal, use `--token-stdin`.
 
-| Opção          | Padrão                                                                        | Significado                    |
-| -------------- | ----------------------------------------------------------------------------- | ------------------------------ |
-| `--token-file` | Aprovação pelo navegador em um terminal ou uma linha da entrada redirecionada | Arquivo que contém o token     |
-| `--name`       | Nome do host da máquina                                                       | Nome do dispositivo no OwnSand |
-| `--api-url`    | `https://ownsand-relay.api.delino.io`                                         | Endereço do plano de controle  |
+| Opção           | Padrão                                | Significado                                       |
+| --------------- | ------------------------------------- | ------------------------------------------------- |
+| `--browser`     | desativado                            | Forçar a aprovação pelo navegador e exibir o link |
+| `--token-stdin` | desativado                            | Ler o token de registro da entrada padrão         |
+| `--token-file`  | nenhum                                | Arquivo que contém o token                        |
+| `--name`        | Nome do host da máquina               | Nome do dispositivo no OwnSand                    |
+| `--api-url`     | `https://ownsand-relay.api.delino.io` | Endereço do plano de controle                     |
 
 Você não pode passar o token como argumento, pois outros usuários locais podem ler os argumentos de um processo. Se houver uma falha de rede durante o registro, execute o comando novamente com o mesmo token. Cada token adiciona um dispositivo.
 

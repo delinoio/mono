@@ -13,3 +13,7 @@ Compruebe la hora de la próxima activación de un temporizador o de una consult
 3. Si la acción se completó correctamente, elija **Proporcionar resultado** en su lugar. Proporcione el resultado verificado en formato JSON, con un tamaño máximo de 64 KiB. Por ejemplo, un comando ejecutado correctamente puede devolver `{"exitCode":0,"stdout":"Linux","stderr":""}`. Un agente requiere que `text` no esté vacío y que `sessionId` esté vacío. El historial conserva el fallo y marca el nuevo intento como manual.
 
 No puede introducir una decisión de un gestor o de un script. Si la [reproducción](/es/guide/sandflow/typescript) falla porque el código no es determinista, corrija el flujo de trabajo e inicie una nueva ejecución. Las modificaciones no cambian la definición de una ejecución en curso. **Cancelar ejecución** detiene el envío de trabajo futuro, pero no el trabajo ya enviado, y no puede deshacer los efectos externos.
+
+## Obtener ayuda
+
+Si el problema persiste, envíe un correo electrónico a [support@delino.io](mailto:support@delino.io). Incluya los ID del flujo de trabajo y de la ejecución, el paso que falló y el mensaje de error. No incluya credenciales, secretos ni entradas privadas del flujo de trabajo. Consulte [Obtener ayuda](/es/guide/getting-started#get-help) para ver las indicaciones generales.

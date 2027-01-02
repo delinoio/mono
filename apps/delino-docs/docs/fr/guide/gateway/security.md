@@ -84,7 +84,7 @@ Si `MASTER_KEY` et une copie de la base de données sont divulguées ensemble, u
 
 ## Signaler un problème de sécurité
 
-N’ouvrez pas de ticket public. [Envoyez un signalement privé sur GitHub](https://github.com/delinoio/mono/security/advisories/new).
+Ne signalez pas un problème de sécurité en public. [Envoyez un signalement privé sur GitHub](https://github.com/delinoio/mono/security/advisories/new).
 
 ## Étapes suivantes
 

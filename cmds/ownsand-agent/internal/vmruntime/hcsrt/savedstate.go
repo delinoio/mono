@@ -31,7 +31,16 @@ const (
 )
 
 // savedStateVersion is the format version of savedState.
-const savedStateVersion = 1
+const savedStateVersion = 2
+
+// The manager serializes pause, resume and capture per sandbox. Pending
+// includes a request whose reply was lost. Held requires a successful reply
+// and a confirmed HCS pause before the guest can release the freeze.
+type diskFreeze struct {
+	Generation uint64 `json:"generation"`
+	Pending    bool   `json:"pending"`
+	Held       bool   `json:"held"`
+}
 
 // savedState is the record of a complete memory state. The state restores only
 // into a VM with the same identity, size and network mode.
@@ -48,6 +57,8 @@ type savedState struct {
 	// StateFile is the name of the HCS runtime state file in the directory.
 	StateFile string `json:"state_file"`
 	SizeBytes int64  `json:"size_bytes"`
+	// Loaded from the receipt before a restore or a disk snapshot.
+	freeze diskFreeze
 }
 
 // readSavedState returns the record of the complete memory state in dir and
@@ -64,7 +75,7 @@ func readSavedState(dir string) (savedState, int64, error) {
 	if err := json.Unmarshal(b, &s); err != nil {
 		return incomplete(fmt.Errorf("decode %s: %w", savedStateRecordFile, err))
 	}
-	if s.Version != savedStateVersion {
+	if s.Version != 1 && s.Version != savedStateVersion {
 		return incomplete(fmt.Errorf("format version %d is not supported", s.Version))
 	}
 	// The record names a file of its own directory only.
@@ -78,6 +89,28 @@ func readSavedState(dir string) (savedState, int64, error) {
 	if size < s.SizeBytes {
 		return incomplete(fmt.Errorf("the state file has %d of %d bytes", size, s.SizeBytes))
 	}
+	data, err := vmruntime.ReadSavedStateFile(filepath.Join(dir, s.StateFile+".freeze"))
+	if s.Version == 1 && errors.Is(err, fs.ErrNotExist) {
+		// Legacy pauses can resume but cannot authorize a cold snapshot.
+		return s, size, nil
+	}
+	if err != nil {
+		return savedState{}, 0, err
+	}
+	// Missing fields must not silently disable thaw.
+	var receipt struct {
+		Generation *uint64 `json:"generation"`
+		Pending    *bool   `json:"pending"`
+		Held       *bool   `json:"held"`
+	}
+	if err := json.Unmarshal(data, &receipt); err != nil {
+		return incomplete(fmt.Errorf("decode disk freeze receipt: %w", err))
+	}
+	if receipt.Generation == nil || receipt.Pending == nil || receipt.Held == nil ||
+		*receipt.Held && !*receipt.Pending || *receipt.Pending && *receipt.Generation == 0 {
+		return incomplete(errors.New("invalid disk freeze receipt"))
+	}
+	s.freeze = diskFreeze{Generation: *receipt.Generation, Pending: *receipt.Pending, Held: *receipt.Held}
 	return s, size, nil
 }
 

@@ -75,17 +75,17 @@
 
 次の理由にはコード `unavailable` が付いています。しばらくしてから再試行してください。
 
-| 理由                                                                                                                                | 対処方法                                                                                                                                           |
-| ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `the device is offline`                                                                                                             | [デバイスがオフライン](#offline)を参照してください                                                                                                 |
-| `the device paused new work`                                                                                                        | デバイスで新しい作業の受け入れが一時停止されています。サンドボックスを再び受け入れる準備ができたら再開してください                                 |
-| `running sandboxes hold the vCPU capacity`、およびメモリとディスクに関する同様のメッセージ                                          | しばらく待つか、サンドボックスを削除してください。一時停止中のサンドボックスもリソースを消費します                                                 |
-| `the device does not have enough free disk space`                                                                                   | スナップショットを削除するか、デバイスのディスクに空き容量を確保してください                                                                       |
-| `the host has insufficient available memory`                                                                                        | コンピューターの空きメモリが、サンドボックスに必要な量より少なくなっています。デバイス上のプログラムを終了するか、要求するメモリを減らしてください |
-| `the device already runs two macOS guests`                                                                                          | しばらく待つか、macOS サンドボックスを削除してください                                                                                             |
-| `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | 同じ元の環境から作成された macOS サンドボックスは、一度に 1 つしか実行できません。しばらく待つか、もう一方のサンドボックスを削除してください       |
-| `the device has not reported its capabilities`                                                                                      | エージェントが接続したばかりです。1 分後に再試行してください                                                                                       |
-| `the device is draining for an agent update`、`the device is installing an agent update`、`the device runs a revoked agent version` | 現在のサンドボックスが終了し、[更新](/ja/guide/ownsand/manage-devices#updates)がインストールされるまで待ってください                               |
+| 理由                                                                                                                                 | 対処方法                                                                                                                                                                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `the device is offline`                                                                                                              | [デバイスがオフライン](#offline)を参照してください                                                                                                                                                                  |
+| `the device paused new work`                                                                                                         | デバイス上で新しい作業の受け入れがローカルに一時停止されています（たとえば、Lino のようなローカルデスクトップアプリによる一時停止）。サンドボックスを再び受け入れる準備ができたら、そのデバイス上で再開してください |
+| `running sandboxes hold the vCPU capacity`、`running sandboxes hold the memory capacity`、`running sandboxes hold the disk capacity` | しばらく待つか、サンドボックスを削除してください。一時停止中のサンドボックスもリソースを消費します                                                                                                                  |
+| `the device does not have enough free disk space`                                                                                    | スナップショットを削除するか、デバイスのディスクに空き容量を確保してください                                                                                                                                        |
+| `the host has insufficient available memory`                                                                                         | コンピューターの空きメモリが、サンドボックスに必要な量より少なくなっています。デバイス上のプログラムを終了するか、要求するメモリを減らしてください                                                                  |
+| `the device already runs two macOS guests`                                                                                           | しばらく待つか、macOS サンドボックスを削除してください                                                                                                                                                              |
+| `a running sandbox uses the macOS machine identifier of the snapshot`                                                                | 同じ元の環境から作成された macOS サンドボックスは、一度に 1 つしか実行できません。しばらく待つか、もう一方のサンドボックスを削除してください                                                                        |
+| `the device has not reported its capabilities`                                                                                       | エージェントが接続したばかりです。1 分後に再試行してください                                                                                                                                                        |
+| `the device is draining for an agent update`、`the device is installing an agent update`、`the device runs a revoked agent version`  | 現在のサンドボックスが終了し、[更新](/ja/guide/ownsand/manage-devices#updates)がインストールされるまで待ってください                                                                                                |
 
 エラー `device not found` は、`--device` で指定したデバイスがこの組織に存在しないことを意味します。
 
@@ -103,7 +103,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 - **ゲストが応答しない。** サンドボックスがしばらく作成中のままになり、その後失敗します。独自の Linux イメージを使用している場合は、`/sbin/init` がゲストヘルパーであること、ヘルパーがデバイスのアーキテクチャに対応した静的リンクの実行ファイルであること、イメージにパーティションテーブルがないことを確認してください。
 - **jail を構成できない。** Linux で、状態ディレクトリが `noexec` または `nodev` でマウントされたファイルシステムにあるか、Firecracker が静的実行ファイルではありません。[Firecracker の jail](/ja/guide/ownsand/linux-devices#jail) を参照してください。
 - **ネットワークを起動できない。** Linux では、デバイスのインターフェースが `172.30.0.0/16` の範囲内のアドレスを使用しているか、`nft` がエラーを報告しています。`--network none` でテストしてください。
-- **デバイスのディスクに空き容量がない**か、同じタイミングで上限が変更されました。
+- **デバイスのディスクに空き容量がないか、上限が変更された。** ディスクの空き容量とデバイスの上限を確認してください。
 - **エクスポートされたスナップショットのダウンロードに失敗した。** デバイスから `*.r2.cloudflarestorage.com` に接続できることを確認してください。
 
 ## サンドボックスが予期せず終了する {#ended}
@@ -135,16 +135,16 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 ## 一時停止、再開、スナップショット、テンプレート {#snapshots}
 
-| メッセージ                                                                           | 原因と対処方法                                                                                               |
-| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `the agent did not confirm the sandbox command`                                      | デバイスが 60 秒以内に応答しませんでした。サンドボックスの状態を確認し、再試行してください                   |
-| `the sandbox's device is offline`                                                    | [デバイスがオフライン](#offline)を参照してください                                                           |
-| `PauseSandbox is not allowed in state ...` などのメッセージ                          | サンドボックスが実行中でも一時停止中でもありません                                                           |
-| `only a ready snapshot can be exported`、`only a ready snapshot can back a template` | スナップショットの準備が完了するまで待ってください。失敗した場合は、新しいスナップショットを作成してください |
-| `a template references the snapshot`                                                 | 先にテンプレートを削除してください                                                                           |
-| `a template with this name already exists`                                           | 別の名前を使用してください                                                                                   |
-| `no device that holds the snapshot has a live agent channel`                         | スナップショットを保持しているデバイスがオフラインです                                                       |
-| `invalid resources.disk_gib: must be at least the snapshot's disk size`              | より大きなディスクをリクエストしてください                                                                   |
+| メッセージ                                                                                               | 原因と対処方法                                                                                               |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `the agent did not confirm the sandbox command`、`the agent did not confirm the requested sandbox state` | デバイスが 60 秒以内に応答しませんでした。サンドボックスの状態を確認し、再試行してください                   |
+| `the sandbox's device is offline`、`the sandbox's device has no live agent channel`                      | [デバイスがオフライン](#offline)を参照してください                                                           |
+| `PauseSandbox is not allowed in state ...` などのメッセージ                                              | サンドボックスが実行中でも一時停止中でもありません                                                           |
+| `only a ready snapshot can be exported`、`only a ready snapshot can back a template`                     | スナップショットの準備が完了するまで待ってください。失敗した場合は、新しいスナップショットを作成してください |
+| `a template references the snapshot`                                                                     | 先にテンプレートを削除してください                                                                           |
+| `a template with this name already exists`                                                               | 別の名前を使用してください                                                                                   |
+| `no device that holds the snapshot has a live agent channel`                                             | スナップショットを保持しているデバイスがオフラインです                                                       |
+| `invalid resources.disk_gib: must be at least the snapshot's disk size`                                  | より大きなディスクをリクエストしてください                                                                   |
 
 ## アクセス {#access}
 
@@ -172,4 +172,4 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 ## サポートを受ける
 
-問題を解決できない場合は、[GitHub リポジトリ](https://github.com/delinoio/mono/issues)で Issue を作成してください。エージェントと OS のバージョン、メッセージ、サンドボックスまたはデバイスの ID を記載してください。API キーや登録トークンは記載しないでください。
+問題を解決できない場合は、[support@delino.io](mailto:support@delino.io) までメールでお問い合わせください。エージェントと OS のバージョン、メッセージ、サンドボックスまたはデバイスの ID を記載してください。API キーや登録トークンは記載しないでください。

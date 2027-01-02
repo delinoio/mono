@@ -138,7 +138,8 @@ Das Programm gibt `hello` und die Architektur der Sandbox aus.
 - Rufen Sie `WaitStable` auf, bevor Sie die Sandbox verwenden. Die Methode kehrt zurück, sobald die Sandbox läuft, pausiert ist, fehlgeschlagen ist oder gelöscht wurde. Sie hat kein eigenes Zeitlimit. Verwenden Sie daher einen Kontext mit einer Frist.
 - Ohne `MaxTTL` oder mit dem Wert 0 hat die Sandbox [keine maximale Lebensdauer](/de/guide/ownsand/sandboxes#no-maximum-ttl). `IdleTTL` ist immer erforderlich.
 - Vergleichen Sie den Zustand immer mit `SANDBOX_STATE_RUNNING`. `WaitStable` gibt für eine fehlgeschlagene Sandbox keinen Fehler zurück.
-- `client.Sandbox("", sandboxID)` gibt ein Handle für eine bereits vorhandene Sandbox zurück.
+- Legen Sie `Priority` und `MaxQueueWait` in `CreateSandboxParams` fest, um Anfragen in die Warteschlange zu stellen, wenn Kapazität vorübergehend nicht verfügbar ist. Rufen Sie `CreateSandboxParams.WarmPoolRequest` auf, um eine passende `CreateWarmPoolRequest` zu erstellen.
+- `client.Sandbox("", sandboxID)` gibt `(*Sandbox, error)` für eine bereits vorhandene Sandbox zurück.
 - `Pause`, `Resume`, `Snapshot`, `Get` und `Delete` sind Methoden des Handles.
 - `Close` schließt die Verbindung zum Gerät. Die Methode löscht weder die Sandbox noch beendet sie Befehle.
 
@@ -169,6 +170,8 @@ Um einen Befehl von einem anderen Prozess aus fortzusetzen, setzen Sie `ExecID` 
 | `WriteFileBytes` | Ein `[]byte` in eine Datei schreiben                                                                                          |
 | `ReadFile`       | Eine Datei in einen `io.Writer` einlesen und ihre Größe zurückgeben                                                           |
 | `ReadFileBytes`  | Eine Datei in den Arbeitsspeicher einlesen                                                                                    |
+| `ReadFileFrom`   | Eine Datei ab einem Offset (`FileReadParams`) streamen, mit Unterstützung für fortsetzbares Lesen                             |
+| `OpenFileWrite`  | Ein blockbasiertes `*FileWrite`-Handle (`FileWriteParams`) für fortsetzbares Streaming-Schreiben öffnen                       |
 
 Für Pfade gelten dieselben Regeln wie für [die CLI](/de/guide/ownsand/commands-and-files#copy-files).
 
@@ -176,13 +179,16 @@ Für Pfade gelten dieselben Regeln wie für [die CLI](/de/guide/ownsand/commands
 
 Der Client bietet auch Zugriff auf die einzelnen Gruppen von API-Aufrufen. Die Anfragen und Antworten befinden sich im Paket `github.com/delinoio/mono/protos/delino/ownsand/v1`.
 
-| Methode              | Ressourcen                                    | API-Schlüssel   |
-| -------------------- | --------------------------------------------- | --------------- |
-| `client.Sandboxes()` | Sandboxes                                     | Ja              |
-| `client.WarmPools()` | Warm-Pools                                    | Ja              |
-| `client.Snapshots()` | Snapshots und Vorlagen                        | Ja              |
-| `client.Devices()`   | Geräte und Versionsrichtlinie für den Agenten | Nur Lesezugriff |
-| `client.Billing()`   | Abrechnungsstatus                             | Nur `GetStatus` |
+| Methode                  | Ressourcen                                          | API-Schlüssel       |
+| ------------------------ | --------------------------------------------------- | ------------------- |
+| `client.Sandboxes()`     | Sandboxes                                           | Ja                  |
+| `client.WarmPools()`     | Warm-Pools                                          | Ja                  |
+| `client.Snapshots()`     | Snapshots und Vorlagen                              | Ja                  |
+| `client.Devices()`       | Geräte und Versionsrichtlinie für den Agenten       | Nur Lesezugriff     |
+| `client.Billing()`       | Abrechnungsstatus                                   | Nur `GetStatus`     |
+| `client.Organizations()` | Organisationen                                      | Nein (nur Benutzer) |
+| `client.APIKeys()`       | API-Schlüssel der Organisation                      | Nein (nur Benutzer) |
+| `client.DataPath()`      | Eigene Datenpfad-Signalisierung und Relay-Steuerung | Ja                  |
 
 Dieses Beispiel liest alle Seiten der Geräteliste aus:
 

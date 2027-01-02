@@ -9,6 +9,7 @@ Der Inhaber hat Administratorzugriff auf alle Produkte. Alle anderen, auch Admin
 | Aktion                                                                                 | Inhaber | Administrator | Mitglied | API-Schlüssel |
 | -------------------------------------------------------------------------------------- | ------- | ------------- | -------- | ------------- |
 | Sandboxes erstellen, verwenden, pausieren und löschen                                  | Ja      | Ja            | Ja       | Ja            |
+| Warm-Pools verwalten                                                                   | Ja      | Ja            | Ja       | Ja            |
 | Snapshots und Vorlagen erstellen, exportieren und löschen                              | Ja      | Ja            | Ja       | Ja            |
 | Geräte und die Versionsrichtlinie für den Agenten einsehen                             | Ja      | Ja            | Ja       | Ja            |
 | Abrechnungsstatus einsehen                                                             | Ja      | Ja            | Ja       | Ja            |
@@ -35,7 +36,7 @@ Wenn Sie ein Mitglied entfernen:
 
 - Die Person verliert sofort den Zugriff auf die Organisation. Ihre offenen Verbindungen zu Sandboxes werden kurz darauf beendet.
 - Ausstehende Einladungen dieser Person werden widerrufen.
-- Die Sandboxes der Person laufen weiter.
+- Die regulären OwnSand-Sandboxes der Person laufen weiter (für SandCrew erstellte Sandboxes werden gelöscht, sobald ihr Inhaber den Zugriff verliert).
 - Die persönlichen API-Schlüssel und die ungenutzten Registrierungstoken der Person funktionieren nicht mehr.
 - API-Schlüssel der Organisation, die diese Person erstellt hat, funktionieren weiterhin. Widerrufen Sie die Schlüssel, die der Person bekannt sind.
 
@@ -83,7 +84,7 @@ Nur der Inhaber kann ein Team unter **Einstellungen** → **Mitglieder** lösche
 
 ## Audit-Ereignisse {#audit}
 
-OwnSand protokolliert Änderungen an Geräten, Registrierungstoken, API-Schlüsseln und Richtlinien sowie den Start und das Ende von Sandboxes. Diese Aufzeichnungen werden 90 Tage lang aufbewahrt. Sie enthalten keine Befehle, Ausgaben, Dateien oder Labels. In dieser Version gibt es weder eine Seite noch einen Befehl oder eine API zum Abrufen dieser Aufzeichnungen.
+OwnSand protokolliert Änderungen an Geräten, Registrierungstoken, API-Schlüsseln und Richtlinien sowie den Start und das Ende von Sandboxes. Diese Aufzeichnungen werden 90 Tage lang aufbewahrt. Sie enthalten keine Befehle, Ausgaben, Dateien oder Labels. In dieser Version können Sie Audit-Ereignisse weder in der Konsole noch über die CLI oder die API einsehen.
 
 ## Nächste Schritte
 

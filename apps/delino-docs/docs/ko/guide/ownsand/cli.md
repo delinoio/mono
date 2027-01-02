@@ -22,7 +22,7 @@
 
 4. `delino ownsand help`를 실행합니다. 명령 목록이 출력됩니다.
 
-같은 파일에 [SandRun](/ko/guide/sandrun/cli), [SandCrew](/ko/guide/sandcrew), [SandFlow](/ko/guide/sandflow) 명령도 포함되어 있습니다. `delino version`은 버전을 출력합니다. CLI는 자동으로 업데이트되지 않습니다. 업데이트하려면 새 버전의 파일을 설치하세요.
+같은 파일에 [SandRun](/ko/guide/sandrun/cli), [SandCrew](/ko/guide/sandcrew), [SandFlow](/ko/guide/sandflow) 명령뿐만 아니라 `delino mcp`, `delino whoami`, `delino version` 같은 공통 명령도 포함되어 있습니다. CLI는 자동으로 업데이트되지 않습니다. 업데이트하려면 새 버전의 파일을 설치하세요.
 
 ## 로그인 {#sign-in}
 
@@ -108,15 +108,17 @@ delino ownsand device list
 
 [Delino Console](https://console.delino.io)의 **설정** → **멤버**에서 팀 멤버를 관리하세요. 소유자만 관리자를 지정하거나 소유권을 이전할 수 있습니다. 관리자는 일반 멤버를 제거할 수 있습니다. 소유자는 모든 제품의 관리자입니다. 조직 관리자를 포함한 다른 멤버에게는 소유자가 **설정** → **권한**에서 제품별로 접근 권한을 부여합니다.
 
-| 명령                                         | 접근 권한 | 플래그                                              |
-| -------------------------------------------- | --------- | --------------------------------------------------- |
-| `delino ownsand billing status`              | API 키    | API 키를 사용하면 잔액과 사용량이 표시되지 않습니다 |
-| `delino ownsand org list`                    | 사용자    | `--page-size`, `--page-token`                       |
-| `delino ownsand org get`                     | 사용자    |                                                     |
-| `delino ownsand api-key create`              | 사용자    | `--name`(필수)                                      |
-| `delino ownsand api-key list`                | 사용자    | `--page-size`, `--page-token`                       |
-| `delino ownsand api-key revoke <api-key-id>` | 사용자    |                                                     |
-| `delino login`, `delino logout`              |           | [로그인](#sign-in) 참조                             |
+| 명령                                                           | 접근 권한 | 플래그                                                              |
+| -------------------------------------------------------------- | --------- | ------------------------------------------------------------------- |
+| `delino ownsand billing status`                                | API 키    | API 키를 사용하면 잔액과 사용량이 표시되지 않습니다                 |
+| `delino ownsand org list`                                      | 사용자    | `--page-size`, `--page-token`                                       |
+| `delino ownsand org get`                                       | 사용자    |                                                                     |
+| `delino ownsand api-key create`                                | 사용자    | `--name`(필수). 조직 API 키 전용(소유자 또는 관리자)                |
+| `delino ownsand api-key list`                                  | 사용자    | `--page-size`, `--page-token`. 조직 API 키 전용(소유자 또는 관리자) |
+| `delino ownsand api-key revoke <api-key-id>`                   | 사용자    | 조직 API 키 전용(소유자 또는 관리자)                                |
+| `delino login`, `delino logout`, `delino whoami`, `delino mcp` |           | 공통 CLI 명령. [로그인](#sign-in) 참고                              |
+
+`api-key` 하위 명령은 조직 API 키만 관리합니다. 개인 API 키를 관리하려면 콘솔을 사용하세요.
 
 **경고:** `delete`, `remove`, `revoke` 명령은 실행 전에 확인을 요청하지 않습니다.
 

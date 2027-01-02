@@ -38,6 +38,10 @@ type relayCall struct {
 	start     time.Time
 	frames    int
 	bytes     int64
+	// egressBudget is the shared organization-wide UTC-day relay egress quota
+	// handle for a new organization, or nil when the organization is
+	// established or the quota is disabled.
+	egressBudget *relayEgressBudget
 }
 
 // relayGate is the state that the relay request gate hands to the handler of
@@ -290,6 +294,10 @@ func (p *DataPlane) open(ctx context.Context, procedure string, header http.Head
 	if err := p.S.checkBilling(ctx, p.S.DB.Pool, g.OrgID, restrictWhenSuspended); err != nil {
 		return nil, err
 	}
+	budget, err := p.S.checkRelayEgressQuota(ctx, p.S.DB.Pool, g.OrgID)
+	if err != nil {
+		return nil, err
+	}
 	hc := p.S.Hub.Get(g.DeviceID)
 	if hc == nil || hc.Generation != g.ChannelGen {
 		return nil, errGrantInvalid()
@@ -308,9 +316,9 @@ func (p *DataPlane) open(ctx context.Context, procedure string, header http.Head
 	// stream open frame is published: Open waits for the relay connection, for
 	// its turn and for room in the outbound queue. The final admission check
 	// applies the same gates again at the last moment before publication, so a
-	// membership that ended or a suspension that became effective in the
-	// meantime rejects the stream. A stream that is already open is not ended
-	// here.
+	// membership that ended, a suspension that became effective or a daily
+	// relay egress quota exhausted in the meantime rejects the stream. A stream
+	// that is already open is not ended here by billing phase changes.
 	s, err := conn.Open(ctx, g.ID, g.SandboxID, relay.WithAdmission(func(ctx context.Context) error {
 		if hook := p.beforeRelayAdmission.Load(); hook != nil {
 			(*hook)(ctx)
@@ -318,7 +326,12 @@ func (p *DataPlane) open(ctx context.Context, procedure string, header http.Head
 		if err := p.authorizeGrantMembership(ctx, pr, g); err != nil {
 			return err
 		}
-		return p.S.checkBilling(ctx, p.S.DB.Pool, g.OrgID, restrictWhenSuspended)
+		if err := p.S.checkBilling(ctx, p.S.DB.Pool, g.OrgID, restrictWhenSuspended); err != nil {
+			return err
+		}
+		var qerr error
+		budget, qerr = p.S.checkRelayEgressQuota(ctx, p.S.DB.Pool, g.OrgID)
+		return qerr
 	}))
 	if errors.Is(err, relay.ErrTooManyStreams) {
 		return nil, errRateLimited(time.Second)
@@ -341,7 +354,7 @@ func (p *DataPlane) open(ctx context.Context, procedure string, header http.Head
 		}
 		return nil, errUnavailable("the relay connection closed")
 	}
-	return &relayCall{procedure: procedure, grant: g, stream: s, start: time.Now()}, nil
+	return &relayCall{procedure: procedure, grant: g, stream: s, start: time.Now(), egressBudget: budget}, nil
 }
 
 // admissionContextError maps the end of the RPC context during relay

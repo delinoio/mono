@@ -97,7 +97,7 @@ describe("billing account detail replies", () => {
   }) => {
     const reads = await interceptAccount(browser, app.baseUrl, 2);
     await app.open(ACCOUNT_PATH);
-    const nav = screen.getByRole("navigation", "Billing account sections");
+    const nav = screen.getByRole("navigation", "Accounts navigation");
     const members = nav.getByRole("link", "Members");
     await members.click();
     await screen.getByRole("button", "Invite by email").click();

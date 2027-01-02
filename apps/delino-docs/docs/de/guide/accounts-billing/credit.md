@@ -44,6 +44,8 @@ Für Aufladungen benötigen Sie ein aktives Abonnement. Bei einer Aufladung wird
 
 Die Seite bestätigt, dass Paddle die Aufladung angenommen hat. Der Betrag erscheint unter **Guthaben**, sobald Paddle die Zahlung bestätigt.
 
+Für neue Abrechnungskonten gelten bis 14 Tage nach ihrer ersten erfassten bezahlten Guthabengutschrift niedrigere Aufladelimits. Diese Limits gelten ebenfalls, solange für eine erfasste Guthabengutschrift ein offener Streitfall oder eine nicht rückgängig gemachte Rückbuchung besteht: Jede manuelle oder automatische Aufladung ist auf 100.000 Credits (100 $) begrenzt, und manuelle und automatische Aufladungen zusammen sind auf 200.000 Credits (200 $) pro Kalendermonat (UTC) begrenzt.
+
 Wenn der Ausgang der Zahlung unbekannt ist, öffnen Sie erneut **Aufladen** und wählen Sie **Aufladung erneut versuchen**. Beim erneuten Versuch wird dieselbe Aufladung überprüft, ohne dass Sie erneut belastet werden. Sie können den Versuch 24 Stunden lang wiederholen, solange Sie auf der Seite bleiben. Wenn die 24-Stunden-Frist abläuft oder ein Versuch meldet, dass die Aufladung nicht mehr erneut versucht werden kann, wurde keine neue Zahlung ausgelöst; prüfen Sie **Rechnungen**, bevor Sie **Weitere Aufladung vornehmen** wählen, da eine weitere Aufladung eine neue Belastung erzeugt.
 
 ## Automatische Aufladung einrichten {#automatic-top-up}
@@ -63,9 +65,9 @@ Die automatische Aufladung kauft Guthaben, wenn der Kontostand durch die Nutzung
 
 **Beispiel:** Der Schwellenwert beträgt 20.000 Credits, der Aufladebetrag 50.000 Credits und das Limit 150.000 Credits. Wenn eine Nutzungsgebühr den Kontostand von 20.100 Credits auf 19.900 Credits senkt, kauft Delino 50.000 Credits und der Kontostand steigt auf 69.900 Credits. Das ist dreimal im Monat möglich. Eine vierte Aufladung würde das Limit überschreiten und wird daher nicht gestartet. Der Kontostand kann dann auf 0 Credits und darunter fallen.
 
-- Das Abonnement und manuelle Aufladungen werden nicht auf das Limit angerechnet. **Auslastung des Monatslimits** zeigt den Betrag für den laufenden Monat an.
+- Das Abonnement und manuelle Aufladungen werden nicht auf die Einstellung **Monatslimit** angerechnet. **Auslastung des Monatslimits** zeigt den Betrag der automatischen Aufladungen für den laufenden Monat an. Solange jedoch die Limits für neue Konten gelten, teilen sich manuelle und automatische Aufladungen das monatliche Limit von 200.000 Credits, und das Aktivieren der automatischen Aufladung mit einem **Aufladebetrag** über 100.000 Credits oder einem **Monatslimit** über 200.000 Credits schlägt fehl.
 - Es läuft immer nur eine automatische Aufladung gleichzeitig.
-- Nach 2 fehlgeschlagenen Aufladungen in Folge deaktiviert Delino die automatische Aufladung und sendet eine E-Mail. Korrigieren Sie die Zahlungsmethode und aktivieren Sie die automatische Aufladung anschließend wieder.
+- Nach 2 fehlgeschlagenen Aufladungen in Folge deaktiviert Delino die automatische Aufladung und sendet eine E-Mail. Korrigieren Sie die Zahlungsmethode und aktivieren Sie die automatische Aufladung anschließend wieder. Automatische Aufladungen, die durch Limits für neue Konten oder einen offenen Streitfall blockiert werden, zählen nicht gegen das 2-Fehler-Limit und lösen keine E-Mail aus.
 
 ## Ablauf und Verbrauchsreihenfolge des Guthabens {#expiry}
 

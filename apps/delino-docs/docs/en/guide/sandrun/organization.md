@@ -4,6 +4,8 @@ An organization has one member list for all products. OwnSand manages the device
 
 ## Roles
 
+Member management, ownership transfer and organization deletion are organization-level actions in [Delino Console](https://console.delino.io).
+
 | Action                                                                           | Owner | Admin | Member   |
 | -------------------------------------------------------------------------------- | ----- | ----- | -------- |
 | See members, profiles, integrations, requests, runners, devices and audit events | Yes   | Yes   | Yes      |
@@ -29,7 +31,7 @@ Manage team members in [Delino Console](https://console.delino.io) under **Setti
 
 When a person leaves or is removed, SandRun immediately does the following:
 
-- It revokes the person's personal API keys and pending invitations in this organization.
+- It revokes the person's personal API keys in this organization.
 - It ends the person's dev sessions and deletes their sandboxes.
 
 Other work, runner profiles and integrations stay in place.

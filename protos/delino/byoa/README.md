@@ -11,4 +11,6 @@ import type { Transport } from "@delino/byoa-protocol/transport";
 
 The [protocol guide](https://docs.delino.io/guide/byoa/protocol) describes the messages and their order.
 
+To report an issue, email [support@delino.io](mailto:support@delino.io).
+
 License: Apache-2.0.

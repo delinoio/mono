@@ -8,6 +8,8 @@ Amounts are in micro-USD: USD 1 is 1000000. The gateway calculates and compares 
 
 In the console, open **Usage**. The **Breakdown** tab shows the total cost, the tokens and the requests for a period, and the share of each group. The **Usage records** tab shows one line for each request. Times are in your local time zone.
 
+In **Breakdown**, a group whose requests all have the `unknown` basis shows **Unpriced** instead of `$0.00`. A group that mixes unpriced and priced requests, and **Total spend** when any request is unpriced, are marked partial. In **Requests**, the request trace shows **Unsettled** instead of a cost until the request is settled.
+
 With the CLI, `usage.get` returns totals and `usage.list` returns the records:
 
 ```bash
@@ -45,7 +47,7 @@ The estimate uses the route’s `BytesPerToken` for input (4 bytes per token by 
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
-In versions later than 0.6.4, the gateway does not estimate a completed stream that reports no token counts. Unless the route is free, the request stays [unsettled](#settle), and its basis is `unknown` until you settle it.
+In versions later than 0.6.4, the gateway does not estimate a completed stream that reports no token counts. Unless the route is free, the request stays [unsettled](#settle), and its basis is `unknown` until you settle it. For Gemini `:streamGenerateContent` JSON-array streams, the gateway settles usage from the final cumulative `usageMetadata` summary when the array ends with a finish or block reason and has no error element.
 
 Input and output counts include cached and reasoning tokens. `CacheWrite` counts the tokens that the provider wrote to its cache. If neither the route nor the [model catalog](/guide/gateway/providers#models) has `CachedUSD` or `CacheWriteUSD`, the gateway uses the normal input price for them. [Anthropic cache writes](/guide/gateway/routing#price-tiers) are an exception: they cost more, by their lifetime. Without `ReasoningUSD`, it uses the output price.
 

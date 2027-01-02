@@ -25,21 +25,25 @@
 
 ## 订阅和付款
 
-| 消息或问题                                                                                  | 原因                                                           | 解决方法                                                           |
-| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------ |
-| 状态一直为**待付款**                                                                        | 结账页面已关闭，或 Paddle 尚未确认付款。                       | 选择**继续结账**。如果已付款，请稍候。                             |
-| `the billing account already has a subscription`                                            | 页面显示的是旧状态。                                           | 重新加载页面。                                                     |
-| 订阅状态为**生效中**，但没有额度                                                            | Paddle 会单独确认额度。                                        | 等待几分钟后重新加载页面。全额折扣的付款不会增加额度。             |
-| **充值**不可用，出现 `Top-ups need an active subscription.`                                 | 订阅未生效。                                                   | 开通订阅，或修正付款方式。                                         |
-| `the payment provider rejected the top-up`                                                  | Paddle 未能通过该付款方式扣款。                                | 检查付款方式，然后重试。                                           |
-| `a payment on the billing account is disputed; you can top up after the dispute is decided` | 之前某笔付款的拒付仍在处理中。                                 | 等待银行作出裁定，之后即可充值。                                   |
-| `The payment result is unknown. Retry this top-up to check its result.`                     | Paddle 未及时响应。                                            | 选择**重试充值**。此操作不会重复扣款。                             |
-| `The safe retry period has ended.`                                                          | 距首次尝试已超过 24 小时。                                     | 先查看**发票**。如果其中没有这笔付款，请选择**再充值一笔**。       |
-| `This top-up can no longer be retried, and the retry started no charge.`                    | 首次请求从未送达 Delino，或重试请求在 24 小时期限之后才送达。  | 查看**发票**。如果其中没有这笔付款，请选择**再充值一笔**。         |
-| 已开启自动充值，但该功能处于关闭状态                                                        | 自动充值连续两次失败。                                         | 修正付款方式，然后重新开启自动充值。                               |
-| 余额较低，但未自动充值                                                                      | 已达到每月上限、订阅未生效，或开启自动充值后尚未产生用量费用。 | 将**每月上限使用情况**与上限进行比较。现在请先手动充值以增加额度。 |
-| `the transaction has no invoice yet`                                                        | Paddle 尚未生成 PDF 文件。                                     | 请稍后重试。                                                       |
-| `Enter a credit amount, for example 25,000.`                                                | 金额包含文字或无效的分隔符。                                   | 请按 10 点额度的倍数输入，例如 `25,000`。                          |
+| 消息或问题                                                                                                                      | 原因                                                                                                       | 解决方法                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| 状态一直为**待付款**                                                                                                            | 结账页面已关闭，或 Paddle 尚未确认付款。                                                                   | 选择**继续结账**。如果已付款，请稍候。                                                                     |
+| `the billing account already has a subscription`                                                                                | 页面显示的是旧状态。                                                                                       | 重新加载页面。                                                                                             |
+| 订阅状态为**生效中**，但没有额度                                                                                                | Paddle 会单独确认额度。                                                                                    | 等待几分钟后重新加载页面。全额折扣的付款不会增加额度。                                                     |
+| **充值**不可用，出现 `Top-ups need an active subscription.`                                                                     | 订阅未生效。                                                                                               | 开通订阅，或修正付款方式。                                                                                 |
+| `the payment provider rejected the top-up`                                                                                      | Paddle 未能通过该付款方式扣款。                                                                            | 检查付款方式，然后重试。                                                                                   |
+| `a payment on the billing account is disputed; you can top up after the dispute is decided`                                     | 之前某笔付款的拒付仍在处理中。                                                                             | 等待银行作出裁定，之后即可充值。                                                                           |
+| `new billing accounts are limited to 100,000 credits per top-up until 14 days after their first paid charge`                    | 结算账户距离首次记录的付费额度发放尚未满 14 天，或已记录的额度发放存在未结争议或未撤销拒付。               | 输入不超过 100,000 点额度的金额，或等到无未结争议且无未撤销拒付的情况下满 14 天后再试。                    |
+| `new billing accounts are limited to 200,000 credits in monthly top-ups until 14 days after their first paid charge`            | 本自然月（UTC）的手动和自动充值合计将超出 200,000 点额度的新账户每月上限。                                 | 输入剩余每月上限以内的较小金额，等到下一个 UTC 月份，或等到无未结争议且无未撤销拒付的情况下满 14 天。      |
+| `new billing accounts are limited to 100,000 credits per automatic top-up until 14 days after their first paid charge`          | 您在适用新账户上限期间尝试以超过 100,000 点额度的充值金额开启自动充值。                                    | 在无未结争议且无未撤销拒付的情况下满 14 天之前，请将**充值金额（点）**设为不超过 100,000。                 |
+| `new billing accounts are limited to a 200,000-credit monthly automatic top-up cap until 14 days after their first paid charge` | 您在适用新账户上限期间尝试以超过 200,000 点额度的每月上限开启自动充值。                                    | 在无未结争议且无未撤销拒付的情况下满 14 天之前，请将**每月上限（点）**设为不超过 200,000。                 |
+| `The payment result is unknown. Retry this top-up to check its result.`                                                         | Paddle 未及时响应。                                                                                        | 选择**重试充值**。此操作不会重复扣款。                                                                     |
+| `The safe retry period has ended.`                                                                                              | 距首次尝试已超过 24 小时。                                                                                 | 先查看**发票**。如果其中没有这笔付款，请选择**再充值一笔**。                                               |
+| `This top-up can no longer be retried, and the retry started no charge.`                                                        | 首次请求从未送达 Delino，或重试请求在 24 小时期限之后才送达。                                              | 查看**发票**。如果其中没有这笔付款，请选择**再充值一笔**。                                                 |
+| 已开启自动充值，但该功能处于关闭状态                                                                                            | 自动充值连续两次失败。                                                                                     | 修正付款方式，然后重新开启自动充值。                                                                       |
+| 余额较低，但未自动充值                                                                                                          | 已达到每月上限、订阅未生效、开启自动充值后尚未产生用量费用、存在阻止充值的未结争议，或适用新账户充值上限。 | 将**每月上限使用情况**与上限进行比较，检查是否存在未结争议或新账户上限；如果允许，请先手动充值以增加额度。 |
+| `the transaction has no invoice yet`                                                                                            | Paddle 尚未生成 PDF 文件。                                                                                 | 请稍后重试。                                                                                               |
+| `Enter a credit amount, for example 25,000.`                                                                                    | 金额包含文字或无效的分隔符。                                                                               | 请按 10 点额度的倍数输入，例如 `25,000`。                                                                  |
 
 ## 成员和删除
 
@@ -69,4 +73,4 @@
 
 如果找不到某个组织的用量，请检查所选月份（UTC），并等待 10 分钟。关联结算账户之前产生的用量不会显示，您也无需为这些用量付费。
 
-如果上述方法均无法解决问题，请[获取帮助](/zh-Hans/guide/getting-started#get-help)。付款问题请提供交易 ID，但不要提供发票或付款详情。
+如果上述方法均无法解决问题，请发送电子邮件至 [support@delino.io](mailto:support@delino.io)，或参阅[获取帮助](/zh-Hans/guide/getting-started#get-help)。付款问题请提供交易 ID，但不要提供发票或付款详情。

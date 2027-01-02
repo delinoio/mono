@@ -22,7 +22,7 @@ Mit dem Befehl `delino ownsand` können Sie Sandboxes über ein Terminal, ein Sk
 
 4. Führen Sie `delino ownsand help` aus. Der Befehl gibt die Liste der Befehle aus.
 
-Dieselbe Datei enthält auch die Befehle für [SandRun](/de/guide/sandrun/cli), [SandCrew](/de/guide/sandcrew) und [SandFlow](/de/guide/sandflow). `delino version` gibt die Version aus. Die CLI aktualisiert sich nicht selbst. Installieren Sie zum Aktualisieren die neuere Datei.
+Dieselbe Datei enthält auch die Befehle für [SandRun](/de/guide/sandrun/cli), [SandCrew](/de/guide/sandcrew) und [SandFlow](/de/guide/sandflow) sowie gemeinsame Befehle wie `delino mcp`, `delino whoami` und `delino version`. Die CLI aktualisiert sich nicht selbst. Installieren Sie zum Aktualisieren die neuere Datei.
 
 ## Anmelden {#sign-in}
 
@@ -108,15 +108,17 @@ Für `--state` bei `sandbox list` sind die Werte `queued`, `creating`, `running`
 
 Verwalten Sie Teammitglieder in [Delino Console](https://console.delino.io) unter **Einstellungen** → **Mitglieder**. Nur der Inhaber kann Administratoren ernennen oder die Inhaberschaft übertragen. Administratoren können einfache Mitglieder entfernen. Der Inhaber hat Administratorzugriff auf alle Produkte. Unter **Einstellungen** → **Berechtigungen** gewährt er allen anderen Mitgliedern, auch Administratoren der Organisation, Zugriff auf jedes einzelne Produkt.
 
-| Befehl                                       | Zugriff       | Optionen                                                                         |
-| -------------------------------------------- | ------------- | -------------------------------------------------------------------------------- |
-| `delino ownsand billing status`              | API-Schlüssel | Bei Verwendung eines API-Schlüssels werden weder Guthaben noch Nutzung angezeigt |
-| `delino ownsand org list`                    | Benutzer      | `--page-size`, `--page-token`                                                    |
-| `delino ownsand org get`                     | Benutzer      |                                                                                  |
-| `delino ownsand api-key create`              | Benutzer      | `--name` (erforderlich)                                                          |
-| `delino ownsand api-key list`                | Benutzer      | `--page-size`, `--page-token`                                                    |
-| `delino ownsand api-key revoke <api-key-id>` | Benutzer      |                                                                                  |
-| `delino login`, `delino logout`              |               | Siehe [Anmelden](#sign-in)                                                       |
+| Befehl                                                         | Zugriff       | Optionen                                                                                       |
+| -------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------- |
+| `delino ownsand billing status`                                | API-Schlüssel | Bei Verwendung eines API-Schlüssels werden weder Guthaben noch Nutzung angezeigt               |
+| `delino ownsand org list`                                      | Benutzer      | `--page-size`, `--page-token`                                                                  |
+| `delino ownsand org get`                                       | Benutzer      |                                                                                                |
+| `delino ownsand api-key create`                                | Benutzer      | `--name` (erforderlich). Nur API-Schlüssel der Organisation (Inhaber oder Administrator)       |
+| `delino ownsand api-key list`                                  | Benutzer      | `--page-size`, `--page-token`. Nur API-Schlüssel der Organisation (Inhaber oder Administrator) |
+| `delino ownsand api-key revoke <api-key-id>`                   | Benutzer      | Nur API-Schlüssel der Organisation (Inhaber oder Administrator)                                |
+| `delino login`, `delino logout`, `delino whoami`, `delino mcp` |               | Gemeinsame CLI-Befehle; siehe [Anmelden](#sign-in)                                             |
+
+Die `api-key`-Unterbefehle verwalten nur API-Schlüssel der Organisation. Verwenden Sie die Konsole, um persönliche API-Schlüssel zu verwalten.
 
 **Warnung:** Die Befehle `delete`, `remove` und `revoke` fragen nicht nach einer Bestätigung.
 

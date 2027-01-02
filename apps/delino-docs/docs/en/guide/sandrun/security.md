@@ -72,4 +72,4 @@ SandRun never connects to your network directly. It uses the connection that the
 
 ## Report a security problem
 
-Do not open a public issue. [Send a private report on GitHub](https://github.com/delinoio/mono/security/advisories/new).
+Do not report a security problem in public. [Send a private report on GitHub](https://github.com/delinoio/mono/security/advisories/new).

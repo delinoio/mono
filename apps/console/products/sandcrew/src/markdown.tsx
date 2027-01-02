@@ -8,6 +8,7 @@ import {
   useMemo,
   type ComponentProps,
   type CSSProperties,
+  type ReactElement,
   type ReactNode,
 } from "react";
 import ReactMarkdown, {
@@ -34,22 +35,84 @@ export function safeHref(raw: string): string | undefined {
   }
 }
 
-/** The part of an mdast node that the footnote plugin reads and writes. */
+/** The part of an mdast node that the message plugins read and write. */
 interface MdastNode {
   type: string;
   identifier?: string;
   children?: MdastNode[];
+  position?: { start: { offset?: number } };
+}
+
+type MessageBlock = string | ReactElement;
+const MessageBlocksContext = createContext<readonly MessageBlock[]>([]);
+
+function EmbeddedBlock({ node }: ExtraProps) {
+  const blocks = useContext(MessageBlocksContext);
+  const index = node?.properties.dataMessageBlock;
+  return typeof index === "number" ? blocks[index] : null;
 }
 
 /**
- * Replaces each footnote identifier with a decimal token before the Markdown
- * processor builds IDs from it.
+ * Parse text runs separately so an unfinished code fence or HTML block cannot
+ * swallow a resource. GFM only recognizes references to definitions it saw
+ * during parsing. Supply the other runs' labels, then keep only real nodes in
+ * source order for the single message-wide link and footnote resolution pass.
+ */
+function remarkMessageBlocks(
+  this: { parse(text: string): MdastNode },
+  blocks: readonly MessageBlock[],
+) {
+  return (tree: MdastNode) => {
+    const labels = new Set<string>();
+    const collect = (node: MdastNode) => {
+      if (node.type === "footnoteDefinition") {
+        labels.add(`[^${node.identifier}]: note`);
+      } else if (node.type === "definition") {
+        labels.add(`[${node.identifier}]: /`);
+      }
+      node.children?.forEach(collect);
+    };
+    const runs = blocks.map((block, index): MdastNode[] => {
+      if (typeof block !== "string") {
+        const embedded = {
+          type: "messageBlock",
+          data: { hName: "div", hProperties: { dataMessageBlock: index } },
+        };
+        return [embedded];
+      }
+      const root = index === 0 ? tree : this.parse(block);
+      collect(root);
+      return root.children ?? [];
+    });
+    // The rule separates the last definition from any indented source text.
+    const prefix = [...labels, "***"].join("\n\n") + "\n\n";
+    tree.children = runs.flatMap((nodes, index) => {
+      const block = blocks[index];
+      if (!labels.size || typeof block !== "string" || !block.includes("[")) {
+        return nodes;
+      }
+      const parsed = this.parse(prefix + block);
+      return (
+        parsed.children?.filter(
+          (node) => (node.position?.start.offset ?? 0) >= prefix.length,
+        ) ?? []
+      );
+    });
+  };
+}
+
+/**
+ * Replaces each footnote identifier with a token derived only from its label
+ * before the Markdown processor builds IDs from it.
  *
  * `mdast-util-to-hast` URI-normalizes the label in the `fn-` and `fnref-`
  * IDs, so distinct labels such as `a"b` and `a%22b` get the same ID. It also
  * adds `-<n>` to repeated references, which a label that ends in `-<n>` can
- * repeat. Distinct integers avoid both collisions. Identifiers that differ
- * only in letter case share a token, as the processor matches them that way.
+ * repeat. Hexadecimal UTF-16 code units avoid both collisions, and deriving
+ * the token from the label keeps the IDs of existing footnotes unchanged when
+ * a streamed update adds the definition of a previously unresolved label.
+ * Identifiers that differ only in letter case share a token, as the processor
+ * matches them that way.
  *
  * Workaround scope: this only compensates for the ID scheme of
  * `mdast-util-to-hast`. Remove it when that package makes the IDs unique.
@@ -64,8 +127,14 @@ function remarkUniqueFootnoteIdentifiers() {
         node.identifier !== undefined
       ) {
         const key = node.identifier.toUpperCase();
-        const token = tokens.get(key) ?? String(tokens.size + 1);
-        tokens.set(key, token);
+        let token = tokens.get(key);
+        if (token === undefined) {
+          token = "";
+          for (let index = 0; index < key.length; index += 1) {
+            token += key.charCodeAt(index).toString(16).padStart(4, "0");
+          }
+          tokens.set(key, token);
+        }
         node.identifier = token;
       }
       for (const child of node.children ?? []) {
@@ -282,6 +351,7 @@ function OrderedList({
 
 const COMPONENTS: Components = {
   a: MessageLink,
+  div: EmbeddedBlock,
   // `rehypeMessageHeadings` leaves no `h1` or `h2`.
   h3: FootnoteHeading,
   ol: OrderedList,
@@ -390,7 +460,10 @@ class MessageBody extends Component<MessageProps, unknown, MessageSelection> {
  * raw HTML is dropped. Content-authored links and images keep only http,
  * https and mailto URLs. Generated footnote links stay within this message.
  */
-export function Markdown({ text }: { text: string }) {
+export function Markdown({ text }: { text: string | readonly MessageBlock[] }) {
+  const blocks = typeof text === "string" ? [text] : text;
+  const first = blocks[0];
+  const mixed = blocks.length > 1 || typeof first !== "string";
   const footnotePrefix = `sandcrew-footnote-${useId()}-`;
   const { t } = useI18n();
   // `t` changes with the selected language, so rendered messages follow it.
@@ -412,19 +485,34 @@ export function Markdown({ text }: { text: string }) {
     [footnotePrefix, t],
   );
   return (
-    <MessageBody text={text}>
-      <FootnoteLabelIdContext.Provider value={`${footnotePrefix}label`}>
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkUniqueFootnoteIdentifiers]}
-          rehypePlugins={[rehypeTaskListCheckboxLabels, rehypeMessageHeadings]}
-          remarkRehypeOptions={remarkRehypeOptions}
-          skipHtml
-          urlTransform={transformUrl}
-          components={COMPONENTS}
-        >
-          {text}
-        </ReactMarkdown>
-      </FootnoteLabelIdContext.Provider>
+    <MessageBody
+      text={blocks.filter((block) => typeof block === "string").join("")}
+    >
+      <MessageBlocksContext.Provider value={blocks}>
+        <FootnoteLabelIdContext.Provider value={`${footnotePrefix}label`}>
+          <ReactMarkdown
+            remarkPlugins={
+              mixed
+                ? [
+                    remarkGfm,
+                    [remarkMessageBlocks, blocks],
+                    remarkUniqueFootnoteIdentifiers,
+                  ]
+                : [remarkGfm, remarkUniqueFootnoteIdentifiers]
+            }
+            rehypePlugins={[
+              rehypeTaskListCheckboxLabels,
+              rehypeMessageHeadings,
+            ]}
+            remarkRehypeOptions={remarkRehypeOptions}
+            skipHtml
+            urlTransform={transformUrl}
+            components={COMPONENTS}
+          >
+            {typeof first === "string" ? first : ""}
+          </ReactMarkdown>
+        </FootnoteLabelIdContext.Provider>
+      </MessageBlocksContext.Provider>
     </MessageBody>
   );
 }

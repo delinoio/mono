@@ -4,6 +4,8 @@ Todos os produtos de uma organização usam a mesma lista de membros. O OwnSand 
 
 ## Funções
 
+O gerenciamento de membros, a transferência de propriedade e a exclusão da organização são ações no nível da organização no [Delino Console](https://console.delino.io).
+
 | Ação                                                                                            | Proprietário | Administrador | Membro         |
 | ----------------------------------------------------------------------------------------------- | ------------ | ------------- | -------------- |
 | Ver membros, perfis, integrações, solicitações, executores, dispositivos e eventos de auditoria | Sim          | Sim           | Sim            |
@@ -29,7 +31,7 @@ Gerencie os membros da equipe no [Delino Console](https://console.delino.io) em 
 
 Quando uma pessoa sai ou é removida, o SandRun executa imediatamente as seguintes ações:
 
-- Revoga as chaves de API pessoais e os convites pendentes da pessoa nessa organização.
+- Revoga as chaves de API pessoais da pessoa nessa organização.
 - Encerra as sessões de desenvolvimento da pessoa e exclui seus sandboxes.
 
 Os outros trabalhos, perfis de executor e integrações são mantidos.

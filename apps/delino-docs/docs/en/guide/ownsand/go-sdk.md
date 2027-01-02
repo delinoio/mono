@@ -138,7 +138,8 @@ The program prints `hello` and the architecture of the sandbox.
 - Call `WaitStable` before you use the sandbox. It returns when the sandbox is running, paused, failed or deleted. It has no time limit of its own, so use a context with a deadline.
 - Without `MaxTTL`, or with the value 0, the sandbox has [no maximum lifetime](/guide/ownsand/sandboxes#no-maximum-ttl). `IdleTTL` is always required.
 - Always compare the state with `SANDBOX_STATE_RUNNING`. `WaitStable` does not return an error for a failed sandbox.
-- `client.Sandbox("", sandboxID)` returns a handle for a sandbox that already exists.
+- Set `Priority` and `MaxQueueWait` on `CreateSandboxParams` to queue requests when capacity is temporarily unavailable. Call `CreateSandboxParams.WarmPoolRequest` to build a matching `CreateWarmPoolRequest`.
+- `client.Sandbox("", sandboxID)` returns `(*Sandbox, error)` for a sandbox that already exists.
 - `Pause`, `Resume`, `Snapshot`, `Get` and `Delete` are methods of the handle.
 - `Close` closes the connection to the device. It does not delete the sandbox or stop commands.
 
@@ -169,6 +170,8 @@ To continue a command from another process, set `ExecID` to a UUID version 7 tha
 | `WriteFileBytes` | Write a `[]byte` to a file                                                                |
 | `ReadFile`       | Read a file into an `io.Writer`, and return its size                                      |
 | `ReadFileBytes`  | Read a file into memory                                                                   |
+| `ReadFileFrom`   | Stream a file from an offset (`FileReadParams`), supporting resumable reads               |
+| `OpenFileWrite`  | Open a chunked `*FileWrite` handle (`FileWriteParams`) for resumable streaming writes     |
 
 The rules for paths are the same as for [the CLI](/guide/ownsand/commands-and-files#copy-files).
 
@@ -176,13 +179,16 @@ The rules for paths are the same as for [the CLI](/guide/ownsand/commands-and-fi
 
 The client also gives access to each group of API calls. The requests and responses are in the package `github.com/delinoio/mono/protos/delino/ownsand/v1`.
 
-| Method               | Resources                            | API key          |
-| -------------------- | ------------------------------------ | ---------------- |
-| `client.Sandboxes()` | Sandboxes                            | Yes              |
-| `client.WarmPools()` | Warm pools                           | Yes              |
-| `client.Snapshots()` | Snapshots and templates              | Yes              |
-| `client.Devices()`   | Devices and the agent version policy | Read only        |
-| `client.Billing()`   | Billing status                       | `GetStatus` only |
+| Method                   | Resources                            | API key          |
+| ------------------------ | ------------------------------------ | ---------------- |
+| `client.Sandboxes()`     | Sandboxes                            | Yes              |
+| `client.WarmPools()`     | Warm pools                           | Yes              |
+| `client.Snapshots()`     | Snapshots and templates              | Yes              |
+| `client.Devices()`       | Devices and the agent version policy | Read only        |
+| `client.Billing()`       | Billing status                       | `GetStatus` only |
+| `client.Organizations()` | Organizations                        | No (user only)   |
+| `client.APIKeys()`       | Organization API keys                | No (user only)   |
+| `client.DataPath()`      | Custom data-path signaling and relay | Yes              |
 
 This example reads all pages of the device list:
 

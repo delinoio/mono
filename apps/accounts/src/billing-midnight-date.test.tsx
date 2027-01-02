@@ -58,7 +58,7 @@ function beforeMidnight(nanos: number) {
 
 async function openSection(section: string, messages: typeof en) {
   const nav = await screen.findByRole("navigation", {
-    name: messages["billingAccount.sections"],
+    name: messages["nav.accountsNavigation"],
   });
   await click(await within(nav).findByRole("link", { name: section }));
 }

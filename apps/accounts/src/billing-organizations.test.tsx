@@ -610,7 +610,7 @@ describe("invoices", () => {
   test("a viewer has no invoices section", async () => {
     await renderAccount(VIEWER);
     const nav = screen.getByRole("navigation", {
-      name: "Billing account sections",
+      name: "Accounts navigation",
     });
     expect(within(nav).queryByRole("link", { name: "Invoices" })).toBeNull();
     expect(
@@ -625,7 +625,7 @@ describe("invoices", () => {
     await renderAccount(ADMIN, { api });
     await openTab("Invoices");
     const nav = () =>
-      screen.getByRole("navigation", { name: "Billing account sections" });
+      screen.getByRole("navigation", { name: "Accounts navigation" });
     expect(
       within(nav())
         .getByRole("link", { name: "Invoices" })
@@ -672,7 +672,7 @@ describe("invoices", () => {
     await changeRoleAndRefetch(api, OWNER, BillingAccountRole.ADMIN);
 
     const nav = screen.getByRole("navigation", {
-      name: "Billing account sections",
+      name: "Accounts navigation",
     });
     expect(
       within(nav)
@@ -1033,7 +1033,7 @@ describe("invoices", () => {
         expect(
           within(
             screen.getByRole("navigation", {
-              name: "Billing account sections",
+              name: "Accounts navigation",
             }),
           ).queryByRole("link", { name: "Invoices" }),
         ).toBeNull();

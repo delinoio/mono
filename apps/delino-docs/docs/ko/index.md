@@ -17,7 +17,7 @@ hero:
     alt: Delino 로고
 features:
   - title: Delino Gateway
-    details: 자체 서버나 Gateway Cloud 프리뷰에서 모델 요청을 라우팅하고, 키 발급과 예산을 관리하세요.
+    details: 자체 서버나 Gateway Cloud 프리뷰에서 모델 요청을 라우팅하고, 키를 발급하고 예산을 설정하세요.
     link: /ko/guide/gateway
   - title: OwnSand
     details: Linux, macOS, Windows 기기를 추가해 프라이빗 샌드박스 클라우드를 구축하고 샌드박스를 생성하세요.
@@ -32,10 +32,10 @@ features:
     details: 목표를 지정하거나 TypeScript 워크플로를 사용해 명령 실행, 에이전트 작업 및 승인을 자동화하세요.
     link: /ko/guide/sandflow
   - title: DeliDev
-    details: 하나의 데스크톱 앱에서 에이전트에 응답하며 실행 상태와 샌드박스를 관리하세요.
+    details: 하나의 데스크톱 앱에서 에이전트에 응답하고, 실행 상태를 확인하며 샌드박스를 관리하세요.
     link: /ko/guide/delidev
   - title: Lino
-    details: Lino를 이용할 수 있다면 메모 저장과 기억 검색은 물론 컴퓨터에서 작업을 설정할 수 있습니다.
+    details: Lino를 이용할 수 있다면 메모를 저장하고 기억을 검색하며 컴퓨터에서 작업을 설정할 수 있습니다.
     link: /ko/guide/lino
   - title: BYOA
     details: Tauri 애플리케이션에 코딩 에이전트를 추가하세요. 사용자는 자신의 계정으로 로그인하고 자신의 요금제로 에이전트를 실행합니다.

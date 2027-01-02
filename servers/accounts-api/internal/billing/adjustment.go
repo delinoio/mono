@@ -42,6 +42,20 @@ func hasOpenDispute(ctx context.Context, q db.Querier, accountID string) (bool, 
 	return open, nil
 }
 
+// hasUnreversedChargeback reports whether a purchase matched to the billing
+// account through a recorded checkout, subscription or top-up has unreversed
+// chargeback exposure.
+func hasUnreversedChargeback(ctx context.Context, q db.Querier, accountID string) (bool, error) {
+	var unreversed bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM credit_grants g
+		WHERE g.billing_account_id = $1 AND g.account_match = $2
+			AND `+chargebackExposureSQL("g.credit_grant_id")+` > 0)`, accountID, grantMatchRecorded).Scan(&unreversed)
+	if err != nil {
+		return false, fmt.Errorf("check unreversed chargebacks: %w", err)
+	}
+	return unreversed, nil
+}
+
 // onAdjustment removes credit for a refund or chargeback of a purchase, or
 // restores it for a won dispute. Each adjustment applies once, although Paddle
 // sends several events for one refund or dispute. The amount excludes the tax
@@ -71,6 +85,26 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
  SET open = payment_disputes.open AND EXCLUDED.open, update_time = EXCLUDED.update_time`, adj.TransactionID, adj.Action == "chargeback_warning", now)
 			if err != nil {
 				return out, fmt.Errorf("record Paddle dispute: %w", err)
+			}
+			if adj.Action == "chargeback_warning" || adj.Action == "chargeback_warning_reverse" {
+				var accountID string
+				err := tx.QueryRow(ctx, `SELECT g.billing_account_id::text
+					FROM credit_grants g
+					WHERE g.paddle_transaction_id = $1 AND g.account_match = $2`,
+					adj.TransactionID, grantMatchRecorded).Scan(&accountID)
+				if err == nil {
+					// Acquire the billing account lock before returning so
+					// applyEvent's SyncStatuses samples the clock under the lock.
+					acct, err := lockAccount(ctx, tx, accountID)
+					if err != nil {
+						return out, err
+					}
+					if !acct.Deleted {
+						out.BillingAccountID = accountID
+					}
+				} else if !errors.Is(err, pgx.ErrNoRows) {
+					return out, fmt.Errorf("lookup billing account for dispute: %w", err)
+				}
 			}
 		}
 	}

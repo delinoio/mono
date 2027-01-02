@@ -4,7 +4,7 @@ Une image de base est le disque à partir duquel démarre un nouveau bac à sabl
 
 ## Images disponibles
 
-| Image   | Appareils             | Comment l’obtenir                                                                                                 | Taille minimale du disque du bac à sable |
+| Image   | Appareils             | Source                                                                                                            | Taille minimale du disque du bac à sable |
 | ------- | --------------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
 | Linux   | Linux, macOS, Windows | `ownsand-agent image install`, un script de compilation dans le dépôt du code source ou votre propre image disque | Taille de l’image                        |
 | macOS   | macOS                 | [`ownsand-agent image build`](/fr/guide/ownsand/macos-devices#macos-base-image)                                   | 64 Gio par défaut                        |
@@ -35,7 +35,7 @@ Sur l’appareil, exécutez cette commande. Sous Windows, exécutez `.\ownsand-a
 sudo ownsand-agent image install
 ```
 
-L’agent télécharge l’image adaptée au processeur de l’appareil, la vérifie, puis affiche `Linux base image ready`. Si l’appareil possède déjà une image Linux, la commande la conserve.
+L’agent télécharge l’image adaptée au processeur de l’appareil, la vérifie, puis affiche `Linux base image ready`. Si l’appareil possède déjà une image Linux, `ownsand-agent image install` la conserve et ne la met pas à niveau sur place. Pour actualiser une ancienne image (par exemple, pour obtenir la prise en charge du gel du système de fichiers invité pour les instantanés de disque seul sous Firecracker), remplacez ou supprimez d’abord les anciens fichiers.
 
 Cette image est un système Debian avec Bash, `apt-get`, Git, `curl` et des certificats TLS. Un bac à sable créé à partir d’elle a besoin d’au moins 1 Gio de disque.
 
@@ -71,7 +71,6 @@ Une nouvelle image ne s’applique qu’aux nouveaux bacs à sable. Les bacs à 
 Pour remplacer l’image Linux sur un appareil Linux, copiez le nouveau fichier dans le même répertoire que l’ancien, puis renommez-le. Ainsi, un bac à sable qui démarre au même moment ne risque pas de lire un fichier incomplet.
 
 ```sh
-cd /
 sudo install -m 0600 "$HOME/ownsand-image/rootfs.ext4" /var/lib/ownsand-agent/images/linux/rootfs.ext4.new
 sudo mv /var/lib/ownsand-agent/images/linux/rootfs.ext4.new /var/lib/ownsand-agent/images/linux/rootfs.ext4
 ```

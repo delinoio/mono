@@ -20,3 +20,7 @@ Si Lino indica que hay demasiadas solicitudes, espere un momento antes de volver
 - [Hacer un seguimiento de una condición](/es/guide/lino/tasks), examinar las pruebas y limitar el trabajo en segundo plano.
 
 Lino no puede controlar su escritorio, enviar un mensaje ni realizar un pago en su nombre. Si necesita un agente de programación que pueda modificar archivos en un sandbox, utilice [SandCrew](/es/guide/sandcrew).
+
+## Obtener ayuda
+
+Para informar de un problema, envíe un correo electrónico a [support@delino.io](mailto:support@delino.io). Incluya la plataforma, lo ocurrido y cualquier mensaje de error. No incluya notas privadas, archivos ni credenciales. Consulte [Obtener ayuda](/es/guide/getting-started#get-help) para ver las indicaciones generales.

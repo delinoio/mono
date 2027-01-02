@@ -1231,6 +1231,16 @@ func TestPublicationLockReleasesAfterPublisherIsKilled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Warm the helper's Go build cache before starting the readiness wait. A
+	// cold standard-library build can spend the whole wait before the publisher
+	// reaches the backup copy. The publisher still builds and runs the real helper.
+	helper := exec.CommandContext(t.Context(), "go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
+		"-o", filepath.Join(b.tmp, "publish-lock"), filepath.Join(filepath.Dir(b.script), "publishlock", "main.go"))
+	helper.Dir = filepath.Join(b.dir, "repo")
+	helper.Env = append(append(os.Environ(), b.env...), "CGO_ENABLED=0", "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH)
+	if out, err := helper.CombinedOutput(); err != nil {
+		t.Fatalf("build the publication lock helper: %v\n%s", err, out)
+	}
 	holder := startPausedPublisher(t, b, false)
 	fixture := holder.fixture
 

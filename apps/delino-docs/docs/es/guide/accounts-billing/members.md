@@ -57,6 +57,8 @@ Se abre la cuenta de facturación. Si ha iniciado sesión con una cuenta que tie
 
 En **Miembros**, los propietarios y administradores pueden seleccionar **Administrador** o **Solo lectura** para cualquier otro miembro. El cambio se aplica de inmediato. Para eliminar a una persona, seleccione **Eliminar** y luego **Eliminar miembro**.
 
+Al eliminar a un miembro (incluido cuando sale de la cuenta) o cambiar el rol de un administrador a **Solo lectura**, también se revocan las invitaciones pendientes y no caducadas de ese miembro en la cuenta de facturación. Volver a ascenderlo más adelante no restaura las invitaciones revocadas.
+
 Los cambios en la lista de miembros no afectan a las organizaciones vinculadas. Siguen vinculadas aunque la persona que las vinculó salga de la cuenta.
 
 Nadie puede cambiar el rol del propietario ni eliminarlo.

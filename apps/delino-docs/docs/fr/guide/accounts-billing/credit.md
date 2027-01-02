@@ -44,6 +44,8 @@ Les recharges nécessitent un abonnement actif. Le montant de la recharge est d�
 
 La page confirme que Paddle a accepté la recharge. Le crédit apparaît dans **Solde** lorsque Paddle confirme le paiement.
 
+Les nouveaux comptes de facturation sont soumis à des limites de recharge réduites pendant les 14 jours suivant leur première attribution de crédit payante enregistrée. Ces limites s’appliquent également tant qu’une attribution de crédit enregistrée fait l’objet d’un litige ouvert ou d’une rétrofacturation non annulée : chaque recharge manuelle ou automatique est plafonnée à 100 000 crédits (100 $), et le total combiné des recharges manuelles et automatiques est plafonné à 200 000 crédits (200 $) par mois civil (UTC).
+
 Si le résultat du paiement est inconnu, ouvrez de nouveau **Recharger** et sélectionnez **Réessayer la recharge**. Cette nouvelle tentative vérifie la même recharge sans vous débiter à nouveau. Vous pouvez réessayer pendant 24 heures tant que vous restez sur la page. Si le délai de 24 heures expire ou si une tentative indique que la recharge ne peut plus être réessayée, aucun nouveau débit n’a été lancé ; consultez **Factures** avant de sélectionner **Faire une autre recharge**, car une autre recharge crée un nouveau débit.
 
 ## Configurer la recharge automatique {#automatic-top-up}
@@ -63,9 +65,9 @@ La recharge automatique achète du crédit lorsque l’utilisation fait trop bai
 
 **Exemple :** Le seuil est de 20 000 crédits, le montant de la recharge de 50 000 crédits et le plafond de 150 000 crédits. Lorsque des frais d’utilisation font passer le solde de 20 100 crédits à 19 900 crédits, Delino achète 50 000 crédits et le solde passe à 69 900 crédits. Cela peut se produire trois fois par mois. Une quatrième recharge dépasserait le plafond : elle ne se déclenche donc pas, et le solde peut descendre à 0 crédits, voire en dessous.
 
-- L’abonnement et les recharges manuelles ne comptent pas dans le plafond. **Utilisation du plafond mensuel** indique le montant du mois en cours.
+- L’abonnement et les recharges manuelles ne comptent pas dans le paramètre **Plafond mensuel**. **Utilisation du plafond mensuel** indique le montant des recharges automatiques du mois en cours. Toutefois, tant que les limites applicables aux nouveaux comptes sont en vigueur, les recharges manuelles et automatiques partagent le plafond mensuel de 200 000 crédits, et l’activation de la recharge automatique avec un **Montant de la recharge** supérieur à 100 000 crédits ou un **Plafond mensuel** supérieur à 200 000 crédits échoue.
 - Une seule recharge automatique peut être en cours à la fois.
-- Après 2 échecs consécutifs de recharge, Delino désactive la recharge automatique et envoie un e-mail. Corrigez le moyen de paiement, puis réactivez la recharge automatique.
+- Après 2 échecs consécutifs de recharge, Delino désactive la recharge automatique et envoie un e-mail. Corrigez le moyen de paiement, puis réactivez la recharge automatique. Les recharges automatiques bloquées par les limites des nouveaux comptes ou par un litige ouvert ne comptent pas dans la limite de 2 échecs et n’entraînent l’envoi d’aucun e-mail.
 
 ## Expiration du crédit et ordre d’utilisation {#expiry}
 

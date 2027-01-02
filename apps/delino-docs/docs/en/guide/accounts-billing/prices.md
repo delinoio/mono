@@ -52,16 +52,17 @@ When an export completes, OwnSand charges for the first 24 hours of storage, sta
 
 The OwnSand console, the command-line tool, the SDKs and SandRun all make OwnSand API calls. Only successful calls count. You do not pay for calls that OwnSand rejects.
 
-| Action                                                                                                                 | Calls                                                |
-| ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| Create, delete, pause or resume a sandbox                                                                              | 1 Class A for each                                   |
-| Create, delete or export a snapshot, create or delete a template                                                       | 1 Class A for each                                   |
-| Enroll or remove a device, change its limits, create or revoke a token or an API key, invite a member or change a role | 1 Class A for each                                   |
-| Get or list sandboxes, snapshots, devices, members or keys                                                             | 1 Class B for each page of results                   |
-| Open a direct connection to a sandbox                                                                                  | 1 Class A and 1 Class B                              |
-| Run commands or transfer files on an open direct connection                                                            | None                                                 |
-| Run a command or read a file through the relay                                                                         | 1 Class A to authorize it and 1 Class A to start it  |
-| Write a file through the relay                                                                                         | 1 Class A to authorize it and 1 Class A for each MiB |
+| Action                                                                                                                                                | Calls                                                |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Create, delete, pause or resume a sandbox                                                                                                             | 1 Class A for each                                   |
+| Create, update or delete a warm pool                                                                                                                  | 1 Class A for each                                   |
+| Create, delete or export a snapshot, create or delete a template                                                                                      | 1 Class A for each                                   |
+| Enroll or remove a device, approve browser enrollment, change device limits, create or revoke a token or an API key, invite a member or change a role | 1 Class A for each                                   |
+| Get or list sandboxes, warm pools, snapshots, devices, browser enrollment sessions, members or keys                                                   | 1 Class B for each call or page of results           |
+| Open a direct connection to a sandbox                                                                                                                 | 1 Class A and 1 Class B                              |
+| Run commands or transfer files on an open direct connection                                                                                           | None                                                 |
+| Run a command or read a file through the relay                                                                                                        | 1 Class A to authorize it and 1 Class A to start it  |
+| Write a file through the relay                                                                                                                        | 1 Class A to authorize it and 1 Class A for each MiB |
 
 - Each run of `delino ownsand sandbox exec`, `delino ownsand file read` or `delino ownsand file write` opens a new connection. A program that uses an SDK can use one connection for many commands.
 - If a direct connection fails and the relay is used, the calls from the failed attempt also count.

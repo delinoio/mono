@@ -2,7 +2,7 @@
 
 `byoa serve --stdio` 通过标准输入和标准输出为应用程序提供服务。如果不使用 Tauri，例如在 Electron、编辑器扩展或用其他语言编写的程序中，可以直接使用此协议。
 
-协议版本为 `1.1`。`byoa` 0.2.6 及更早版本使用 `1.0`。消息的包名为 `delino.byoa.v1`。[消息定义](https://github.com/delinoio/mono/tree/byoa%400.3.1/protos/delino/byoa/v1)采用 Protocol Buffers 文件格式。
+协议版本为 `1.1`。`byoa` 0.2.6 及更早版本使用 `1.0`。消息的包名为 `delino.byoa.v1`。[消息定义](https://github.com/delinoio/mono/tree/byoa%400.3.2/protos/delino/byoa/v1)采用 Protocol Buffers 文件格式。
 
 ## 启动服务器
 
@@ -12,6 +12,7 @@ byoa serve --stdio --allow-dir /home/user/project
 
 - `--allow-dir` 允许在指定目录及其子目录中启动运行。路径必须是绝对路径，且目录必须存在。可重复使用此选项来指定更多目录。如果不指定此选项，则无法启动任何运行。
 - `--allow-auto-approve` 允许使用自动批准的运行。
+- `--allow-codex-persistent-rules` 提供永久批准 Codex 命令前缀的选项。
 - `--agent-path <agent>=<path>` 指定智能体的可执行文件。
 
 这些参数决定了策略。任何消息都无法更改它们。切勿让不受信任的代码指定这些参数。
@@ -53,7 +54,7 @@ byoa serve --stdio --allow-dir /home/user/project
 
 ```text
 > {"id":"1","hello":{"protocolVersion":{"major":1,"minor":0},"clientName":"my-app"}}
-< {"requestId":"1","hello":{"protocolVersion":{"major":1,"minor":1},"byoaVersion":"0.3.1"}}
+< {"requestId":"1","hello":{"protocolVersion":{"major":1,"minor":1},"byoaVersion":"0.3.2"}}
 > {"id":"2","startRun":{"agent":"AGENT_CLAUDE_CODE","prompt":"Run the tests","workingDirectory":"/home/user/project","permissionMode":"PERMISSION_MODE_ASK"}}
 < {"requestId":"2","runEvent":{"sequence":1,"time":"2026-12-25T03:34:19.862807Z","started":{"sessionId":"3f0c2b1e-7a55-4c1d-9b52-0d5f7f6d9a10","model":"claude-sonnet"}}}
 < {"requestId":"2","runEvent":{"sequence":2,"time":"2026-12-25T03:34:19.863Z","messageChunk":{"textId":"m1#0","text":"I will run the tests."}}}

@@ -13,7 +13,7 @@
 
 ## 1. 애플리케이션 만들기
 
-1. React 프로젝트를 만듭니다.
+1. React 프로젝트를 만드세요.
 
    ```sh
    npm create vite@latest my-app -- --template react-ts --no-interactive
@@ -21,7 +21,7 @@
    npm install
    ```
 
-2. Tauri를 추가합니다.
+2. Tauri를 추가하세요.
 
    ```sh
    npm install --save-dev --save-exact @tauri-apps/cli@3.0.0-alpha.7
@@ -34,14 +34,14 @@
 
 ## 2. 패키지 추가하기
 
-1. npm 패키지를 설치합니다.
+1. npm 패키지를 설치하세요.
 
    ```sh
    npm install --save-exact @tauri-apps/api@3.0.0-alpha.4 @tauri-apps/plugin-opener@3.0.0-alpha.3
    npm install @delino/byoa-react @delino/byoa-tauri
    ```
 
-2. `src-tauri/Cargo.toml`에서 `[build-dependencies]` 및 `[dependencies]` 섹션을 다음 내용으로 교체합니다.
+2. `src-tauri/Cargo.toml`에서 `[build-dependencies]` 및 `[dependencies]` 섹션을 다음 내용으로 교체하세요.
 
    ```toml
    [build-dependencies]
@@ -53,7 +53,7 @@
    tauri = "=3.0.0-alpha.7"
    tauri-runtime-wry = "=3.0.0-alpha.7"
    tauri-plugin-opener = "=3.0.0-alpha.3"
-   tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.3.1" }
+   tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.3.2" }
    ```
 
    플러그인은 crates.io에 등록되어 있지 않으므로 Cargo가 Git에서 가져옵니다.
@@ -62,24 +62,24 @@
 
 애플리케이션에 자체 `byoa` 실행 파일이 포함되므로 사용자가 별도로 설치할 필요가 없습니다. Tauri에서는 이러한 프로그램을 사이드카라고 합니다. 파일 이름은 Rust 타깃으로 끝나야 합니다.
 
-1. Rust 타깃을 확인합니다.
+1. Rust 타깃을 확인하세요.
 
    ```sh
    rustc --print host-tuple
    ```
 
-2. 플랫폼에 맞는 파일을 다운로드합니다. 다음은 Apple Silicon이 탑재된 Mac의 예시입니다.
+2. 플랫폼에 맞는 파일을 다운로드하세요. 다음은 Apple Silicon이 탑재된 Mac의 예시입니다.
 
    ```sh
    mkdir -p src-tauri/binaries
    curl -fL -o src-tauri/binaries/my-app-byoa-aarch64-apple-darwin \
-     https://github.com/delinoio/mono/releases/download/byoa%400.3.1/byoa-darwin-arm64
+     https://github.com/delinoio/mono/releases/download/byoa%400.3.2/byoa-darwin-arm64
    chmod +x src-tauri/binaries/my-app-byoa-aarch64-apple-darwin
    ```
 
    다른 플랫폼에서는 [해당 플랫폼의 파일과 타깃](/ko/guide/byoa/distribution#files)을 사용하세요.
 
-3. `src-tauri/tauri.conf.json`에서 애플리케이션의 고유한 `identifier`를 설정하고 `bundle` 객체에 `externalBin`을 추가합니다.
+3. `src-tauri/tauri.conf.json`에서 애플리케이션의 고유한 `identifier`를 설정하고 `bundle` 객체에 `externalBin`을 추가하세요.
 
    ```json
    {
@@ -90,7 +90,7 @@
    }
    ```
 
-   파일의 다른 키는 그대로 유지하세요.
+   파일의 나머지 항목은 그대로 두세요.
 
 ## 4. 플러그인 등록하기
 
@@ -146,7 +146,7 @@ pub fn run() {
 }
 ```
 
-파일의 다른 키는 그대로 유지하세요.
+파일의 나머지 항목은 그대로 두세요.
 
 ## 5. 인터페이스 추가하기
 
@@ -210,22 +210,22 @@ function Prompt({ agent }: { agent: AgentId }) {
 
 ## 6. 실행하기
 
-1. 에이전트가 사용할 디렉터리를 만듭니다. 애플리케이션을 시작하기 전에 디렉터리가 존재해야 합니다.
+1. 에이전트가 사용할 디렉터리를 만드세요. 애플리케이션을 시작하기 전에 디렉터리가 존재해야 합니다.
 
    ```sh
    mkdir -p ~/byoa-demo
    ```
 
-2. 애플리케이션을 시작합니다. 처음 빌드할 때는 Cargo가 모든 의존성을 다운로드하고 컴파일하므로 몇 분 정도 걸립니다.
+2. 애플리케이션을 시작하세요. 처음 빌드할 때는 Cargo가 모든 의존성을 다운로드하고 컴파일하므로 몇 분 정도 걸립니다.
 
    ```sh
    npx tauri dev
    ```
 
 3. 창에 **Choose an agent**와 에이전트 5개가 표시됩니다. 사용 준비가 된 에이전트에는 요금제나 계정이 표시됩니다. 그 외의 에이전트에는 **Set up**이나 **Log in** 등 다음 단계가 표시됩니다.
-4. 사용 준비가 된 에이전트를 선택합니다. 프롬프트 입력란이 나타납니다.
-5. `Create the file hello.txt with a short greeting`을 입력하고 **Run**을 선택합니다. 상태 표시가 에이전트 시작 중에서 작업 중으로 바뀝니다.
-6. 에이전트가 파일을 변경하려고 하면 경로와 변경 내용이 포함된 권한 요청이 표시됩니다. **Allow once**를 선택합니다. 구체적인 선택지는 에이전트에 따라 다릅니다.
+4. 사용 준비가 된 에이전트를 선택하세요. 프롬프트 입력란이 나타납니다.
+5. `Create the file hello.txt with a short greeting`을 입력하고 **Run**을 선택하세요. 상태 표시가 에이전트 시작 중에서 작업 중으로 바뀝니다.
+6. 에이전트가 파일을 변경하려고 하면 경로와 변경 내용이 포함된 권한 요청이 표시됩니다. **Allow once**를 선택하세요. 구체적인 선택지는 에이전트에 따라 다릅니다.
 7. 상태가 **Finished**로 바뀝니다. 파일은 `~/byoa-demo`에 있습니다.
 
 **경고:** 실행 시 선택한 에이전트의 요금제 또는 API 키가 사용됩니다. 이 디렉터리는 샌드박스가 아닙니다. 에이전트는 사용자의 권한으로 작업합니다.

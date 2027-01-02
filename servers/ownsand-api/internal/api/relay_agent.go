@@ -3,14 +3,19 @@
 package api
 
 import (
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"mime"
 	"net/http"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
@@ -42,6 +47,7 @@ func (h RelayAgentHandler) Connect(ctx context.Context, stream *connect.BidiStre
 		return errUnavailable("the device has no agent channel on this instance")
 	}
 	conn := relay.NewConnWithClock(ctx, p.ID, hc.Generation, h.Limits, h.Clock)
+	conn.SetWireSizeEstimator(agentWireSizeEstimator(ctx, stream))
 	log := h.S.Logger.With(slog.String("device_id", p.ID), slog.Uint64("generation", hc.Generation))
 	// The channel lookup above and the registration are separate steps; a
 	// reconnect can install a newer channel and its relay connection between
@@ -118,10 +124,93 @@ func relaySendInterrupt(ctx context.Context) func() error {
 	return func() error { return rc.SetWriteDeadline(time.Unix(1, 0)) }
 }
 
+type byteCountWriter int64
+
+func (w *byteCountWriter) Write(p []byte) (int, error) {
+	*w += byteCountWriter(len(p))
+	return len(p), nil
+}
+
+func isJSONContentType(contentType string) bool {
+	if contentType == "" {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		mediaType = strings.TrimSpace(strings.Split(contentType, ";")[0])
+	}
+	mediaType = strings.ToLower(mediaType)
+	return mediaType == "application/json" || strings.HasSuffix(mediaType, "+json")
+}
+
+// agentWireSizeEstimator returns a function that computes the exact wire
+// envelope size of a ConnectResponse carrying f on the agent's negotiated
+// Connect, gRPC, or gRPC-Web stream encoding and compression.
+func agentWireSizeEstimator(ctx context.Context, stream *connect.BidiStream[ownsandv1.ConnectRequest, ownsandv1.ConnectResponse]) func(*ownsandv1.DataFrame) (int64, error) {
+	var contentType, encoding string
+	if writer, ok := ctx.Value(agentWireWriterKey{}).(*agentWireWriter); ok {
+		h := writer.Header()
+		contentType = h.Get("Content-Type")
+		encoding = h.Get("Connect-Content-Encoding")
+		if encoding == "" {
+			encoding = h.Get("Grpc-Encoding")
+		}
+	}
+	if stream != nil {
+		if contentType == "" {
+			contentType = stream.ResponseHeader().Get("Content-Type")
+		}
+		if contentType == "" {
+			contentType = stream.RequestHeader().Get("Content-Type")
+		}
+		if encoding == "" {
+			encoding = stream.ResponseHeader().Get("Connect-Content-Encoding")
+		}
+		if encoding == "" {
+			encoding = stream.ResponseHeader().Get("Grpc-Encoding")
+		}
+	}
+	return newConnectResponseWireSizer(contentType, encoding)
+}
+
+func newConnectResponseWireSizer(contentType, encoding string) func(*ownsandv1.DataFrame) (int64, error) {
+	useJSON := isJSONContentType(contentType)
+	useGzip := strings.EqualFold(strings.TrimSpace(encoding), "gzip")
+	return func(f *ownsandv1.DataFrame) (int64, error) {
+		msg := &ownsandv1.ConnectResponse{Frame: f}
+		if !useJSON && !useGzip {
+			return connectEnvelopePrefixLen + int64(proto.Size(msg)), nil
+		}
+		var raw []byte
+		var err error
+		if useJSON {
+			raw, err = protojson.MarshalOptions{}.Marshal(msg)
+		} else {
+			raw, err = proto.Marshal(msg)
+		}
+		if err != nil {
+			return 0, err
+		}
+		if !useGzip {
+			return connectEnvelopePrefixLen + int64(len(raw)), nil
+		}
+		var n byteCountWriter
+		gz := gzip.NewWriter(&n)
+		if _, err := gz.Write(raw); err != nil {
+			return 0, err
+		}
+		if err := gz.Close(); err != nil {
+			return 0, err
+		}
+		return connectEnvelopePrefixLen + int64(n), nil
+	}
+}
+
 // serveRelayConn runs conn over the Connect stream until it closes. It
 // returns only after the last stream.Send ended, so the handler never returns
 // while a send still writes to the response.
 func serveRelayConn(ctx context.Context, conn *relay.Conn, stream *connect.BidiStream[ownsandv1.ConnectRequest, ownsandv1.ConnectResponse], now func() time.Time) error {
+	conn.SetWireSizeEstimator(agentWireSizeEstimator(ctx, stream))
 	return serveRelayConnWith(ctx, conn, now, func() (*ownsandv1.DataFrame, error) {
 		req, err := stream.Receive()
 		if err != nil {
