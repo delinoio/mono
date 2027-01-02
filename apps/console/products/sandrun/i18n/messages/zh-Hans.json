@@ -566,6 +566,7 @@
   "integrations.github.unlinkDialog.titleUnnamed": "取消关联此 GitHub 应用安装？",
   "integrations.github.unlinkDialog.description": "SandRun 会取消此应用安装中排队的请求，并删除其等待中的运行器，同时结束此应用安装中正在启动或运行的请求，并停止跟踪这些请求。忙碌的运行器上的作业仍可在 GitHub 中完成。GitHub 应用会保留在 GitHub 中，直到您在 GitHub 中将其卸载。",
   "integrations.github.groupDialog.title": "更改 {name} 的运行器组",
+  "integrations.github.groupDialog.account": "GitHub 账户：{name}",
   "integrations.github.groupDialog.description": "GitHub 的运行器组设置决定哪些仓库可以使用 SandRun 运行器。",
   "integrations.github.groupDialog.loading": "正在加载运行器组",
   "integrations.github.groupDialog.label": "运行器组",

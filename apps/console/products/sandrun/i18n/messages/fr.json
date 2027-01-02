@@ -566,6 +566,7 @@
   "integrations.github.unlinkDialog.titleUnnamed": "Dissocier cette installation ?",
   "integrations.github.unlinkDialog.description": "SandRun annule les demandes en file d’attente de cette installation et supprime ses exécuteurs en attente. Il met également fin aux demandes de cette installation en cours de démarrage ou d’exécution et cesse de les suivre. Les tâches sur des exécuteurs occupés peuvent encore se terminer sur GitHub. L’application GitHub reste installée sur GitHub tant que vous ne l’y désinstallez pas.",
   "integrations.github.groupDialog.title": "Changer le groupe d’exécuteurs de {name}",
+  "integrations.github.groupDialog.account": "Compte GitHub : {name}",
   "integrations.github.groupDialog.description": "Les paramètres du groupe d’exécuteurs dans GitHub déterminent quels dépôts peuvent utiliser les exécuteurs SandRun.",
   "integrations.github.groupDialog.loading": "Chargement des groupes d’exécuteurs",
   "integrations.github.groupDialog.label": "Groupe d’exécuteurs",

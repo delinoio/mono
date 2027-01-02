@@ -566,6 +566,7 @@
   "integrations.github.unlinkDialog.titleUnnamed": "이 설치의 연결을 해제하시겠습니까?",
   "integrations.github.unlinkDialog.description": "SandRun이 이 설치의 대기열에 있는 요청을 취소하고 대기 중인 러너를 삭제합니다. 시작 중이거나 실행 중인 요청도 종료하고 더 이상 추적하지 않습니다. 작업 중인 러너의 작업은 GitHub에서 계속 진행되어 완료될 수 있습니다. GitHub 앱은 GitHub에서 직접 제거하기 전까지 설치된 상태로 남습니다.",
   "integrations.github.groupDialog.title": "{name}의 러너 그룹 변경",
+  "integrations.github.groupDialog.account": "GitHub 계정: {name}",
   "integrations.github.groupDialog.description": "GitHub의 러너 그룹 설정에 따라 SandRun 러너를 사용할 수 있는 리포지토리가 결정됩니다.",
   "integrations.github.groupDialog.loading": "러너 그룹을 불러오는 중",
   "integrations.github.groupDialog.label": "러너 그룹",
