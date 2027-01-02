@@ -28,7 +28,7 @@ import {
   type ListApiKeysResponse,
 } from "@delino/sandrun-protos/v1/api_key_pb";
 import { ApiKeyState } from "@delino/sandrun-protos/v1/common_pb";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PAGE_SIZE, refreshAuditEventsAfterWrite } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -145,6 +145,30 @@ function loadedApiKeys(data: InfiniteData<ListApiKeysResponse> | undefined) {
     (page) => page.apiKeys,
     (key) => key.apiKeyId,
   );
+}
+
+/**
+ * Finds the mounted Revoke action of the next revocable key after
+ * `revokedKeyId` in the order the visible list had when the confirmation
+ * opened, so focus stays in the key list when the opener disappears.
+ */
+function nextRevokeAction(
+  order: readonly string[],
+  revokedKeyId: string | undefined,
+): HTMLElement | undefined {
+  if (revokedKeyId === undefined) return undefined;
+  const index = order.indexOf(revokedKeyId);
+  if (index === -1) return undefined;
+  const actions = Array.from(
+    document.querySelectorAll<HTMLElement>("[data-revoke-key-id]"),
+  );
+  for (const keyId of order.slice(index + 1)) {
+    const action = actions.find(
+      (element) => element.dataset.revokeKeyId === keyId,
+    );
+    if (action !== undefined) return action;
+  }
+  return undefined;
 }
 
 /**
@@ -308,6 +332,10 @@ export function ApiKeysPage() {
   // reference and revocability, so a refresh updates or closes an open
   // confirmation.
   const [revokingId, setRevokingId] = useState<string>();
+  const revokeOpenerRef = useRef<HTMLElement | null>(null);
+  const revokeTargetRef = useRef<string | undefined>(undefined);
+  const revokeOrderRef = useRef<readonly string[]>([]);
+  const wasRevokeOpen = useRef(false);
   const keys = loadedApiKeys(usableQueryData(list));
   const now = useExpiryClock(
     keys.flatMap((k) =>
@@ -321,6 +349,39 @@ export function ApiKeysPage() {
   if (revokingId !== undefined && !revokeOpen) {
     setRevokingId(undefined);
   }
+  useEffect(() => {
+    if (revokeOpen) {
+      wasRevokeOpen.current = true;
+      return;
+    }
+    if (!wasRevokeOpen.current) return;
+    wasRevokeOpen.current = false;
+    const opener = revokeOpenerRef.current;
+    const revokedKeyId = revokeTargetRef.current;
+    const order = revokeOrderRef.current;
+    revokeOpenerRef.current = null;
+    revokeTargetRef.current = undefined;
+    revokeOrderRef.current = [];
+    // Restore after the dialog layer of the unmounted dialog is gone.
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && active.isConnected) return;
+      if (opener?.isConnected) {
+        opener.focus();
+        return;
+      }
+      const nextAction = nextRevokeAction(order, revokedKeyId);
+      if (nextAction !== undefined) {
+        nextAction.scrollIntoView?.({ block: "nearest" });
+        nextAction.focus({ preventScroll: true });
+        return;
+      }
+      const heading = document.querySelector<HTMLElement>("main h1");
+      heading?.scrollIntoView?.({ block: "nearest" });
+      heading?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [revokeOpen]);
   const visibleKeys =
     filter === ApiKeyFilter.Active
       ? keys.filter((k) => effectiveKeyState(k, now) === ApiKeyState.ACTIVE)
@@ -442,7 +503,15 @@ export function ApiKeysPage() {
                             })}
                             variant={ButtonVariant.Danger}
                             size={ButtonSize.Small}
-                            onClick={() => setRevokingId(k.apiKeyId)}
+                            data-revoke-key-id={k.apiKeyId}
+                            onClick={(event) => {
+                              revokeOpenerRef.current = event.currentTarget;
+                              revokeTargetRef.current = k.apiKeyId;
+                              revokeOrderRef.current = visibleKeys
+                                .filter((key) => isRevocableKey(key, now))
+                                .map((key) => key.apiKeyId);
+                              setRevokingId(k.apiKeyId);
+                            }}
                           >
                             {t("apiKeys.revoke")}
                           </Button>
