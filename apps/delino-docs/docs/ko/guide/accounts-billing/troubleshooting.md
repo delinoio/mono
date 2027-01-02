@@ -73,4 +73,4 @@ Delino Accounts에서 조직을 연결할 때 다음 메시지를 확인하세�
 
 조직의 사용량을 찾을 수 없으면 조회하는 달(UTC 기준)을 확인하고 10분 동안 기다리세요. 결제 계정을 연결하기 전의 사용량은 표시되지 않으며 요금도 부과되지 않습니다.
 
-위 방법으로 해결되지 않으면 [도움을 요청하세요](/ko/guide/getting-started#get-help). 결제 문제라면 거래 ID를 포함하되, 청구서나 결제 정보는 포함하지 마세요.
+위 방법으로 해결되지 않으면 [support@delino.io](mailto:support@delino.io)로 이메일을 보내거나 [도움 받기](/ko/guide/getting-started#get-help)를 참고하세요. 결제 문제라면 거래 ID를 포함하되, 청구서나 결제 정보는 포함하지 마세요.

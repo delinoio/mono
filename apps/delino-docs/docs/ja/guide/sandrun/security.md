@@ -72,4 +72,4 @@ SandRun がお使いのネットワークに直接接続することはありま
 
 ## セキュリティ上の問題の報告
 
-公開 Issue を作成しないでください。[GitHub で非公開の報告を送信してください](https://github.com/delinoio/mono/security/advisories/new)。
+セキュリティ上の問題は公開の場で報告しないでください。[GitHub で非公開の報告を送信してください](https://github.com/delinoio/mono/security/advisories/new)。

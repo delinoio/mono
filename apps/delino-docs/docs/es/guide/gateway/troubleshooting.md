@@ -164,4 +164,4 @@ La puerta de enlace no puede usar su base de datos o se está apagando. Comprueb
 
 ## Obtener ayuda
 
-[Abra una incidencia en GitHub](https://github.com/delinoio/mono/issues/new). Incluya la versión, los ID de las solicitudes, el resultado esperado, el resultado real y un pequeño ejemplo con datos ficticios. No incluya tokens, prompts, claves de proveedor ni una configuración completa.
+Envíe un correo electrónico a [support@delino.io](mailto:support@delino.io). Incluya la versión, los ID de las solicitudes, el resultado esperado, el resultado real y un pequeño ejemplo con datos ficticios. No incluya tokens, prompts, claves de proveedor ni una configuración completa.

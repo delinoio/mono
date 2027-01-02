@@ -14,3 +14,7 @@ Wenn Sie sich abmelden, endet die Sitzung in der App, nicht aber die Sitzung im 
 ## Einstellungen anpassen
 
 Wenn Sie DeliDev zum ersten Mal öffnen, fragt es, ob es Produktanalysen und Fehlerberichte senden darf. Sie können fortfahren, ohne einem davon zuzustimmen. Unter **Einstellungen** wählen Sie Sprache und Darstellung, ändern diese Datenschutzoptionen und prüfen die App-Version. **Einstellungen** funktioniert auch ohne Anmeldung.
+
+## Hilfe erhalten
+
+Um ein Problem zu melden, senden Sie eine E-Mail an [support@delino.io](mailto:support@delino.io). Geben Sie die App-Version aus **Einstellungen**, Ihr Betriebssystem und die Fehlermeldung an. Fügen Sie keine API-Schlüssel, Token oder privaten Daten bei. Allgemeine Hinweise zur Problemberichterstattung finden Sie unter [Hilfe erhalten](/de/guide/getting-started#get-help).

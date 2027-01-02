@@ -13,3 +13,7 @@ Vérifiez l’heure du prochain réveil pour un minuteur ou une interrogation en
 3. Si l’action a réussi, choisissez plutôt **Fournir le résultat**. Fournissez le résultat vérifié au format JSON, dans la limite de 64 Kio. Par exemple, une commande réussie peut renvoyer `{"exitCode":0,"stdout":"Linux","stderr":""}`. Pour un agent, le champ `text` doit être non vide et le champ `sessionId` doit être vide. L’historique conserve l’échec et indique que la nouvelle tentative est manuelle.
 
 Vous ne pouvez pas saisir de décision à la place d’un gestionnaire ou d’un script. Si la [réexécution](/fr/guide/sandflow/typescript) échoue parce que le code n’est pas déterministe, corrigez le flux de travail et lancez une nouvelle exécution. Les modifications ne changent pas la définition d’une exécution en cours. **Annuler l’exécution** empêche l’envoi de nouvelles tâches, mais n’arrête pas les tâches déjà soumises et ne peut pas annuler les effets externes.
+
+## Obtenir de l’aide
+
+Si le problème persiste, envoyez un e-mail à [support@delino.io](mailto:support@delino.io). Indiquez les identifiants du workflow et de l’exécution, l’étape en échec et le message d’erreur. N’incluez pas d’identifiants, de secrets ni d’entrées privées du workflow. Consultez [Obtenir de l’aide](/fr/guide/getting-started#get-help) pour les recommandations générales.

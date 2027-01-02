@@ -164,4 +164,4 @@ The gateway cannot use its database, or it is shutting down. Check `GET /readyz`
 
 ## Get help
 
-[Open a GitHub issue](https://github.com/delinoio/mono/issues/new). Include the version, the request IDs, the expected result, the actual result and a small example with invented data. Do not include tokens, prompts, provider keys or a complete configuration.
+Email [support@delino.io](mailto:support@delino.io). Include the version, the request IDs, the expected result, the actual result and a small example with invented data. Do not include tokens, prompts, provider keys or a complete configuration.

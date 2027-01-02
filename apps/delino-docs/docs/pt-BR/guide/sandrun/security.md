@@ -72,4 +72,4 @@ O SandRun nunca se conecta diretamente à sua rede. Ele usa a conexão que o age
 
 ## Relatar um problema de segurança
 
-Não abra uma issue pública. [Envie um relatório privado pelo GitHub](https://github.com/delinoio/mono/security/advisories/new).
+Não relate um problema de segurança em público. [Envie um relatório privado pelo GitHub](https://github.com/delinoio/mono/security/advisories/new).

@@ -79,7 +79,7 @@ Unter [Downloads](/de/guide/getting-started/downloads) finden Sie eine Liste der
 
 ## Hilfe erhalten {#get-help}
 
-Um ein Problem zu melden, [erstellen Sie ein GitHub-Issue](https://github.com/delinoio/mono/issues/new). GitHub-Issues sind öffentlich. Geben Sie folgende Informationen an:
+Um ein Problem zu melden oder Hilfe anzufordern, senden Sie eine E-Mail an [support@delino.io](mailto:support@delino.io). Geben Sie folgende Informationen an:
 
 - Das Produkt und seine Version oder den Namen der Konsole.
 - Das Betriebssystem und die Prozessorarchitektur, falls Sie ein Befehlszeilentool oder einen Agenten verwenden.
@@ -88,4 +88,4 @@ Um ein Problem zu melden, [erstellen Sie ein GitHub-Issue](https://github.com/de
 
 Geben Sie keine API-Schlüssel, Token, Einladungslinks, Rechnungen oder sonstigen privaten Daten an.
 
-Erstellen Sie bei einem Sicherheitsproblem kein öffentliches Issue. [Senden Sie stattdessen einen privaten Bericht auf GitHub](https://github.com/delinoio/mono/security/advisories/new).
+Melden Sie ein Sicherheitsproblem nicht öffentlich und nicht per regulärer Support-E-Mail. [Senden Sie stattdessen einen privaten Bericht auf GitHub](https://github.com/delinoio/mono/security/advisories/new).

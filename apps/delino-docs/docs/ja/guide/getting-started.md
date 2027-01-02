@@ -79,7 +79,7 @@ OwnSand 組織には、利用開始時から請求先アカウントが必要で
 
 ## ヘルプを利用する {#get-help}
 
-問題を報告するには、[GitHub で Issue を作成](https://github.com/delinoio/mono/issues/new)してください。GitHub の Issue は一般に公開されます。以下の情報を記載してください。
+問題の報告やサポートが必要な場合は、[support@delino.io](mailto:support@delino.io) までメールでお問い合わせください。以下の情報を記載してください。
 
 - 製品名とバージョン、またはコンソール名。
 - コマンドラインツールまたはエージェントを使用している場合は、オペレーティングシステムとプロセッサーのアーキテクチャ。
@@ -88,4 +88,4 @@ OwnSand 組織には、利用開始時から請求先アカウントが必要で
 
 API キー、トークン、招待リンク、請求書、その他の非公開情報は記載しないでください。
 
-セキュリティ上の問題については、公開 Issue を作成しないでください。代わりに、[GitHub で非公開の報告を送信](https://github.com/delinoio/mono/security/advisories/new)してください。
+セキュリティ上の問題については、公開の場や通常のサポートメールで報告しないでください。代わりに、[GitHub で非公開の報告を送信](https://github.com/delinoio/mono/security/advisories/new)してください。
