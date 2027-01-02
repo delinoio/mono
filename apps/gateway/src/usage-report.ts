@@ -21,7 +21,9 @@ export const usageDimensions = {
 export type UsageDimension = keyof typeof usageDimensions;
 
 export interface UsageQuery {
+  /** The submitted UTC instant of the From bound, or empty when unset. */
   from: string;
+  /** The submitted UTC instant of the Until bound, or empty when unset. */
   to: string;
   provider: string;
   groupBy: UsageDimension;
@@ -80,8 +82,10 @@ export async function loadUsageReport(
   signal: AbortSignal,
 ): Promise<UsageReport> {
   const input: Values = {};
-  if (query.from) input.From = new Date(query.from).toISOString();
-  if (query.to) input.To = new Date(query.to).toISOString();
+  // Keep the submitted instants so a browser time zone change while the page
+  // is open cannot move a repeated or refined query to another time range.
+  if (query.from) input.From = query.from;
+  if (query.to) input.To = query.to;
   if (query.provider) input.Provider = query.provider;
   const [report, ledger] = await Promise.allSettled([
     execute(session, "usage.get", { ...input, GroupBy: query.groupBy }, signal),
