@@ -14,6 +14,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/Microsoft/go-winio"
+	"golang.org/x/sys/windows"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/guestdisk"
 	"github.com/delinoio/mono/cmds/ownsand-guest/guestlisten"
@@ -55,7 +56,18 @@ func fixedVolumes(api volumeAPI) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, ok := fixedMountPath(api, paths); ok {
+		// A snapshot needs a complete inventory, even when an earlier
+		// mount of this volume was already identified as fixed.
+		fixed := false
+		for _, path := range paths {
+			switch api.driveType(path) {
+			case windows.DRIVE_UNKNOWN, windows.DRIVE_NO_ROOT_DIR:
+				return nil, fmt.Errorf("cannot classify mounted volume at %q", path)
+			case driveTypeFixed:
+				fixed = true
+			}
+		}
+		if fixed {
 			volumes = append(volumes, name)
 		}
 	}

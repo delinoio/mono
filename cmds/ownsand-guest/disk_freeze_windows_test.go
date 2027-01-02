@@ -27,6 +27,13 @@ func TestVSSFixedVolumes(t *testing.T) {
 	if got, err := fixedVolumes(api); err != nil || !slices.Equal(got, []string{"system", "other"}) {
 		t.Fatalf("volumes=%v, %v", got, err)
 	}
+	for _, kind := range []uint32{windows.DRIVE_UNKNOWN, windows.DRIVE_NO_ROOT_DIR} {
+		api.volumes[1].kinds = map[string]uint32{"D:": kind}
+		if got, err := fixedVolumes(api); err == nil || got != nil {
+			t.Fatalf("accepted a partial inventory with drive type %d: %v", kind, got)
+		}
+	}
+	api.volumes[1].kinds = nil
 	api.volumes[1].mountErr = errors.New("incomplete inventory")
 	if _, err := fixedVolumes(api); err == nil {
 		t.Fatal("partial inventory accepted")
