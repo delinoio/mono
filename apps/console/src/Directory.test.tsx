@@ -830,6 +830,112 @@ test.each(dismissals)(
   },
 );
 
+async function dismissCreationFromMembers(failure: Code) {
+  const path = "/orgs/studio/settings/members";
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let refreshError: Code | undefined;
+  const organizations = [personal, team];
+  const createOrganization = rs.fn(async () => {
+    await gate;
+    const organization = {
+      ...team,
+      organizationId: "new-org",
+      name: "Acme Labs",
+      slug: "acme-labs",
+    };
+    organizations.push(organization);
+    refreshError = failure;
+    return { organization };
+  });
+  mount(path, {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    listOrganizations: () => {
+      if (refreshError) throw new ConnectError("refresh failed", refreshError);
+      return { organizations: [...organizations] };
+    },
+    createOrganization,
+  });
+  const name = await screen.findByLabelText<HTMLInputElement>(messages.name);
+  const email = screen.getByLabelText<HTMLInputElement>(messages.email);
+  fireEvent.change(name, { target: { value: "Studio draft" } });
+  fireEvent.change(email, { target: { value: "new@example.test" } });
+  function expectDrafts() {
+    expect(window.location.pathname).toBe(path);
+    expect(screen.getByLabelText<HTMLInputElement>(messages.name).value).toBe(
+      "Studio draft",
+    );
+    expect(screen.getByLabelText<HTMLInputElement>(messages.email).value).toBe(
+      "new@example.test",
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  }
+
+  fireEvent.click(screen.getByRole("button", { name: "Organization: Studio" }));
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: messages.create }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText(messages.name), {
+    target: { value: "Acme Labs" },
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.create }),
+  );
+  await waitFor(() => expect(createOrganization).toHaveBeenCalledTimes(1));
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expectDrafts();
+  release();
+
+  const retry = await screen.findByRole("button", { name: messages.retry });
+  return {
+    retry,
+    expectDrafts,
+    createOrganization,
+    setError: (error?: Code) => {
+      refreshError = error;
+    },
+  };
+}
+
+test("keeps Members drafts when a dismissed creation needs a directory retry", async () => {
+  using reload = rs
+    .spyOn(window.location, "reload")
+    .mockImplementation(() => {});
+  using replace = rs
+    .spyOn(window.location, "replace")
+    .mockImplementation(() => {});
+  const { retry, expectDrafts, createOrganization, setError } =
+    await dismissCreationFromMembers(Code.Internal);
+  expectDrafts();
+  setError(undefined);
+  fireEvent.click(retry);
+  await waitFor(() => expect(screen.queryByText(messages.failed)).toBeNull());
+  expectDrafts();
+  expect(reload).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+  expect(createOrganization).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Organization: Studio" }));
+  await screen.findByRole("menuitem", { name: /Acme Labs/ });
+});
+
+test("a dismissed creation cannot restore Members after a denied directory refresh", async () => {
+  const { setError } = await dismissCreationFromMembers(Code.PermissionDenied);
+  expect(screen.queryByLabelText(messages.email)).toBeNull();
+  setError(Code.Internal);
+  await act(() =>
+    client.refetchQueries({
+      queryKey: ["directory", owner.userId],
+      exact: true,
+    }),
+  );
+  await screen.findByText(messages.failed);
+  expect(screen.queryByLabelText(messages.email)).toBeNull();
+});
+
 test.each(dismissals)(
   "reopening after %s discards the earlier creation error",
   async (_, dismiss) => {

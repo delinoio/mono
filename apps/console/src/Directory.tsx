@@ -9,7 +9,7 @@ import {
   ProductRole,
   type Organization,
 } from "@delino/accounts-protos/v1/organization_pb";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AppShell,
   AppShellNavProvider,
@@ -34,6 +34,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { blocksProduct } from "./access.ts";
 import {
   access,
   organizationPath,
@@ -46,6 +47,7 @@ import { useI18n } from "./i18n.ts";
 import { followConsoleLink } from "./navigation.ts";
 import { Settings } from "./Settings.tsx";
 import { DocumentTitle, pageTitle } from "./shared/document-title.tsx";
+import { isTerminalError } from "./shared/errors.ts";
 import { takeLeftOrganizationMarker } from "./shared/organization-loss.ts";
 import {
   ConsoleSidebar,
@@ -208,8 +210,12 @@ export function Directory({
       return organization;
     },
   });
+  const cache = useQueryClient();
+  const directoryKey = ["directory", personal.data?.membership?.userId];
+  const [creationRefreshVersion, setCreationRefreshVersion] =
+    useState<number>();
   const directory = useQuery({
-    queryKey: ["directory", personal.data?.membership?.userId],
+    queryKey: directoryKey,
     enabled: personal.isSuccess,
     queryFn: async ({ signal }) => {
       const result: Organization[] = [];
@@ -256,11 +262,18 @@ export function Directory({
             name,
             slug: newSlug,
           });
-          if (createDismissals.current === dismissals)
+          if (createDismissals.current === dismissals) {
             openOrganization(
               organization,
               returnToMembers ? "settings/members" : undefined,
             );
+          } else {
+            // useChange refreshes the directory after this callback. A successful
+            // read ends recovery even when the list itself did not change.
+            const current = cache.getQueryState(directoryKey);
+            if (current?.status === "success")
+              setCreationRefreshVersion(current.dataUpdateCount);
+          }
         });
       }}
     />
@@ -274,7 +287,44 @@ export function Directory({
     </div>
   ) : null;
 
-  if (personal.isError || directory.isError)
+  const canRetryCreationRefresh =
+    directory.isRefetchError &&
+    creationRefreshVersion !== undefined &&
+    creationRefreshVersion ===
+      cache.getQueryState(directoryKey)?.dataUpdateCount &&
+    directory.error instanceof ConnectError &&
+    !isTerminalError(directory.error) &&
+    !blocksProduct(directory.error);
+  const pageFailed =
+    personal.isError || (directory.isError && !canRetryCreationRefresh);
+  useEffect(() => {
+    // Once access or identity checks fail, a later transient error must not
+    // bring back the previous directory.
+    if (pageFailed) setCreationRefreshVersion(undefined);
+  }, [pageFailed]);
+
+  const directoryError = (
+    <Banner
+      variant={BannerVariant.Danger}
+      role="alert"
+      actions={
+        <Button
+          pendingAnnouncement={t("loading")}
+          onClick={() =>
+            pageFailed
+              ? window.location.reload()
+              : directory.refetch({ cancelRefetch: false })
+          }
+        >
+          {t("retry")}
+        </Button>
+      }
+    >
+      {t("failed")}
+    </Banner>
+  );
+
+  if (pageFailed)
     return (
       <AppShell
         narrow
@@ -289,17 +339,7 @@ export function Directory({
       >
         <div className="console-centered-stage">
           <DocumentTitle title="Delino Console" />
-          <Banner
-            variant={BannerVariant.Danger}
-            role="alert"
-            actions={
-              <Button onClick={() => window.location.reload()}>
-                {t("retry")}
-              </Button>
-            }
-          >
-            {t("failed")}
-          </Banner>
+          {directoryError}
         </div>
       </AppShell>
     );
@@ -321,6 +361,15 @@ export function Directory({
         <DirectorySkeleton />
       </AppShell>
     );
+
+  const globalBanners = canRetryCreationRefresh ? (
+    <>
+      {logoutBanner}
+      <div className="console-global-banner">{directoryError}</div>
+    </>
+  ) : (
+    logoutBanner
+  );
 
   const [root, key = "", ...path] = window.location.pathname
     .slice(1)
@@ -387,7 +436,7 @@ export function Directory({
             onSignOut={onSignOut}
           />
         }
-        belowTopBar={logoutBanner}
+        belowTopBar={globalBanners}
       >
         <div className="console-centered-stage">
           <DocumentTitle
@@ -433,7 +482,7 @@ export function Directory({
               onSignOut={onSignOut}
             />
           }
-          belowTopBar={logoutBanner}
+          belowTopBar={globalBanners}
         >
           <div className="console-centered-stage">
             <DocumentTitle
@@ -456,7 +505,7 @@ export function Directory({
               onSignOut={onSignOut}
             />
           }
-          belowTopBar={logoutBanner}
+          belowTopBar={globalBanners}
         >
           <div className="console-centered-stage">
             <DocumentTitle
@@ -477,7 +526,7 @@ export function Directory({
             showAccountActions={Boolean(onSignOut)}
             onSignOut={onSignOut}
           />
-          {logoutBanner}
+          {globalBanners}
           {rendered}
           {createDialog}
         </div>
@@ -507,7 +556,7 @@ export function Directory({
             showAccountActions={Boolean(onSignOut)}
             onSignOut={onSignOut}
           />
-          {logoutBanner}
+          {globalBanners}
           {renderProduct(org)}
           {createDialog}
         </div>
@@ -541,7 +590,7 @@ export function Directory({
               onSignOut={onSignOut}
             />
           }
-          belowTopBar={logoutBanner}
+          belowTopBar={globalBanners}
         >
           <div className="console-centered-stage">
             <Card
@@ -663,7 +712,7 @@ export function Directory({
               onSignOut={onSignOut}
             />
           }
-          belowTopBar={logoutBanner}
+          belowTopBar={globalBanners}
         >
           <div className="console-centered-stage">
             {accessChanged ? (
@@ -736,7 +785,7 @@ export function Directory({
             onSignOut={onSignOut}
           />
         }
-        belowTopBar={logoutBanner}
+        belowTopBar={globalBanners}
         sidebar={
           <ConsoleSidebar
             org={org}
