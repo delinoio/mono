@@ -53,6 +53,19 @@ describe("Forced colors", () => {
     );
   });
 
+  test("keeps the current app marker visible in the suite app switcher", () => {
+    const forced = forcedColorsStyles();
+    const rule = findRuleBlock(forced, ".dui-app-switcher-dot") ?? "";
+    expect(effectiveValue(rule, "background", BACKGROUND_PARTS)).toBe(
+      "Highlight",
+    );
+    // The default marker carries its color only as a background fill, so
+    // forced colors replace it unless the rule above restores a system color.
+    expect(block(".dui-app-switcher-dot")).toContain(
+      "background: var(--dui-color-accent-graphic);",
+    );
+  });
+
   test("draws the selected tab with Highlight and hides the idle ones", () => {
     const forced = forcedColorsStyles();
     expect(findRuleBlock(forced, ".dui-tabs-tab")).toContain(

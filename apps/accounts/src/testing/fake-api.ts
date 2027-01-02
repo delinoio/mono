@@ -1006,6 +1006,7 @@ export function createFakeApi({
       async updatePreferences(req) {
         record("UpdatePreferences", req);
         await api.gates.get("UpdatePreferences");
+        await awaitDeferredCall(api, "UpdatePreferences");
         api.accountPreferences = {
           language: req.language,
           timeZone: req.timeZone,
@@ -1409,8 +1410,9 @@ export function createFakeApi({
       },
     });
     service(CreditService, {
-      getBalance(req) {
+      async getBalance(req) {
         record("GetBalance", req);
+        await api.gates.get("GetBalance");
         const { account } = load(req.billingAccountId);
         return {
           balanceUsdMicros: account.balance,
