@@ -904,7 +904,9 @@ h2[tabindex="-1"]:focus {
 }
 
 .notice p {
+  min-width: 0;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .notice-error {
