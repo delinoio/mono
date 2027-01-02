@@ -310,7 +310,7 @@ export function Settings({
   page: string;
   onCreateOrganization?: () => void;
 }) {
-  const { t, lang } = useI18n();
+  const { t, plural, lang } = useI18n();
   const latestT = useLatestTranslate();
   const permissionControlFocus = useRef<PermissionControlFocus | null>(null);
   const compactTableLayout = useRef<boolean | null>(null);
@@ -846,9 +846,9 @@ export function Settings({
           : "permissionsReadOnlyNotice"
         : "permissionsPersonalNotice",
     );
-    const permissionsFooterText = t(
+    const permissionsFooterText = plural(
       isTeam ? "permissionsFooter" : "permissionsPersonalFooter",
-      { count: memberCount },
+      memberList.length,
     );
 
     return (
