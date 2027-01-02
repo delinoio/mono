@@ -16,7 +16,7 @@ import {
 } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { toast } from "delino-ui/toast";
-import { click } from "./testing/billing-harness.ts";
+import { click, type } from "./testing/billing-harness.ts";
 import { ACCOUNT_ID, createFakeApi, type FakeApi } from "./testing/fake-api.ts";
 import { createDeferralRegistry } from "./testing/form-submit-deferral.ts";
 import { renderApp, settle } from "./testing/render.tsx";
@@ -26,12 +26,6 @@ import { renderApp, settle } from "./testing/render.tsx";
  * refresh the data, but it must not close the dialog's current opening, clear
  * its draft, navigate or show the form's toast.
  */
-
-async function type(element: Element, value: string) {
-  await act(async () => {
-    fireEvent.input(element, { target: { value } });
-  });
-}
 
 async function pressEscape() {
   await act(async () => {
