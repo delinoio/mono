@@ -109,7 +109,7 @@ export function Select({
   const onTriggerKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     if (
       !isTypeaheadKey(event.nativeEvent) ||
-      event.key === " " ||
+      (event.key === " " && !typeahead.active()) ||
       disabled ||
       rootProps.readOnly ||
       rootProps.items != null ||

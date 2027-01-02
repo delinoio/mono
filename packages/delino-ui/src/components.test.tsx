@@ -815,6 +815,36 @@ describe("Select", () => {
     expect(trigger.textContent).toBe("Zulu");
   });
 
+  test("continues closed typeahead across Space only while a query is active", async () => {
+    const onValueChange = rs.fn();
+    render(
+      <Select label="Country" onValueChange={onValueChange}>
+        <SelectOption value="newark">Newark</SelectOption>
+        <SelectOption value="new-zealand">New Zealand</SelectOption>
+      </Select>,
+    );
+    const trigger = screen.getByRole("combobox", { name: "Country" });
+    expect(trigger.textContent).toBe("");
+
+    await act(async () => {
+      expect(fireEvent.keyDown(trigger, { key: " " })).toBe(true);
+    });
+    expect(onValueChange).not.toHaveBeenCalled();
+
+    for (const key of ["n", "e", "w"]) {
+      await act(async () => {
+        fireEvent.keyDown(trigger, { key });
+      });
+    }
+    expect(trigger.textContent).toBe("Newark");
+
+    await act(async () => {
+      fireEvent.keyDown(trigger, { key: " " });
+    });
+    expect(trigger.textContent).toBe("New Zealand");
+    expect(onValueChange.mock.calls.at(-1)?.[0]).toBe("new-zealand");
+  });
+
   test("refreshes a changed explicit label while the list stays closed", () => {
     const onValueChange = rs.fn();
     function picker(label: string) {
