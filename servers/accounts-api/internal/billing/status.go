@@ -519,15 +519,40 @@ func (s *Service) SuspendDue(ctx context.Context, f SuspendFilter) (err error) {
 			slog.Bool("complete", err == nil))
 	}()
 	for {
-		// ORDER BY must name the uuid column of the table: an unqualified
+		// ORDER BY must name the uuid column of the CTE: an unqualified
 		// billing_account_id resolves to the ::text output column, which sorts
 		// by the database collation while the cursor compares uuid values.
-		rows, err := s.db.Pool.Query(ctx, `SELECT billing_account_id::text FROM organization_links
-			WHERE unlink_time IS NULL AND billing_status = 'blocked' AND suspend_time <= $1
-				AND ($2 = '' OR service = $2) AND (cardinality($3::uuid[]) = 0 OR billing_account_id = ANY($3::uuid[]))
-				AND ($4::uuid IS NULL OR billing_account_id > $4::uuid)
-			GROUP BY billing_account_id ORDER BY organization_links.billing_account_id LIMIT $5`,
-			now, f.Service, nonNilIDs(f.BillingAccountIDs), after, statusRefreshBatchSize)
+		rows, err := s.db.Pool.Query(ctx, `WITH scoped_links AS NOT MATERIALIZED (
+			SELECT l.billing_account_id, l.billing_status, l.suspend_time
+			FROM organization_links l
+			WHERE l.unlink_time IS NULL
+				AND ($2 = '' OR l.service = $2)
+				AND (cardinality($3::uuid[]) = 0 OR l.billing_account_id = ANY($3::uuid[]))
+				AND ($4::uuid IS NULL OR l.billing_account_id > $4::uuid)
+		), due AS (
+			SELECT l.billing_account_id
+			FROM scoped_links l
+			WHERE l.billing_status = 'blocked' AND l.suspend_time <= $1
+			UNION
+			SELECT g.billing_account_id
+			FROM payment_disputes d
+			JOIN credit_grants g ON g.paddle_transaction_id = d.order_id
+			JOIN billing_accounts a ON a.billing_account_id = g.billing_account_id
+			WHERE a.delete_time IS NULL AND d.open AND g.account_match = $6
+				AND EXISTS (SELECT 1 FROM scoped_links l
+					WHERE l.billing_account_id = g.billing_account_id
+						AND COALESCE(l.billing_status, '') <> 'suspended')
+			UNION
+			SELECT l.billing_account_id
+			FROM scoped_links l
+			JOIN billing_accounts a ON a.billing_account_id = l.billing_account_id
+			WHERE a.delete_time IS NULL AND l.billing_status = 'blocked'
+				AND EXISTS (SELECT 1 FROM credit_grants g
+					WHERE g.billing_account_id = l.billing_account_id AND g.account_match = $6
+						AND `+chargebackExposureSQL("g.credit_grant_id")+` > 0)
+		)
+		SELECT billing_account_id::text FROM due ORDER BY due.billing_account_id LIMIT $5`,
+			now, f.Service, nonNilIDs(f.BillingAccountIDs), after, statusRefreshBatchSize, grantMatchRecorded)
 		if err != nil {
 			return err
 		}
@@ -584,10 +609,12 @@ func (s *Service) refreshStanding(ctx context.Context, service string, organizat
 }
 
 // standingCandidates returns up to limit billing accounts, ordered by ID and
-// after the cursor, whose expired credit or confirmed cancellation is due at
-// the time at for a link in scope. A nil organizationIDs, an empty service and
-// a nil accountID leave that part of the scope open. A nil accountIDs selects
-// every account; otherwise only the listed accounts can match.
+// after the cursor, whose expired credit, confirmed cancellation, open
+// recorded payment dispute, or unreversed recorded chargeback (on a blocked
+// link) requires a standing refresh at the time at for a link in scope. A nil
+// organizationIDs, an empty service and a nil accountID leave that part of the
+// scope open. A nil accountIDs selects every account; otherwise only the
+// listed accounts can match.
 func (s *Service) standingCandidates(ctx context.Context, at time.Time, service string, organizationIDs []string, accountID *string, accountIDs []string, after *string, limit int) ([]string, error) {
 	// Match cancellationDue and ignore a zero end stored by older writes.
 	rows, err := s.db.Pool.Query(ctx, `WITH scoped_links AS NOT MATERIALIZED (
@@ -616,9 +643,26 @@ func (s *Service) standingCandidates(ctx context.Context, at time.Time, service 
 			AND sub.current_period_end <= $1
 			AND EXISTS (SELECT 1 FROM scoped_links l
 				WHERE l.billing_account_id = sub.billing_account_id AND l.status_reason <> 'no_active_subscription')
+		UNION
+		SELECT g.billing_account_id
+		FROM payment_disputes d
+		JOIN credit_grants g ON g.paddle_transaction_id = d.order_id
+		JOIN billing_accounts a ON a.billing_account_id = g.billing_account_id
+		WHERE a.delete_time IS NULL AND d.open AND g.account_match = $8
+			AND EXISTS (SELECT 1 FROM scoped_links l
+				WHERE l.billing_account_id = g.billing_account_id
+					AND COALESCE(l.billing_status, '') <> 'suspended')
+		UNION
+		SELECT l.billing_account_id
+		FROM scoped_links l
+		JOIN billing_accounts a ON a.billing_account_id = l.billing_account_id
+		WHERE a.delete_time IS NULL AND l.billing_status = 'blocked'
+			AND EXISTS (SELECT 1 FROM credit_grants g
+				WHERE g.billing_account_id = l.billing_account_id AND g.account_match = $8
+					AND `+chargebackExposureSQL("g.credit_grant_id")+` > 0)
 	)
 	SELECT billing_account_id::text FROM candidates ORDER BY candidates.billing_account_id LIMIT $6`,
-		at, accountID, after, service, organizationIDs, limit, accountIDs)
+		at, accountID, after, service, organizationIDs, limit, accountIDs, grantMatchRecorded)
 	if err != nil {
 		return nil, err
 	}

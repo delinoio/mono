@@ -354,3 +354,161 @@ func TestReadOrganizationBillingDetectsImmediateSuspension(t *testing.T) {
 		t.Fatalf("ReadOrganizationBilling status = %+v, want immediate suspension at %v", snap.Status, blockedAt)
 	}
 }
+
+func TestReconcilePreExistingDisputeAndChargebackLinks(t *testing.T) {
+	t.Parallel()
+
+	// Pre-existing open recorded dispute on an ALLOWED link is reconciled by
+	// SuspendDue (worker sweep), ListStatusChanges, CurrentStatuses, and
+	// LinkedOrganizations.
+	for _, trigger := range []string{"suspend_due", "list_status_changes", "current_statuses", "linked_organizations"} {
+		t.Run("open_dispute_allowed/"+trigger, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			acct := f.account()
+			f.activate(acct)
+			f.buyRecorded(acct, "txn_buy", 1000)
+			org := f.link(acct, "PreExisting Dispute Org")
+			allowed := f.wantStatus(org, StatusAllowed, ReasonNone)
+
+			// Seed an open dispute directly, simulating state persisted before
+			// immediate dispute suspension was enabled.
+			f.clock.Advance(time.Hour)
+			reconcileAt := f.s.timestamp()
+			if _, err := f.db.Pool.Exec(ctx(), `INSERT INTO payment_disputes (dispute_id, order_id, open, update_time)
+				VALUES ('txn_buy', 'txn_buy', true, $1)`, reconcileAt); err != nil {
+				t.Fatal(err)
+			}
+
+			switch trigger {
+			case "suspend_due":
+				if err := f.s.SuspendDue(ctx(), SuspendFilter{}); err != nil {
+					t.Fatal(err)
+				}
+			case "list_status_changes":
+				page, err := f.s.ListStatusChanges(ctx(), "ownsand", allowed.Sequence, 10)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(page) != 1 || page[0].OrganizationID != org || page[0].Status != StatusSuspended {
+					t.Fatalf("ListStatusChanges = %+v, want suspended %s", page, org)
+				}
+			case "current_statuses":
+				statuses, err := f.s.CurrentStatuses(ctx(), "ownsand", []string{org})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(statuses) != 1 || statuses[0].Status != StatusSuspended {
+					t.Fatalf("CurrentStatuses = %+v, want suspended %s", statuses, org)
+				}
+			case "linked_organizations":
+				statuses, err := f.s.LinkedOrganizations(ctx(), acct, time.Time{}, "00000000-0000-0000-0000-000000000000", false, 10, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(statuses) != 1 || statuses[0].Status != StatusSuspended {
+					t.Fatalf("LinkedOrganizations = %+v, want suspended %s", statuses, org)
+				}
+			}
+
+			suspended := f.wantSuspendedImmediately(org, ReasonNonPositiveBalance)
+			if !suspended.BlockedSince.Equal(reconcileAt) || suspended.Sequence <= allowed.Sequence {
+				t.Fatalf("suspended = %+v, want blocked_since=%v and sequence > %d", suspended, reconcileAt, allowed.Sequence)
+			}
+		})
+	}
+
+	// Pre-existing unreversed recorded chargeback on a BLOCKED link is
+	// reconciled by SuspendDue and ListStatusChanges, while an ALLOWED link
+	// with an unreversed recorded chargeback stays ALLOWED.
+	for _, trigger := range []string{"suspend_due", "list_status_changes"} {
+		t.Run("unreversed_chargeback_blocked/"+trigger, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			acct := f.account()
+			f.activate(acct)
+			f.buyRecorded(acct, "txn_buy", 1000)
+			org := f.link(acct, "PreExisting Chargeback Org")
+
+			// Create a real chargeback so chargeback exposure > 0, then top up
+			// to test an ALLOWED link with unreversed exposure first.
+			f.clock.Advance(time.Hour)
+			f.wantResult(f.adjust("adj_cb", "chargeback", "approved", "txn_buy", 1000), webhookApplied)
+			f.wantSuspendedImmediately(org, ReasonNonPositiveBalance)
+
+			// Recover via top-up: exposure remains > 0, link is ALLOWED.
+			f.clock.Advance(time.Hour)
+			f.buyRecorded(acct, "txn_topup", 1000)
+			allowed := f.wantStatus(org, StatusAllowed, ReasonNone)
+
+			// Neither SuspendDue nor ListStatusChanges should alter an ALLOWED
+			// link that merely has historical unreversed chargeback exposure.
+			if err := f.s.SuspendDue(ctx(), SuspendFilter{}); err != nil {
+				t.Fatal(err)
+			}
+			if page, err := f.s.ListStatusChanges(ctx(), "ownsand", allowed.Sequence, 10); err != nil || len(page) != 0 {
+				t.Fatalf("ListStatusChanges on ALLOWED with unreversed chargeback = %+v, err=%v", page, err)
+			}
+
+			// Simulate a pre-deployment BLOCKED link (72-hour grace period) on
+			// the same account with non-positive balance and unreversed
+			// chargeback exposure.
+			f.clock.Advance(time.Hour)
+			blockedAt := f.s.timestamp()
+			f.deduct(acct, 10*usd)
+			f.wantSuspendedImmediately(org, ReasonNonPositiveBalance)
+			if _, err := f.db.Pool.Exec(ctx(), `UPDATE organization_links
+				SET billing_status = 'blocked', suspend_time = blocked_since + interval '72 hours'
+				WHERE organization_id = $1 AND unlink_time IS NULL`, org); err != nil {
+				t.Fatal(err)
+			}
+			blocked := f.wantStatus(org, StatusBlocked, ReasonNonPositiveBalance)
+
+			f.clock.Advance(time.Hour)
+			switch trigger {
+			case "suspend_due":
+				if err := f.s.SuspendDue(ctx(), SuspendFilter{}); err != nil {
+					t.Fatal(err)
+				}
+			case "list_status_changes":
+				page, err := f.s.ListStatusChanges(ctx(), "ownsand", blocked.Sequence, 10)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(page) != 1 || page[0].OrganizationID != org || page[0].Status != StatusSuspended {
+					t.Fatalf("ListStatusChanges = %+v, want suspended %s", page, org)
+				}
+			}
+
+			suspended := f.wantSuspendedImmediately(org, ReasonNonPositiveBalance)
+			if !suspended.BlockedSince.Equal(blockedAt) || suspended.Sequence <= blocked.Sequence {
+				t.Fatalf("suspended = %+v, want blocked_since=%v and sequence > %d", suspended, blockedAt, blocked.Sequence)
+			}
+		})
+	}
+
+	// Metadata-only disputes are not reconciled into suspension.
+	t.Run("metadata_dispute_not_reconciled", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		acct := f.account()
+		f.activate(acct)
+		f.buy(acct, "txn_buy", 1000)
+		org := f.link(acct, "Metadata Dispute Org")
+		allowed := f.wantStatus(org, StatusAllowed, ReasonNone)
+
+		f.clock.Advance(time.Hour)
+		if _, err := f.db.Pool.Exec(ctx(), `INSERT INTO payment_disputes (dispute_id, order_id, open, update_time)
+			VALUES ('txn_buy', 'txn_buy', true, $1)`, f.s.timestamp()); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := f.s.SuspendDue(ctx(), SuspendFilter{}); err != nil {
+			t.Fatal(err)
+		}
+		if page, err := f.s.ListStatusChanges(ctx(), "ownsand", allowed.Sequence, 10); err != nil || len(page) != 0 {
+			t.Fatalf("ListStatusChanges = %+v, err=%v; want no change for metadata dispute", page, err)
+		}
+		f.wantStatus(org, StatusAllowed, ReasonNone)
+	})
+}
