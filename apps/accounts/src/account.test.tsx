@@ -11,6 +11,7 @@ import {
 } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { toast } from "delino-ui/toast";
+import french from "../i18n/messages/fr.json";
 import korean from "../i18n/messages/ko.json";
 import {
   SessionBrowser,
@@ -94,6 +95,49 @@ describe("account management pages", () => {
       expect(api.accountProfile.username).toBe("alice");
     });
     expect(screen.queryByText(/Use 3 to 32 lowercase letters/i)).toBeNull();
+  });
+
+  test("Profile: explains the a through z letter range for usernames in English and French", async () => {
+    const api = createFakeApi();
+    await renderAppWithI18n("/account", { api });
+
+    const usernameInput = (await screen.findByLabelText(
+      "Username",
+    )) as HTMLInputElement;
+    fireEvent.change(usernameInput, { target: { value: "renée" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(
+      await screen.findByText(/lowercase letters from a through z/i),
+    ).toBeTruthy();
+    expect(usernameInput.getAttribute("aria-invalid")).toBe("true");
+    expect(
+      api.calls.filter(({ method }) => method === "UpdateProfile"),
+    ).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Français" }));
+    expect(
+      await screen.findByText(french["account.profile.usernameInvalid"]),
+    ).toBeTruthy();
+    expect(french["account.profile.usernameInvalid"]).toContain("de a à z");
+    expect(
+      api.calls.filter(({ method }) => method === "UpdateProfile"),
+    ).toHaveLength(0);
+
+    fireEvent.change(usernameInput, { target: { value: "renee" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: french["account.profile.save"] }),
+    );
+    await waitFor(() => {
+      expect(api.accountProfile.username).toBe("renee");
+    });
+    expect(
+      api.calls.filter(({ method }) => method === "UpdateProfile"),
+    ).toHaveLength(1);
+    expect(
+      screen.queryByText(french["account.profile.usernameInvalid"]),
+    ).toBeNull();
   });
 
   test("Profile: rejects avatars whose base64 data URI exceeds the 512 KiB API limit", async () => {

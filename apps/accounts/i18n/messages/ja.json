@@ -339,7 +339,7 @@
   "account.profile.displayName": "表示名",
   "account.profile.username": "ユーザー名",
   "account.profile.usernameHint": "他のアカウントが使用している名前は使用できません。",
-  "account.profile.usernameInvalid": "英小文字、数字、ハイフン、アンダースコアを使用し、3～32文字で入力してください。先頭と末尾は英小文字または数字にしてください。",
+  "account.profile.usernameInvalid": "英小文字（a～z）、数字、ハイフン、アンダースコアを使用し、3～32文字で入力してください。先頭と末尾は英小文字または数字にしてください。",
   "account.profile.accountId": "アカウントID",
   "account.profile.copyAccountId": "アカウントIDをコピー",
   "account.profile.accountIdCopied": "アカウントIDをコピーしました。",

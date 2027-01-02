@@ -339,7 +339,7 @@
   "account.profile.displayName": "표시 이름",
   "account.profile.username": "사용자 이름",
   "account.profile.usernameHint": "다른 계정에서 사용 중인 이름은 사용할 수 없습니다.",
-  "account.profile.usernameInvalid": "영문 소문자, 숫자, 하이픈 또는 밑줄을 사용하여 3~32자로 입력하세요. 첫 글자와 마지막 글자는 영문 소문자 또는 숫자여야 합니다.",
+  "account.profile.usernameInvalid": "영문 소문자(a부터 z까지), 숫자, 하이픈 또는 밑줄을 사용하여 3~32자로 입력하세요. 첫 글자와 마지막 글자는 영문 소문자 또는 숫자여야 합니다.",
   "account.profile.accountId": "계정 ID",
   "account.profile.copyAccountId": "계정 ID 복사",
   "account.profile.accountIdCopied": "계정 ID를 복사했습니다.",
