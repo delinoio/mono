@@ -519,9 +519,15 @@ func TestRestoreWithSharingViolation(t *testing.T) { //nolint:paralleltest // Re
 			if err != nil {
 				t.Fatal(err)
 			}
+			// Exercise the ordinary Win32 access check even when the Go
+			// reader would have rejected the lock before reaching it.
+			accessErr := saved.checkRestoreFiles(f.stateDir)
 			v, restoreErr := f.r.restoreFromMemoryState(t.Context(), f.spec, f.stateDir, f.ops)
 			if err := windows.CloseHandle(lock); err != nil {
 				t.Fatal(err)
+			}
+			if tc.share == 0 && (!errors.Is(accessErr, vmruntime.ErrUnreadableSavedState) || !errors.Is(accessErr, windows.ERROR_SHARING_VIOLATION)) {
+				t.Errorf("Win32 read check with %s locked = %v", name, accessErr)
 			}
 			if v != nil || !errors.Is(restoreErr, vmruntime.ErrUnreadableSavedState) || !errors.Is(restoreErr, windows.ERROR_SHARING_VIOLATION) {
 				t.Fatalf("restore with %s locked = %v, %v", name, v, restoreErr)

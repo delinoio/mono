@@ -259,6 +259,21 @@ func checkRestoreStateRead(path string) error {
 	return windows.CloseHandle(handle)
 }
 
+func (s savedState) checkRestoreFiles(dir string) error {
+	// A backup-intent read can succeed despite a sharing restriction.
+	// Check every required file again before touching the stopped VM.
+	files := []string{savedStateRecordFile, s.StateFile}
+	if s.Version == savedStateVersion || s.freeze.Generation != 0 {
+		files = append(files, s.StateFile+".freeze")
+	}
+	for _, name := range files {
+		if err := checkRestoreStateRead(filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // isRestoreSharingViolation also recognizes HRESULT_FROM_WIN32 for a
 // sharing violation reported by HCS.
 func isRestoreSharingViolation(err error) bool {
@@ -304,10 +319,8 @@ func (r *Runtime) restoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 	if !fileExists(vs.Disk) {
 		return nil, fmt.Errorf("hcsrt: the disk of the paused sandbox %s is missing", v.id)
 	}
-	for _, path := range []string{filepath.Join(stateDir, savedStateRecordFile), vs.SavedState} {
-		if err := checkRestoreStateRead(path); err != nil {
-			return nil, err
-		}
+	if err := saved.checkRestoreFiles(stateDir); err != nil {
+		return nil, err
 	}
 	// The VM of the pause has a confirmed exit. A system with its ID would
 	// share the disk with the restored VM, so only a confirmed stop goes on.
