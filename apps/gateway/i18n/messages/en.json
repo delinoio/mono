@@ -1118,6 +1118,7 @@
   "priceReview.sourceUpdated": "{source} · updated {time}",
   "priceReview.sourceProvider": "Provider",
   "priceReview.loadFailed": "Could not check for price changes. {reason}",
+  "priceReview.checkingForPriceChanges": "Checking for price changes…",
   "priceReview.theNewPriceOfIs": "The new price for {model} from {provider} is now in use.",
   "priceReview.keepsItsCurrentPrice": "{model} from {provider} keeps its current price.",
   "priceReview.priceChangesToReview": "Price changes to review",

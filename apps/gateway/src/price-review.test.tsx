@@ -609,6 +609,64 @@ test("a failed check is visible and keeps the model list", async () => {
   screen.getByRole("region", { name: "Models table" });
 });
 
+test("a pending price check stays visible across an initial check and a retry", async () => {
+  let finishInitial!: (reviews: (typeof review)[]) => void;
+  const { calls, results } = openModels({
+    "model.list": [{ Provider: "opencode-go", ID: "step-5" }],
+    "model.review": new Promise<(typeof review)[]>((resolve) => {
+      finishInitial = resolve;
+    }),
+  });
+  await screen.findByRole("region", { name: "Models table" });
+  await waitFor(() =>
+    expect(calls.filter((call) => call.action === "model.review")).toHaveLength(
+      1,
+    ),
+  );
+  const initial = await screen.findByText("Checking for price changes…");
+  expect(initial.getAttribute("role")).toBe("status");
+  expect(initial.hidden).toBe(false);
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  await act(async () => finishInitial([review]));
+  await screen.findByRole("heading", { name: "Price changes to review" });
+  await waitFor(() =>
+    expect(screen.queryByText("Checking for price changes…")).toBeNull(),
+  );
+
+  results["model.review"] = failure("unavailable", 503);
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText(/^Could not check for price changes\./);
+  expect(screen.queryByText("Checking for price changes…")).toBeNull();
+
+  let finishRetry!: (reviews: (typeof review)[]) => void;
+  results["model.review"] = new Promise<(typeof review)[]>((resolve) => {
+    finishRetry = resolve;
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() =>
+    expect(calls.filter((call) => call.action === "model.review")).toHaveLength(
+      3,
+    ),
+  );
+  const retry = await screen.findByText("Checking for price changes…");
+  expect(retry.getAttribute("role")).toBe("status");
+  expect(retry.hidden).toBe(false);
+  screen.getByText(/^Could not check for price changes\./);
+
+  await act(async () => finishRetry([]));
+  await waitFor(() =>
+    expect(screen.queryByText("Checking for price changes…")).toBeNull(),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByText(/^Could not check for price changes\./),
+    ).toBeNull(),
+  );
+  expect(screen.queryByText("Price changes to review")).toBeNull();
+  screen.getByRole("region", { name: "Models table" });
+});
+
 test("a pending decision names its proposal and action, keeps focus and locks the table", async () => {
   const models = Array.from({ length: 20 }, (_, index) => ({
     Provider: "opencode-go",

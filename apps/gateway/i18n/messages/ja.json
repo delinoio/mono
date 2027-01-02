@@ -1114,6 +1114,7 @@
   "priceReview.sourceUpdated": "{source} · {time}に更新",
   "priceReview.sourceProvider": "プロバイダー",
   "priceReview.loadFailed": "価格の変更を確認できませんでした。{reason}",
+  "priceReview.checkingForPriceChanges": "価格の変更を確認中…",
   "priceReview.theNewPriceOfIs": "{provider}の{model}に新しい価格が適用されました。",
   "priceReview.keepsItsCurrentPrice": "{provider}の{model}は現在の価格を維持します。",
   "priceReview.priceChangesToReview": "確認が必要な価格変更",

@@ -1114,6 +1114,7 @@
   "priceReview.sourceUpdated": "{source} · {time} 업데이트",
   "priceReview.sourceProvider": "제공업체",
   "priceReview.loadFailed": "가격 변경을 확인하지 못했습니다. {reason}",
+  "priceReview.checkingForPriceChanges": "가격 변경 확인 중…",
   "priceReview.theNewPriceOfIs": "{provider}의 {model}에 새 가격을 적용했습니다.",
   "priceReview.keepsItsCurrentPrice": "{provider}의 {model} 현재 가격을 유지합니다.",
   "priceReview.priceChangesToReview": "검토할 가격 변경",

@@ -242,6 +242,8 @@ export function PriceReviewCard({
   const canDecide = canOperate("model.resolve", permissions);
   const loadingReviews =
     lastLoad?.revision !== revision || lastLoad.data !== data;
+  const checkingReviews =
+    supports("model.review") && loadingReviews && !deciding;
 
   useEffect(() => {
     // A list started before a decision finishes can still contain its proposal.
@@ -319,6 +321,11 @@ export function PriceReviewCard({
 
   const feedback = (
     <>
+      {checkingReviews && (
+        <p className="notice notice-info" role="status">
+          {t("priceReview.checkingForPriceChanges")}
+        </p>
+      )}
       {loadProblem && (
         <p className="notice" role="alert">
           {t("priceReview.loadFailed", { reason: friendly(loadProblem.error) })}
