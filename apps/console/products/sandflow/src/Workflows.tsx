@@ -603,6 +603,7 @@ function Editor({
 }) {
   const { t, lang } = useI18n();
   const refresh = useRefresh();
+  const nav = useAppShellNav();
   const [autoFocus] = useState(shouldAutoFocus);
   const [blank] = useState(() =>
     create(WorkflowSchema, {
@@ -804,14 +805,26 @@ function Editor({
     if (eventNameRejections)
       reveal(eventNameInput.current, eventNameField.current);
   }, [eventNameRejections]);
-  // A hidden editor cannot show its message. A save error that arrives there
-  // comes into view when the owner returns, and each error does so once.
+  // A hidden editor or an open compact navigation drawer cannot show its
+  // message. A save error that arrives there comes into view when the editor
+  // is visible and the drawer is closed, and each error does so once.
   const revealedError = useRef<Error>(null);
   useEffect(() => {
-    if (!visible || !save.error || revealedError.current === save.error) return;
+    if (
+      !visible ||
+      !save.error ||
+      nav?.open ||
+      revealedError.current === save.error
+    )
+      return;
+    const target = saveError.current;
+    target?.focus({ preventScroll: true });
+    // The browser can refuse focus while another modal still makes the editor
+    // inert. Keep the error unrevealed so the next effect attempt retries it.
+    if (!target || document.activeElement !== target) return;
     revealedError.current = save.error;
-    reveal(saveError.current, saveError.current);
-  }, [visible, save.error]);
+    target.scrollIntoView({ block: "nearest" });
+  }, [visible, save.error, nav?.open]);
   return (
     <form
       className="stack"
