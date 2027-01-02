@@ -28,7 +28,7 @@ describe("document title", () => {
       expect(document.title).toBe("Profile · Delino Accounts"),
     );
     const nav = await screen.findByRole("navigation", {
-      name: "Account sections",
+      name: "Accounts navigation",
     });
     fireEvent.click(within(nav).getByRole("link", { name: "Security" }));
     await waitFor(() =>
@@ -40,7 +40,7 @@ describe("document title", () => {
     renderApp(`/billing/${ACCOUNT_ID}/usage`, { api: createFakeApi() });
     await waitFor(() => expect(document.title).toBe("Usage · Delino Accounts"));
     const nav = await screen.findByRole("navigation", {
-      name: "Billing account sections",
+      name: "Accounts navigation",
     });
     fireEvent.click(within(nav).getByRole("link", { name: "Invoices" }));
     await waitFor(() =>

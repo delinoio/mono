@@ -693,7 +693,7 @@ describe("pending subscription polling", () => {
     expect(calls(api, "GetBalance")).toHaveLength(1);
 
     const navigation = screen.getByRole("navigation", {
-      name: "Billing account sections",
+      name: "Accounts navigation",
     });
     const focusTarget = within(navigation).getByRole("link", {
       name: "Usage",

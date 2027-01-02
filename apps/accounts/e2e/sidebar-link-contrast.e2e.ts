@@ -110,7 +110,7 @@ describe("sidebar link contrast", () => {
       await app.open(ACCOUNT_PATH);
 
       const nav = screen.getByRole("navigation", {
-        name: "Billing account sections",
+        name: "Accounts navigation",
       });
       const selected = nav.getByRole("link", { name: "Overview" });
       const usage = nav.getByRole("link", { name: "Usage" });

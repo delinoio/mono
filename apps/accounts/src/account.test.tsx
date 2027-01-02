@@ -1909,11 +1909,11 @@ describe("account management pages", () => {
     expect(window.location.pathname).toBe("/account/danger");
   });
 
-  test("Sidebar navigation names the personal account sections without billing wording", async () => {
+  test("Sidebar navigation names the accounts navigation landmark", async () => {
     renderApp("/account");
     await screen.findByRole("heading", { name: "Profile", level: 1 });
 
-    const nav = screen.getByRole("navigation", { name: "Account sections" });
+    const nav = screen.getByRole("navigation", { name: "Accounts navigation" });
     expect(within(nav).getByRole("link", { name: "Profile" })).toBeTruthy();
     expect(
       screen.queryByRole("navigation", { name: "Billing account sections" }),
