@@ -3,7 +3,9 @@
 package billing
 
 import (
+	"context"
 	"html"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -250,6 +252,82 @@ func TestImmediateSuspensionDeadlinePreservedUntilRecovery(t *testing.T) {
 		resumed := f.wantStatus(org, StatusAllowed, ReasonNone)
 		if resumed.Sequence <= suspended.Sequence {
 			t.Fatalf("resumed sequence %d <= suspended sequence %d", resumed.Sequence, suspended.Sequence)
+		}
+		f.checkInvariant(acct)
+	})
+}
+
+func TestChargebackWarningReverseLocksAccountBeforeDecisionTime(t *testing.T) {
+	t.Parallel()
+
+	t.Run("credit_expires_during_lock_wait", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		acct := f.account()
+		f.activate(acct)
+		f.buyRecorded(acct, "txn_buy", 1000)
+		org := f.link(acct, "Expiry Lock Wait Org")
+		f.wantStatus(org, StatusAllowed, ReasonNone)
+
+		expire := f.grantExpireTime("txn_buy")
+		f.clock.Set(expire.Add(-2 * time.Minute))
+		f.wantResult(f.webhookResult(paddle.EventAdjustmentCreated, dispute("chargeback_warning")), webhookIgnored)
+		suspended := f.wantSuspendedImmediately(org, ReasonNonPositiveBalance)
+
+		f.clock.Set(expire.Add(-time.Minute))
+		holderPID, release := f.holdAccountLock(acct)
+		status := startWorker(t, ctx(), release, func(context.Context) int {
+			return f.webhook(paddle.EventAdjustmentUpdated, dispute("chargeback_warning_reverse"))
+		})
+		f.waitForAccountLockWait(holderPID)
+		f.clock.Set(expire.Add(time.Minute))
+		release()
+		if code := <-status; code != http.StatusOK {
+			t.Fatalf("webhook status = %d, want %d", code, http.StatusOK)
+		}
+
+		got := f.wantSuspendedImmediately(org, ReasonNonPositiveBalance)
+		if !got.BlockedSince.Equal(*suspended.BlockedSince) || got.Sequence != suspended.Sequence {
+			t.Fatalf("after warning reverse across expiry = %+v, want unchanged suspension %+v", got, suspended)
+		}
+		f.checkInvariant(acct)
+	})
+
+	t.Run("scheduled_cancellation_due_during_lock_wait", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		acct := f.account()
+		f.activate(acct)
+		f.buyRecorded(acct, "txn_buy", 1000)
+		cancelAt := f.clock.Now().Add(24 * time.Hour)
+		if _, err := f.db.Pool.Exec(ctx(), `UPDATE subscriptions
+			SET cancel_at_period_end = true, current_period_end = $2
+			WHERE billing_account_id = $1`, acct, cancelAt); err != nil {
+			t.Fatal(err)
+		}
+		org := f.link(acct, "Cancel Lock Wait Org")
+		f.wantStatus(org, StatusAllowed, ReasonNone)
+
+		f.clock.Set(cancelAt.Add(-2 * time.Minute))
+		f.wantResult(f.webhookResult(paddle.EventAdjustmentCreated, dispute("chargeback_warning")), webhookIgnored)
+		suspended := f.wantSuspendedImmediately(org, ReasonNonPositiveBalance)
+
+		f.clock.Set(cancelAt.Add(-time.Minute))
+		holderPID, release := f.holdAccountLock(acct)
+		status := startWorker(t, ctx(), release, func(context.Context) int {
+			return f.webhook(paddle.EventAdjustmentUpdated, dispute("chargeback_warning_reverse"))
+		})
+		f.waitForAccountLockWait(holderPID)
+		f.clock.Set(cancelAt.Add(time.Minute))
+		release()
+		if code := <-status; code != http.StatusOK {
+			t.Fatalf("webhook status = %d, want %d", code, http.StatusOK)
+		}
+
+		got := f.wantSuspendedImmediately(org, ReasonNoActiveSubscription)
+		if !got.BlockedSince.Equal(*suspended.BlockedSince) || got.Sequence <= suspended.Sequence {
+			t.Fatalf("after warning reverse across cancellation = %+v, want suspended with reason %s and sequence > %d",
+				got, ReasonNoActiveSubscription, suspended.Sequence)
 		}
 		f.checkInvariant(acct)
 	})

@@ -90,11 +90,18 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 				var accountID string
 				err := tx.QueryRow(ctx, `SELECT g.billing_account_id::text
 					FROM credit_grants g
-					JOIN billing_accounts a ON a.billing_account_id = g.billing_account_id
-					WHERE g.paddle_transaction_id = $1 AND g.account_match = $2 AND a.delete_time IS NULL`,
+					WHERE g.paddle_transaction_id = $1 AND g.account_match = $2`,
 					adj.TransactionID, grantMatchRecorded).Scan(&accountID)
 				if err == nil {
-					out.BillingAccountID = accountID
+					// Acquire the billing account lock before returning so
+					// applyEvent's SyncStatuses samples the clock under the lock.
+					acct, err := lockAccount(ctx, tx, accountID)
+					if err != nil {
+						return out, err
+					}
+					if !acct.Deleted {
+						out.BillingAccountID = accountID
+					}
 				} else if !errors.Is(err, pgx.ErrNoRows) {
 					return out, fmt.Errorf("lookup billing account for dispute: %w", err)
 				}
