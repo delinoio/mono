@@ -365,7 +365,7 @@ export function SnapshotsPage() {
                 params.set("tab", next);
               }
               const query = params.toString();
-              navigate(query ? `${base}?${query}` : base, { replace: true });
+              navigate(query ? `${base}?${query}` : base);
             }
           }}
         >
