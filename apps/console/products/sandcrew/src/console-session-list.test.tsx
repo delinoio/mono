@@ -35,9 +35,21 @@ import {
   rs,
   test,
 } from "@rstest/core";
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import german from "../i18n/messages/de.json";
+import english from "../i18n/messages/en.json";
+import { Console } from "./App.tsx";
 import { uuidV7 } from "./api.ts";
+import { AuthContextProvider } from "./auth.tsx";
 import { formatTime } from "./format.ts";
+import { I18nProvider } from "./i18n.ts";
 import {
   createMockTransport,
   MOCK_IDS,
@@ -48,9 +60,11 @@ import { sessionPath } from "./router.tsx";
 import { STREAM_IDLE_TIMEOUT_MS } from "./streams.ts";
 import {
   afterEach as afterEachConsoleTest,
+  auth,
   beforeEach as beforeEachConsoleTest,
   ACME,
   click,
+  config,
   holdResponse,
   recording,
   renderConsole,
@@ -58,6 +72,7 @@ import {
   testQueryClient,
   type,
 } from "./console-test-support.tsx";
+import { COMPACT_VIEWPORT_QUERY } from "./viewport.ts";
 
 beforeEach(beforeEachConsoleTest);
 afterEach(afterEachConsoleTest);
@@ -204,6 +219,110 @@ describe("session list", () => {
       new Set(links.map((link) => link.getAttribute("aria-label"))).size,
     ).toBe(2);
   });
+
+  test.each([
+    { lang: "en", catalog: english, compact: false },
+    { lang: "de", catalog: german, compact: true },
+  ])(
+    "treats whitespace-only session labels as untitled in $lang",
+    async ({ lang, catalog, compact }) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      const entries = [
+        {
+          sessionId: "whitespace-label-session",
+          label: "   ",
+          createdAt: create(TimestampSchema, { seconds: 1798535700n }),
+        },
+        {
+          sessionId: "empty-label-session",
+          label: "",
+          createdAt: create(TimestampSchema, { seconds: 1798626600n }),
+        },
+      ];
+      const sessions = entries.map(({ sessionId, label, createdAt }) =>
+        create(SessionSchema, {
+          sessionId,
+          organizationId: ACME,
+          ownerUserId: MOCK_OTHER_USER,
+          label,
+          vendor: AgentVendor.CLAUDE_CODE,
+          state: SessionState.DISCONNECTED,
+          createdAt,
+        }),
+      );
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...args) {
+          const response = await base.unary(method, ...args);
+          if (method.name !== "ListSessions") return response;
+          return {
+            ...response,
+            message: {
+              ...(response.message as ListSessionsResponse),
+              sessions,
+              nextPageToken: "",
+            },
+          } as never;
+        },
+      };
+      const originalMatchMedia = window.matchMedia;
+      window.matchMedia = ((query: string) =>
+        ({
+          matches: compact && query === COMPACT_VIEWPORT_QUERY,
+          media: query,
+          onchange: null,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          addListener: () => {},
+          removeListener: () => {},
+          dispatchEvent: () => false,
+        }) as MediaQueryList) as typeof window.matchMedia;
+      try {
+        window.history.replaceState(null, "", `/orgs/${ACME}/sessions`);
+        render(
+          <I18nProvider initial={{ lang, messages: catalog }}>
+            <AuthContextProvider value={auth()}>
+              <Console
+                config={config}
+                transport={transport}
+                queryClient={testQueryClient()}
+              />
+            </AuthContextProvider>
+          </I18nProvider>,
+        );
+        await screen.findByRole("list", { name: catalog["nav.sessions"] });
+        await click(
+          screen.getByRole("radio", { name: catalog["sessions.all"] }),
+        );
+        const list = await screen.findByRole("list", {
+          name: catalog["nav.sessions"],
+        });
+        const untitled = catalog["session.untitled"];
+        await waitFor(() =>
+          expect(
+            within(list).getAllByRole("link", {
+              name: new RegExp(`^${untitled}`),
+            }),
+          ).toHaveLength(2),
+        );
+        const links = within(list).getAllByRole("link", {
+          name: new RegExp(`^${untitled}`),
+        });
+        for (const { sessionId } of entries) {
+          const link = links.find((value) =>
+            value.getAttribute("aria-label")?.includes(shortIdText(sessionId)),
+          );
+          expect(link).toBeTruthy();
+          expect(link!.textContent).toBe(untitled);
+          expect(link!.getAttribute("aria-label")).toContain(untitled);
+          expect(link!.getAttribute("href")).toContain(sessionId);
+        }
+      } finally {
+        window.matchMedia = originalMatchMedia;
+        document.documentElement.lang = "en";
+      }
+    },
+  );
 
   test("shows changes missed before the list stream reconnects", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
