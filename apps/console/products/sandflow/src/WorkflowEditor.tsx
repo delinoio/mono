@@ -18,7 +18,7 @@ import {
   AlertDialogTitle,
 } from "delino-ui/alert-dialog";
 import { useAppShellNav } from "delino-ui/app-shell";
-import { Button, ButtonVariant } from "delino-ui/button";
+import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useI18n } from "./i18n.ts";
 import {
@@ -125,6 +125,8 @@ export function Editor({
   initial,
   saved,
   reload,
+  retryUnresolvedConflict,
+  conflictNotRefreshed = false,
   drafting,
   organizationId,
   visible = true,
@@ -138,7 +140,12 @@ export function Editor({
   organizationId: string;
   visible?: boolean;
   saved(workflow: Workflow): void;
-  reload(): Promise<void>;
+  reload(rejected?: {
+    workflowId?: string;
+    revision?: number;
+  }): Promise<boolean>;
+  retryUnresolvedConflict?(): void;
+  conflictNotRefreshed?: boolean;
   drafting?(): void;
   // The owner of the new-workflow editor keeps the uncertain create result,
   // so a replacement editor still warns after this one unmounts.
@@ -285,7 +292,13 @@ export function Editor({
       setCreatePending?.(false);
       // A conflict means that the cached revision is stale. Read the newer one,
       // so that the next editor starts from it.
-      if (error.code === Code.Aborted) return reload();
+      if (error.code === Code.Aborted) {
+        void reload({
+          workflowId: request.workflow?.workflowId,
+          revision: request.workflow?.revision,
+        });
+        return;
+      }
       if (request.workflow?.workflowId || storedNothing.has(error.code)) return;
       setUncertain(true);
       // Show the workflow if it was stored. Do not delay the warning for this.
@@ -395,6 +408,7 @@ export function Editor({
         if (
           pending ||
           conflicted ||
+          conflictNotRefreshed ||
           profileMissing ||
           sourceTooLong ||
           constraintsTooLong ||
@@ -662,10 +676,23 @@ await agent('Analyze', 'Summarize: ' + files.stdout, { parent: 1 })`}</pre>
         </div>
         <small>{t("triggerHint")}</small>
       </fieldset>
-      {(save.error || uncertain || conflicted) && (
+      {(save.error || uncertain || conflicted || conflictNotRefreshed) && (
         <div ref={saveError} className="stack compact" tabIndex={-1}>
           <Problem error={save.error} />
           {conflicted && <p role="alert">{t("saveConflict")}</p>}
+          {conflictNotRefreshed && (
+            <>
+              <p role="alert">{t("workflowConflictNotRefreshed")}</p>
+              <Button
+                type="button"
+                variant={ButtonVariant.Secondary}
+                size={ButtonSize.Small}
+                onClick={() => retryUnresolvedConflict?.()}
+              >
+                {t("retry")}
+              </Button>
+            </>
+          )}
           {uncertain && <p role="alert">{t("saveUncertain")}</p>}
         </div>
       )}
@@ -680,6 +707,7 @@ await agent('Analyze', 'Summarize: ' + files.stdout, { parent: 1 })`}</pre>
               pending ||
               profileMissing ||
               conflicted ||
+              conflictNotRefreshed ||
               entryMissing ||
               sourceTooLong ||
               constraintsTooLong ||

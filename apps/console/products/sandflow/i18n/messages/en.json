@@ -12,6 +12,7 @@
   "saveCopyConfirm": "The earlier save may have created this workflow. Saving again can create a second copy.",
   "saveAnyway": "Save anyway",
   "saveConflict": "This workflow changed elsewhere. Copy any changes you want to keep. Switching to another view discards this draft and loads the current workflow.",
+  "workflowConflictNotRefreshed": "This workflow changed elsewhere, but the current revision could not be loaded. Retry to load the current revision before saving.",
   "mode": "Authoring mode",
   "goal": "Goal",
   "constraints": "Constraints",

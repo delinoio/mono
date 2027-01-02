@@ -12,6 +12,7 @@
   "saveCopyConfirm": "Es posible que el guardado anterior haya creado este flujo de trabajo. Si vuelve a guardar, podría crearse una segunda copia.",
   "saveAnyway": "Guardar de todos modos",
   "saveConflict": "Este flujo de trabajo se ha modificado en otro lugar. Copie los cambios que desee conservar. Si cambia a otra vista, se descartará este borrador y se cargará el flujo de trabajo actual.",
+  "workflowConflictNotRefreshed": "Este flujo de trabajo se ha modificado en otro lugar, pero no se pudo cargar la revisión actual. Reintente para cargar la revisión actual antes de guardar.",
   "mode": "Modo de creación",
   "goal": "Objetivo",
   "constraints": "Restricciones",
