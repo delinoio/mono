@@ -5196,6 +5196,104 @@ describe("chat view", () => {
     ).toBe("");
   });
 
+  test.each([
+    { fails: true, edit: false },
+    { fails: true, edit: true },
+    { fails: false, edit: true },
+  ])(
+    "recovers a draft when the watch ends the session during a send (fails=$fails, edit=$edit)",
+    async ({ fails, edit }) => {
+      const base = createMockTransport();
+      const client = createClient(SessionService, base);
+      const end = holdResponse();
+      const reply = holdResponse();
+      const sent: string[] = [];
+      const fixture = createRouterTransport((router) =>
+        router.service(SessionService, {
+          async sendMessage({ text }) {
+            sent.push(text);
+            await reply.promise;
+            if (fails) {
+              throw new ConnectError("Session ended", Code.FailedPrecondition);
+            }
+            return {};
+          },
+          async *watchSession(request, { signal }) {
+            for await (const frame of client.watchSession(request, {
+              signal,
+            })) {
+              yield frame;
+              if (frame.event.case !== "caughtUp") continue;
+              await end.promise;
+              const { session } = await client.getSession({
+                organizationId: request.organizationId,
+                sessionId: request.sessionId,
+              });
+              yield create(WatchSessionResponseSchema, {
+                event: {
+                  case: "session",
+                  value: {
+                    ...session!,
+                    state: SessionState.ENDED,
+                    endReason: SessionEndReason.DEVICE_LOST,
+                  },
+                },
+              });
+            }
+          },
+        }),
+      );
+      const queryClient = testQueryClient();
+      renderConsole(chatPath, {
+        queryClient,
+        transport: {
+          unary(method, ...args) {
+            return (method.name === "SendMessage" ? fixture : base).unary(
+              method,
+              ...args,
+            );
+          },
+          stream: fixture.stream,
+        },
+      });
+      const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "Message",
+      });
+      await waitFor(() => expect(field.disabled).toBe(false));
+      const original = "Explain the fix";
+      const draft = edit ? "  Add a test\nnext  " : original;
+      await type(field, original);
+      await act(async () =>
+        fireEvent.keyDown(field, { key: "Enter", ctrlKey: true }),
+      );
+      await waitFor(() => expect(sent).toEqual([original]));
+      if (edit) await type(field, draft);
+      await act(async () => end.resolve());
+      const panel = within(
+        await screen.findByRole("region", { name: "Session ended" }),
+      );
+      const restart = panel.getByRole<HTMLTextAreaElement>("textbox", {
+        name: "First message of the new session",
+      });
+      expect(restart.value).toBe(draft);
+      await act(async () => reply.resolve());
+      await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+      if (fails) {
+        const alert = await panel.findByRole("alert");
+        expect(alert.textContent).toContain(
+          "Session ended (failed_precondition)",
+        );
+        expect(alert.textContent).toContain(original);
+        expect(
+          panel.queryByRole("button", { name: "Retry failed message" }),
+        ).toBeNull();
+      } else {
+        expect(panel.queryByRole("alert")).toBeNull();
+      }
+      expect(restart.value).toBe(draft);
+    },
+  );
+
   test("starts the restart message empty when a send finishes after the chat ended", async () => {
     const reply = holdResponse();
     const base = createMockTransport();

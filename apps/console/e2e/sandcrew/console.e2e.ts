@@ -4754,14 +4754,17 @@ describe("settings", () => {
     await app.screenshot("codex-invalid-utf8-personal");
 
     await selectFile("pending");
-    await save.tap();
+    const reading = screen.getByText("Reading fixture.json…");
+    await expect(reading).toBeVisible();
+    await expect(save).toBeDisabled();
     const chooseFile = screen.getByText("Choose the auth.json file.");
-    await expect(chooseFile).toBeVisible();
+    await expect(chooseFile).not.toBeVisible();
     await browser.evaluate(() =>
       document.dispatchEvent(new Event("release-fixture-read")),
     );
     await expect(screen.getByText("Selected: fixture.json")).toBeVisible();
-    await expect(chooseFile).not.toBeVisible();
+    await expect(reading).not.toBeVisible();
+    await expect(save).toBeEnabled();
     await app.screenshot("codex-file-ready-personal");
 
     await save.tap();

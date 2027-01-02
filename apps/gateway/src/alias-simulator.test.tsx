@@ -365,6 +365,88 @@ test("the estimate preview shows quoted route costs as dollars and Raw JSON keep
   expect(raw.textContent).toContain('"Selected": 1');
 });
 
+test("the simulator names each missing field and marks its control invalid", async () => {
+  const results: Values = {
+    "identity.list": {
+      Actor: "owner",
+      Workspaces: [{ ID: "w", Name: "Workspace one" }],
+      Permissions: { w: ["view", "use"] },
+    },
+    "alias.list": [{ Name: "alpha", Routes: [] }],
+  };
+  const simulatorActions: string[] = [];
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
+    const { action } = JSON.parse(String(options?.body));
+    if (action === "simulate" || action === "estimate") {
+      simulatorActions.push(action);
+      return Response.json({
+        requestId: "request-1",
+        resultJson: JSON.stringify({ MicroUSD: 100 }),
+      });
+    }
+    return Response.json({
+      resultJson: JSON.stringify(results[action] ?? []),
+    });
+  });
+  rememberSession(window, { ID: "local" });
+  window.history.replaceState(null, "", "#!/aliases");
+  render(<Console />);
+  await screen.findByRole("list", { name: "Routes for alpha" });
+  fireEvent.click(
+    screen.getByRole("tab", { name: "Simulator & Cost estimator" }),
+  );
+
+  enter("Virtual key ID", "vk_synthetic");
+  enter("Model alias", "alpha");
+  enter("Input", "Synthetic prompt");
+
+  const fields = {
+    key: () => screen.getByLabelText("Virtual key ID") as HTMLInputElement,
+    model: () => screen.getByLabelText("Model alias") as HTMLInputElement,
+    input: () => screen.getByLabelText("Input") as HTMLTextAreaElement,
+  };
+  const trials = [
+    {
+      cleared: "key" as const,
+      message: "Enter a value for Virtual key ID.",
+    },
+    {
+      cleared: "model" as const,
+      message: "Enter a value for Model alias.",
+    },
+    {
+      cleared: "input" as const,
+      message: "Enter a value for Input.",
+    },
+  ];
+  for (const trial of trials) {
+    const cleared = fields[trial.cleared]();
+    const saved = cleared.value;
+    fireEvent.change(cleared, { target: { value: "" } });
+    const estimate = screen.getByRole("button", { name: "Estimate cost" });
+    estimate.focus();
+    fireEvent.click(estimate);
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe(trial.message);
+    expect(alert.id).not.toBe("");
+    for (const [name, field] of Object.entries(fields)) {
+      const control = field();
+      if (name === trial.cleared) {
+        expect(control.getAttribute("aria-invalid")).toBe("true");
+        expect(control.getAttribute("aria-describedby")).toBe(alert.id);
+      } else {
+        expect(control.getAttribute("aria-invalid")).toBeNull();
+        expect(control.getAttribute("aria-describedby")).toBeNull();
+      }
+    }
+    expect(simulatorActions).toEqual([]);
+
+    fireEvent.change(cleared, { target: { value: saved } });
+    expect(screen.queryByRole("alert")).toBeNull();
+  }
+});
+
 test("the estimate preview marks an unpriced quote instead of showing it as free", async () => {
   const results: Values = {
     "identity.list": {
