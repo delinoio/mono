@@ -527,7 +527,7 @@ describe("billing settings language changes", () => {
       );
     }
     await expect(
-      alert.getByText("Enter a credit amount, for example 25,000."),
+      alert.getByText("Enter a credit amount, for example 10,000,000."),
     ).toBeVisible();
     await app.screenshot("billing-validation-english");
 
@@ -568,7 +568,7 @@ describe("billing settings language changes", () => {
         form: screen.getByRole("form", "Alerta de saldo bajo"),
         label: "Umbral de alerta (créditos)",
         value: "-1",
-        message: "Introduzca un importe en créditos, por ejemplo, 25,000.",
+        message: "Introduzca un importe en créditos, por ejemplo, 10,000,000.",
       },
     ];
     for (const { form, label, value, message } of invalidFields) {

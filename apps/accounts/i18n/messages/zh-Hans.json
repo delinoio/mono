@@ -43,7 +43,7 @@
   "validation.emailRequired": "请输入电子邮箱地址。",
   "validation.emailInvalid": "请输入有效的电子邮箱地址，例如 name@example.com。",
   "validation.amountRequired": "请输入金额。",
-  "validation.amountInvalid": "请输入额度，例如 25,000。",
+  "validation.amountInvalid": "请输入额度，例如 10,000,000。",
   "validation.amountTooPrecise": "请输入整数额度。",
   "validation.amountNotWholeCents": "请输入 10 的倍数。",
   "validation.amountMin": "请输入不低于 {amount} 的金额。",

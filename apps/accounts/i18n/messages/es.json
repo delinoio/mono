@@ -43,7 +43,7 @@
   "validation.emailRequired": "Introduzca una dirección de correo electrónico.",
   "validation.emailInvalid": "Introduzca una dirección de correo electrónico como nombre@example.com.",
   "validation.amountRequired": "Introduzca un importe.",
-  "validation.amountInvalid": "Introduzca un importe en créditos, por ejemplo, 25,000.",
+  "validation.amountInvalid": "Introduzca un importe en créditos, por ejemplo, 10,000,000.",
   "validation.amountTooPrecise": "Introduzca un número entero de créditos.",
   "validation.amountNotWholeCents": "Introduzca un múltiplo de 10 créditos.",
   "validation.amountMin": "Introduzca un importe de al menos {amount}.",

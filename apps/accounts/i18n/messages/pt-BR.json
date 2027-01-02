@@ -43,7 +43,7 @@
   "validation.emailRequired": "Informe um endereço de e-mail.",
   "validation.emailInvalid": "Insira um endereço de e-mail como name@example.com.",
   "validation.amountRequired": "Insira um valor.",
-  "validation.amountInvalid": "Insira um valor em créditos, por exemplo, 25,000.",
+  "validation.amountInvalid": "Insira um valor em créditos, por exemplo, 10,000,000.",
   "validation.amountTooPrecise": "Insira um número inteiro de créditos.",
   "validation.amountNotWholeCents": "Insira um múltiplo de 10 créditos.",
   "validation.amountMin": "Insira pelo menos {amount}.",

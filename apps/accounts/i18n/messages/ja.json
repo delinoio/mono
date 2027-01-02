@@ -43,7 +43,7 @@
   "validation.emailRequired": "メールアドレスを入力してください。",
   "validation.emailInvalid": "name@example.com のようなメールアドレスを入力してください。",
   "validation.amountRequired": "金額を入力してください。",
-  "validation.amountInvalid": "クレジット数を入力してください。例：25,000。",
+  "validation.amountInvalid": "クレジット数を入力してください。例：10,000,000。",
   "validation.amountTooPrecise": "クレジット数は整数で入力してください。",
   "validation.amountNotWholeCents": "10 クレジット単位で入力してください。",
   "validation.amountMin": "{amount} 以上の金額を入力してください。",
