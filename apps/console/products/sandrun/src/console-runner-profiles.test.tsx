@@ -755,6 +755,78 @@ describe("runner profiles", () => {
     ).toBeNull();
   });
 
+  test("updates the idle TTL explanation when a dev session maximum TTL is added or removed", async () => {
+    const mock = createMockTransport();
+    const updates: UpdateRunnerProfileRequest[] = [];
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (
+          method.name === RunnerProfileService.method.updateRunnerProfile.name
+        ) {
+          updates.push(args[3] as UpdateRunnerProfileRequest);
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, { transport });
+    const item = (
+      await screen.findByText("linux-check · Dev session · Linux")
+    ).closest("li")!;
+    await click(within(item).getByRole("button", { name: "Edit linux-check" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit linux-check",
+    });
+    const form = within(dialog);
+    const idleTtl = form.getByLabelText<HTMLInputElement>("Idle TTL (minutes)");
+    const maxTtl = form.getByLabelText<HTMLInputElement>("Maximum TTL (hours)");
+    const submit = form.getByRole("button", { name: "Save changes" });
+    const withMax = "The idle TTL must not be longer than the maximum TTL.";
+    const withoutMax =
+      "Without a maximum TTL, the idle TTL cannot exceed 7 days (10080 minutes).";
+
+    await type(idleTtl, "10081");
+    await type(maxTtl, "");
+    await click(submit);
+    expect(form.getByText(withoutMax)).toBeTruthy();
+    expect(form.queryByText(withMax)).toBeNull();
+    expect(idleTtl.getAttribute("aria-invalid")).toBe("true");
+    expect(updates).toHaveLength(0);
+
+    // Adding a maximum TTL switches the explanation without another save.
+    await type(maxTtl, "1");
+    fireEvent.blur(maxTtl);
+    expect(form.getByText(withMax)).toBeTruthy();
+    expect(form.queryByText(withoutMax)).toBeNull();
+    expect(idleTtl.getAttribute("aria-invalid")).toBe("true");
+    await click(submit);
+    expect(form.getByText(withMax)).toBeTruthy();
+    expect(updates).toHaveLength(0);
+
+    // Removing the maximum TTL switches back to the 7-day explanation.
+    await type(maxTtl, "");
+    fireEvent.blur(maxTtl);
+    expect(form.getByText(withoutMax)).toBeTruthy();
+    expect(form.queryByText(withMax)).toBeNull();
+    expect(idleTtl.getAttribute("aria-invalid")).toBe("true");
+    await click(submit);
+    expect(form.getByText(withoutMax)).toBeTruthy();
+    expect(updates).toHaveLength(0);
+
+    // The idle TTL is valid at the 7-day bound without a maximum.
+    await type(idleTtl, "10080");
+    expect(form.queryByText(withoutMax)).toBeNull();
+    expect(idleTtl.getAttribute("aria-invalid")).not.toBe("true");
+    await click(submit);
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    expect(updates).toHaveLength(1);
+    expect(updates[0]!.profile?.idleTtl).toEqual(
+      durationFromMs(10080 * 60_000),
+    );
+    expect(updates[0]!.profile?.maxTtl).toBeUndefined();
+    expect(updates[0]!.updateMask?.paths).toEqual(["idle_ttl", "max_ttl"]);
+  });
+
   test.each([
     ["create", 10],
     ["create", 4],

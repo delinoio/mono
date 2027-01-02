@@ -411,6 +411,143 @@ describe("new-session form", () => {
     },
   );
 
+  test("announces when a refresh clears the selected mode and model", async () => {
+    const mock = createMockTransport({ agentStepMs: 5 });
+    let refreshed = false;
+    const { transport, calls } = recording({
+      ...mock,
+      async unary(method, ...rest) {
+        const response = await mock.unary(method, ...rest);
+        if (isMessage(response.message, ListRunnerProfilesResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListRunnerProfilesResponseSchema, {
+              profiles: [
+                create(RunnerProfileSchema, {
+                  runnerProfileId: MOCK_IDS.linuxProfile,
+                  name: "Linux 4 vCPU",
+                  guestOs: GuestOs.LINUX,
+                  vcpuCount: 4,
+                  memoryMib: 8192n,
+                  diskGib: 64n,
+                  allowed: true,
+                  selectable: true,
+                }),
+              ],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, ListVendorCredentialsResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListVendorCredentialsResponseSchema, {
+              credentials: [
+                create(VendorCredentialSchema, {
+                  vendorCredentialId: "credential-1",
+                  scope: CredentialScope.ORGANIZATION,
+                  vendor: AgentVendor.CLAUDE_CODE,
+                  kind: VendorCredentialKind.API_KEY,
+                }),
+              ],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, ListSessionSecretsResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListSessionSecretsResponseSchema, {
+              secrets: [],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, GetAgentOptionsResponseSchema)) {
+          return {
+            ...response,
+            message: create(GetAgentOptionsResponseSchema, {
+              availableModes: refreshed
+                ? [create(SessionModeSchema, { modeId: "edit", name: "Edit" })]
+                : [
+                    create(SessionModeSchema, { modeId: "edit", name: "Edit" }),
+                    create(SessionModeSchema, { modeId: "plan", name: "Plan" }),
+                  ],
+              configOptions: [
+                create(ConfigOptionSchema, {
+                  configOptionId: "model",
+                  name: "Model",
+                  category: ConfigOptionCategory.MODEL,
+                  values: refreshed
+                    ? [
+                        create(ConfigOptionValueSchema, {
+                          valueId: "small",
+                          name: "Small",
+                        }),
+                      ]
+                    : [
+                        create(ConfigOptionValueSchema, {
+                          valueId: "small",
+                          name: "Small",
+                        }),
+                        create(ConfigOptionValueSchema, {
+                          valueId: "large",
+                          name: "Large",
+                        }),
+                      ],
+                }),
+              ],
+            }),
+          } as never;
+        }
+        return response;
+      },
+    });
+    const queryClient = testQueryClient();
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport, queryClient });
+    const message = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "First message",
+    });
+    await type(message, "Keep this message");
+    await choose(await screen.findByRole("combobox", { name: "Mode" }), "Plan");
+    await choose(screen.getByRole("combobox", { name: "Model" }), "Large");
+    message.focus();
+    const liveRegion = document.querySelector<HTMLElement>(
+      '.new-session-form [role="status"][aria-live="polite"]',
+    );
+    expect(liveRegion).not.toBeNull();
+    expect(liveRegion?.textContent).toBe("");
+
+    refreshed = true;
+    await act(() => invalidateServices(queryClient, SessionService));
+
+    const announcement =
+      "The agent option refresh cleared your selected mode and model. A session started now will use the agent defaults for both choices.";
+    await waitFor(() => expect(liveRegion?.textContent).toBe(announcement));
+    expect(screen.getByRole("combobox", { name: "Mode" }).textContent).toBe(
+      "Agent default",
+    );
+    expect(screen.getByRole("combobox", { name: "Model" }).textContent).toBe(
+      "Agent default model",
+    );
+    expect(document.activeElement).toBe(message);
+    expect(message.value).toBe("Keep this message");
+
+    await click(screen.getByRole("button", { name: "Start session" }));
+    await waitFor(() =>
+      expect(calls.some((call) => call.method === "CreateSession")).toBe(true),
+    );
+    expect(
+      calls.find((call) => call.method === "CreateSession")!.input,
+    ).toEqual(
+      expect.objectContaining({
+        firstMessage: "Keep this message",
+        modeId: "",
+        configOptions: [],
+      }),
+    );
+  });
+
   test("focuses the first message and starts a session with the selected secret", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),
