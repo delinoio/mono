@@ -402,17 +402,12 @@ test("the simulator names each missing field and marks its control invalid", asy
 
   const fields = {
     key: () => screen.getByLabelText("Virtual key ID") as HTMLInputElement,
-    model: () => screen.getByLabelText("Model alias") as HTMLInputElement,
     input: () => screen.getByLabelText("Input") as HTMLTextAreaElement,
   };
   const trials = [
     {
       cleared: "key" as const,
       message: "Enter a value for Virtual key ID.",
-    },
-    {
-      cleared: "model" as const,
-      message: "Enter a value for Model alias.",
     },
     {
       cleared: "input" as const,

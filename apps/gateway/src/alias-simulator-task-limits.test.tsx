@@ -166,9 +166,9 @@ test("the row estimate form exposes and submits Task and MaxTokens", async () =>
   const submitted = await openAliases();
   fireEvent.click(screen.getByRole("button", { name: "Estimate coding" }));
   const dialog = within(screen.getByRole("dialog"));
-  expect((dialog.getByLabelText("Model alias") as HTMLInputElement).value).toBe(
-    "coding",
-  );
+  expect(
+    (dialog.getByLabelText("Model alias (optional)") as HTMLInputElement).value,
+  ).toBe("coding");
   expect(dialog.getByLabelText("Task (optional)")).toBeTruthy();
   expect(dialog.getByLabelText("Output token cap (optional)")).toBeTruthy();
 

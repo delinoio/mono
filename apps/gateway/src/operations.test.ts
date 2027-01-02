@@ -143,15 +143,47 @@ test("mock defaults and alias order remain usable", () => {
 test("cost estimates preserve the exact input text", () => {
   const text = "  first line\n  second line\n\n";
   assert.equal(
-    form("estimate", { Key: "key", Model: "model", Text: text }).Text,
+    form("estimate", { Key: "key", "Model?": "model", Text: text }).Text,
     text,
+  );
+});
+test("previews use a native model-less body for a blank model alias", () => {
+  assert.deepEqual(
+    form("simulate", { Key: " key ", "Model?": " ", Text: "Hello" }),
+    {
+      Key: "key",
+      Path: "/v1/chat/completions",
+      Body: { messages: [{ role: "user", content: "Hello" }] },
+    },
+  );
+  assert.deepEqual(
+    form("estimate", {
+      Key: "key",
+      "Model?": "",
+      Text: "  Hello\n",
+      "Task?": " quick ",
+      "MaxTokens?": "64",
+    }),
+    {
+      Key: "key",
+      Path: "/v1/chat/completions",
+      Body: {
+        messages: [{ role: "user", content: "  Hello\n" }],
+        max_tokens: 64,
+      },
+      Task: "quick",
+    },
+  );
+  assert.deepEqual(
+    form("simulate", { Key: "key", "Model?": "alpha", Text: "Hello" }),
+    { Key: "key", Model: "alpha", Text: "Hello" },
   );
 });
 test("routing previews accept a task and an output token cap", () => {
   assert.deepEqual(
     form("estimate", {
       Key: "key",
-      Model: "model",
+      "Model?": "model",
       Text: "hello",
       "Task?": " quick ",
       "MaxTokens?": "64",
@@ -167,7 +199,7 @@ test("routing previews accept a task and an output token cap", () => {
   assert.deepEqual(
     form("simulate", {
       Key: "key",
-      Model: "model",
+      "Model?": "model",
       Text: "hello",
       "Task?": " ",
       "MaxTokens?": "",
@@ -179,7 +211,7 @@ test("routing previews accept a task and an output token cap", () => {
       () =>
         form("estimate", {
           Key: "key",
-          Model: "model",
+          "Model?": "model",
           Text: "hello",
           "MaxTokens?": invalid,
         }),
