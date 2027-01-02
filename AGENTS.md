@@ -48,4 +48,4 @@
 ## Issues
 
 - Keep pending work out of repository documentation. File each task, follow-up or outstanding verification in <https://linear.app/delinoio/team/PLAN>. Keep requirements and repeatable procedures in the owning contracts.
-- Track other development work in <https://linear.app/delinoio/team/ENG>. File issues created by automated processes in <https://linear.app/delinoio/team/AI>. Use GitHub Issues for customer support only. Write issues in English and follow [the issue tracker contract](docs/repository-issue-tracker-contract.md) for titles and sections.
+- Track other development work in <https://linear.app/delinoio/team/ENG>. File issues created by automated processes in <https://linear.app/delinoio/team/AI>. GitHub Issues are disabled; direct customer support and user issue reports to <support@delino.io>. Write issues in English and follow [the issue tracker contract](docs/repository-issue-tracker-contract.md) for titles and sections.
