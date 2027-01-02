@@ -812,6 +812,25 @@ export function TranscriptView({
   // view only then, so a user who scrolled away keeps their position.
   const ownFollowing = useRef(true);
   const following = followingRef ?? ownFollowing;
+  // Compact code blocks cap their height and scroll on their own, so new
+  // streamed lines can arrive below the visible pane while the outer
+  // transcript stays at its end. Track whether each pane is at its end to
+  // keep those lines visible; a reader who scrolls back in a pane keeps its
+  // position until they return to its end.
+  const codePaneFollowing = useRef(new WeakMap<HTMLElement, boolean>());
+  const onCodePaneScroll = useCallback((event: Event) => {
+    const pane = event.target;
+    if (
+      !(pane instanceof HTMLElement) ||
+      !pane.classList.contains("code-block")
+    ) {
+      return;
+    }
+    codePaneFollowing.current.set(
+      pane,
+      pane.scrollHeight - pane.scrollTop - pane.clientHeight <= FOLLOW_SLACK_PX,
+    );
+  }, []);
   const composerHeight = useCallback(
     () => composerRef?.current?.getBoundingClientRect().height ?? 0,
     [composerRef],
@@ -848,6 +867,12 @@ export function TranscriptView({
       resize?.disconnect();
     };
   }, [composerRef, composerHeight, followEnd]);
+  useEffect(() => {
+    const section = chat.current;
+    if (!loaded || !section) return;
+    section.addEventListener("scroll", onCodePaneScroll, true);
+    return () => section.removeEventListener("scroll", onCodePaneScroll, true);
+  }, [loaded, onCodePaneScroll]);
   // Content can grow without a React update, for example when a Markdown
   // image finishes loading. Follow that growth too; followEnd keeps the
   // position of a reader who scrolled away.
@@ -861,6 +886,23 @@ export function TranscriptView({
   useLayoutEffect(() => {
     followEnd();
   }, [followEnd, loaded, noticeKey, transcript]);
+  useLayoutEffect(() => {
+    const section = chat.current;
+    if (!loaded || !section) return;
+    for (const pane of section.querySelectorAll<HTMLElement>(".code-block")) {
+      let paneFollowing = codePaneFollowing.current.get(pane);
+      if (paneFollowing === undefined) {
+        // A pane that appears with more lines than its height limit starts at
+        // its top, so it must keep that reading position rather than jump.
+        paneFollowing =
+          pane.scrollHeight - pane.scrollTop - pane.clientHeight <=
+          FOLLOW_SLACK_PX;
+        codePaneFollowing.current.set(pane, paneFollowing);
+      }
+      if (!paneFollowing) continue;
+      pane.scrollTop = Math.max(0, pane.scrollHeight - pane.clientHeight);
+    }
+  }, [loaded, transcript]);
   return (
     // Keep the notice at the same tree position across the loading, error and
     // loaded branches so a recovery action that mounts while the transcript
