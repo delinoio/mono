@@ -192,6 +192,12 @@ export interface FakeApi {
    */
   omitNextSettings: Set<string>;
   /**
+   * Makes the next `GetProfile` or `GetPreferences` call of each listed method
+   * answer without its profile or preferences record once, like an
+   * incomplete read.
+   */
+  omitNextAccountRecords: Set<"GetProfile" | "GetPreferences">;
+  /**
    * Replaces the `next_page_token` of a `ListBillingAccounts` response, so
    * that a test can serve a chain whose tokens repeat. It receives the token
    * of the request and the token that the fake would return.
@@ -839,6 +845,7 @@ export function createFakeApi({
     failNext: new Map<string, ConnectError>(),
     failContinuation: new Map<string, ConnectError>(),
     omitNextSettings: new Set<string>(),
+    omitNextAccountRecords: new Set<"GetProfile" | "GetPreferences">(),
     billingAccountsNextToken: undefined,
     listNextToken: new Map(),
     gates: new Map<string, Promise<unknown>>(),
@@ -969,6 +976,7 @@ export function createFakeApi({
     service(AccountService, {
       async getProfile(req) {
         record("GetProfile", req);
+        if (api.omitNextAccountRecords.delete("GetProfile")) return {};
         return {
           profile: {
             ...api.accountProfile,
@@ -992,6 +1000,7 @@ export function createFakeApi({
       async getPreferences(req) {
         record("GetPreferences", req);
         await api.gates.get("GetPreferences");
+        if (api.omitNextAccountRecords.delete("GetPreferences")) return {};
         return { preferences: api.accountPreferences };
       },
       async updatePreferences(req) {

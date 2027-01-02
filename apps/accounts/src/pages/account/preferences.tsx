@@ -2,7 +2,6 @@
 import {
   createConnectQueryKey,
   useMutation,
-  useQuery,
   useTransport,
 } from "@connectrpc/connect-query";
 import {
@@ -11,7 +10,7 @@ import {
   AccountService,
   type GetPreferencesResponse,
 } from "@delino/accounts-protos/v1/account_pb";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "delino-ui/button";
 import {
   SegmentedControl,
@@ -27,7 +26,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { invalidateServices } from "../../api.ts";
+import {
+  accountPreferencesQueryOptions,
+  invalidateServices,
+} from "../../api.ts";
 import { useLanguageSelection } from "../../components/language-select.tsx";
 import {
   ErrorNotice,
@@ -110,8 +112,8 @@ export function PreferencesSection() {
   const { applySavedLanguage } = useLanguageSelection();
   const { lang, locales, setLanguage, t } = i18n;
 
-  const query = useQuery(AccountService.method.getPreferences, {});
   const transport = useTransport();
+  const query = useQuery(accountPreferencesQueryOptions(transport));
   const update = useMutation(AccountService.method.updatePreferences, {
     // The response holds the confirmed preferences. Store them before the page
     // drops the draft, so a failed confirmation read cannot bring back the
@@ -266,7 +268,8 @@ export function PreferencesSection() {
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (saving) return;
+    // Never send a replacement update without the stored preferences record.
+    if (saving || saved === undefined) return;
     // A save that does not edit the account language field leaves the explicit
     // top-bar selection active instead of switching to the carried saved value.
     const languageEdited = draft.language !== undefined;
@@ -352,7 +355,7 @@ export function PreferencesSection() {
       />
       {query.isPending ? (
         <Loading label={t("account.preferences.loading")} />
-      ) : query.error && saved === undefined ? (
+      ) : saved === undefined ? (
         <ErrorNotice error={query.error} onRetry={() => query.refetch()} />
       ) : (
         <form className="stack" onSubmit={onSubmit} noValidate>
