@@ -466,3 +466,89 @@ test("Usage dialogs keep seconds and instants after the browser time zone change
     else process.env.TZ = zone;
   }
 });
+
+test.each(["Advanced", "Filter dialog", "Apply"])(
+  "%s preserves the second occurrence of a repeated local hour",
+  async (action) => {
+    const zone = process.env.TZ;
+    process.env.TZ = "UTC";
+    try {
+      const reads = openUsage([
+        { ...records[0], At: "2026-11-01T05:35:00Z" },
+        { ...records[1], At: "2026-11-01T06:35:00Z" },
+      ]);
+      await screen.findByRole("region", { name: "Usage breakdown table" });
+      setPeriod("2026-11-01T06:30", "2026-11-01T06:45");
+      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+      await waitFor(() => expect(breakdownRows()).toEqual(["plus-model"]));
+      reads.length = 0;
+
+      process.env.TZ = "America/New_York";
+      const ledger = action === "Filter dialog";
+      if (ledger) {
+        fireEvent.click(screen.getByRole("tab", { name: /^Usage records/ }));
+        await screen.findByRole("region", { name: "Usage records table" });
+      }
+      fireEvent.click(screen.getByRole("button", { name: action }));
+      if (action === "Apply") {
+        await waitFor(() => expect(reads).toHaveLength(2));
+        expect(breakdownRows()).toEqual(["plus-model"]);
+      } else {
+        const dialog = within(screen.getByRole("dialog"));
+        const from = dialog.getByLabelText<HTMLInputElement>("From (optional)");
+        expect(from.value).toBe("2026-11-01T01:30");
+        fireEvent.blur(from);
+        fireEvent.click(
+          dialog.getByRole("button", {
+            name: ledger ? "Filter usage" : "Group usage",
+          }),
+        );
+        await dialog.findByText(/^Request ID/);
+        closeDialog();
+        expect(reads).toHaveLength(1);
+      }
+      for (const { input } of reads) {
+        expect(input).toMatchObject({
+          From: "2026-11-01T06:30:00.000Z",
+          To: "2026-11-01T06:45:00.000Z",
+        });
+      }
+      expect(
+        screen.queryByText(
+          "The filter changes are not applied to these results.",
+        ),
+      ).toBeNull();
+
+      // Editing one bound must leave the other in the second occurrence.
+      reads.length = 0;
+      if (action === "Apply") {
+        fireEvent.change(screen.getByLabelText("From"), {
+          target: { value: "2026-11-01T00:30" },
+        });
+        fireEvent.click(screen.getByRole("button", { name: action }));
+        await waitFor(() => expect(reads).toHaveLength(2));
+      } else {
+        fireEvent.click(screen.getByRole("button", { name: action }));
+        const edit = within(screen.getByRole("dialog"));
+        fireEvent.change(edit.getByLabelText("From (optional)"), {
+          target: { value: ledger ? "" : "2026-11-01T00:30" },
+        });
+        fireEvent.click(
+          edit.getByRole("button", {
+            name: ledger ? "Filter usage" : "Group usage",
+          }),
+        );
+        await edit.findByText(/^Request ID/);
+      }
+      expect(reads[0]?.input).toEqual({
+        ...(ledger
+          ? {}
+          : { From: "2026-11-01T04:30:00.000Z", GroupBy: "model" }),
+        To: "2026-11-01T06:45:00.000Z",
+      });
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  },
+);
