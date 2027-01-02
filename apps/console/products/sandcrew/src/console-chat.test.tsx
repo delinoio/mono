@@ -203,6 +203,70 @@ describe("chat view", () => {
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
   });
 
+  test("resumes after the final transcript event when a chat stream closes cleanly", async () => {
+    const requested: bigint[] = [];
+    const message = (sequence: bigint) =>
+      create(TranscriptEventSchema, {
+        sequence,
+        event: {
+          case: "agentMessageChunk",
+          value: {
+            content: { block: { case: "text", value: String(sequence) } },
+          },
+        },
+      });
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        listSessionEvents() {
+          return { events: [message(1n), message(2n)] };
+        },
+        async *watchSession({ afterSequence }) {
+          requested.push(afterSequence);
+          if (requested.length > 1) return;
+          // A clean end after one second reopens the stream without a delay.
+          await new Promise((resolve) => setTimeout(resolve, 1_200));
+          yield { event: { case: "caughtUp", value: {} } } as const;
+          for (const sequence of [3n, 4n, 5n]) {
+            yield {
+              event: { case: "transcriptEvent", value: message(sequence) },
+            } as const;
+          }
+        },
+      }),
+    );
+    const base = createMockTransport();
+    const transport: Transport = {
+      unary(method, ...args) {
+        return (method.name === "ListSessionEvents" ? fixture : base).unary(
+          method,
+          ...args,
+        );
+      },
+      stream(method, ...args) {
+        return (method.name === "WatchSession" ? fixture : base).stream(
+          method,
+          ...args,
+        );
+      },
+    };
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      await act(async () => {
+        renderConsole(chatPath, { transport });
+      });
+      await act(async () => rs.advanceTimersByTimeAsync(100));
+      expect(requested).toEqual([2n]);
+      await act(async () => rs.advanceTimersByTimeAsync(1_200));
+      expect(requested).toEqual([2n, 5n]);
+      expect(
+        screen.getByRole("region", { name: "Transcript" }).textContent,
+      ).toContain("12345");
+    } finally {
+      cleanup();
+      rs.useRealTimers();
+    }
+  });
+
   test("reconnects a chat stream that stops delivering frames and resumes after the last sequence", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const requested: bigint[] = [];
