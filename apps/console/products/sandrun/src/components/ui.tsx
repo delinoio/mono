@@ -241,12 +241,53 @@ function isRefreshing(query: Pick<BoundaryQuery<unknown>, "fetchStatus">) {
   return query.fetchStatus !== "idle";
 }
 
-type QueryData<T> = Pick<BoundaryQuery<T>, "data" | "error">;
+type QueryData<T> = Pick<BoundaryQuery<T>, "data" | "error" | "dataUpdatedAt">;
+
+/** The stable object of loaded data that a continuation keeps. */
+function refreshFailureKey(data: unknown): object | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  if ("pages" in data && Array.isArray(data.pages)) {
+    const first: unknown = data.pages[0];
+    if (typeof first === "object" && first !== null) return first;
+  }
+  return data;
+}
+
+/**
+ * Loaded data that a terminal error retired from view, keyed by its stable
+ * page object and recording its data update time at the failure. A later
+ * transient failure while retrying cannot make the retired content usable
+ * again. A successful read advances the data update time, also when
+ * structural sharing keeps the same page object, and ends the retirement.
+ */
+const retiredData = new WeakMap<object, number>();
+
+function isRetiredData(query: QueryData<unknown>): boolean {
+  if (query.data === undefined) return false;
+  const key = refreshFailureKey(query.data);
+  if (key === undefined) return false;
+  const retiredAt = retiredData.get(key);
+  if (retiredAt === undefined) return false;
+  if ((query.dataUpdatedAt ?? 0) > retiredAt) {
+    retiredData.delete(key);
+    return false;
+  }
+  return true;
+}
 
 export function showsFullError(query: QueryData<unknown>): boolean {
-  return (
+  if (
+    query.data !== undefined &&
     query.error != null &&
-    (query.data === undefined || isTerminalError(query.error))
+    isTerminalError(query.error)
+  ) {
+    const key = refreshFailureKey(query.data);
+    if (key !== undefined) retiredData.set(key, query.dataUpdatedAt ?? 0);
+  }
+  return (
+    isRetiredData(query) ||
+    (query.error != null &&
+      (query.data === undefined || isTerminalError(query.error)))
   );
 }
 
@@ -299,16 +340,6 @@ interface RefreshFailure {
 }
 
 const refreshFailures = new WeakMap<object, RefreshFailure>();
-
-/** The stable object of the loaded pages that a continuation keeps. */
-function refreshFailureKey(data: unknown): object | undefined {
-  if (typeof data !== "object" || data === null) return undefined;
-  if ("pages" in data && Array.isArray(data.pages)) {
-    const first: unknown = data.pages[0];
-    if (typeof first === "object" && first !== null) return first;
-  }
-  return data;
-}
 
 /** Keeps loaded content mounted during a transient refresh failure. */
 export function QueryBoundary<T>({
