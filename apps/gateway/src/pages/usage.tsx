@@ -622,6 +622,7 @@ export function UsagePage({
                   <thead>
                     <tr>
                       <th>{t("usage.time")}</th>
+                      <th>{t("usage.requestId")}</th>
                       <th>{t("common.provider")}</th>
                       <th>{t("common.account")}</th>
                       <th>{t("common.model")}</th>
@@ -637,8 +638,12 @@ export function UsagePage({
                       return (
                         <tr key={reqId || index}>
                           <td className="tabular">
-                            {formatDateTime(row.At, { year: "numeric" })}
+                            {formatDateTime(row.At, {
+                              year: "numeric",
+                              second: "2-digit",
+                            })}
                           </td>
+                          <td className="cell-mono">{reqId || "—"}</td>
                           <td className="cell-strong">
                             {String(row.Provider ?? "—")}
                           </td>
@@ -662,6 +667,9 @@ export function UsagePage({
                                   <button
                                     type="button"
                                     className="link"
+                                    aria-label={t("usage.settleRequest", {
+                                      id: reqId,
+                                    })}
                                     onClick={() =>
                                       open({
                                         action: "usage.reconcile",
@@ -675,6 +683,11 @@ export function UsagePage({
                               <button
                                 type="button"
                                 className="link"
+                                aria-label={
+                                  reqId
+                                    ? t("usage.inspect", { id: reqId })
+                                    : undefined
+                                }
                                 onClick={() => open({ row, page: "Usage" })}
                               >
                                 {t("common.inspect")}
