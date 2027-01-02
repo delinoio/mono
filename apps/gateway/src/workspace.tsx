@@ -339,7 +339,15 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
 
   // A directory refresh should not refocus the Installations title.
   // A Usage reply can arrive while the operator is editing the next filter.
-  const hasSnapshot = Boolean(snapshot?.updated || snapshot?.dataFailed);
+  // Overview starts its independent checks once the directory establishes
+  // workspace access, before the usage totals reply.
+  const overviewReady =
+    page === "Overview" &&
+    Boolean(snapshot?.directory) &&
+    Boolean(snapshot?.session.Workspace);
+  const hasSnapshot = Boolean(
+    snapshot?.updated || snapshot?.dataFailed || overviewReady,
+  );
   const focusOnLoad =
     page === "Usage" || page === "Installations"
       ? Boolean(snapshot?.updated)

@@ -209,6 +209,47 @@ test("a provider key that failed its last attempt is not an active credential", 
   expect(screen.getByText("2 / 6 ready")).toBeTruthy();
 });
 
+test("initial setup checks start while usage totals are pending", async () => {
+  const { release, requests } = openOverview(
+    new Set(),
+    {
+      ...configured,
+      "usage.get": { Requests: 42 },
+      "policy.get": { Inherited: [{ Limits: { RPM: 60 } }] },
+    },
+    ["usage.get"],
+  );
+  // The five setup checks settle without waiting for the usage reply.
+  expect(await screen.findByText("2 configured · 2 mock")).toBeTruthy();
+  expect(screen.getByText("1 active credential")).toBeTruthy();
+  expect(screen.getByText("1 model route")).toBeTruthy();
+  expect(screen.getByText("Effective policy active")).toBeTruthy();
+  expect(screen.getByText("1 active key")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Requests Loading status…" }),
+  ).toBeTruthy();
+  expect(screen.queryByText("Inspect live traffic")).toBeNull();
+  expect(screen.queryByText(/\/ 6 ready/)).toBeNull();
+  expect(requests.map(({ action }) => action).sort()).toEqual([
+    "alias.list",
+    "credential.list",
+    "identity.list",
+    "key.list",
+    "policy.get",
+    "provider.list",
+    "status.get",
+    "usage.get",
+  ]);
+
+  release("usage.get");
+  expect(await screen.findByText("42")).toBeTruthy();
+  expect(await screen.findByText("6 / 6 ready")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Requests Metered requests: 42" }),
+  ).toBeTruthy();
+  expect(screen.queryByText("Loading status…")).toBeNull();
+});
+
 test("one refresh checks readiness once and shows pending checks after usage updates", async () => {
   const { hold, release, requests, results } = openOverview(new Set(), {
     ...configured,
@@ -227,6 +268,9 @@ test("one refresh checks readiness once and shows pending checks after usage upd
   await waitFor(() =>
     expect(screen.getAllByText("Loading status…")).toHaveLength(5),
   );
+  expect(
+    screen.getByRole("button", { name: "Requests Loading status…" }),
+  ).toBeTruthy();
   release("usage.get");
   expect(await screen.findByText("42")).toBeTruthy();
   expect(screen.getAllByText("Loading status…")).toHaveLength(4);
