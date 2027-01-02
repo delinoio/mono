@@ -2,14 +2,17 @@
 import {
   createConnectQueryKey,
   useMutation,
-  useQuery,
   useTransport,
 } from "@connectrpc/connect-query";
 import {
   AccountService,
   type GetProfileResponse,
 } from "@delino/accounts-protos/v1/account_pb";
-import { useMutationState, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Avatar, AvatarSize } from "delino-ui/avatar";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
@@ -23,7 +26,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { invalidateServices } from "../../api.ts";
+import { accountProfileQueryOptions, invalidateServices } from "../../api.ts";
 import { useAuth } from "../../auth.tsx";
 import {
   Detail,
@@ -92,8 +95,8 @@ export function ProfileSection() {
   const currentI18n = useCurrentI18n(i18n);
   const { lang, t } = i18n;
 
-  const query = useQuery(AccountService.method.getProfile, {});
   const transport = useTransport();
+  const query = useQuery(accountProfileQueryOptions(transport));
   const update = useMutation(AccountService.method.updateProfile, {
     mutationKey: updateProfileMutationKey,
     // The response holds the confirmed profile. Store it before the page drops
@@ -239,6 +242,8 @@ export function ProfileSection() {
     // A submit can arrive before React renders the disabled button or the new preview.
     if (savePending || readingPhoto || pendingPhotoRead.current !== undefined)
       return;
+    // Never send a replacement update without the stored profile record.
+    if (profile === undefined) return;
     setSubmitError(undefined);
     const checkedName = checkAccountName(displayName, i18n);
     const trimmedUsername = trimGoSpace(username);
@@ -289,7 +294,7 @@ export function ProfileSection() {
       />
       {query.isPending ? (
         <Loading label={t("account.profile.loading")} />
-      ) : query.error && profile === undefined ? (
+      ) : profile === undefined ? (
         <ErrorNotice error={query.error} onRetry={() => query.refetch()} />
       ) : (
         <div className="stack">

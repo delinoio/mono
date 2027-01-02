@@ -9,8 +9,10 @@ import {
 import {
   type ConnectQueryKey,
   createConnectQueryKey,
+  createQueryOptions,
 } from "@connectrpc/connect-query";
 import { createConnectTransport } from "@connectrpc/connect-web";
+import { AccountService } from "@delino/accounts-protos/v1/account_pb";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
   QueryClient,
@@ -83,6 +85,55 @@ export function createQueryClient(): QueryClient {
       mutations: { retry: false },
     },
   });
+}
+
+/**
+ * Query options for the caller's profile. The profile record inside the
+ * response is required: a successful response without it is an incomplete
+ * read, so it fails like a read error and the page offers a retry instead of
+ * a form that would save blank defaults over the stored profile.
+ */
+export function accountProfileQueryOptions(transport: Transport) {
+  const options = createQueryOptions(
+    AccountService.method.getProfile,
+    {},
+    { transport },
+  );
+  const queryFn: typeof options.queryFn = async (context) => {
+    const response = await options.queryFn(context);
+    if (response.profile === undefined) {
+      throw new ConnectError(
+        "GetProfile response is missing the profile",
+        Code.Internal,
+      );
+    }
+    return response;
+  };
+  return { ...options, queryFn };
+}
+
+/**
+ * Query options for the caller's preferences, with the same incomplete-read
+ * check as `accountProfileQueryOptions`: a response without the preferences
+ * record is a retryable failure and never opens the form with defaults.
+ */
+export function accountPreferencesQueryOptions(transport: Transport) {
+  const options = createQueryOptions(
+    AccountService.method.getPreferences,
+    {},
+    { transport },
+  );
+  const queryFn: typeof options.queryFn = async (context) => {
+    const response = await options.queryFn(context);
+    if (response.preferences === undefined) {
+      throw new ConnectError(
+        "GetPreferences response is missing the preferences",
+        Code.Internal,
+      );
+    }
+    return response;
+  };
+  return { ...options, queryFn };
 }
 
 /** Invalidates every cached query of the given services. */
