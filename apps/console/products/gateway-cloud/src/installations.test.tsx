@@ -623,6 +623,33 @@ test("a failed policy read on reopening does not expose the cached editor", asyn
   expect(screen.queryByRole("button", { name: "Publish policy" })).toBeNull();
 });
 
+test("a revoked installation reported by the policy read does not offer publication", async () => {
+  const published: unknown[] = [];
+  open({
+    listInstallations: () => ({
+      installations: [installation({ version: 2n })],
+    }),
+    getInstallation: () => ({
+      installation: installation({ version: 2n, revoked: true }),
+      configurationJson: '{"w":{}}',
+    }),
+    publishPolicy: (request) => {
+      published.push(request);
+      throw new ConnectError("revoked", Code.FailedPrecondition);
+    },
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Publish policy edge-seoul" }),
+  );
+  const dialog = within(await screen.findByRole("dialog"));
+  const alert = await dialog.findByRole("alert");
+  expect(alert.textContent).toContain("revoked");
+  expect(dialog.queryByRole("textbox")).toBeNull();
+  expect(dialog.queryByLabelText(/Replace the policy/)).toBeNull();
+  expect(dialog.queryByRole("button", { name: "Publish policy" })).toBeNull();
+  expect(published).toEqual([]);
+});
+
 test.each([
   ["formats a policy when the formatted text is exactly 2 MiB", 0, true],
   ["keeps the compact policy when formatting adds a byte too many", 1, false],

@@ -814,7 +814,11 @@ function PublishPolicy({
     { staleTime: Infinity, refetchOnMount: "always" },
   );
   const loading = fetchStatus !== "idle" || !isFetchedAfterMount;
-  const ready = !loading && !error && Boolean(data?.installation);
+  const ready =
+    !loading &&
+    !error &&
+    Boolean(data?.installation) &&
+    !data?.installation?.revoked;
   useLayoutEffect(() => {
     if (ready) onEditorReady(editor.current);
   }, [ready, onEditorReady]);
@@ -837,9 +841,15 @@ function PublishPolicy({
       </p>
     );
   const {
-    installation: { version },
+    installation: { version, revoked },
     configurationJson,
   } = data;
+  if (revoked)
+    return (
+      <p className="notice" role="alert">
+        {t("cloud.installationRevoked")}
+      </p>
+    );
   const formatted = formatPolicy(configurationJson);
   return (
     <DialogForm
