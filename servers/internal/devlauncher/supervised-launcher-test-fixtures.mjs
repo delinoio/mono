@@ -19,6 +19,7 @@ import {
   inspectPids,
   observeExit,
   recordedPids,
+  stripAnsi,
 } from "./common-test-fixtures.mjs";
 
 // Allow the POSIX supervisor's five-second grace period plus time for stdio.
@@ -157,8 +158,12 @@ export function supervisedLauncherFixtures({
       shell: false,
     });
     let output = "";
+    let stderr = "";
     child.stdout.on("data", (d) => (output += d));
-    child.stderr.on("data", (d) => (output += d));
+    child.stderr.on("data", (d) => {
+      stderr += d;
+      output += d;
+    });
     const closed = once(child, "close").then(([code, signal]) => ({
       code,
       signal,
@@ -192,7 +197,7 @@ export function supervisedLauncherFixtures({
         if (buildTmp) rmSync(buildTmp, { recursive: true, force: true });
       }
     });
-    return { child, closed, output: () => output };
+    return { child, closed, output: () => output, stderr: () => stderr };
   }
 
   function descendantPidsFile(t) {
@@ -302,7 +307,7 @@ if (process.argv[2] === "--coordinate") {
   function assertUnconfirmedStop({ output, tmp }, phase) {
     const records = unconfirmedGroupRecords(output);
     assert.equal(records.length, 1, output);
-    const record = JSON.parse(records[0]);
+    const record = JSON.parse(stripAnsi(records[0]));
     assert.equal(record.phase, phase);
     assert.ok(record.processGroupId > 1, output);
     assert.deepEqual(readdirSync(tmp), [record.buildDir.split("/").pop()]);

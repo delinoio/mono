@@ -27,6 +27,10 @@ export function fakeGo(t, tmpPrefix, script) {
 export const envRecord = (output) =>
   JSON.parse(output.split("\n").find((line) => line.includes('"event":"env"')));
 
+// Removes the SGR sequences that the launchers wrap around JSON diagnostics,
+// so tests that parse a record are independent of NO_COLOR and the terminal.
+export const stripAnsi = (text) => text.replace(/\x1b\[[0-9;]*m/g, "");
+
 export const descendantPid = (file) =>
   Number(readFileSync(file, "utf8").trim());
 

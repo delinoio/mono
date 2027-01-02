@@ -10,6 +10,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { Socket } from "node:net";
 import { constants } from "node:os";
+import { writeDiagnostic } from "./diagnostics.mjs";
 import { StopGraceMs } from "./group.mjs";
 
 export const ForwardedSignal = Object.freeze({
@@ -32,12 +33,10 @@ export const BuildMessage = Object.freeze({
 // Returns the function that records a failure of the launcher `eventPrefix`.
 export function failureLogger(eventPrefix) {
   return (error) => {
-    console.error(
-      JSON.stringify({
-        event: `${eventPrefix}_dev_failed`,
-        error: String(error),
-      }),
-    );
+    writeDiagnostic({
+      event: `${eventPrefix}_dev_failed`,
+      error: String(error),
+    });
   };
 }
 
@@ -175,9 +174,7 @@ export function supervise(phase, command, args, { packageDir, eventPrefix }) {
   };
   const onLauncherGone = () => {
     if (stoppingGroup) return;
-    console.error(
-      JSON.stringify({ event: `${eventPrefix}_dev_launcher_gone` }),
-    );
+    writeDiagnostic({ event: `${eventPrefix}_dev_launcher_gone` });
     requestGroupStop("SIGTERM");
   };
   if (isBuild) {

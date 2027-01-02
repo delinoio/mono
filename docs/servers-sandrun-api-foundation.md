@@ -772,7 +772,7 @@ Each entry requires a host and permits an optional port. Startup fails if an ent
 - A non-empty `PYROSCOPE_SERVER_ADDRESS` also pushes continuous profiles to Grafana Pyroscope, as in [`accounts-api`](servers-accounts-api-foundation.md#continuous-profiling); their `service_name` label is `sandrun-api` unless `OTEL_SERVICE_NAME` or `OTEL_RESOURCE_ATTRIBUTES` sets another name. `server_started` records whether continuous profiling is on (`continuous_profiling`).
 - A non-empty `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` also exports one server span for each HTTP request, as in [`accounts-api` traces](servers-accounts-api-foundation.md#traces), with the default `service.name` `sandrun-api`. A webhook request is traced like any other, and its oversized body still closes the connection.
 - See [shared telemetry failure records](repository-defaults.md#repository-wide-rules) for diagnostics from OTLP export, GlitchTip error reports, Pyroscope profile uploads and shutdown.
-- CLI-style output of the development launcher uses ANSI color by default, with the `NO_COLOR` opt-out.
+- CLI-style output of the development launcher, including its coordinator, phase supervisors and Windows phases, uses ANSI color by default, with the `NO_COLOR` opt-out; a non-empty `NO_COLOR` turns color off and an empty `NO_COLOR` counts as unset. ANSI styling wraps each JSON diagnostic record without changing its event identifier or fields, and forwarded output of `go` or the server keeps its own formatting.
 
 ## Build and Test
 
