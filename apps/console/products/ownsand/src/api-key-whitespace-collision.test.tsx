@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// API keys whose names differ only by interior whitespace render the same
-// text, so their rows, Revoke buttons and confirmations need the key ID.
+// API keys whose names render canonically the same text (after whitespace
+// collapse and Unicode NFC normalization), so their rows, Revoke buttons and
+// confirmations need the key ID.
 import { afterEach, describe, expect, test } from "@rstest/core";
 import {
   act,
@@ -39,7 +40,7 @@ function renderKeys(options: {
   renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`, { transport });
 }
 
-describe("API key names that differ only by whitespace", () => {
+describe("API key names that render the same", () => {
   test(
     "identify both keys by ID in the rows, the button names and the confirmation",
     async () => {
@@ -61,6 +62,38 @@ describe("API key names that differ only by whitespace", () => {
       const dialog = await screen.findByRole("alertdialog", {}, WAIT);
       expect(within(dialog).getByText(SECOND_KEY_ID)).toBeTruthy();
       expect(within(dialog).queryByText(FIRST_KEY_ID)).toBeNull();
+    },
+    2 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "identify canonically equivalent names by ID in the rows, buttons and first confirmation",
+    async () => {
+      const composed = "Caf\u00e9";
+      const decomposed = "Cafe\u0301";
+      renderKeys({ firstName: composed, secondName: decomposed });
+      const first = await screen.findByRole(
+        "button",
+        { name: new RegExp(`${composed}.*${FIRST_KEY_ID}`) },
+        WAIT,
+      );
+      const second = screen.getByRole("button", {
+        name: new RegExp(`${decomposed}.*${SECOND_KEY_ID}`),
+      });
+      const list = screen.getByRole("list", { name: "API keys" });
+      const rows = within(list).getAllByRole("listitem");
+      expect(rows).toHaveLength(2);
+      expect(rows[0]?.textContent).toContain(composed);
+      expect(rows[1]?.textContent).toContain(decomposed);
+      expect(first.closest("li")?.textContent).toContain(FIRST_KEY_ID);
+      expect(second.closest("li")?.textContent).toContain(SECOND_KEY_ID);
+
+      await act(async () => {
+        fireEvent.click(first);
+      });
+      const dialog = await screen.findByRole("alertdialog", {}, WAIT);
+      expect(within(dialog).getByText(FIRST_KEY_ID)).toBeTruthy();
+      expect(within(dialog).queryByText(SECOND_KEY_ID)).toBeNull();
     },
     2 * WAIT.timeout + TEST_SETUP_MS,
   );

@@ -246,10 +246,11 @@ function KeyList({
     for (const key of apiKeys) {
       if (key.state !== ApiKeyState.ACTIVE) continue;
       // Compare the rendered name: the row text and the accessible names
-      // collapse runs of whitespace, so names that differ only in interior
-      // spacing look identical.
+      // collapse runs of whitespace and show canonically equivalent Unicode
+      // spellings the same way, so names that differ only in interior spacing
+      // or Unicode composition look identical.
       const nameAndPrefix = JSON.stringify([
-        key.name.replace(/\s+/g, " ").trim(),
+        key.name.normalize("NFC").replace(/\s+/g, " ").trim(),
         key.keyPrefix,
       ]);
       const firstId = firstIdByNameAndPrefix.get(nameAndPrefix);
