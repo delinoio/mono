@@ -187,10 +187,13 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
     userId,
   );
   const hasCredential = personal !== undefined || organization !== undefined;
-  const modelOptions = (options.data?.configOptions ?? []).filter(
+  // React Query keeps the last successful response during a failed refresh.
+  // A failed read confirms no choices, so the form uses the agent defaults.
+  const confirmedOptions = options.isError ? undefined : options.data;
+  const modelOptions = (confirmedOptions?.configOptions ?? []).filter(
     (o) => o.category === ConfigOptionCategory.MODEL,
   );
-  const modes = options.data?.availableModes ?? [];
+  const modes = confirmedOptions?.availableModes ?? [];
   const modeLabels = agentChoiceLabels(
     modes.map((m) => ({
       id: m.modeId,
@@ -281,9 +284,10 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
   const invalidChoice =
     modeError !== undefined ||
     modelFields.some((field) => field.error !== undefined);
-  // React Query keeps the last successful response during a failed refresh.
-  // Clear removed choices so they stay cleared if the agent offers them again.
-  if (options.data !== undefined) {
+  // Clear choices that the agent no longer advertises, and the unconfirmed
+  // choices of a failed read, so they stay cleared if the agent offers them
+  // again.
+  if (options.data !== undefined || options.isError) {
     if (selectedModeId !== modeId) {
       setDraft((d) => ({ ...d, modeId: selectedModeId }));
     }
