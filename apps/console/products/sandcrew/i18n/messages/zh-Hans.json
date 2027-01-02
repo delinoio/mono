@@ -149,6 +149,7 @@
   "credentials.kind": "类型",
   "credentials.authJsonFile": "auth.json 文件",
   "credentials.selectedFile": "已选择：{name}",
+  "credentials.readingFile": "正在读取 {name}…",
   "credentials.value": "值",
   "credentials.showValue": "显示值",
   "session.endedWithReason": "已结束：{reason}",

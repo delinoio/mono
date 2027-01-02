@@ -149,6 +149,7 @@
   "credentials.kind": "유형",
   "credentials.authJsonFile": "auth.json 파일",
   "credentials.selectedFile": "선택한 파일: {name}",
+  "credentials.readingFile": "{name} 파일을 읽는 중…",
   "credentials.value": "값",
   "credentials.showValue": "값 표시",
   "session.endedWithReason": "종료: {reason}",
