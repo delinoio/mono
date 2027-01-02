@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
+  type ConnectQueryKey,
+  createConnectQueryKey,
+} from "@connectrpc/connect-query";
+import {
   type BillingAccountRole,
   BillingAccountService,
+  type GetBillingAccountResponse,
 } from "@delino/accounts-protos/v1/billing_account_pb";
-import type { QueryKey } from "@tanstack/react-query";
+import { type QueryKey, useQueryClient } from "@tanstack/react-query";
 import {
   AppShell,
   AppSidebar,
@@ -155,6 +160,7 @@ function BillingAccountSwitcher({
   section: BillingSection;
 }) {
   const auth = useAuth();
+  const queryClient = useQueryClient();
   const { navigate } = useRouter();
   const i18n = useI18n();
   const { t } = i18n;
@@ -202,10 +208,61 @@ function BillingAccountSwitcher({
   );
   const items = accounts.items;
   const sharedNameIds = sharedNameAccountIds(items);
-  const name =
-    currentName ??
-    items.find((item) => sameBillingAccountId(item.billingAccountId, currentId))
-      ?.name;
+  const currentItem = items.find((item) =>
+    sameBillingAccountId(item.billingAccountId, currentId),
+  );
+  const currentItemUpdatedAt =
+    currentItem === undefined
+      ? 0
+      : (accounts.itemUpdatedAt.get(currentItem.billingAccountId) ?? 0);
+  useLayoutEffect(() => {
+    if (
+      currentItem === undefined ||
+      currentName === undefined ||
+      currentItem.name === currentName
+    )
+      return;
+    const detailQueries = queryClient.getQueryCache().findAll({
+      queryKey: createConnectQueryKey({
+        schema: BillingAccountService.method.getBillingAccount,
+        cardinality: undefined,
+      }),
+      exact: false,
+      predicate: ({ queryKey }) => {
+        const { input } = (queryKey as ConnectQueryKey)[1];
+        const cachedId =
+          input === "skipped" ? undefined : input?.billingAccountId;
+        return (
+          typeof cachedId === "string" &&
+          sameBillingAccountId(cachedId, currentId)
+        );
+      },
+    });
+    for (const detailQuery of detailQueries) {
+      // A cached switcher page can be older than an account read. Only a
+      // page read newer than that account read updates the name shown by the
+      // trigger and the page header.
+      if (currentItemUpdatedAt <= detailQuery.state.dataUpdatedAt) continue;
+      const data = detailQuery.state.data as
+        GetBillingAccountResponse | { gone: unknown } | undefined;
+      if (data === undefined || "gone" in data) continue;
+      const billingAccount = data.billingAccount;
+      if (
+        billingAccount === undefined ||
+        billingAccount.name === currentItem.name
+      )
+        continue;
+      // Keep the account query's status and error so a failed background
+      // refresh keeps its retry notice; this update changes only the name.
+      detailQuery.setState({
+        data: {
+          ...data,
+          billingAccount: { ...billingAccount, name: currentItem.name },
+        },
+      });
+    }
+  }, [currentId, currentItem, currentItemUpdatedAt, currentName, queryClient]);
+  const name = currentName ?? currentItem?.name;
   if (name === undefined) {
     return null;
   }

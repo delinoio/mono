@@ -231,7 +231,7 @@ export function OverviewPage() {
   );
   const [streamError, setStreamError] = useState<unknown>();
   const [attempt, setAttempt] = useState(0);
-  const now = useQueueWaitClock();
+  const now = useQueueWaitClock(view.hasSnapshot);
   const mobileCards = useMobileTableLayout();
   useEffect(() => {
     const abort = new AbortController();

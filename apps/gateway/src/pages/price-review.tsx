@@ -244,6 +244,8 @@ export function PriceReviewCard({
   const canDecide = canOperate("model.resolve", permissions);
   const loadingReviews =
     lastLoad?.revision !== revision || lastLoad.data !== data;
+  const checkingReviews =
+    supports("model.review") && loadingReviews && !deciding;
   const decisionAlert = useRef<HTMLParagraphElement>(null);
   // A decision error can be far below the page's viewport. Bring its notice
   // into view once per error, including after a replacement reload puts the
@@ -333,6 +335,11 @@ export function PriceReviewCard({
 
   const feedback = (
     <>
+      {checkingReviews && (
+        <p className="notice notice-info" role="status">
+          {t("priceReview.checkingForPriceChanges")}
+        </p>
+      )}
       {loadProblem && (
         <p className="notice" role="alert">
           {t("priceReview.loadFailed", { reason: friendly(loadProblem.error) })}
