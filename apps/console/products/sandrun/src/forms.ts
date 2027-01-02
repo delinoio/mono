@@ -495,20 +495,31 @@ export function clearedTtlComparisonError(
 }
 
 /**
- * Clears the changed duration field's ordinary error while keeping an existing
- * idle-TTL comparison error until the new values satisfy the comparison.
+ * Recomputes the idle-versus-maximum TTL comparison error when an idle or
+ * maximum TTL field changes. The error shows while both TTLs are valid and the
+ * idle TTL exceeds the effective bound: the configured maximum TTL, or the
+ * 7-day limit when a dev session profile has no maximum TTL. It clears once
+ * both TTLs are valid and the idle TTL is within the bound, including when a
+ * typed idle TTL passes through a valid value such as `8` on the way to `80`.
+ * While either TTL is still invalid, the comparison error stays as it is,
+ * including for a half-typed maximum such as `0` on the way to `0.75`. The
+ * edited field's ordinary error clears, and every other error stays as it is.
  */
 export function updatedTtlErrors(
   errors: ProfileErrors,
   field: "idleTtlMinutes" | "maxTtlHours" | "maxQueueWaitMinutes",
   values: ProfileFormValues,
 ): ProfileErrors {
-  const shown = errors.idleTtlMinutes?.[0];
-  const isComparisonError =
-    shown === IDLE_TTL_TOO_LONG || shown === IDLE_TTL_TOO_LONG_WITHOUT_MAX_TTL;
   const next = { ...errors, [field]: undefined };
-  if (field === "idleTtlMinutes" && isComparisonError) {
-    next.idleTtlMinutes = errors.idleTtlMinutes;
+  if (field !== "maxQueueWaitMinutes") {
+    const current = profileErrors(values).idleTtlMinutes;
+    const key = current?.[0];
+    if (
+      key === IDLE_TTL_TOO_LONG ||
+      key === IDLE_TTL_TOO_LONG_WITHOUT_MAX_TTL
+    ) {
+      return { ...next, idleTtlMinutes: current };
+    }
   }
   return clearedTtlComparisonError(next, values);
 }

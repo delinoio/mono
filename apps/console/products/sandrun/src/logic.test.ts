@@ -997,6 +997,46 @@ describe("runner profile form", () => {
     ).toBeUndefined();
   });
 
+  test("restores the idle TTL comparison error after a typed idle TTL passes through a valid value", () => {
+    const form = {
+      ...emptyProfileForm(),
+      name: "linux-build",
+      idleTtlMinutes: 90,
+      maxTtlHours: 1,
+    };
+    const errors = profileErrorDescriptors(form);
+    expect(errors.idleTtlMinutes?.[0]).toBe("profiles.form.idleTtlTooLong");
+
+    // Replacing 90 with 80 types 8 first, which fits the maximum.
+    const intermediate = updatedTtlErrors(errors, "idleTtlMinutes", {
+      ...form,
+      idleTtlMinutes: 8,
+    });
+    expect(intermediate.idleTtlMinutes).toBeUndefined();
+    const invalidAgain = updatedTtlErrors(intermediate, "idleTtlMinutes", {
+      ...form,
+      idleTtlMinutes: 80,
+    });
+    expect(invalidAgain.idleTtlMinutes).toEqual([
+      "profiles.form.idleTtlTooLong",
+    ]);
+
+    // Changing the maximum TTL updates the comparison without another save.
+    const corrected = updatedTtlErrors(invalidAgain, "maxTtlHours", {
+      ...form,
+      idleTtlMinutes: 80,
+      maxTtlHours: 2,
+    });
+    expect(corrected.idleTtlMinutes).toBeUndefined();
+    expect(
+      updatedTtlErrors(corrected, "maxTtlHours", {
+        ...form,
+        idleTtlMinutes: 80,
+        maxTtlHours: 1,
+      }).idleTtlMinutes,
+    ).toEqual(["profiles.form.idleTtlTooLong"]);
+  });
+
   test("leaves other idle TTL errors when a TTL field changes", () => {
     const form = { ...emptyProfileForm(), name: "linux-build", maxTtlHours: 1 };
     for (const error of [
