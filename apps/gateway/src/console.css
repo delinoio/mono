@@ -1026,6 +1026,25 @@ header.topbar {
   font-weight: 600;
 }
 
+/* A native select clips an overflowing selected label at its inline end, which
+   hides the team appended to a duplicated workspace name. The RTL option
+   direction moves that overflow to the start so the team stays visible, while
+   the LTR select keeps its arrow at the end and short labels left aligned.
+   Scope: the workspace picker only. Remove when the picker can shorten the
+   workspace name before appending the team without relying on the native
+   selected-text direction. */
+.workspace-picker select {
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.workspace-picker option {
+  direction: rtl;
+  text-align: left;
+}
+
 .language-select {
   position: relative;
 }
