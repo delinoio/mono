@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync } from "node:fs";
 import { Code, ConnectError } from "@connectrpc/connect";
+import { createConnectQueryKey } from "@connectrpc/connect-query";
+import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
   afterEach,
   beforeEach,
@@ -697,7 +699,7 @@ describe("billing account switcher", () => {
     current.name = "Alpha";
     other.name = "Other";
 
-    renderApp(ACCOUNT_PATH, { api });
+    const { queryClient } = renderApp(ACCOUNT_PATH, { api });
     await screen.findByRole("heading", { name: "Alpha", level: 1 });
     const trigger = () =>
       screen.getByRole("button", { name: /, Switch billing account$/ });
@@ -707,6 +709,15 @@ describe("billing account switcher", () => {
     ).toBeTruthy();
     await click(trigger());
 
+    const list = queryClient.getQueryCache().find({
+      queryKey: createConnectQueryKey({
+        schema: BillingAccountService.method.listBillingAccounts,
+        cardinality: undefined,
+      }),
+      exact: false,
+    });
+    const cachedData = list?.state.data;
+    expect(cachedData).toBeDefined();
     current.name = "Beta";
     rs.setSystemTime(Date.now() + 1_000);
     await act(async () => {
@@ -725,6 +736,7 @@ describe("billing account switcher", () => {
       await screen.findByText("Alpha", { selector: '[role="menuitem"]' }),
     ).toBeTruthy();
     await waitFor(() => expect(trigger().textContent).toContain("Alpha"));
+    expect(list?.state.data).toBe(cachedData);
     expect(
       screen.getByRole("heading", { name: "Alpha", level: 1 }),
     ).toBeTruthy();

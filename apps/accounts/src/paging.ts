@@ -212,6 +212,10 @@ function canRefetchListOnLifecycle(
 // cannot outlive that entry or appear in a different list.
 const recoveryPages = new WeakMap<ListQuery, InfiniteData<unknown>>();
 
+// Keep read times for as long as the cache or a recovery snapshot holds the
+// page. Adding a timestamp to the response would break structural sharing.
+const pageReadTimes = new WeakMap<object, number>();
+
 function keepRecoveryPages<Page>(
   cache: QueryCache,
   query: ListQuery,
@@ -303,12 +307,28 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   );
   const query = useInfiniteQuery({
     ...listOptions,
-    // Keep the read time with the cached page across remounts. A continuation
-    // leaves earlier pages untouched. A refresh timestamps even identical rows.
-    queryFn: async (context) => ({
-      ...(await listOptions.queryFn(context)),
-      pageReadAt: Date.now(),
-    }),
+    queryFn: async (context) => {
+      const page = await listOptions.queryFn(context);
+      pageReadTimes.set(page, Date.now());
+      return page;
+    },
+    structuralSharing: (previous, incoming) => {
+      const shared = listOptions.structuralSharing(
+        previous,
+        incoming,
+      ) as InfiniteData<MessageShape<O>>;
+      // Connect can reuse an identical page or share only some of its rows.
+      // Transfer the response time to the page actually kept by the cache.
+      // A continuation carries earlier pages through with their original times.
+      const { pages } = incoming as InfiniteData<MessageShape<O>>;
+      shared.pages.forEach((page, index) => {
+        const response = pages[index]!;
+        if (page === response) return;
+        const time = pageReadTimes.get(response);
+        if (time !== undefined) pageReadTimes.set(page, time);
+      });
+      return shared;
+    },
     enabled: options?.enabled === undefined ? enabled : enabledWhenReady,
     ...(options?.staleTime !== undefined
       ? { staleTime: options.staleTime }
@@ -380,12 +400,13 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   const items: Item[] = [];
   const itemTimes = new Map<string, number>();
   for (const page of shown?.pages ?? []) {
+    const pageTime = pageReadTimes.get(page) ?? 0;
     for (const item of read(page).items) {
       const id = itemKey(item);
       if (!seen.has(id)) {
         seen.add(id);
         items.push(item);
-        itemTimes.set(id, page.pageReadAt);
+        itemTimes.set(id, pageTime);
       }
     }
   }
