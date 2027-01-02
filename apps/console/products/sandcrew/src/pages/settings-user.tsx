@@ -331,7 +331,6 @@ export function UserSettingsPage({
       url.searchParams.set("tab", next);
     }
     navigate(url.pathname + url.search + url.hash, {
-      replace: true,
       scroll: false,
     });
   };
