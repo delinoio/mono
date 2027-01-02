@@ -12,6 +12,7 @@
   "saveCopyConfirm": "Beim vorherigen Speichern wurde dieser Workflow möglicherweise bereits angelegt. Erneutes Speichern kann eine zweite Kopie erzeugen.",
   "saveAnyway": "Trotzdem speichern",
   "saveConflict": "Dieser Workflow wurde an anderer Stelle geändert. Kopieren Sie die Änderungen, die Sie behalten möchten. Wenn Sie zu einer anderen Ansicht wechseln, wird dieser Entwurf verworfen und der aktuelle Workflow geladen.",
+  "workflowConflictNotRefreshed": "Dieser Workflow wurde an anderer Stelle geändert, aber die aktuelle Version konnte nicht geladen werden. Versuchen Sie erneut, die aktuelle Version zu laden, bevor Sie speichern.",
   "mode": "Erstellungsmodus",
   "goal": "Ziel",
   "constraints": "Einschränkungen",
