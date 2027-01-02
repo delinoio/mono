@@ -273,6 +273,28 @@ describe("Markdown", () => {
     expect(references[1]?.getAttribute("href")).toBe(target);
   });
 
+  test("keeps scoped footnote IDs when a message remounts", () => {
+    const text = "Note[^one].\n\n[^one]: Note text.";
+    const first = render(<Markdown text={text} scope="e1" />);
+    const ids = [...first.container.querySelectorAll("[id]")].map(
+      ({ id }) => id,
+    );
+    expect(ids.length).toBeGreaterThan(0);
+    first.unmount();
+
+    const second = render(<Markdown text={text} scope="e1" />);
+    expect(
+      [...second.container.querySelectorAll("[id]")].map(({ id }) => id),
+    ).toEqual(ids);
+    second.unmount();
+
+    const other = render(<Markdown text={text} scope="e2" />);
+    const otherIds = [...other.container.querySelectorAll("[id]")].map(
+      ({ id }) => id,
+    );
+    expect(otherIds.some((id) => ids.includes(id))).toBe(false);
+  });
+
   test("does not render raw HTML", () => {
     const { container } = render(
       <Markdown
