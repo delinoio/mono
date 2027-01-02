@@ -529,6 +529,8 @@
   "settings.organizationId": "组织 ID",
   "settings.yourRole": "您的角色",
   "agentPolicy.versionRequired": "请输入要锁定的代理程序版本，例如 {example}。",
+  "agentPolicy.versionTooLong": "代理程序版本不得超过 64 字节。",
+  "agentPolicy.versionWhitespace": "代理程序版本不能包含空格、制表符或换行符。",
   "agentPolicy.saved": "代理程序版本策略已保存。",
   "agentPolicy.title": "代理程序版本策略",
   "agentPolicy.description": "决定此组织的设备安装哪个代理程序版本。",

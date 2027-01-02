@@ -529,6 +529,8 @@
   "settings.organizationId": "ID de l’organisation",
   "settings.yourRole": "Votre rôle",
   "agentPolicy.versionRequired": "Saisissez la version de l’agent à épingler, par exemple {example}.",
+  "agentPolicy.versionTooLong": "La version de l’agent ne doit pas dépasser 64 octets.",
+  "agentPolicy.versionWhitespace": "La version de l’agent ne doit pas contenir d’espaces, de tabulations ni de sauts de ligne.",
   "agentPolicy.saved": "Politique de version de l’agent enregistrée.",
   "agentPolicy.title": "Politique de version de l’agent",
   "agentPolicy.description": "Détermine la version de l’agent que les appareils de cette organisation installent.",

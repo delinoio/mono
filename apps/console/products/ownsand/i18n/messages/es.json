@@ -529,6 +529,8 @@
   "settings.organizationId": "ID de la organización",
   "settings.yourRole": "Su rol",
   "agentPolicy.versionRequired": "Introduzca la versión del agente que quiere fijar, por ejemplo, {example}.",
+  "agentPolicy.versionTooLong": "La versión del agente puede tener como máximo 64 bytes.",
+  "agentPolicy.versionWhitespace": "La versión del agente no puede contener espacios, tabulaciones ni saltos de línea.",
   "agentPolicy.saved": "Se ha guardado la política de versión del agente.",
   "agentPolicy.title": "Política de versión del agente",
   "agentPolicy.description": "Determina qué versión del agente instalan los dispositivos de esta organización.",

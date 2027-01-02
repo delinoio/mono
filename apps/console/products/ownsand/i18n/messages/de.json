@@ -529,6 +529,8 @@
   "settings.organizationId": "Organisations-ID",
   "settings.yourRole": "Ihre Rolle",
   "agentPolicy.versionRequired": "Geben Sie die Agent-Version ein, die festgelegt werden soll, z. B. {example}.",
+  "agentPolicy.versionTooLong": "Eine Agent-Version darf höchstens 64 Byte lang sein.",
+  "agentPolicy.versionWhitespace": "Eine Agent-Version darf keine Leerzeichen, Tabulatoren oder Zeilenumbrüche enthalten.",
   "agentPolicy.saved": "Die Richtlinie für die Agent-Version wurde gespeichert.",
   "agentPolicy.title": "Richtlinie für die Agent-Version",
   "agentPolicy.description": "Legt fest, welche Agent-Version die Geräte dieser Organisation installieren.",
