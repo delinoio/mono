@@ -2430,6 +2430,136 @@ describe("chat view", () => {
     );
   });
 
+  test("keeps a newer session update when a Stop retry replays the first result", async () => {
+    const base = createMockTransport();
+    const watchUpdate = holdResponse();
+    const target = {
+      organizationId: ACME,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const { session: loaded } = await createClient(
+      SessionService,
+      base,
+    ).getSession(target);
+    const running: Session = {
+      ...loaded!,
+      state: SessionState.RUNNING,
+    };
+    const waiting: Session = {
+      ...running,
+      state: SessionState.WAITING_FOR_INPUT,
+    };
+    let current = running!;
+    const cancels: string[] = [];
+    const initialEvents = [
+      create(TranscriptEventSchema, {
+        sequence: 1n,
+        event: {
+          case: "sessionState",
+          value: { state: AgentActivity.WORKING },
+        },
+      }),
+    ];
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        async getSession() {
+          return { session: current };
+        },
+        listSessionEvents({ afterSequence }) {
+          return {
+            events: initialEvents.filter(
+              (event) => event.sequence > afterSequence,
+            ),
+          };
+        },
+        async cancelTurn(request) {
+          cancels.push(request.clientMessageId);
+          // The first attempt reaches the server, but its reply is lost. The
+          // retry gets the stored first result, as the API replays it.
+          if (cancels.length === 1) {
+            throw new ConnectError("connection reset", Code.Unavailable);
+          }
+          return { session: running };
+        },
+        async *watchSession({ afterSequence }, { signal }) {
+          for (const event of initialEvents) {
+            if (event.sequence > afterSequence) {
+              yield create(WatchSessionResponseSchema, {
+                event: { case: "transcriptEvent", value: event },
+              });
+            }
+          }
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "caughtUp", value: {} },
+          });
+          await watchUpdate.promise;
+          if (signal.aborted) return;
+          current = waiting;
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "session", value: waiting },
+          });
+          if (!signal.aborted) {
+            await new Promise<void>((resolve) =>
+              signal.addEventListener("abort", () => resolve(), {
+                once: true,
+              }),
+            );
+          }
+        },
+      }),
+    );
+    const queryClient = testQueryClient();
+    const fixtureMethods = new Set([
+      "GetSession",
+      "ListSessionEvents",
+      "CancelTurn",
+    ]);
+    const transport: Transport = {
+      unary(method, ...args) {
+        return (fixtureMethods.has(method.name) ? fixture : base).unary(
+          method,
+          ...args,
+        );
+      },
+      stream(method, ...args) {
+        return (method.name === "WatchSession" ? fixture : base).stream(
+          method,
+          ...args,
+        );
+      },
+    };
+    const key = createConnectQueryKey({
+      schema: SessionService.method.getSession,
+      input: target,
+      transport,
+      cardinality: "finite",
+    });
+    const state = () =>
+      queryClient.getQueryData<GetSessionResponse>(key)?.session?.state;
+
+    try {
+      renderConsole(chatPath, { transport, queryClient });
+      const stop = await screen.findByRole("button", { name: "Stop" });
+      await click(stop);
+      await waitFor(() => expect(cancels).toHaveLength(1));
+      await waitFor(() => expect(isDisabled(stop)).toBe(false));
+
+      // A stream update marks the same active turn as waiting for input
+      // before the retry.
+      await act(async () => watchUpdate.resolve());
+      await waitFor(() => expect(state()).toBe(SessionState.WAITING_FOR_INPUT));
+
+      await click(screen.getByRole("button", { name: "Stop" }));
+      await waitFor(() => expect(cancels).toHaveLength(2));
+      expect(cancels[1]).toBe(cancels[0]);
+      await settle();
+      // The replayed first result does not revert the newer state.
+      expect(state()).toBe(SessionState.WAITING_FOR_INPUT);
+    } finally {
+      watchUpdate.resolve();
+    }
+  });
+
   test("sends a message, shows the reply and stops a running turn", async () => {
     // The held turn stays running until Stop, so the Stop button cannot
     // disappear before the test finds and clicks it on a slow machine.
