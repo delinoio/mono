@@ -6,7 +6,7 @@ import {
   useMutation,
   useTransport,
 } from "@connectrpc/connect-query";
-import { useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { toast } from "delino-ui/toast";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { NumberInput, type NumberInputDraft } from "delino-ui/number-input";
@@ -80,9 +80,20 @@ function DevSessionLimit() {
       transport,
       cardinality: "finite",
     });
+  // The mutation cache outlives a Settings visit. Match only saves for this
+  // organization on the current transport, regardless of the submitted value.
+  const mutationKey = createConnectQueryKey({
+    schema: OrganizationService.method.updateOrganizationSettings,
+    input: { organizationId },
+    transport,
+    cardinality: "finite",
+  });
+  const saveFilter = { mutationKey, exact: true };
+  const saving = useIsMutating(saveFilter) > 0;
   const update = useMutation(
     OrganizationService.method.updateOrganizationSettings,
     {
+      mutationKey,
       // Without a settings revision (a control plane that reports none), a
       // save reply is applied only while the cached organization is the one
       // that the save started from. Remember that organization.
@@ -155,7 +166,7 @@ function DevSessionLimit() {
   }, [lang]);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!hasChanges || update.isPending) return;
+    if (!hasChanges || queryClient.isMutating(saveFilter) > 0) return;
     const input = inputDraft.current;
     const submitted = input ? input.parsedValue() : value;
     const found = devSessionLimitError(
@@ -220,7 +231,7 @@ function DevSessionLimit() {
           error={error && localizeDevSessionLimitError(error, i18n)}
           autoFocus
         />
-        <Button type="submit" disabled={!hasChanges || update.isPending}>
+        <Button type="submit" disabled={!hasChanges || saving}>
           {t("settings.devSessionLimit.save")}
         </Button>
       </form>

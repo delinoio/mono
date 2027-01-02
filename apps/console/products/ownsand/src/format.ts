@@ -590,6 +590,14 @@ export function errorMessage(
           message,
         });
       }
+      // ExportSnapshot reports this unavailable reason when a device holds a
+      // copy of the snapshot but has no live agent channel. Waiting for the
+      // service does not help; tell the user to reconnect that device.
+      if (
+        message === "no device that holds the snapshot has a live agent channel"
+      ) {
+        return text.t("errors.snapshotExportHolderOffline");
+      }
       return text.t("errors.unavailable");
     }
     case Code.ResourceExhausted:
