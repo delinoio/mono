@@ -3761,9 +3761,11 @@ test("retries only the paused instance of a repeated step, retaining its attempt
   expect(screen.getByText("host")).toBeTruthy();
   expect(screen.getByText(/500 ms/)).toBeTruthy();
   expect(screen.getByText(/started/).textContent).toContain("stderr");
-  expect(screen.getByText(/Open conversation/).getAttribute("href")).toBe(
-    "/orgs/org/sandcrew/sessions/session",
-  );
+  expect(
+    screen
+      .getByRole("link", { name: /^Open conversation/ })
+      .getAttribute("href"),
+  ).toBe("/orgs/org/sandcrew/sessions/session");
   fireEvent.click(
     screen.getByRole("button", { name: /^Retry 3 Check Command Paused$/ }),
   );
@@ -3886,6 +3888,67 @@ test("names the run input and repeated event inputs for their control and step",
   });
   expect(new Set([runInput, first, second]).size).toBe(3);
   expect(screen.getAllByRole("textbox")).toHaveLength(3);
+});
+
+test("names historical conversation links by step and attempt", async () => {
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        organizationId: "pinned",
+        runId: "run",
+        status: Status.WAITING,
+        steps: [
+          {
+            stepId: "agent",
+            kind: Kind.AGENT,
+            name: "Inspect",
+            status: Status.SUCCEEDED,
+            attempts: [
+              { attemptId: "first", sessionId: "synthetic-session-031" },
+              { attemptId: "second", sessionId: "synthetic-session-032" },
+            ],
+          },
+          {
+            stepId: "approval",
+            kind: Kind.APPROVAL,
+            name: "Approve release",
+            status: Status.WAITING,
+          },
+          {
+            stepId: "event",
+            kind: Kind.EVENT,
+            name: "Release event",
+            status: Status.WAITING,
+          },
+        ],
+      },
+    }),
+  });
+  const agent = await screen.findByRole("article", {
+    name: /^1 Inspect Agent Succeeded$/,
+  });
+  fireEvent.click(agent.querySelector("summary")!);
+  expect(screen.getAllByRole("link")).toHaveLength(2);
+  const first = screen.getByRole("link", {
+    name: /^Open conversation 1 Inspect Agent Succeeded Attempt 1$/,
+  });
+  const second = screen.getByRole("link", {
+    name: /^Open conversation 1 Inspect Agent Succeeded Attempt 2$/,
+  });
+  expect(first.getAttribute("href")).toBe(
+    "/orgs/pinned/sandcrew/sessions/synthetic-session-031",
+  );
+  expect(second.getAttribute("href")).toBe(
+    "/orgs/pinned/sandcrew/sessions/synthetic-session-032",
+  );
+  expect(
+    within(agent)
+      .getAllByRole("link")
+      .map((link) => link.getAttribute("href")),
+  ).toEqual([
+    "/orgs/pinned/sandcrew/sessions/synthetic-session-031",
+    "/orgs/pinned/sandcrew/sessions/synthetic-session-032",
+  ]);
 });
 
 test("checks a queued approval against its original run after switching workflows", async () => {
@@ -5184,10 +5247,14 @@ test("an owner can supply an agent result without inventing a session or repeati
     },
   });
   const result = await screen.findByRole("button", { name: messages.resolve });
-  expect(screen.getByText(/Open conversation/).getAttribute("href")).toContain(
-    "/orgs/pinned/",
+  expect(
+    screen
+      .getByRole("link", { name: /^Open conversation/ })
+      .getAttribute("href"),
+  ).toContain("/orgs/pinned/");
+  expect(screen.getByText("Attempt 2").closest("small")?.textContent).toContain(
+    messages.suppliedResult,
   );
-  expect(screen.getByText(/Attempt 2 Owner-supplied result/)).toBeTruthy();
   const textarea = screen.getByLabelText(/Result \(JSON/);
   fireEvent.change(textarea, {
     target: { value: '{"sessionId":"other","text":"reviewed"}' },
