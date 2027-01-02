@@ -1266,6 +1266,8 @@
   "field.modelAlias": "Modell-Alias",
   "field.requestCap": "Anfrage-Obergrenze",
   "field.tokenCap": "Token-Obergrenze",
+  "field.outputTokenCap": "Ausgabe-Token-Obergrenze",
+  "field.task": "Aufgabe",
   "field.budgetInMicroUsd": "Budget in micro-USD",
   "field.modelsCommaSeparated": "Modelle, kommagetrennt, oder [] für keine Berechtigung",
   "field.providersCommaSeparated": "Anbieter, kommagetrennt, oder [] für keine Berechtigung",
