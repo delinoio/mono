@@ -50,6 +50,11 @@ import {
   trimDisplayName,
   validateDisplayName,
 } from "../name.ts";
+import {
+  hasRepeatedContinuation,
+  nextPageTokenUnlessRepeated,
+  uniqueRows,
+} from "../../../../src/shared/pagination.ts";
 import { useExpiryClock } from "../../../../src/shared/use-expiry-clock.ts";
 
 enum ApiKeyFilter {
@@ -129,8 +134,16 @@ function apiKeyListOptions(
     {
       transport,
       pageParamKey: "pageToken",
-      getNextPageParam: (last) => last.nextPageToken || undefined,
+      getNextPageParam: nextPageTokenUnlessRepeated,
     },
+  );
+}
+
+function loadedApiKeys(data: InfiniteData<ListApiKeysResponse> | undefined) {
+  return uniqueRows(
+    data?.pages,
+    (page) => page.apiKeys,
+    (key) => key.apiKeyId,
   );
 }
 
@@ -149,9 +162,7 @@ function cachedApiKey(
       apiKeyListOptions(organizationId, transport).queryKey,
     ),
   );
-  return data?.pages
-    .flatMap((page) => page.apiKeys)
-    .find((key) => key.apiKeyId === apiKeyId);
+  return loadedApiKeys(data).find((key) => key.apiKeyId === apiKeyId);
 }
 
 /**
@@ -221,8 +232,8 @@ export function ApiKeysPage() {
   const transport = useTransport();
   const listOptions = apiKeyListOptions(organizationId, transport);
   const list = useInfiniteQuery(listOptions);
-  // An expired page token cannot succeed on retry, so drop the loaded pages
-  // and fetch the first page again with a fresh empty token.
+  const repeatedContinuation = hasRepeatedContinuation(list.data);
+  // An expired or repeated token cannot advance the list. Restart at page one.
   const restart = () =>
     queryClient.resetQueries({
       queryKey: listOptions.queryKey,
@@ -297,7 +308,7 @@ export function ApiKeysPage() {
   // reference and revocability, so a refresh updates or closes an open
   // confirmation.
   const [revokingId, setRevokingId] = useState<string>();
-  const keys = usableQueryData(list)?.pages.flatMap((p) => p.apiKeys) ?? [];
+  const keys = loadedApiKeys(usableQueryData(list));
   const now = useExpiryClock(
     keys.flatMap((k) =>
       k.state === ApiKeyState.ACTIVE && k.expiresAt !== undefined
@@ -365,7 +376,9 @@ export function ApiKeysPage() {
                 </SegmentedControl>
               </div>
               {visibleKeys.length === 0 ? (
-                list.hasNextPage ? (
+                repeatedContinuation ? (
+                  <Empty title={t("apiKeys.empty.activeLoadedTitle")} />
+                ) : list.hasNextPage ? (
                   <Empty title={t("apiKeys.empty.activeLoadedTitle")}>
                     {list.isFetchNextPageError
                       ? t("apiKeys.empty.activeLoadedFailedDescription")
@@ -443,7 +456,11 @@ export function ApiKeysPage() {
           )
         }
       </QueryBoundary>
-      <ListPagination query={list} onRestart={restart} />
+      <ListPagination
+        query={list}
+        onRestart={restart}
+        repeatedContinuation={repeatedContinuation}
+      />
       <FormDialog
         open={creating}
         onOpenChange={(open) => {

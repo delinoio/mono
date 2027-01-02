@@ -236,7 +236,7 @@
   "newSession.error.secrets": "No se pudieron cargar los secretos de la sesión.",
   "newSession.retry.credentials": "Volver a cargar las credenciales del agente",
   "newSession.retry.secrets": "Volver a cargar los secretos de la sesión",
-  "newSession.error.incompleteReply": "La respuesta del servicio no incluye la nueva sesión. Revise la lista de sesiones y vuelva a intentarlo.",
+  "newSession.error.incompleteReply": "La respuesta del servicio no incluye la nueva sesión. Si aparece en la lista de sesiones, ábrala desde allí. Volver a iniciar desde el formulario restaurado puede crear otra sesión.",
   "newSession.mode": "Modo",
   "newSession.label": "Etiqueta (opcional)",
   "newSession.labelHelp": "Le ayuda a encontrar la sesión en la lista.",
