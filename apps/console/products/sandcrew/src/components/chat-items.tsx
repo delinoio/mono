@@ -90,11 +90,17 @@ function Disclosure({
   );
 }
 
-function ContentBlockView({ block }: { block: ContentBlock }) {
+function ContentBlockView({
+  block,
+  scope,
+}: {
+  block: ContentBlock;
+  scope?: string;
+}) {
   const { t } = useI18n();
   switch (block.block.case) {
     case "text":
-      return <Markdown text={block.block.value} />;
+      return <Markdown text={block.block.value} scope={scope} />;
     case "resourceLink": {
       const link = block.block.value;
       const name =
@@ -127,9 +133,16 @@ function ContentBlockView({ block }: { block: ContentBlock }) {
   }
 }
 
-function MessageBlocks({ blocks }: { blocks: ContentBlock[] }) {
+function MessageBlocks({
+  blocks,
+  scope,
+}: {
+  blocks: ContentBlock[];
+  scope: string;
+}) {
   return (
     <Markdown
+      scope={scope}
       text={blocks.map((block) =>
         block.block.case === "text" ? (
           block.block.value
@@ -190,11 +203,17 @@ function DiffView({ diff }: { diff: Diff }) {
   );
 }
 
-function ToolCallContentView({ content }: { content: ToolCallContent }) {
+function ToolCallContentView({
+  content,
+  scope,
+}: {
+  content: ToolCallContent;
+  scope?: string;
+}) {
   const { rich } = useI18n();
   switch (content.content.case) {
     case "block":
-      return <ContentBlockView block={content.content.value} />;
+      return <ContentBlockView block={content.content.value} scope={scope} />;
     case "diff":
       return <DiffView diff={content.content.value} />;
     case "terminal":
@@ -327,8 +346,12 @@ function ToolCallView({ item }: { item: ToolCallItem }) {
               ))}
             </ul>
           ) : null}
-          {others.map((entry) => (
-            <ToolCallContentView key={entry.key} content={entry.content} />
+          {others.map((entry, index) => (
+            <ToolCallContentView
+              key={entry.key}
+              content={entry.content}
+              scope={`${item.key}-tool-${index}`}
+            />
           ))}
           <RawJson label={t("chat.tool.input")} json={item.rawInput} />
           <RawJson label={t("chat.tool.output")} json={item.rawOutput} />
@@ -529,7 +552,7 @@ export function ChatItemView({
           className="chat-message chat-user"
           aria-label={t("chat.userMessage")}
         >
-          <MessageBlocks blocks={item.blocks} />
+          <MessageBlocks blocks={item.blocks} scope={item.key} />
         </article>
       );
     case ChatItemKind.AgentMessage:
@@ -539,14 +562,14 @@ export function ChatItemView({
           className="chat-message chat-agent"
           aria-label={t("chat.agentMessage")}
         >
-          <MessageBlocks blocks={item.blocks} />
+          <MessageBlocks blocks={item.blocks} scope={item.key} />
         </article>
       );
     case ChatItemKind.AgentThought:
       return (
         <div {...chatRow} className="chat-thought">
           <Disclosure label={t("chat.thought")}>
-            <MessageBlocks blocks={item.blocks} />
+            <MessageBlocks blocks={item.blocks} scope={item.key} />
           </Disclosure>
         </div>
       );

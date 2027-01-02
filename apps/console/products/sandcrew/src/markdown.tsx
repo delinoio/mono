@@ -459,12 +459,24 @@ class MessageBody extends Component<MessageProps, unknown, MessageSelection> {
  * `react-markdown` and `remark-gfm`. Agent output is untrusted content:
  * raw HTML is dropped. Content-authored links and images keep only http,
  * https and mailto URLs. Generated footnote links stay within this message.
+ *
+ * `scope` names the owning transcript item. Generated footnote IDs derive from
+ * it and the label, so a history fragment still resolves after the chat
+ * remounts or reloads with the same transcript. Without a scope, the render
+ * position keeps separate Markdown instances from sharing IDs.
  */
-export function Markdown({ text }: { text: string | readonly MessageBlock[] }) {
+export function Markdown({
+  text,
+  scope,
+}: {
+  text: string | readonly MessageBlock[];
+  scope?: string;
+}) {
   const blocks = typeof text === "string" ? [text] : text;
   const first = blocks[0];
   const mixed = blocks.length > 1 || typeof first !== "string";
-  const footnotePrefix = `sandcrew-footnote-${useId()}-`;
+  const fallbackScope = useId();
+  const footnotePrefix = `sandcrew-footnote-${scope ?? fallbackScope}-`;
   const { t } = useI18n();
   // `t` changes with the selected language, so rendered messages follow it.
   const remarkRehypeOptions = useMemo(

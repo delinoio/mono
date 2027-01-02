@@ -737,6 +737,29 @@ function StateBanner({
 // Keep following within a small distance of the unobstructed viewport edge.
 const FOLLOW_SLACK_PX = 24;
 
+/**
+ * The element inside the transcript that the current URL fragment names, if
+ * any. Browsers decode percent escapes when they match a fragment to an ID.
+ */
+function fragmentTarget(section: HTMLElement): HTMLElement | null {
+  const fragment = window.location.hash.slice(1);
+  if (fragment === "") return null;
+  const candidates = [fragment];
+  try {
+    const decoded = decodeURIComponent(fragment);
+    if (decoded !== fragment) candidates.push(decoded);
+  } catch {
+    // A malformed escape cannot name a generated ID; keep the literal text.
+  }
+  for (const id of candidates) {
+    const target = document.getElementById(id);
+    if (target instanceof HTMLElement && section.contains(target)) {
+      return target;
+    }
+  }
+  return null;
+}
+
 /** Renders the transcript and follows new output like a chat. */
 export function TranscriptView({
   transcript,
@@ -918,6 +941,20 @@ export function TranscriptView({
     resize.observe(section);
     return () => resize.disconnect();
   }, [loaded, followEnd]);
+  // A history entry can name a footnote of the stored transcript, for example
+  // after a reload or a return from the session list. Restore that target
+  // once the transcript renders instead of following the end, so the note
+  // stays below the top bar at the reading position of the history entry.
+  const restoredFragment = useRef(false);
+  useLayoutEffect(() => {
+    if (!loaded || restoredFragment.current) return;
+    restoredFragment.current = true;
+    const section = chat.current;
+    const target = section ? fragmentTarget(section) : null;
+    if (!target) return;
+    following.current = false;
+    target.scrollIntoView?.({ block: "start" });
+  }, [following, loaded]);
   useLayoutEffect(() => {
     followEnd();
   }, [followEnd, loaded, noticeKey, transcript]);
