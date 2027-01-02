@@ -118,6 +118,10 @@ import {
   TEMPLATE_ROW_LAYOUT_IDS,
   TEMPLATE_ROW_LAYOUT_NAMES,
 } from "./snapshot-row-fixture.ts";
+import {
+  SOURCE_PICKER_REOPEN_FIXTURE,
+  sourcePickerReopenTransport,
+} from "./source-picker-reopen-fixture.ts";
 
 const lists = {
   ListApiKeys: { field: "apiKeys", firstPageSize: 1 },
@@ -483,6 +487,9 @@ function snapshotDeleteStatesTransport(): Transport {
 }
 
 export function createMockTransport(): Transport {
+  if (sessionStorage.getItem(SOURCE_PICKER_REOPEN_FIXTURE) === "true") {
+    return sourcePickerReopenTransport();
+  }
   if (sessionStorage.getItem(SNAPSHOT_DELETE_STATES_FIXTURE) === "true") {
     return snapshotDeleteStatesTransport();
   }

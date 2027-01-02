@@ -164,6 +164,21 @@ interface Validation {
   values: CheckedValues;
 }
 
+/**
+ * Scrolls the focused option of an open listbox into view so the highlighted
+ * keyboard target is fully visible inside the menu.
+ */
+function revealFocusedOption() {
+  const active = document.activeElement;
+  if (
+    active instanceof HTMLElement &&
+    active.matches('[role="option"]') &&
+    active.closest('[role="listbox"]')
+  ) {
+    active.scrollIntoView({ block: "nearest" });
+  }
+}
+
 /** Field errors of the checked values, in the language passed in. */
 function fieldErrors(
   values: CheckedValues,
@@ -515,14 +530,7 @@ export function CreateSandboxDialog({
     const previous = shownSourceValues.current;
     shownSourceValues.current = sourceValues;
     if (!sourcePickerOpen.current || previous === sourceValues) return;
-    const active = document.activeElement;
-    if (
-      active instanceof HTMLElement &&
-      active.matches('[role="option"]') &&
-      active.closest('[role="listbox"]')
-    ) {
-      active.scrollIntoView({ block: "nearest" });
-    }
+    revealFocusedOption();
   }, [sourceValues]);
   // What a memory snapshot needs, and whether the shown settings meet it. An
   // unspecified network mode of a snapshot reads as outbound, like the console
@@ -1066,6 +1074,15 @@ export function CreateSandboxDialog({
           }}
           onOpenChange={(open) => {
             sourcePickerOpen.current = open;
+            if (open) {
+              // The UI SDK keeps the listbox mounted hidden, so its scroll
+              // position from the previous opening returns with the next one.
+              // After the SDK focuses the selected option, reveal it again so
+              // the focused keyboard target is fully visible in the list.
+              requestAnimationFrame(() => {
+                if (sourcePickerOpen.current) revealFocusedOption();
+              });
+            }
           }}
         >
           {sourceOptions.map(({ value, label }) => (
