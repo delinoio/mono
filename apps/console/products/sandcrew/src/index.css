@@ -58,8 +58,10 @@ a:where(:not(.dui-button)) {
    contrast below 3:1, so color alone cannot identify it (WCAG 1.4.1). Such
    links keep an underline at rest. Navigation links (brand, top bar, side
    navigation, list rows, buttons) are not inside these containers and stay
-   plain. */
-:where(p, .empty, .notice) a:where(:not(.dui-button)) {
+   plain. Markdown list items and table cells can hold running text without a
+   paragraph wrapper, so include them explicitly. */
+:where(p, .empty, .notice, .markdown li, .markdown td, .markdown th)
+  a:where(:not(.dui-button)) {
   text-decoration: underline;
   text-underline-offset: 2px;
 }

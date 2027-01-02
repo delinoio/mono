@@ -82,6 +82,7 @@ export function browserTransport() {
     longTranscript: () =>
       mockSetting("sandcrew.mock-long-transcript") === "true",
     numberedLists: () => mockSetting("sandcrew.mock-numbered-lists") === "true",
+    inlineLinks: () => mockSetting("sandcrew.mock-inline-links") === "true",
     spacedPaths: () => mockSetting("sandcrew.mock-spaced-paths") === "true",
     longToolOutput: () =>
       mockSetting("sandcrew.mock-long-tool-output") === "true",

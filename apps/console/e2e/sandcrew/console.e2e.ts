@@ -2605,6 +2605,61 @@ describe("chat view", () => {
     });
   }
 
+  for (const width of [1280, 360]) {
+    test(`underlines Markdown links in paragraphs, tight list items and table cells at ${width} px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 960 });
+      await openConsole({ app, screen }, "/");
+      await browser.evaluate(() => {
+        window.sessionStorage.setItem("sandcrew.mock-inline-links", "true");
+        return null;
+      });
+      await openConsole(
+        { app, screen },
+        `/orgs/acme/sandcrew/sessions/${ACTIVE_SESSION}`,
+      );
+      await expect(
+        browser.locator(
+          '.chat-agent .markdown p a:has-text("the setup guide")',
+        ),
+      ).toBeVisible();
+      await browser.mouse.move(0, 0);
+      const links = await browser.evaluate(() => {
+        const message = Array.from(
+          document.querySelectorAll<HTMLElement>(".chat-agent .markdown"),
+        ).find((element) =>
+          element.textContent?.includes(
+            "Read the setup guide before you start.",
+          ),
+        );
+        if (!message) throw new Error("The inline-link message is missing");
+        const pick = (selector: string) => {
+          const link = message.querySelector<HTMLAnchorElement>(selector);
+          if (!link) throw new Error(`Missing link in ${selector}`);
+          const style = getComputedStyle(link);
+          return {
+            text: link.textContent,
+            decoration: style.textDecorationLine,
+            hovered: link.matches(":hover"),
+          };
+        };
+        return {
+          paragraph: pick("p a"),
+          listItem: pick("li > a"),
+          tableCell: pick("td a"),
+        };
+      });
+      for (const [place, link] of Object.entries(links)) {
+        expect(link.text, place).toBe("the setup guide");
+        expect(link.hovered, place).toBe(false);
+        expect(link.decoration, place).toBe("underline");
+      }
+    });
+  }
+
   test("shows line ending changes and final newline edits in tool diffs", async ({
     app,
     browser,

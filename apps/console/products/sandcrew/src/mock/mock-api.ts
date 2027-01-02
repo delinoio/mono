@@ -214,6 +214,21 @@ const NUMBERED_LIST_MARKDOWN = [
 ].join("\n");
 
 /**
+ * The same sentence with an inline link as a paragraph, a tight list item and
+ * a table cell. The end-to-end suite checks that every link is underlined at
+ * rest.
+ */
+const INLINE_LINK_MARKDOWN = [
+  "Read [the setup guide](https://example.com/guide) before you start.",
+  "",
+  "- Read [the setup guide](https://example.com/guide) before you start.",
+  "",
+  "| Notes |",
+  "| --- |",
+  "| Read [the setup guide](https://example.com/guide) before you start. |",
+].join("\n");
+
+/**
  * A 240-character single-line unknown update payload: the end-to-end suite
  * expands the seeded update at 320 px and checks that the raw JSON scrolls
  * inside the disclosure panel.
@@ -355,6 +370,8 @@ export interface MockTransportOptions {
   longTranscript?: () => boolean;
   /** Seeds numbered Markdown lists in an agent message and a tool result. */
   numberedLists?: () => boolean;
+  /** Seeds the same inline link in a Markdown paragraph, list item and table cell. */
+  inlineLinks?: () => boolean;
   /**
    * Adds a tool call whose diffs and locations differ only in a run of
    * consecutive spaces in their paths.
@@ -1445,6 +1462,14 @@ export function createMockTransport(
                   },
                 ],
               },
+            },
+          ]
+        : []),
+      ...(options.inlineLinks?.()
+        ? [
+            {
+              case: "agentMessageChunk" as const,
+              value: text(INLINE_LINK_MARKDOWN),
             },
           ]
         : []),

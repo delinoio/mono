@@ -32,14 +32,25 @@ describe("responsive navigation", () => {
 });
 
 describe("inline links", () => {
+  const prose =
+    /:where\(([^)]*)\)\s*a:where\(:not\(\.dui-button\)\)\s*\{([^}]*)\}/.exec(
+      css,
+    );
+  const containers =
+    prose?.[1]?.split(",").map((selector) => selector.trim()) ?? [];
+
   test("underlines links inside running text at rest", () => {
     // Link and surrounding text differ by color only (about 1.3:1), so an
     // underline must identify the link without hover.
-    const rule =
-      /:where\(p, \.empty, \.notice\) a:where\(:not\(\.dui-button\)\) \{([^}]*)\}/.exec(
-        css,
-      );
-    expect(rule?.[1]).toMatch(/text-decoration:\s*underline/);
+    expect(prose?.[2]).toMatch(/text-decoration:\s*underline/);
+  });
+
+  test("includes Markdown list items and table cells", () => {
+    // A tight list item and a table cell hold running text without a
+    // paragraph wrapper, so the prose rule must reach them directly.
+    for (const selector of [".markdown li", ".markdown td", ".markdown th"]) {
+      expect(containers).toContain(selector);
+    }
   });
 
   test("keeps navigation links plain at rest", () => {
@@ -47,9 +58,7 @@ describe("inline links", () => {
     expect(base?.[1]).toMatch(/text-decoration:\s*none/);
     // The prose rule must not reach the navigation classes.
     for (const name of ["brand", "topbar-link", "list-link", "sidenav"]) {
-      expect(css).not.toMatch(
-        new RegExp(`:where\\(p, \\.empty, \\.notice\\)[^{]*\\.${name}\\b`),
-      );
+      expect(containers).not.toContain(`.${name}`);
     }
     expect(css).toMatch(
       /\.sidenav\s+\.dui-sidebar-list\s+a\s*\{[^}]*color:\s*var\(--dui-color-text-muted\);[^}]*text-decoration:\s*none;/,
