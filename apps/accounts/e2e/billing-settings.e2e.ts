@@ -273,7 +273,140 @@ describe("low-balance alert settings", () => {
     );
     await expect(threshold).toHaveValue("40000");
   });
+
+  for (const width of [320, 1200]) {
+    for (const fail of [false, true]) {
+      test(`keeps the focused alert draft visible on ${fail ? "a failed" : "a successful"} refresh at ${width} CSS px`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        await browser.setViewport({ width, height: 680 });
+        await app.open("/billing-settings?owner");
+        await browser.evaluate(() =>
+          window.alertSettingsFixture.populateSettings(),
+        );
+        await screen.getByRole("link", "Settings").click();
+        const form = screen.getByRole("form", "Low-balance alert");
+        const threshold = form.getByRole("textbox", {
+          name: "Alert threshold (credits)",
+        });
+        await expect(threshold).toHaveValue("20000");
+        await browser.evaluate(() => {
+          const label = [...document.querySelectorAll("label")].find(
+            (candidate) =>
+              candidate.textContent?.trim() === "Alert threshold (credits)",
+          );
+          const input = label?.control;
+          if (!(input instanceof HTMLElement)) {
+            throw new Error("Alert threshold field is missing.");
+          }
+          const rect = input.getBoundingClientRect();
+          window.scrollBy(0, rect.bottom - (window.innerHeight - 8));
+          return null;
+        });
+        await threshold.fill("25,000");
+        const before = await alertThresholdLayout(browser);
+        expect(before.focused).toBe(true);
+        expect(before.value).toBe("25,000");
+        expect(before.top).toBeGreaterThanOrEqual(0);
+        expect(before.bottom).toBeLessThanOrEqual(before.viewportHeight);
+        const readsBefore = await browser.evaluate(() => ({
+          account: window.alertSettingsFixture.accountReadCount(),
+          autoTopUp: window.capUsageFixture.readCount(),
+          alert: window.alertSettingsFixture.readCount(),
+        }));
+
+        await browser.evaluate(async (shouldFail) => {
+          if (shouldFail) window.alertSettingsFixture.failPageRefresh();
+          const now = Date.now;
+          // Make the cached account and both settings reads stale on focus.
+          Date.now = () => now() + 11_000;
+          try {
+            window.dispatchEvent(new Event("visibilitychange"));
+            await Promise.resolve();
+          } finally {
+            Date.now = now;
+          }
+          return null;
+        }, fail);
+        await expect
+          .poll(() =>
+            browser.evaluate(() => ({
+              account: window.alertSettingsFixture.accountReadCount(),
+              autoTopUp: window.capUsageFixture.readCount(),
+              alert: window.alertSettingsFixture.readCount(),
+            })),
+          )
+          .toEqual({
+            account: readsBefore.account + 1,
+            autoTopUp: readsBefore.autoTopUp + 1,
+            alert: readsBefore.alert + 1,
+          });
+
+        if (fail) {
+          await expect(
+            screen
+              .getByRole("main")
+              .getByRole("alert")
+              .filter({ hasText: "Something went wrong. Try again." }),
+          ).toBeVisible();
+          await expect(
+            screen
+              .getByRole("region", "Automatic top-up", { exact: true })
+              .getByRole("alert"),
+          ).toContainText(
+            "Could not refresh automatic top-up settings. The settings shown may be out of date.",
+          );
+          await expect(
+            screen
+              .getByRole("region", "Low-balance alert", { exact: true })
+              .getByRole("alert"),
+          ).toContainText(
+            "Could not refresh low-balance alert settings. The settings shown may be out of date.",
+          );
+        }
+
+        await expect
+          .poll(async () => {
+            const layout = await alertThresholdLayout(browser);
+            return (
+              layout.focused &&
+              layout.value === "25,000" &&
+              layout.top >= -0.5 &&
+              layout.bottom <= layout.viewportHeight + 0.5
+            );
+          })
+          .toBe(true);
+        await app.screenshot(
+          `alert-draft-${fail ? "failed" : "successful"}-refresh-${width}`,
+        );
+      });
+    }
+  }
 });
+
+/** The focused low-balance draft field's viewport geometry. */
+function alertThresholdLayout(browser: Browser) {
+  return browser.evaluate(() => {
+    const label = [...document.querySelectorAll("label")].find(
+      (candidate) =>
+        candidate.textContent?.trim() === "Alert threshold (credits)",
+    );
+    const input = label?.control;
+    if (!(input instanceof HTMLInputElement)) {
+      throw new Error("Alert threshold field is missing.");
+    }
+    const rect = input.getBoundingClientRect();
+    return {
+      focused: document.activeElement === input,
+      value: input.value,
+      top: rect.top,
+      bottom: rect.bottom,
+      viewportHeight: window.innerHeight,
+    };
+  });
+}
 
 // The inline error element inside the wrapper of the labelled field.
 function inlineFieldError(browser: Browser, label: string) {
