@@ -856,6 +856,10 @@ body:has(
   border-inline-start: 0;
 }
 
+.gw-embedded-bar .workspace-picker-value {
+  inset-inline-start: 0;
+}
+
 /* Slide-in mobile navigation drawer (<= 900px) */
 @keyframes gw-drawer-slide-in {
   from {
@@ -994,6 +998,7 @@ header.topbar {
 }
 
 .workspace-picker {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -1024,6 +1029,60 @@ header.topbar {
   color: var(--gw-text);
   font-size: 0.84rem;
   font-weight: 600;
+}
+
+/* A native select clips an overflowing selected label at its inline end, which
+   hides the team and ID suffix appended to a duplicated workspace name. When
+   the selected label has such a suffix, the overlay lays out the workspace
+   name and suffix separately so only the workspace name shortens and the
+   label keeps its reading order. Hide the native text fill rather than the
+   color so the native dropdown arrow stays visible. Scope: the closed
+   workspace picker only. Remove when the picker uses a control that renders
+   its selected value itself. */
+.workspace-picker select {
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.workspace-picker select.workspace-picker-truncated {
+  -webkit-text-fill-color: transparent;
+}
+
+.workspace-picker option {
+  color: var(--gw-text);
+  -webkit-text-fill-color: var(--gw-text);
+}
+
+.workspace-picker-value {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  inset-inline-start: 12px;
+  right: 0;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 0 2rem 0 0.75rem;
+  overflow: hidden;
+  white-space: nowrap;
+  pointer-events: none;
+  color: var(--gw-text);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.workspace-picker-workspace {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-picker-suffix {
+  flex: none;
+  white-space: pre;
 }
 
 .language-select {
@@ -2820,6 +2879,10 @@ strong.value {
   .workspace-picker {
     padding-inline-start: 0;
     border-inline-start: 0;
+  }
+
+  .workspace-picker-value {
+    inset-inline-start: 0;
   }
 
   .workspace-picker select {
