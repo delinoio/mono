@@ -2183,6 +2183,104 @@ test.each([messages.edit, messages.memory])(
   },
 );
 
+test.each([
+  ["wide", false, false],
+  ["compact", true, false],
+  ["wide with a rejected save", false, true],
+])(
+  "keeps a pending memory save locked across workflow switches (%s)",
+  async (_, compact, reject) => {
+    if (compact) stubMatchMedia((query) => query.includes("max-width: 900px"));
+    const writes: { workflowId: string; revision: number; markdown: string }[] =
+      [];
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let first = { revision: 1, markdown: "Original notes" };
+    const client = mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({
+        workflows: [
+          savedWorkflow("one", "First"),
+          savedWorkflow("two", "Second"),
+        ],
+      }),
+      listRuns: () => ({ runs: [] }),
+      listMemory: ({ workflowId }) => ({
+        memories: [
+          workflowId === "one"
+            ? first
+            : { revision: 1, markdown: "Other notes" },
+        ],
+      }),
+      saveMemory: async ({ workflowId, revision, markdown }) => {
+        writes.push({ workflowId, revision, markdown });
+        if (writes.length === 1) {
+          await held;
+          if (reject)
+            throw new ConnectError("Save unavailable", Code.Unavailable);
+        }
+        first = { revision: revision + 1, markdown };
+        return { memory: first };
+      },
+    });
+    const editor = () =>
+      screen.getByLabelText("Markdown") as HTMLTextAreaElement;
+    const expectLocked = () => {
+      expect(editor().disabled).toBe(true);
+      expect(editor().value).toBe("Submitted notes");
+      for (const name of [messages.save, messages.delete, messages.discard])
+        expect(
+          (screen.getByRole("button", { name }) as HTMLButtonElement).disabled,
+        ).toBe(true);
+    };
+
+    await screen.findByRole("heading", { name: "First" });
+    tab(messages.memory);
+    await screen.findByDisplayValue("Original notes");
+    enter("Markdown", "Submitted notes");
+    tab(messages.save);
+    try {
+      await waitFor(() => expect(writes).toHaveLength(1));
+      tab(messages.runs);
+      tab(messages.memory);
+      expectLocked();
+
+      fireEvent.click(screen.getByRole("button", { name: /^Second/ }));
+      await screen.findByRole("heading", { name: "Second" });
+      tab(messages.memory);
+      await screen.findByDisplayValue("Other notes");
+      expect(editor().disabled).toBe(false);
+      fireEvent.click(screen.getByRole("button", { name: /^First/ }));
+      await screen.findByRole("heading", { name: "First" });
+      tab(messages.memory);
+      await screen.findByLabelText("Markdown");
+      expectLocked();
+      enter("Markdown", "Competing notes");
+      tab(messages.save);
+      expectLocked();
+      expect(writes).toEqual([
+        { workflowId: "one", revision: 1, markdown: "Submitted notes" },
+      ]);
+    } finally {
+      await act(async () => release());
+    }
+    await waitFor(() => expect(editor().disabled).toBe(false));
+    expect(editor().value).toBe("Submitted notes");
+    if (reject) await screen.findByText(/Save unavailable/);
+    enter("Markdown", "Next edit");
+    tab(messages.save);
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(writes[1]).toEqual({
+      workflowId: "one",
+      revision: reject ? 1 : 2,
+      markdown: "Next edit",
+    });
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+
 test("keeps the selected historical run when switching views", async () => {
   mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => ({ workflows: [savedWorkflow("one", "First")] }),

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code } from "@connectrpc/connect";
+import { Code, type ConnectError } from "@connectrpc/connect";
 import {
   createConnectQueryKey,
   useMutation,
@@ -24,6 +24,7 @@ import {
 } from "@delino/sandflow-protos/v1/sandflow_pb";
 import {
   matchQuery,
+  useIsMutating,
   useQueryClient,
   type InfiniteData,
 } from "@tanstack/react-query";
@@ -143,7 +144,23 @@ export function MemoryPanel({
     );
   }, [client, transport, workflowId, searchActive, search]);
   useResume(visible, refreshRevisions, cancelRevisions);
-  const [draft, edit] = useState<Pick<Memory, "markdown" | "revision">>();
+  // A workflow switch unmounts the panel. Resume only an in-flight save, so
+  // returning later cannot bring back a discarded draft or a past error.
+  const mutationKey = ["saveMemory", workflowId];
+  const filter = { mutationKey, exact: true };
+  const pending = useIsMutating(filter) > 0;
+  const [resumed, setResumed] = useState(() =>
+    client
+      .getMutationCache()
+      .find<
+        SaveMemoryResponse,
+        ConnectError,
+        Pick<Memory, "markdown" | "revision">
+      >({ ...filter, status: "pending" }),
+  );
+  const [draft, edit] = useState(() =>
+    resumed?.state.variables?.markdown ? resumed.state.variables : undefined,
+  );
   // The base revision of a save whose response omitted the saved revision.
   // Keep its submitted draft until a read verifies the new document, so the
   // previous document cannot replace text that the server saved.
@@ -202,8 +219,9 @@ export function MemoryPanel({
     if (draft && latest.markdown === draft.markdown) edit(undefined);
   }
   const refresh = useRefresh();
-  const save = useMutation(methods.saveMemory, {
-    onSuccess: async ({ memory }, request) => {
+  const local = useMutation(methods.saveMemory, {
+    mutationKey,
+    onSuccess: async ({ memory }) => {
       // This key identifies the current history exactly and matches its searches.
       const queryKey = createConnectQueryKey({
         schema: methods.listMemory,
@@ -228,16 +246,6 @@ export function MemoryPanel({
             ...memoryQueries,
             predicate: (query) => isMemorySearch(query.queryKey),
           });
-        setUnreturnedRevision(undefined);
-        edit(undefined);
-      } else if (request.markdown) {
-        // The response omitted the saved revision. Keep the submitted draft
-        // until a read verifies the new document.
-        setUnreturnedRevision(request.revision ?? 0);
-        edit({ revision: request.revision ?? 0, markdown: request.markdown });
-      } else {
-        setUnreturnedRevision(undefined);
-        edit(undefined);
       }
       // The workflow list and other reads can finish in the background.
       void client.invalidateQueries({
@@ -247,16 +255,33 @@ export function MemoryPanel({
     },
     // A conflict means the cached head is stale. Read the newer revision.
     onError: (error) => {
-      setUnreturnedRevision(undefined);
       if (error.code === Code.Aborted) refresh();
     },
   });
+  const save = resumed?.state ?? local;
+  // The original panel runs the cache updates. Apply the result to the
+  // editor that is mounted when the save and its history refresh finish.
+  const [applied, setApplied] = useState<SaveMemoryResponse>();
+  if (save.status === "success" && save.data && applied !== save.data) {
+    setApplied(save.data);
+    if (!save.data.memory && save.variables?.markdown) {
+      const { markdown, revision = 0 } = save.variables;
+      setUnreturnedRevision(revision);
+      edit({ revision, markdown });
+    } else {
+      edit(undefined);
+    }
+  }
+  function clearError() {
+    if (resumed) setResumed(undefined);
+    else local.reset();
+  }
   // Clear a matching draft for good so newer refreshes cannot reactivate it,
   // and drop the rejected-save error that belonged to it.
   useEffect(() => {
     if (draft && draft.markdown === latestMarkdown) {
       edit(undefined);
-      if (save.isError) save.reset();
+      if (save.status === "error") clearError();
     }
   }, [draft, latestMarkdown, save]);
   // Save disables while its request is pending, so the browser drops focus to
@@ -281,22 +306,24 @@ export function MemoryPanel({
   useEffect(() => {
     if (
       !visible ||
-      !save.isSuccess ||
+      save.status !== "success" ||
+      !save.data ||
       save.variables?.markdown !== "" ||
       revealedDeletion.current === save.data
     )
       return;
     revealedDeletion.current = save.data;
     editor.current?.focus();
-  }, [visible, save.isSuccess, save.data, save.variables]);
+  }, [visible, save.status, save.data, save.variables]);
   function submit(markdown: string, baseRevision = revision) {
-    if (!save.isPending)
-      save.mutate({ workflowId, revision: baseRevision, markdown });
+    if (pending || client.isMutating(filter)) return;
+    setResumed(undefined);
+    local.mutate({ workflowId, revision: baseRevision, markdown });
   }
   function clearDraft() {
     edit(undefined);
     // Only a rejected save has an error that belongs to the discarded draft.
-    if (save.isError) save.reset();
+    if (save.status === "error") clearError();
   }
   function discard() {
     setUnreturnedRevision(undefined);
@@ -310,7 +337,7 @@ export function MemoryPanel({
   const deletionSearchFailed =
     save.data?.memory?.markdown === "" && searchActive && matches.isError;
   const savedNotRefreshed =
-    save.isSuccess &&
+    save.status === "success" &&
     !draft &&
     (current.isRefetchError || deletionSearchFailed);
   // A failed read hides the newer revision of a rejected save conflict too.
@@ -374,8 +401,9 @@ export function MemoryPanel({
               aria-invalid={tooLarge}
               aria-describedby={tooLarge ? editorErrorId : undefined}
               value={text}
-              disabled={save.isPending}
+              disabled={pending}
               onChange={(e) => {
+                if (pending) return;
                 const markdown = e.target.value;
                 if (markdown === latestMarkdown) clearDraft();
                 else edit({ revision, markdown });
@@ -394,7 +422,7 @@ export function MemoryPanel({
                 !activeDraft ||
                 stale ||
                 revisionUnavailable ||
-                save.isPending ||
+                pending ||
                 !text.trim() ||
                 tooLarge
               }
@@ -405,7 +433,7 @@ export function MemoryPanel({
             {activeDraft && (
               <Button
                 variant={ButtonVariant.Secondary}
-                disabled={save.isPending}
+                disabled={pending}
                 onClick={discard}
               >
                 {t("discard")}
@@ -415,7 +443,7 @@ export function MemoryPanel({
               <Button
                 ref={deleteButton}
                 variant={ButtonVariant.Danger}
-                disabled={save.isPending || stale || revisionUnavailable}
+                disabled={pending || stale || revisionUnavailable}
                 onClick={() => setConfirmDelete(latest.revision)}
               >
                 {t("delete")}
@@ -446,7 +474,7 @@ export function MemoryPanel({
                 <AlertDialogClose
                   value="confirm"
                   variant={ButtonVariant.Danger}
-                  disabled={save.isPending}
+                  disabled={pending}
                   action={() => {
                     // Send the reviewed revision, not the current head, so the
                     // server rejects a deletion of a newer revision.
