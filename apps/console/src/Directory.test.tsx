@@ -3718,13 +3718,39 @@ test("a modified click keeps the current page and leaves navigation to the brows
   expect(window.location.pathname).toBe("/orgs/studio/");
 });
 
-test("counts the single member of a team organization without a plural", async () => {
+test("uses the singular member label in the team Permissions footer", async () => {
   mount("/orgs/studio/settings/permissions", {
     listOrganizationMembers: () => ({ members: [owner] }),
   });
   await screen.findByText(
-    "Members: 1 · Owners manage grants for all non-owner members.",
+    "Member: 1 · Owners manage grants for all non-owner members.",
   );
+});
+
+test("uses the singular member label in the compact Permissions footer", async () => {
+  using _matchMedia = rs
+    .spyOn(window, "matchMedia")
+    .mockImplementation((query: string) => ({
+      matches: query === "(max-width: 760px)",
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }));
+  mount("/orgs/studio/settings/permissions", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+  });
+  expect(
+    await screen.findByText(
+      "Member: 1 · Owners manage grants for all non-owner members.",
+    ),
+  ).toBeTruthy();
+  expect(
+    document.querySelector(".console-permission-cards-footer"),
+  ).toBeTruthy();
 });
 
 test("explains fixed membership and owner access on the personal Permissions page", async () => {
@@ -3732,16 +3758,14 @@ test("explains fixed membership and owner access on the personal Permissions pag
     listOrganizationMembers: () => ({ members: [owner] }),
   });
   await screen.findByText(messages.permissionsPersonalNotice);
-  expect(
-    screen.getByText(
-      messages.permissionsPersonalFooter.replace("{count}", "1"),
-    ),
-  ).toBeTruthy();
+  expect(screen.getByText("Member: 1")).toBeTruthy();
   expect(screen.getAllByText(messages.admin).length).toBeGreaterThan(0);
   expect(screen.queryByText(messages.permissionsDescription)).toBeNull();
   expect(screen.queryByText(messages.permissionsOwnerNotice)).toBeNull();
   expect(
-    screen.queryByText(messages.permissionsFooter.replace("{count}", "1")),
+    screen.queryByText(
+      "Member: 1 · Owners manage grants for all non-owner members.",
+    ),
   ).toBeNull();
 });
 
@@ -3918,6 +3942,64 @@ test("formats the member count for the selected language", async () => {
   fireEvent.click(screen.getByRole("combobox", { name: messages.language }));
   fireEvent.click(await screen.findByRole("option", { name: "Deutsch" }));
   await expectHeading("Organisationsmitglieder (1.001)");
+});
+
+test("formats the Permissions footer count for the selected language over six pages", async () => {
+  const admin = { ...owner, role: OrganizationRole.ADMIN };
+  const memberTeam = { ...team, membership: admin };
+  const roster = Array.from({ length: 1_001 }, (_, index) =>
+    index === 0
+      ? admin
+      : index === 1
+        ? { ...owner, userId: "owner-2", membershipId: "owner-2" }
+        : {
+            membershipId: `member-${index}`,
+            userId: `user-${index}`,
+            role: OrganizationRole.MEMBER,
+          },
+  );
+  const reads: string[] = [];
+  mount(
+    "/orgs/studio/settings/permissions",
+    {
+      listOrganizations: () => ({
+        organizations: [personal, memberTeam],
+      }),
+      listOrganizationMembers: ({ pageToken }) => {
+        reads.push(pageToken);
+        const start = Number(pageToken || 0);
+        const end = start + 200;
+        return {
+          members: roster.slice(start, end),
+          nextPageToken: end < roster.length ? String(end) : "",
+        };
+      },
+    },
+    undefined,
+    { lang: "de", messages: de },
+  );
+  const footer = () =>
+    document.querySelector(".console-table-footer")?.textContent;
+  await waitFor(() =>
+    expect(footer()).toBe(
+      de["permissionsFooter.other"].replace(
+        "{count}",
+        new Intl.NumberFormat("de").format(1_001),
+      ),
+    ),
+  );
+  expect(reads).toHaveLength(6);
+
+  fireEvent.click(screen.getByRole("combobox", { name: de.language }));
+  fireEvent.click(await screen.findByRole("option", { name: "English" }));
+  await waitFor(() =>
+    expect(footer()).toBe(
+      messages["permissionsFooter.other"].replace(
+        "{count}",
+        new Intl.NumberFormat("en").format(1_001),
+      ),
+    ),
+  );
 });
 
 test("sets the document title on the invitation and access-denied pages", async () => {
