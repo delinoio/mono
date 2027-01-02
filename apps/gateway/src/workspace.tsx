@@ -43,6 +43,7 @@ interface Snapshot {
   // The page data request failed; an earlier result of the same workspace
   // remains in `data`.
   dataFailed?: boolean;
+  dataError?: string;
   usageReport?: UsageReport;
   updated?: Date;
 }
@@ -427,25 +428,28 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
           if (
             error.code === "permission_denied" &&
             !loadingUsageReport &&
-            page !== "Overview"
+            page !== "Overview" &&
+            page !== "Requests"
           )
             setSnapshot(undefined);
         }
         setStale(true);
-        const overview = page === "Overview" ? loaded : undefined;
-        if (overview) {
-          // Usage totals are one Overview request. Keep the page so the
-          // independent setup checks remain available, and show the failure
-          // in the setup card until a refresh succeeds.
+        const kept =
+          page === "Overview" || page === "Requests" ? loaded : undefined;
+        if (kept) {
+          // Overview keeps its independent setup checks and Requests keeps its
+          // independent tabs and lookup actions when the page data read fails.
+          // Show the failure inside the page until a refresh succeeds.
+          const failure = friendly(error);
           setSnapshot((previous) => {
-            const same =
-              previous?.session.Workspace === overview.session.Workspace;
+            const same = previous?.session.Workspace === kept.session.Workspace;
             return {
               ...(same ? previous : {}),
-              directory: overview.directory,
-              session: overview.session,
+              directory: kept.directory,
+              session: kept.session,
               data: same ? previous?.data : undefined,
               dataFailed: true,
+              dataError: page === "Requests" ? failure : undefined,
             };
           });
         } else {
@@ -869,6 +873,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
                 permissions={permissions}
                 data={snapshot.data}
                 dataFailed={snapshot.dataFailed}
+                dataError={snapshot.dataError}
                 usage={
                   page === "Usage"
                     ? {

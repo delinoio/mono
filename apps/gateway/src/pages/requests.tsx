@@ -153,6 +153,8 @@ export function RequestsPage({
   session,
   permissions,
   data,
+  dataFailed = false,
+  dataError = "",
   initialOptions,
   open,
   refresh,
@@ -470,15 +472,22 @@ export function RequestsPage({
       >
         {tab === "log" && (
           <div className={showInspector ? "master-detail" : undefined}>
+            {dataFailed && (
+              <p className="notice" role="alert">
+                {dataError || t("form.couldNotVerifyTheResult")}
+              </p>
+            )}
             {rows.length === 0 ? (
-              <EmptyState
-                title={t("common.noRecordsYet")}
-                description={
-                  canUse
-                    ? t("requests.sendAnInferenceRequestTo")
-                    : t("requests.sendAnInferenceRequestToV1")
-                }
-              />
+              dataFailed ? null : (
+                <EmptyState
+                  title={t("common.noRecordsYet")}
+                  description={
+                    canUse
+                      ? t("requests.sendAnInferenceRequestTo")
+                      : t("requests.sendAnInferenceRequestToV1")
+                  }
+                />
+              )
             ) : (
               <article className="table-card">
                 <div className="table-toolbar">

@@ -783,6 +783,89 @@ test("a page needs every action behind its tabs", async () => {
   expect(screen.queryByRole("button", { name: "Requests" })).toBeNull();
 });
 
+test("a failed request list keeps Shadow comparison and Find by ID available", async () => {
+  results["identity.list"] = {
+    ...directory,
+    Permissions: { ...directory.Permissions, w: ["view"] },
+  };
+  results["request.list"] = Response.json(
+    { code: "unavailable" },
+    { status: 503, headers: { "X-Request-ID": "request-list-1" } },
+  );
+  results["request.get"] = {
+    ID: "req-lookup",
+    Status: "200",
+    Alias: "alias-lookup",
+  };
+  results["shadow.compare"] = {
+    Primary: { Requests: 3 },
+    Shadow: { Requests: 1 },
+  };
+  open("#!/requests/shadow");
+
+  expect(
+    await screen.findByRole("tab", {
+      name: "Shadow comparison",
+      selected: true,
+    }),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Find by ID" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Compare shadow traffic" }),
+  ).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Find by ID" }));
+  const find = within(screen.getByRole("dialog"));
+  fireEvent.change(find.getByLabelText("Request ID"), {
+    target: { value: "req-lookup" },
+  });
+  fireEvent.click(find.getByRole("button", { name: "Find request" }));
+  await waitFor(() =>
+    expect(calls.find((call) => call.action === "request.get")?.input).toEqual({
+      ID: "req-lookup",
+    }),
+  );
+  expect(await find.findByText(/"ID": "req-lookup"/)).toBeTruthy();
+  fireEvent.click(find.getByRole("button", { name: "Close" }));
+
+  fireEvent.click(screen.getByRole("tab", { name: "Request log" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe(
+    "Could not verify the result. Check your connection and the current state before retrying. Request ID request-list-1",
+  );
+  expect(screen.queryByText("No records yet")).toBeNull();
+  expect(
+    screen.queryByText(
+      "Send an inference request to /v1 to see it in the request log.",
+    ),
+  ).toBeNull();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Shadow comparison" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  results["request.list"] = [];
+  const beforeRefresh = calls.filter(
+    (call) => call.action === "request.list",
+  ).length;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() =>
+    expect(calls.filter((call) => call.action === "request.list").length).toBe(
+      beforeRefresh + 1,
+    ),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Compare shadow traffic" }),
+  );
+  await screen.findByText(/"Requests": 3/);
+
+  fireEvent.click(screen.getByRole("tab", { name: "Request log" }));
+  expect(
+    await screen.findByText(
+      "Send an inference request to /v1 to see it in the request log.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("reselecting Requests keeps the Playground draft in the current workspace", async () => {
   setHost({ ...getHost()!, organizationId: "org-1" });
   results["identity.list"] = {
