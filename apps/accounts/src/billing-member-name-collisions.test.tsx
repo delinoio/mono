@@ -117,4 +117,108 @@ describe("billing members whose names render identically", () => {
       }
     }
   });
+
+  test("keeps generated labels distinct from literal display names", async () => {
+    const api = createFakeApi();
+    api.userId = OWNER;
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    account.members.splice(1);
+    const joined = account.members[0]!.createTime;
+    for (const [userId, displayName] of [
+      ["test-A", "Anna"],
+      ["test-B", "Anna"],
+      ["test-C", "Anna (test-A)"],
+    ] as const) {
+      account.members.push({
+        billingAccountId: account.id,
+        userId,
+        role: BillingAccountRole.ADMIN,
+        displayName,
+        createTime: joined,
+      });
+    }
+    renderApp(`/billing/${ACCOUNT_ID}/members`, { api });
+    const list = await screen.findByRole("list", { name: "Members" });
+    await settle();
+
+    const rows = within(list).getAllByRole("listitem");
+    const rowFor = (id: string) => {
+      const row = rows.find(
+        (item) =>
+          within(item).queryByRole("combobox", {
+            name: new RegExp(`^Role of .* \\(${id}\\)$`),
+          }) !== null,
+      );
+      expect(row).toBeTruthy();
+      return row!;
+    };
+
+    for (const id of ["test-A", "test-B", "test-C"] as const) {
+      const row = rowFor(id);
+      expect(
+        within(row).getByRole("combobox", {
+          name: new RegExp(`^Role of .* \\(${id}\\)$`),
+        }),
+      ).toBeTruthy();
+      expect(
+        within(row).getByRole("button", {
+          name: new RegExp(`^Make owner .* \\(${id}\\)$`),
+        }),
+      ).toBeTruthy();
+      expect(
+        within(row).getByRole("button", {
+          name: new RegExp(`^Remove .* \\(${id}\\)$`),
+        }),
+      ).toBeTruthy();
+    }
+
+    expect(
+      within(list).getAllByRole("combobox", { name: /^Role of / }),
+    ).toHaveLength(3);
+    expect(
+      within(list).getAllByRole("button", { name: /^Make owner / }),
+    ).toHaveLength(3);
+    expect(
+      within(list).getAllByRole("button", { name: /^Remove / }),
+    ).toHaveLength(3);
+    for (const id of ["test-A", "test-B", "test-C"] as const) {
+      expect(
+        within(list).getAllByRole("combobox", {
+          name: new RegExp(`^Role of .* \\(${id}\\)$`),
+        }),
+      ).toHaveLength(1);
+      expect(
+        within(list).getAllByRole("button", {
+          name: new RegExp(`^Make owner .* \\(${id}\\)$`),
+        }),
+      ).toHaveLength(1);
+      expect(
+        within(list).getAllByRole("button", {
+          name: new RegExp(`^Remove .* \\(${id}\\)$`),
+        }),
+      ).toHaveLength(1);
+    }
+
+    for (const action of ["Make owner", "Remove"] as const) {
+      const titles: string[] = [];
+      for (const id of ["test-A", "test-C"] as const) {
+        const row = rowFor(id);
+        await click(
+          within(row).getByRole("button", {
+            name: new RegExp(`^${action} .* \\(${id}\\)$`),
+          }),
+        );
+        const dialog = within(await screen.findByRole("alertdialog"));
+        const title = dialog.getByRole("heading").textContent ?? "";
+        const qualifier =
+          action === "Make owner"
+            ? new RegExp(`\\(${id}\\) the owner\\?$`)
+            : new RegExp(`\\(${id}\\)\\?$`);
+        expect(title).toMatch(qualifier);
+        titles.push(title);
+        await click(dialog.getByRole("button", { name: "Cancel" }));
+      }
+      expect(titles[0]).not.toBe(titles[1]);
+    }
+  });
 });

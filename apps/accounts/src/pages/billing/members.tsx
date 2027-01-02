@@ -72,14 +72,59 @@ function displayName(member: BillingAccountMember): string {
   return member.displayName !== "" ? member.displayName : member.userId;
 }
 
+enum MemberLabelMode {
+  DisplayName,
+  DisplayNameWithUserId,
+  UserId,
+}
+
 /**
- * The name as the roster renders it: HTML collapses each run of whitespace to
- * one space and ignores whitespace at both edges, and canonically equivalent
- * Unicode spellings look the same, so names that match after normalization
- * need the user ID to tell the members apart.
+ * Labels the roster can show without ambiguity. HTML collapses each run of
+ * whitespace to one space and ignores whitespace at both edges, and canonically
+ * equivalent Unicode spellings look the same. Names that match after that
+ * normalization get the user ID, and the final labels are checked again so a
+ * generated label cannot collide with a literal display name or another
+ * generated label.
  */
-function renderedName(member: BillingAccountMember): string {
-  return visibleName(displayName(member));
+function memberLabels(
+  members: readonly BillingAccountMember[],
+): ReadonlyMap<string, string> {
+  const entries = members.map((member) => ({
+    member,
+    label: displayName(member),
+    mode:
+      member.displayName !== ""
+        ? MemberLabelMode.DisplayName
+        : MemberLabelMode.UserId,
+  }));
+  for (;;) {
+    const groups = new Map<string, typeof entries>();
+    for (const entry of entries) {
+      const rendered = visibleName(entry.label);
+      const group = groups.get(rendered);
+      if (group === undefined) groups.set(rendered, [entry]);
+      else group.push(entry);
+    }
+    let changed = false;
+    for (const group of groups.values()) {
+      if (group.length < 2) continue;
+      const lowestMode = Math.min(...group.map((entry) => entry.mode));
+      for (const entry of group) {
+        if (entry.mode !== lowestMode) continue;
+        if (entry.mode === MemberLabelMode.DisplayName) {
+          entry.label = `${entry.member.displayName} (${entry.member.userId})`;
+          entry.mode = MemberLabelMode.DisplayNameWithUserId;
+          changed = true;
+        } else if (entry.mode === MemberLabelMode.DisplayNameWithUserId) {
+          entry.label = entry.member.userId;
+          entry.mode = MemberLabelMode.UserId;
+          changed = true;
+        }
+      }
+    }
+    if (!changed) break;
+  }
+  return new Map(entries.map((entry) => [entry.member.userId, entry.label]));
 }
 
 function roleUpdateUserId(variables: unknown): string | undefined {
@@ -439,17 +484,9 @@ export function MembersSection() {
     hasCallerId &&
     member.userId !== userId &&
     canManageMember(role, member.role);
-  const nameCounts = new Map<string, number>();
-  for (const member of members.items) {
-    const name = renderedName(member);
-    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
-  }
-  const hasNameCollision = (member: BillingAccountMember) =>
-    (nameCounts.get(renderedName(member)) ?? 0) > 1;
+  const labelsByMember = memberLabels(members.items);
   const memberLabel = (member: BillingAccountMember) =>
-    member.displayName !== "" && hasNameCollision(member)
-      ? `${member.displayName} (${member.userId})`
-      : displayName(member);
+    labelsByMember.get(member.userId) ?? displayName(member);
   const removing = members.items.find(
     (member) => member.userId === removingId && manageable(member),
   );
