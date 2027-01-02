@@ -3,7 +3,7 @@ import type { I18n } from "delino-i18n/react";
 import { LanguageSelect as DelinoLanguageSelect } from "delino-ui/language-select";
 
 /** The language state that the menu reads and changes. */
-export type LanguageMenuState = Pick<
+type LanguageMenuState = Pick<
   I18n<"common.language">,
   "lang" | "locales" | "switching" | "setLanguage" | "t"
 >;

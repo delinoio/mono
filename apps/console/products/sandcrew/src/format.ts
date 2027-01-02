@@ -24,8 +24,6 @@ import {
 import { errorMessage } from "../../../src/shared/errors.ts";
 import type { Localizer, MessageKey, Translate } from "./i18n.ts";
 
-export { errorMessage };
-
 const UNKNOWN = "enum.unknown";
 
 /**

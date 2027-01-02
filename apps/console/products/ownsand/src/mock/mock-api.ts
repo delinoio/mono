@@ -1026,7 +1026,7 @@ export interface MockDeviceCapabilities {
 }
 
 /** The guest operating system that a base image boots. */
-export function guestOsOfBaseImage(image: BaseImage): GuestOs {
+function guestOsOfBaseImage(image: BaseImage): GuestOs {
   switch (image) {
     case BaseImage.LINUX:
       return GuestOs.LINUX;

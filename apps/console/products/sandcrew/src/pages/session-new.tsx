@@ -43,7 +43,7 @@ import { Link, orgPath, RouteId, sessionPath, useRouter } from "../router.tsx";
 import { shouldAutoFocus } from "../viewport.ts";
 
 /** The longest session label. */
-export const LABEL_LIMIT = 100;
+const LABEL_LIMIT = 100;
 
 /**
  * An option value for an advertised choice whose ID is empty. The pickers
