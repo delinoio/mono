@@ -40,6 +40,7 @@ import {
   FormDialog,
   PageHeader,
   QueryBoundary,
+  showsFullError,
 } from "../components/ui.tsx";
 import { formatTime } from "../format.ts";
 import {
@@ -424,6 +425,19 @@ function SessionSecretsSection() {
     missing?: MessageKey;
   }>({});
   const [deleting, setDeleting] = useState<SessionSecret>();
+  // Follow the selected secret in the current list. A failed list or a
+  // successful refresh that no longer lists the secret clears the target, so
+  // the confirmation closes and a later refetch does not reopen it.
+  const listUnavailable = showsFullError(secrets);
+  const deletingEntry =
+    deleting === undefined || listUnavailable
+      ? undefined
+      : secrets.data?.find(
+          (secret) => secret.sessionSecretId === deleting.sessionSecretId,
+        );
+  if (deleting !== undefined && deletingEntry === undefined) {
+    setDeleting(undefined);
+  }
 
   const close = () => {
     setEditing(undefined);
@@ -626,19 +640,23 @@ function SessionSecretsSection() {
         )}
       </FormDialog>
       <ConfirmDialog
-        open={deleting !== undefined}
+        open={deletingEntry !== undefined}
         onOpenChange={(open) => !open && setDeleting(undefined)}
         title={t("secrets.deleteTitle", {
-          name: deleting?.name ?? t("secrets.thisSecret"),
+          name: deletingEntry?.name ?? t("secrets.thisSecret"),
         })}
         description={t("secrets.deleteDescription")}
         confirmLabel={t("secrets.deleteConfirm")}
-        onConfirm={() =>
-          remove.mutateAsync({
+        onConfirm={async () => {
+          if (deletingEntry === undefined || showsFullError(secrets)) {
+            setDeleting(undefined);
+            return;
+          }
+          await remove.mutateAsync({
             organizationId,
-            sessionSecretId: deleting!.sessionSecretId,
-          })
-        }
+            sessionSecretId: deletingEntry.sessionSecretId,
+          });
+        }}
       />
     </section>
   );
