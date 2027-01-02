@@ -1507,9 +1507,12 @@ function SessionOptionsDialog({
   const permissionMode =
     (historyLoaded ? transcript.permissionMode : undefined) ??
     session.permissionMode;
-  const paused =
-    session.state === SessionState.PAUSED ||
-    session.state === SessionState.PAUSING;
+  const paused = [
+    SessionState.PAUSING,
+    SessionState.PAUSED,
+    SessionState.RESUME_QUEUED,
+    SessionState.RESUMING,
+  ].includes(session.state);
   const pending = setMode.isPending || setOption.isPending;
   const error = setMode.error ?? setOption.error;
 
