@@ -823,6 +823,35 @@ describe("transcript", () => {
       expect(merged.map((e) => e.sequence)).toEqual([1n, 2n]);
       expect(isTurnRunning(buildTranscript(merged))).toBe(true);
     });
+
+    test("ends the running turn when the agent exits", () => {
+      const t = buildTranscript(
+        events(
+          state(AgentActivity.WORKING),
+          { case: "turnEnded", value: { stopReason: StopReason.END_TURN } },
+          { case: "agentExited", value: { exitCodeUnsigned: 7 } },
+        ),
+      );
+      expect(t.activity).toBe(AgentActivity.IDLE);
+      expect(isTurnRunning(t)).toBe(false);
+      expect(t.items.at(-1)).toMatchObject({
+        kind: ChatItemKind.AgentExited,
+        exitCode: 7,
+      });
+    });
+
+    test("starts a new turn when a working state follows an agent exit", () => {
+      const t = buildTranscript(
+        events(
+          state(AgentActivity.WORKING),
+          { case: "agentExited", value: { exitCodeUnsigned: 7 } },
+          { case: "hello", value: {} },
+          state(AgentActivity.WORKING),
+        ),
+      );
+      expect(t.activity).toBe(AgentActivity.WORKING);
+      expect(isTurnRunning(t)).toBe(true);
+    });
   });
 
   test("shows the tool call details that come only with a permission request", () => {
