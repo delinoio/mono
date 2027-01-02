@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { type } from "./testing/billing-harness.ts";
 import {
   ACCOUNT_ID,
   addBillingAccounts,
@@ -22,12 +23,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
 });
-
-async function type(element: Element, value: string) {
-  await act(async () => {
-    fireEvent.input(element, { target: { value } });
-  });
-}
 
 describe("billing accounts search", () => {
   test("ignores spaces and Unicode NEXT LINE at the edges of a query", async () => {

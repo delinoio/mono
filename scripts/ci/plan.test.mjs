@@ -271,6 +271,7 @@ test("files that tooling tests read select those tests", async (t) => {
   const workspaceNode = "scripts/ci/workspace-node.test.mjs";
   const qaMobile = "scripts/dev/qa-mobile.test.mjs";
   const planner = "scripts/ci/plan.test.mjs";
+  const turboEnv = "scripts/ci/turbo-env.test.mjs";
   const checks = "scripts/ci/plan-checks.test.mjs";
   const events = "scripts/ci/plan-events.test.mjs";
   const workspace = "scripts/ci/plan-workspace.test.mjs";
@@ -341,7 +342,20 @@ test("files that tooling tests read select those tests", async (t) => {
     ["servers/sandflow-api/scripts/dev.mjs", [planner, workspaceNode]],
     ["servers/sandcrew-api/scripts/dev.mjs", [planner]],
     ["servers/sandflow-api/scripts/worker.mjs", [planner, workspaceNode]],
-    ["apps/delidev/third-party-licenses.mjs", [planner, workspaceNode]],
+    [
+      "apps/delidev/third-party-licenses.mjs",
+      [planner, turboEnv, workspaceNode],
+    ],
+    ...[
+      "apps/delidev/tauri-arguments.mjs",
+      "apps/delidev/license-texts/Apache-2.0.txt",
+      "apps/console/products/ownsand/e2e/dialog-exit.ts",
+      "apps/console/products/sandrun/e2e/dialog-exit.ts",
+      "apps/console/products/sandcrew/i18n/messages/en.json",
+      "docs/servers-delino-gateway-contract.md",
+      "oss-servers/gateway/OPERATIONS.md",
+      "oss-servers/gateway/managed.go",
+    ].map((path) => [path, [turboEnv]]),
     ["servers/ownsand-api/scripts/dev.mjs", [planner, workspaceNode]],
     ["servers/sandrun-api/scripts/dev.mjs", [planner, workspaceNode]],
     ["oss-servers/gateway/dev/dev.mjs", [planner, workspaceNode]],
@@ -410,6 +424,7 @@ test("files that tooling tests read select those tests", async (t) => {
         "scripts/ci/plan.test.mjs",
         "scripts/ci/turbo-env.test.mjs",
         "scripts/ci/turbo-node-pin.test.mjs",
+        workspaceNode,
       ],
     ],
   ]) {
@@ -723,10 +738,24 @@ test("release validator inputs select pending changeset validation", (t) => {
     "scripts/ci/entitlements-plist.mjs",
     "scripts/ci/workspace-node.mjs",
     "apps/delidev/src-tauri/tauri.conf.json",
+    "apps/lino/src-tauri/tauri.conf.json",
+    "apps/delidev/src-tauri/Cargo.toml",
+    "apps/lino/src-tauri/gen/apple/project.yml",
+    "apps/lino/src-tauri/gen/apple/lino_iOS/Info.plist",
+    "Cargo.lock",
   ]) {
     f.write(path);
     const head = f.commit();
     assert.equal(plan(f.cwd, base, head).changesets, true, path);
     base = head;
   }
+});
+
+test("deleting a native version file still selects pending changeset validation", (t) => {
+  const f = fixture(t);
+  const path = "apps/lino/src-tauri/gen/apple/lino_iOS/Info.plist";
+  f.write(path);
+  const base = f.commit();
+  f.git("rm", path);
+  assert.equal(plan(f.cwd, base, f.commit()).changesets, true);
 });

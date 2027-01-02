@@ -83,6 +83,7 @@ import {
   fullListRefresh,
   type HeldCall,
   holdingTransport as holdMockTransport,
+  settle,
   USAGE_TABLE_NAME,
 } from "./test-support.tsx";
 import {
@@ -222,12 +223,6 @@ test("a missing mounted product path keeps local navigation", async () => {
       .getAttribute("href"),
   ).toBe("/orgs/acme/ownsand");
 });
-
-async function settle(ms = 30) {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
-  });
-}
 
 beforeEach(() => {
   window.sessionStorage.clear();

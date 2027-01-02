@@ -22,6 +22,7 @@ import {
   changeRoleAndRefetch,
   click,
   openTab,
+  type,
 } from "./testing/billing-harness.ts";
 import {
   ACCOUNT_ID,
@@ -31,12 +32,6 @@ import {
 } from "./testing/fake-api.ts";
 import { createDeferralRegistry } from "./testing/form-submit-deferral.ts";
 import { renderApp, settle } from "./testing/render.tsx";
-
-async function type(element: Element, value: string) {
-  await act(async () => {
-    fireEvent.input(element, { target: { value } });
-  });
-}
 
 /** A fake API whose account has automatic top-up saved as 10.00/50.00/200.00. */
 function savedApi(): FakeApi {

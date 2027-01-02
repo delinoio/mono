@@ -7,16 +7,10 @@ import {
   rs,
   test,
 } from "@rstest/core";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { click } from "./testing/billing-harness.ts";
 import {
   ACCOUNT_ID,
   addInvoices,
@@ -26,7 +20,7 @@ import {
   OWNER,
 } from "./testing/fake-api.ts";
 import { listRows } from "./testing/list-rows.ts";
-import { renderApp, settle } from "./testing/render.tsx";
+import { renderApp } from "./testing/render.tsx";
 
 /**
  * A failed request for a later page of the billing history lists. The list
@@ -47,13 +41,6 @@ afterEach(() => {
   cleanup();
   rs.useRealTimers();
 });
-
-async function click(element: Element) {
-  await act(async () => {
-    fireEvent.click(element);
-  });
-  await settle();
-}
 
 /** The fake decodes tuple cursor tokens as base64url JSON. */
 function pageToken(method: string, seconds: bigint, id: string) {

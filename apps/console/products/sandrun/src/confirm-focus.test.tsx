@@ -17,6 +17,7 @@ import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
+import { settle } from "./test-support.tsx";
 
 let queryClient: QueryClient | undefined;
 
@@ -84,12 +85,6 @@ function renderRunners() {
     </AuthContextProvider>,
   );
   return calls;
-}
-
-async function settle() {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 40));
-  });
 }
 
 async function openDeleteDialog() {

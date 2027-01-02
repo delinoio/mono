@@ -43,6 +43,7 @@ import {
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
+import { settle, type } from "./console-test-support.tsx";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
 import { QueryClientTracker } from "./testing/query-client-teardown.ts";
 import { buildTranscript } from "./transcript.ts";
@@ -70,18 +71,6 @@ afterEach(async () => {
   cleanup();
   await queryClients.dispose();
 });
-
-async function settle(ms = 40) {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
-  });
-}
-
-async function type(element: HTMLElement, value: string) {
-  await act(async () => {
-    fireEvent.input(element, { target: { value } });
-  });
-}
 
 function openSession(sessionId: string) {
   window.history.replaceState(

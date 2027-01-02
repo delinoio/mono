@@ -7,17 +7,11 @@ import {
   rs,
   test,
 } from "@rstest/core";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
 import { toast } from "delino-ui/toast";
+import { click, type } from "./testing/billing-harness.ts";
 import {
   ACCOUNT_ID,
   addBillingAccounts,
@@ -27,19 +21,6 @@ import {
 } from "./testing/fake-api.ts";
 import { createDeferralRegistry } from "./testing/form-submit-deferral.ts";
 import { renderApp, settle } from "./testing/render.tsx";
-
-async function type(element: Element, value: string) {
-  await act(async () => {
-    fireEvent.input(element, { target: { value } });
-  });
-}
-
-async function click(element: Element) {
-  await act(async () => {
-    fireEvent.click(element);
-  });
-  await settle();
-}
 
 function alertInput(): HTMLInputElement {
   return screen.getByRole("textbox", {

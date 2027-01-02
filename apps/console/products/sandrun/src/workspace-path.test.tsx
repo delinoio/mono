@@ -5,20 +5,13 @@ import type {
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { afterEach, describe, expect, test } from "@rstest/core";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
-import { click } from "./test-support.tsx";
+import { click, settle, type } from "./test-support.tsx";
 
 /**
  * The runner profile form against the mock API. It lives in its own file
@@ -35,18 +28,6 @@ afterEach(async () => {
     queryClient.clear();
   }
 });
-
-async function settle(ms = 40) {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
-  });
-}
-
-async function type(element: HTMLElement, value: string) {
-  await act(async () => {
-    fireEvent.input(element, { target: { value } });
-  });
-}
 
 /**
  * Inserts text once, as a browser text insertion does: a cancelable

@@ -22,6 +22,7 @@ import source from "../i18n/messages/en.json";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
+import { click } from "./console-test-support.tsx";
 import { I18nProvider } from "./i18n.ts";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
 
@@ -46,19 +47,6 @@ afterEach(() => {
   cleanup();
   window.localStorage.clear();
 });
-
-async function settle(ms = 40) {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
-  });
-}
-
-async function click(element: HTMLElement) {
-  await act(async () => {
-    fireEvent.click(element);
-  });
-  await settle();
-}
 
 /** Selects Korean in the language menu. */
 async function switchToKorean() {

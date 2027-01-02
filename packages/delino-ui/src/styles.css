@@ -1795,11 +1795,14 @@
      field rules. The SDK stylesheet makes the number input root a column
      flex container, which would stretch the group across the whole field and
      leave empty space after the plus button. align-self keeps the group as wide
-     as its control and step buttons. It has no effect when the root is not a
-     flex container. Remove it when the SDK stops making the root a flex
+     as its control and step buttons in the flex container, and justify-self
+     does the same when a caller makes the root a grid container with the
+     default justify-items. They have no effect when the root is not a flex or
+     grid container. Remove them when the SDK stops making the root a flex
      container. */
   .dui-number-input-group {
     align-self: flex-start;
+    justify-self: flex-start;
     display: inline-flex;
     align-items: stretch;
     box-sizing: border-box;
