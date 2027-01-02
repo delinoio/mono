@@ -746,7 +746,10 @@ test("invalid JSON names its field in the selected language", async () => {
 test.each([
   ['{"Tokens":9007199254740993}'],
   ['{"Budget":9007199254740992}'],
+  ['{"Budget":9007199254740991.25}'],
+  ['{"Budget":1e-400}'],
   ['{"Windows":[{"Amount":9007199254740993}]}'],
+  ['{"Windows":[{"Amount":1e-400}]}'],
 ])("an unsafe limit in %s cannot switch modes or submit", async (json) => {
   const form = await openForm({ workspace: record() });
   form.mode("Advanced JSON");
@@ -765,6 +768,18 @@ test.each([
   expect(form.field("Limits (JSON)").value).toBe(json);
   expect(form.reads.length).toBe(reads);
   expect(form.sent).toEqual([]);
+});
+
+test("exact integer decimal and exponent limits submit without rounding", async () => {
+  const form = await openForm({ workspace: record() });
+  form.mode("Advanced JSON");
+  const json = '{"Budget":1.0,"RPM":1e3,"Tokens":9007199254740991.0}';
+  form.type("Limits (JSON)", json);
+  expect((await form.submit()).Limits).toEqual({
+    Budget: 1,
+    RPM: 1000,
+    Tokens: 9007199254740991,
+  });
 });
 
 test("the largest safe limits survive mode switches and submit exactly", async () => {
