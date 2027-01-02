@@ -236,7 +236,7 @@
   "newSession.error.secrets": "セッションシークレットを読み込めませんでした。",
   "newSession.retry.credentials": "エージェントの認証情報を再読み込み",
   "newSession.retry.secrets": "セッションシークレットを再読み込み",
-  "newSession.error.incompleteReply": "サービスの応答に新しいセッションが含まれていませんでした。セッション一覧を確認してから、もう一度お試しください。",
+  "newSession.error.incompleteReply": "サービスの応答に新しいセッションが含まれていませんでした。セッション一覧に新しいセッションがある場合は、そこから開いてください。復元されたフォームから再度開始すると、別のセッションが作成される可能性があります。",
   "newSession.mode": "モード",
   "newSession.label": "ラベル（任意）",
   "newSession.labelHelp": "一覧でセッションを見つけやすくなります。",

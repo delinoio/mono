@@ -239,7 +239,7 @@
   "newSession.error.secrets": "Could not load session secrets.",
   "newSession.retry.credentials": "Try loading vendor credentials again",
   "newSession.retry.secrets": "Try loading session secrets again",
-  "newSession.error.incompleteReply": "The service did not return the new session. Check the session list, then try again.",
+  "newSession.error.incompleteReply": "The service did not return the new session. If it is listed on the Sessions page, open it there. Starting the restored form again can create another session.",
   "newSession.mode": "Mode",
   "newSession.label": "Label (optional)",
   "newSession.labelHelp": "Helps you find the session in the list.",

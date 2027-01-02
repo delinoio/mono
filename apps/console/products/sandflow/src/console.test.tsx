@@ -136,6 +136,23 @@ test("loads profiles for the Console organization through the supplied transport
   ).toBe("/orgs/studio/sandrun");
 });
 
+test("shows the new-workflow editor and its profile option for an empty library without choosing New", async () => {
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "qa-linux-dev" }],
+    }),
+  });
+  await screen.findByRole("heading", { name: messages.newWorkflow });
+  const select = (await screen.findByLabelText(
+    messages.profile,
+  )) as HTMLSelectElement;
+  const options = Array.from(select.options).filter(
+    (option) => option.textContent === "qa-linux-dev",
+  );
+  expect(options).toHaveLength(1);
+});
+
 function enter(name: string, value: string) {
   fireEvent.change(screen.getByLabelText(name), { target: { value } });
 }
@@ -593,6 +610,46 @@ test.each([
       fireEvent.submit(save.closest("form") as HTMLFormElement);
       expect(saved).toEqual([]);
     }
+  },
+);
+
+test.each(["", "   "])(
+  "keeps the missing async default export explanation when the TypeScript source becomes %j",
+  async (blank) => {
+    const saves: string[] = [];
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [savedWorkflow("one", "Check")] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listRuns: () => ({ runs: [] }),
+      saveWorkflow: ({ workflow }) => {
+        saves.push(workflow?.source ?? "");
+        throw new ConnectError("not saved", Code.Unavailable);
+      },
+    });
+    await screen.findByRole("heading", { name: "Check" });
+    fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+    await screen.findByText("Linux dev");
+    enter(messages.mode, String(Mode.TYPESCRIPT));
+    const source = screen.getByRole("textbox", { name: "TypeScript" });
+    fireEvent.change(source, { target: { value: "const draft = 1;" } });
+    expect(screen.getByText(messages.entryMissing)).toBeTruthy();
+
+    fireEvent.change(source, { target: { value: blank } });
+    const message = screen.getByText(messages.entryMissing);
+    expect(source.getAttribute("aria-invalid")).toBe("true");
+    expect(source.getAttribute("aria-describedby")).toBe(message.id);
+    expect(document.getElementById(message.id)?.textContent).toBe(
+      messages.entryMissing,
+    );
+    const save = screen.getByRole("button", {
+      name: messages.save,
+    }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.submit(save.closest("form") as HTMLFormElement);
+    await act(async () => {});
+    expect(saves).toEqual([]);
   },
 );
 
@@ -2252,6 +2309,110 @@ test("reads the memory again when the owner returns to an unchanged view", async
   memory = { revision: 2, markdown: "After the run" };
   tab(messages.memory);
   await screen.findByDisplayValue("After the run");
+});
+
+test.each([false, true])(
+  "saves against the refreshed memory revision when older history is unavailable (loaded older page: %s)",
+  async (loadOlder) => {
+    const notes = Array.from({ length: 22 }, (_, i) => ({
+      revision: 22 - i,
+      markdown: `Notes ${22 - i}`,
+    }));
+    const tokens: string[] = [];
+    const saves: SaveMemoryRequest[] = [];
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [savedWorkflow("one", "First")] }),
+      listRuns: () => ({ runs: [] }),
+      listMemory: ({ pageToken }) => {
+        tokens.push(pageToken);
+        if (pageToken && notes.length === 23)
+          throw new ConnectError("Older history unavailable", Code.Unavailable);
+        const page = pageToken
+          ? notes.filter((note) => note.revision < Number(pageToken))
+          : notes;
+        return {
+          memories: page.slice(0, 20),
+          nextPageToken: page.length > 20 ? String(page[19]!.revision) : "",
+        };
+      },
+      saveMemory: (request) => {
+        saves.push(request);
+        const memory = { revision: 24, markdown: request.markdown };
+        notes.unshift(memory);
+        return { memory };
+      },
+    });
+    await screen.findByRole("heading", { name: "First" });
+    tab(messages.memory);
+    await screen.findByDisplayValue("Notes 22");
+    if (loadOlder) {
+      tab(messages.more);
+      await screen.findByText("Notes 1");
+    }
+    tab(messages.runs);
+    notes.unshift({ revision: 23, markdown: "Notes 23" });
+    tab(messages.memory);
+    if (loadOlder) {
+      const error = await screen.findByText(/Older history unavailable/);
+      const history = screen.getByRole("heading", { name: messages.history });
+      expect(
+        history.compareDocumentPosition(error) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+    await screen.findByDisplayValue("Notes 23");
+    expect(screen.getByText("Notes 23", { selector: "pre" })).toBeTruthy();
+    expect(tokens).toEqual(loadOlder ? ["", "3", "", "4"] : ["", ""]);
+    enter("Markdown", "Updated notes");
+    tab(messages.save);
+    await waitFor(() =>
+      expect(saves).toEqual([
+        expect.objectContaining({ revision: 23, markdown: "Updated notes" }),
+      ]),
+    );
+  },
+);
+
+test("shows the new document while older memory loads and keeps edits through a retry", async () => {
+  let latest = 2;
+  let failPage = true;
+  let release = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  mount(<MemoryPanel workflowId="one" mode={Mode.GOAL} />, {
+    listMemory: async ({ pageToken }) => {
+      if (!pageToken)
+        return {
+          memories: [{ revision: latest, markdown: `Notes ${latest}` }],
+          nextPageToken: String(latest),
+        };
+      if (pageToken === "3" && failPage) {
+        await pending;
+        throw new ConnectError("Older history unavailable", Code.Unavailable);
+      }
+      const revision = Number(pageToken) - 1;
+      return { memories: [{ revision, markdown: `Notes ${revision}` }] };
+    },
+  });
+  await screen.findByDisplayValue("Notes 2");
+  tab(messages.more);
+  await screen.findByText("Notes 1");
+  latest = 3;
+  try {
+    fireEvent(window, new Event("visibilitychange"));
+    await screen.findByDisplayValue("Notes 3");
+    enter("Markdown", "Draft based on 3");
+  } finally {
+    release();
+  }
+  await screen.findByText(/Older history unavailable/);
+  failPage = false;
+  tab(messages.more);
+  await screen.findByText("Notes 2", { selector: "pre" });
+  expect(screen.queryByText(/Older history unavailable/)).toBeNull();
+  expect(field("Markdown")).toBe("Draft based on 3");
+  expect(screen.queryByText(messages.changed)).toBeNull();
 });
 
 test("reads the runs again when the owner returns while the first list read is pending", async () => {
