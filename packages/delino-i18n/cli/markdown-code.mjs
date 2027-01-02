@@ -903,13 +903,17 @@ function skipReferenceDefinitions(text, start, end, starts, last = {}) {
 
 // The spans of a heading's inline content that the renderer does not read as
 // direct text: the content of emphasis, strong emphasis, GFM strikethrough,
-// and link and image labels. Rspress 2.1.3 reads a `{#id}` marker only from a
-// direct text child of the heading; it flattens the text of these spans, so a
-// marker inside one becomes part of the generated anchor instead. The scan
-// follows the CommonMark delimiter run algorithm, with a tilde run of one or
-// two characters as GFM strikethrough. A full, collapsed or shortcut reference
-// is a link only when `resolves` finds a definition for its label; otherwise
-// it is literal direct text.
+// and link and image labels, plus the destination and title of an inline link
+// or image. Rspress 2.1.3 reads a `{#id}` marker only from a direct text child
+// of the heading; it flattens the text of the first group, so a marker inside
+// one becomes part of the generated anchor instead, and a link resource never
+// contributes heading text. `resource` marks that destination and title span:
+// on a column 0 ATX heading Rspress escapes the first `{#` of the line before
+// parsing, so a resource marker before a direct ID leaves that ID unescaped.
+// The scan follows the CommonMark delimiter run algorithm, with a tilde run of
+// one or two characters as GFM strikethrough. A full, collapsed or shortcut
+// reference is a link only when `resolves` finds a definition for its label;
+// otherwise it is literal direct text.
 const UNICODE_WHITESPACE = /^[\s - ]$/u;
 const UNICODE_PUNCTUATION = /^[\p{P}\p{S}]$/u;
 const SECOND_LABEL = /\[((?:\\[\s\S]|[^\[\]\\])*)\]/uy;
@@ -955,6 +959,12 @@ function nonDirectHeadingSpans(text, start, end, code, prefixes, resolves) {
       }
       if (next !== undefined) {
         spans.push({ start: opener.start, end: position });
+        if (link)
+          spans.push({
+            start: position + 1,
+            end: link.close + 1,
+            resource: true,
+          });
         // The destination, title and second label are not inline text.
         tokens.lastIndex = next;
         // A link never contains a link, so earlier `[` openers go inactive.
@@ -1026,17 +1036,21 @@ function nonDirectHeadingSpans(text, start, end, code, prefixes, resolves) {
 
 // The explicit `{#id}` markers of a heading that the renderer reads as the
 // heading ID: markers outside code that sit in direct text. A marker inside
-// emphasis, strong emphasis, strikethrough or a link or image label is part of
-// the generated anchor, so it is not an explicit ID. `isDefined` tells whether
-// a written reference label has a definition. `escaped` is the offset of the
-// `{#` that Rspress escapes on the heading line, or -1.
+// emphasis, strong emphasis, strikethrough, a link or image label, or an
+// inline link destination or title is not an explicit ID. On a column 0 ATX
+// heading, a resource marker before a direct ID is a conflict: Rspress escapes
+// that marker instead of the direct ID, so the direct ID is not escaped.
+// `isDefined` tells whether a written reference label has a definition.
+// `escaped` is the offset of the `{#` that Rspress escapes on the heading
+// line, or -1.
 function headingIds(
   text,
-  { start, end, codeIndex, prefixes, escaped },
+  { start, end, codeIndex, prefixes, escaped, columnZeroAtx },
   code,
   isDefined,
 ) {
-  const ids = [];
+  const direct = [];
+  const resources = [];
   const resolves = (from, to) =>
     isDefined(
       escaped >= from && escaped < to
@@ -1054,13 +1068,20 @@ function headingIds(
   for (const match of text.slice(start, end).matchAll(/\{#[^{}\r\n]+\}/gu)) {
     const offset = start + match.index;
     while (code[codeIndex]?.end <= offset) codeIndex++;
-    if (
-      (!code[codeIndex] || code[codeIndex].start >= offset + match[0].length) &&
-      !spans.some((span) => span.start <= offset && offset < span.end)
-    )
-      ids.push(match[0]);
+    if (code[codeIndex] && code[codeIndex].start < offset + match[0].length)
+      continue;
+    const span = spans.find(
+      (span) => span.start <= offset && offset < span.end,
+    );
+    if (!span) direct.push({ id: match[0], offset });
+    else if (span.resource) resources.push({ id: match[0], offset });
   }
-  return ids;
+  const conflicts = columnZeroAtx
+    ? resources
+        .filter((marker) => direct.some((item) => marker.offset < item.offset))
+        .map((marker) => marker.id)
+    : [];
+  return { ids: direct.map((item) => item.id), conflicts };
 }
 
 // Appends the inline HTML comments of a paragraph or heading. A `<!--` inside a
@@ -1231,6 +1252,8 @@ export function scanMarkdown(text, bodyStart = 0, definedLabels) {
           block.textStart === undefined
             ? escapedHeadingMarker(text, block.start, block.end)
             : -1,
+        columnZeroAtx:
+          block.textStart === undefined && text[block.start] === "#",
       });
     }
   }
@@ -1247,9 +1270,11 @@ export function scanMarkdown(text, bodyStart = 0, definedLabels) {
     prefixes,
   };
   const isDefined = definedLabels?.(scan) ?? (() => false);
-  scan.headings = headings.map((heading) => ({
+  const scanned = headings.map((heading) => ({
     level: heading.level,
-    ids: headingIds(text, heading, code, isDefined),
+    ...headingIds(text, heading, code, isDefined),
   }));
+  scan.headings = scanned.map(({ level, ids }) => ({ level, ids }));
+  scan.headingIdConflicts = scanned.map(({ conflicts }) => conflicts);
   return scan;
 }

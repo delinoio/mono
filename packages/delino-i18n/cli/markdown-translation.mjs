@@ -589,6 +589,15 @@ export function validateTranslation(source, target, markdown = false) {
     targetMarkdown.headings.map(({ ids }) => ids),
     "heading IDs",
   );
+  // Rspress escapes only the first `{#` of a column 0 ATX heading line, so a
+  // link resource marker before a direct ID leaves that ID unescaped. Scope:
+  // inline link and image destinations and titles. Remove it when Rspress
+  // escapes every heading ID marker or no longer rewrites heading source.
+  same(
+    sourceMarkdown.headingIdConflicts,
+    targetMarkdown.headingIdConflicts,
+    "heading IDs",
+  );
 }
 
 export function documentRoute(path) {
