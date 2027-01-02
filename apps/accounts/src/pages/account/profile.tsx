@@ -126,6 +126,9 @@ export function ProfileSection() {
   const [rejectedName, setRejectedName] = useState<string>();
   const [usernameRejected, setUsernameRejected] = useState(false);
   const [photoError, setPhotoError] = useState<PhotoError>();
+  // A pending save must not clear an error from a photo selected after it
+  // started, so every photo selection and removal advances this version.
+  const photoChangeVersion = useRef(0);
   const [submitError, setSubmitError] = useState<unknown>();
   const [saving, setSaving] = useState(false);
   const [readingPhoto, setReadingPhoto] = useState(false);
@@ -197,6 +200,7 @@ export function ProfileSection() {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    photoChangeVersion.current += 1;
     setPhotoError(undefined);
     if (!ALLOWED_AVATAR_TYPES.has(file.type)) {
       clearPhotoRead();
@@ -252,12 +256,16 @@ export function ProfileSection() {
     }
 
     setSaving(true);
+    const savedPhotoVersion = photoChangeVersion.current;
     try {
       await update.mutateAsync({
         displayName: checkedName.value,
         username: trimmedUsername,
         avatarUrl,
       });
+      if (photoChangeVersion.current === savedPhotoVersion) {
+        setPhotoError(undefined);
+      }
       // Keep what the user changed after the request started. Only a field
       // that still holds the submitted value goes back to the saved value.
       setDraft((current) => ({
@@ -339,6 +347,7 @@ export function ProfileSection() {
                         variant={ButtonVariant.Secondary}
                         size={ButtonSize.Small}
                         onClick={() => {
+                          photoChangeVersion.current += 1;
                           clearPhotoRead();
                           setPhotoError(undefined);
                           setDraft((prev) => ({ ...prev, avatarUrl: "" }));
