@@ -215,16 +215,28 @@ function PlanWindow({
 function reconnectReason(account: Account, reason = "", now: number) {
   const expires = account.Details?.ExpiresAt;
   if (expires && Date.parse(expires) <= now)
-    return t("accounts.thisKeyExpired");
+    return { text: t("accounts.thisKeyExpired"), fromReason: false };
   switch (reason) {
     case "account_owner_unavailable":
-      return t("accounts.confirmAgainThatThisIs");
+      return {
+        text: t("accounts.confirmAgainThatThisIs"),
+        fromReason: true,
+      };
     case "credential_unavailable":
-      return t("accounts.theGatewayCouldNotRead");
+      return {
+        text: t("accounts.theGatewayCouldNotRead"),
+        fromReason: true,
+      };
     case "unauthorized":
-      return t("accounts.theProviderRejectedThisKey");
+      return {
+        text: t("accounts.theProviderRejectedThisKey"),
+        fromReason: true,
+      };
   }
-  return `${t("accounts.statusReconnect")}.`;
+  return {
+    text: `${t("accounts.statusReconnect")}.`,
+    fromReason: false,
+  };
 }
 
 function AccountRow({
@@ -233,6 +245,7 @@ function AccountRow({
   service,
   owner,
   reason,
+  reasonStale,
   now,
   onReconnect,
 }: {
@@ -242,6 +255,7 @@ function AccountRow({
   service: string;
   owner?: string;
   reason?: string;
+  reasonStale?: boolean;
   now: number;
   onReconnect?: () => void;
 }) {
@@ -263,9 +277,12 @@ function AccountRow({
     Until && t("accounts.nextTry", { time: formatWait(Until, now) });
 
   let explanation = "";
+  let staleReason = false;
   if (!Details) explanation = t("accounts.onlyTheOwnerSeesThe");
   else if (reconnecting) {
-    explanation = reconnectReason(account, reason, now);
+    const reconnect = reconnectReason(account, reason, now);
+    explanation = reconnect.text;
+    staleReason = Boolean(reasonStale && reconnect.fromReason);
     if (peers)
       explanation +=
         " " +
@@ -297,7 +314,17 @@ function AccountRow({
         </span>
       </div>
       <div className="plan-windows">
-        {explanation && <p className="caption">{explanation}</p>}
+        {explanation && (
+          <p className="caption">
+            {explanation}
+            {staleReason && (
+              <>
+                {" "}
+                <Badge tone={BadgeTone.Warning}>{t("common.stale")}</Badge>
+              </>
+            )}
+          </p>
+        )}
         {!reconnecting &&
           windows.map((window) => (
             <PlanWindow
@@ -380,6 +407,8 @@ export function AccountsPage({
   const [poolList, setPoolList] = useState<{
     rows: Pool[];
     failed: boolean;
+    /** The last successful rows, kept only to show their reconnect reasons. */
+    staleRows?: Pool[];
   }>();
   const [services, setServices] = useState<{
     providers: Values[];
@@ -449,7 +478,11 @@ export function AccountsPage({
       },
       () => {
         if (signal.aborted) return;
-        setPoolList({ rows: [], failed: true });
+        setPoolList((current) => ({
+          rows: [],
+          failed: true,
+          staleRows: current?.failed ? current.staleRows : current?.rows,
+        }));
       },
     );
     return () => controller.abort();
@@ -566,31 +599,41 @@ export function AccountsPage({
   }
 
   function rows(list: Account[], pool?: Pool) {
-    return list.map((account) => (
-      <AccountRow
-        key={account.Key}
-        account={account}
-        peers={pool && list.filter((item) => item !== account)}
-        service={presetOf(account)?.Name ?? account.Providers?.[0] ?? ""}
-        owner={
-          account.Details ? undefined : ownerName(directory, account.Owner)
-        }
-        reason={
-          (
-            pool ??
-            poolList?.rows.find((item) =>
-              item.Accounts?.some(({ Key }) => Key === account.Key),
+    return list.map((account) => {
+      const failed = poolList?.failed === true;
+      const listed = failed ? poolList?.staleRows : poolList?.rows;
+      const poolRow = pool
+        ? failed
+          ? listed?.find(
+              (item) => item.Name === pool.Name && item.Owner === pool.Owner,
             )
-          )?.Accounts?.find(({ Key }) => Key === account.Key)?.Reason
-        }
-        now={now}
-        onReconnect={
-          canConnect && services && account.Details
-            ? () => reconnect(account)
-            : undefined
-        }
-      />
-    ));
+          : pool
+        : listed?.find((item) =>
+            item.Accounts?.some(({ Key }) => Key === account.Key),
+          );
+      const reason = poolRow?.Accounts?.find(
+        ({ Key }) => Key === account.Key,
+      )?.Reason;
+      return (
+        <AccountRow
+          key={account.Key}
+          account={account}
+          peers={pool && list.filter((item) => item !== account)}
+          service={presetOf(account)?.Name ?? account.Providers?.[0] ?? ""}
+          owner={
+            account.Details ? undefined : ownerName(directory, account.Owner)
+          }
+          reason={reason}
+          reasonStale={failed && reason !== undefined}
+          now={now}
+          onReconnect={
+            canConnect && services && account.Details
+              ? () => reconnect(account)
+              : undefined
+          }
+        />
+      );
+    });
   }
 
   return (

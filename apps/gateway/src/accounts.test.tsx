@@ -659,6 +659,52 @@ test("a failed pool list keeps reconnect guidance neutral", async () => {
   ).toBeNull();
 });
 
+test("a failed pool refresh keeps the previous reconnect reason as stale", async () => {
+  const listed = [
+    {
+      ...pool,
+      Members: [{ Key: "unreadable" }],
+      Accounts: [{ Key: "unreadable", Reason: "credential_unavailable" }],
+    },
+  ];
+  const { results } = openAccounts({
+    "account.usage": {
+      Accounts: [account("unreadable", { Status: "reconnect_needed" })],
+      Pools: [pool],
+    },
+    "pool.list": listed,
+  });
+
+  await screen.findByRole("heading", { name: "unreadable" });
+  const reconnecting = () => within(row("unreadable"));
+  await reconnecting().findByText(/^The gateway could not read this key\./);
+  expect(reconnecting().queryByText("Stale")).toBeNull();
+
+  results["pool.list"] = Response.json(
+    { code: "unavailable" },
+    { status: 503 },
+  );
+  fireEvent.click(button("Refresh"));
+  await screen.findByText(
+    "Some details could not be loaded. Refresh to try again.",
+  );
+  reconnecting().getByText(/^The gateway could not read this key\./);
+  reconnecting().getByText("Stale");
+  expect(
+    reconnecting().queryByText("The provider rejected this key."),
+  ).toBeNull();
+
+  results["pool.list"] = listed;
+  fireEvent.click(button("Refresh"));
+  await waitFor(() => expect(reconnecting().queryByText("Stale")).toBeNull());
+  expect(
+    screen.queryByText(
+      "Some details could not be loaded. Refresh to try again.",
+    ),
+  ).toBeNull();
+  reconnecting().getByText(/^The gateway could not read this key\./);
+});
+
 test("a listed-order pool applies the pool.list order while the catalog loads", async () => {
   let releaseCatalog!: (value: unknown) => void;
   // Workaround: the gateway tsconfig lib is ES2023, which lacks Promise.withResolvers.
