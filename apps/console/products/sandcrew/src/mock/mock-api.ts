@@ -343,7 +343,7 @@ export interface MockTransportOptions {
   manyToolCalls?: () => boolean;
   /**
    * Seeds the caller's running session with 88 paragraphs and lets browser
-   * tests append one paragraph and end the session with window events.
+   * tests append message chunks and end the session with window events.
    */
   longTranscript?: () => boolean;
   /** Seeds numbered Markdown lists in an agent message and a tool result. */
@@ -3700,10 +3700,14 @@ export function createMockTransport(
         closers.add(queue.close);
         const longTranscriptWatch =
           longTranscript && req.sessionId === MOCK_IDS.runningSession;
-        const appendLongParagraph = () => {
+        const appendLongParagraph = (event: Event) => {
           append(record, {
             case: "agentMessageChunk",
-            value: text("\n\nParagraph 89"),
+            value: text(
+              event instanceof CustomEvent && typeof event.detail === "string"
+                ? event.detail
+                : "\n\nParagraph 89",
+            ),
           });
         };
         const endLongTranscript = () => {
