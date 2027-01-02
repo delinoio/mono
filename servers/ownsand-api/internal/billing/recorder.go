@@ -138,3 +138,31 @@ func (r *Recorder) Pending() int {
 	}
 	return n
 }
+
+// PendingQuantitySince returns the sum of unflushed in-memory quantities for
+// orgID and meter in windows starting at or after since, saturating at
+// math.MaxInt64. It includes both live counters and pending flush batches.
+func (r *Recorder) PendingQuantitySince(orgID string, meter ownsandv1.BillingMeter, since time.Time) int64 {
+	id, err := uuidv7.Parse(orgID)
+	if err != nil {
+		return 0
+	}
+	org := id.String()
+	sinceUTC := since.UTC()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var total int64
+	for k, v := range r.counts {
+		if k.org == org && k.meter == meter && !k.windowStart().Before(sinceUTC) {
+			total = saturatingAdd(total, v)
+		}
+	}
+	for _, b := range r.pending {
+		for k, v := range b.counts {
+			if k.org == org && k.meter == meter && !k.windowStart().Before(sinceUTC) {
+				total = saturatingAdd(total, v)
+			}
+		}
+	}
+	return total
+}

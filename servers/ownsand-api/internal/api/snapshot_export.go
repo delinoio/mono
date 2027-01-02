@@ -618,6 +618,14 @@ func (h SnapshotHandler) ExportSnapshot(ctx context.Context, req *connect.Reques
 	// ID of the channel that receives the command.
 	commandID := newID()
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
+		if h.exportQuotaEnabled() {
+			// Serialize per-organization export quota checks before locking any
+			// snapshot row so concurrent exports of different snapshots cannot
+			// race past the cap or deadlock.
+			if err := lockOrgExportQuotaTx(ctx, tx, orgID); err != nil {
+				return err
+			}
+		}
 		var err error
 		sn, err = loadSnapshot(ctx, tx, orgID, snapshotID, true)
 		if err != nil {
@@ -647,6 +655,9 @@ func (h SnapshotHandler) ExportSnapshot(ctx context.Context, req *connect.Reques
 		}
 		if sn.pb.GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
 			return errPrecondition("only a ready snapshot can be exported")
+		}
+		if err := h.checkExportQuotaTx(ctx, tx, orgID, sn); err != nil {
+			return err
 		}
 		conn, err = h.pickExportOwner(ctx, tx, sn)
 		if err != nil {

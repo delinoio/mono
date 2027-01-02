@@ -273,6 +273,9 @@ func (h DataPathHandler) AuthorizeRelay(ctx context.Context, req *connect.Reques
 	if err := h.S.checkBilling(ctx, h.S.DB.Pool, orgID, restrictWhenSuspended); err != nil {
 		return nil, err
 	}
+	if _, err := h.S.checkRelayEgressQuota(ctx, h.S.DB.Pool, orgID); err != nil {
+		return nil, err
+	}
 	if ok, retry := h.limiter.Allow(fmt.Sprintf("%d/%s", pr.Kind, pr.ID), 1); !ok {
 		return nil, errRateLimited(retry)
 	}

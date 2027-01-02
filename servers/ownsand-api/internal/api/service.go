@@ -128,6 +128,9 @@ type Service struct {
 	AllowTestRuntimePlacement bool
 	// Timing of the contract; tests shorten them.
 	Timing Timing
+	// NewOrgQuotas limits cost-bearing resources (R2 snapshot exports and daily
+	// relay egress) for newly created organizations.
+	NewOrgQuotas NewOrgQuotas
 
 	// CommandElapsed reports the elapsed (monotonic) time that measures the
 	// retention window of unanswered commands (Timing.CommandGrace). Nil

@@ -337,11 +337,22 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 		if !ok {
 			return connect.NewError(connect.CodeInternal, errors.New("unexpected frame from the agent"))
 		}
+		frameCost := datapath.FrameCost(f)
+		if c.egressAllowance > 0 && frameCost > c.egressAllowance-c.bytes {
+			p.S.Logger.WarnContext(ctx, "relay_egress_quota_exceeded",
+				slog.String("organization_id", c.grant.OrgID),
+				slog.String("procedure", c.procedure),
+				slog.Int64("stream_bytes", c.bytes),
+				slog.Int64("frame_bytes", frameCost),
+				slog.Int64("allowance_bytes", c.egressAllowance),
+				slog.Int64("daily_limit_bytes", p.S.NewOrgQuotas.DailyRelayEgressBytes))
+			return errRelayEgressQuotaExceeded()
+		}
 		if err := c.responseError(ctx, ev.send(resp)); err != nil {
 			return err
 		}
 		c.frames++
-		c.bytes += datapath.FrameCost(f)
+		c.bytes += frameCost
 		lastEmit = now
 		// Returning credit can wait for room on the agent connection. Use
 		// the rotation deadline once the agent has accepted the request.
@@ -505,6 +516,16 @@ func (h RelayHandler) WriteFile(ctx context.Context, req *connect.Request[ownsan
 	frame, err := c.fileRequestFrame(m)
 	if err != nil {
 		return nil, err
+	}
+	if frameCost := datapath.FrameCost(frame); c.egressAllowance > 0 && frameCost > c.egressAllowance {
+		h.S.Logger.WarnContext(ctx, "relay_egress_quota_exceeded",
+			slog.String("organization_id", c.grant.OrgID),
+			slog.String("procedure", c.procedure),
+			slog.Int64("stream_bytes", 0),
+			slog.Int64("frame_bytes", frameCost),
+			slog.Int64("allowance_bytes", c.egressAllowance),
+			slog.Int64("daily_limit_bytes", h.S.NewOrgQuotas.DailyRelayEgressBytes))
+		return nil, errRelayEgressQuotaExceeded()
 	}
 	// Relay egress toward the agent: the WriteFile request frame leaves the
 	// VPS on the agent's relay connection.

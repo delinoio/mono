@@ -180,6 +180,12 @@ func (m *Metering) Add(orgID string, meter ownsandv1.BillingMeter, at time.Time,
 // Pending returns the number of in-memory counters that wait for a flush.
 func (m *Metering) Pending() int { return m.rec.Pending() }
 
+// PendingQuantitySince returns the unflushed in-memory quantity of meter for
+// orgID in windows starting at or after since, saturating at math.MaxInt64.
+func (m *Metering) PendingQuantitySince(orgID string, meter ownsandv1.BillingMeter, since time.Time) int64 {
+	return m.rec.PendingQuantitySince(orgID, meter, since)
+}
+
 // ReportingEnabled reports whether a Delino Accounts client is configured.
 func (m *Metering) ReportingEnabled() bool { return m.client != nil }
 
