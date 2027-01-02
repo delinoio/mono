@@ -32,7 +32,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import type { ComponentProps } from "react";
+import { lazy, Suspense, type ComponentProps } from "react";
 import de from "../i18n/messages/de.json";
 import messages from "../i18n/messages/en.json";
 import es from "../i18n/messages/es.json";
@@ -2485,6 +2485,82 @@ test("reselecting Gateway Cloud on its overview is a no-op", async () => {
   expect(assign).not.toHaveBeenCalled();
   expect(fetchMock).toHaveBeenCalled();
 });
+
+test.each([390, 1280])(
+  "keeps keyboard focus in the product switcher while Gateway Cloud loads at %spx",
+  async (width) => {
+    using _matchMedia = rs
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query) => ({
+        matches:
+          width <= 900 &&
+          (query === "(max-width: 900px)" || query === "(max-width: 760px)"),
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }));
+    using fetchMock = mockGatewayReads();
+    let releaseModule!: () => void;
+    const moduleReady = new Promise<void>((resolve) => {
+      releaseModule = resolve;
+    });
+    const Gateway = lazy(async () => {
+      await moduleReady;
+      return { default: GatewayCloud };
+    });
+    mount(
+      "/orgs/studio/gateway#!/requests",
+      {},
+      {
+        gateway: (organization) => (
+          <Suspense fallback={<p>Loading Gateway Cloud</p>}>
+            <Gateway
+              organizationId={organization.organizationId}
+              organizationName={organization.name}
+              organizationPath={organizationPath(organization.slug)}
+              origin="https://gateway.api.delino.io"
+              token={async () => "fixture"}
+              lang="en"
+              onSignOut={() => {}}
+              onReset={() => {}}
+            />
+          </Suspense>
+        ),
+      },
+    );
+    await screen.findByText("Loading Gateway Cloud");
+
+    const trigger = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Switch product: Gateway Cloud",
+    });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    fireEvent.click(trigger);
+    const menu = await screen.findByRole("menu");
+    fireEvent.keyDown(menu, { key: "End" });
+    const settings = await screen.findByRole("menuitem", {
+      name: "Organization settings",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(settings));
+
+    await act(async () => {
+      releaseModule();
+      await moduleReady;
+    });
+    await screen.findByRole("tab", { name: "Request log", selected: true });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.getByRole("menu")).toBeTruthy();
+    expect(document.activeElement).toBe(settings);
+
+    fireEvent.keyDown(menu, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(document.activeElement).toBe(trigger);
+  },
+);
 
 test("hides the product switcher on a missing page of an inaccessible product", async () => {
   mount("/orgs/studio/sandflow/unknown", {

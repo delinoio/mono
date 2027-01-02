@@ -296,6 +296,31 @@ test("closing the drawer returns focus to the trigger of the host", async () => 
   }
 });
 
+test("embedded mode keeps focus in a host menu while the page mounts and loads", async () => {
+  setHost(makeHost({ organizationId: "org-1" }));
+  const menu = document.createElement("div");
+  menu.setAttribute("role", "menu");
+  const item = document.createElement("button");
+  item.setAttribute("role", "menuitem");
+  item.textContent = "Organization settings";
+  menu.append(item);
+  document.body.append(menu);
+  try {
+    item.focus();
+    render(
+      <Workspace
+        session={{ ID: "hosted" }}
+        onReset={rs.fn()}
+        onSignOut={rs.fn()}
+      />,
+    );
+    await screen.findByText("https://api.example/v1");
+    expect(document.activeElement).toBe(item);
+  } finally {
+    menu.remove();
+  }
+});
+
 test("standalone mode keeps topbar and opens grouped mobile drawer at <= 900px", async () => {
   const media = mockMatchMedia(true);
   render(
