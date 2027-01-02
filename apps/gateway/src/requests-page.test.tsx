@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { Console } from "./console";
@@ -72,7 +73,10 @@ function openRequests(
 function shadowReport(requests: number) {
   return Response.json({
     requestId: "request-2",
-    resultJson: JSON.stringify({ Primary: { Requests: requests } }),
+    resultJson: JSON.stringify({
+      Primary: { Requests: requests },
+      Shadow: { Requests: requests },
+    }),
   });
 }
 
@@ -116,8 +120,18 @@ function coincidingPlaygroundReport() {
   });
 }
 
-async function openShadowComparison(replies: (Response | Promise<Response>)[]) {
-  const inputs = openRequests("#!/requests/shadow", replies);
+async function openShadowComparison(
+  replies: (Response | Promise<Response>)[],
+  requestList: Values[] = [],
+) {
+  const inputs = openRequests(
+    "#!/requests/shadow",
+    replies,
+    undefined,
+    [],
+    undefined,
+    requestList,
+  );
   await screen.findByRole("tab", {
     name: "Shadow comparison",
     selected: true,
@@ -134,6 +148,52 @@ function submitShadowComparison() {
 function editShadowBound(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
+
+test("Refresh updates both Shadow counts before another manual comparison", async () => {
+  const requests = Array.from({ length: 4 }, (_, i) => ({ ID: String(i) }));
+  const inputs = await openShadowComparison(
+    [shadowReport(4), shadowReport(5), shadowReport(5)],
+    requests,
+  );
+  expect(inputs).toEqual([]);
+  submitShadowComparison();
+  expect(await screen.findAllByRole("cell", { name: "4" })).toHaveLength(2);
+
+  requests.push({ ID: "4" });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await screen.findAllByRole("cell", { name: "5" })).toHaveLength(2);
+  expect(inputs).toEqual([{}, {}]);
+
+  submitShadowComparison();
+  expect(await screen.findAllByRole("cell", { name: "5" })).toHaveLength(2);
+  expect(inputs).toEqual([{}, {}, {}]);
+});
+
+test("a later refresh supersedes a pending Shadow comparison for the submitted range", async () => {
+  let resolveReport!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    resolveReport = resolve;
+  });
+  const inputs = await openShadowComparison([
+    shadowReport(4),
+    pending,
+    shadowReport(6),
+  ]);
+  const from = "2026-11-01T00:00";
+  editShadowBound("From (optional)", from);
+  submitShadowComparison();
+  await screen.findByText(/"Requests": 4/);
+
+  const refresh = screen.getByRole("button", { name: "Refresh" });
+  fireEvent.click(refresh);
+  await waitFor(() => expect(inputs).toHaveLength(2));
+  expect(screen.queryByText(/"Requests": 4/)).toBeNull();
+  fireEvent.click(refresh);
+  await screen.findByText(/"Requests": 6/);
+  await act(async () => resolveReport(shadowReport(5)));
+  expect(screen.getByText(/"Requests": 6/)).toBeTruthy();
+  expect(inputs).toEqual(Array(3).fill({ From: new Date(from).toISOString() }));
+});
 
 test("a pending shadow report is discarded when its range is edited", async () => {
   let resolveReport!: (response: Response) => void;
@@ -164,7 +224,7 @@ test("a pending shadow report is discarded when its range is edited", async () =
 });
 
 test("editing the end of a completed shadow comparison clears its report", async () => {
-  await openShadowComparison([shadowReport(17)]);
+  const inputs = await openShadowComparison([shadowReport(17)]);
   const until = "2026-11-05T00:00";
   editShadowBound("Until (optional)", until);
   submitShadowComparison();
@@ -174,6 +234,10 @@ test("editing the end of a completed shadow comparison clears its report", async
   expect(screen.queryByText(/"Requests": 17/)).toBeNull();
   editShadowBound("Until (optional)", until);
   expect(screen.queryByText(/"Requests": 17/)).toBeNull();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  });
+  expect(inputs).toHaveLength(1);
 });
 
 test("a shadow comparison shows error rates and costs for both groups", async () => {
@@ -212,6 +276,92 @@ test("a shadow comparison shows error rates and costs for both groups", async ()
   expect(costRow).not.toBeNull();
   expect(within(costRow!).getByText("$1.50")).toBeTruthy();
   expect(within(costRow!).getByText("$2.40")).toBeTruthy();
+});
+
+test("a shadow comparison marks metrics without samples as unavailable", async () => {
+  await openShadowComparison([
+    Response.json({
+      requestId: "request-2",
+      resultJson: JSON.stringify({
+        Primary: {
+          Requests: 1,
+          Successes: 0,
+          Tokens: 120,
+          MicroUSD: 1_000,
+          SuccessRate: 0,
+          MeanDurationMS: 120,
+        },
+        Shadow: {
+          Requests: 0,
+          Successes: 0,
+          Tokens: 0,
+          MicroUSD: 0,
+          Unsettled: 0,
+          SuccessRate: 0,
+          MeanDurationMS: 0,
+        },
+      }),
+    }),
+  ]);
+
+  submitShadowComparison();
+  const errorRow = (
+    await screen.findByRole("rowheader", { name: "Error rate" })
+  ).closest("tr");
+  expect(errorRow).not.toBeNull();
+  expect(
+    within(errorRow!)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent),
+  ).toEqual(["100%", "Unavailable"]);
+  const latencyRow = screen
+    .getByRole("rowheader", { name: "Latency" })
+    .closest("tr");
+  expect(latencyRow).not.toBeNull();
+  expect(
+    within(latencyRow!)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent),
+  ).toEqual(["120 ms", "Unavailable"]);
+  expect(screen.queryByText("No comparable traffic")).toBeNull();
+});
+
+test("a shadow comparison explains when the range contains no comparable traffic", async () => {
+  await openShadowComparison([
+    Response.json({
+      requestId: "request-2",
+      resultJson: JSON.stringify({
+        Primary: {
+          Requests: 0,
+          Successes: 0,
+          Tokens: 0,
+          MicroUSD: 0,
+          Unsettled: 0,
+          SuccessRate: 0,
+          MeanDurationMS: 0,
+        },
+        Shadow: {
+          Requests: 0,
+          Successes: 0,
+          Tokens: 0,
+          MicroUSD: 0,
+          Unsettled: 0,
+          SuccessRate: 0,
+          MeanDurationMS: 0,
+        },
+      }),
+    }),
+  ]);
+
+  submitShadowComparison();
+  expect(await screen.findByText("No comparable traffic")).toBeTruthy();
+  expect(
+    screen.getByText(
+      "No primary or shadow requests were recorded in the selected range. Adjust the range or wait for requests to complete, then compare again.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.getByText("Raw JSON")).toBeTruthy();
 });
 
 test("a shadow comparison marks costs with unsettled requests as partial", async () => {

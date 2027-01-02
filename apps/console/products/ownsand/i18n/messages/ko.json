@@ -109,6 +109,7 @@
   "errors.notFound": "항목을 찾을 수 없거나 더 이상 접근할 수 없습니다.",
   "errors.alreadyExists": "이미 존재합니다.",
   "errors.unavailable": "현재 OwnSand를 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
+  "errors.snapshotExportHolderOffline": "이 스냅샷의 사본이 있는 기기가 다시 연결되어야 내보낼 수 있습니다. 기기를 다시 연결한 후 다시 시도하세요.",
   "errors.noDeviceAvailable": "지금은 샌드박스를 실행할 수 있는 기기가 없어 샌드박스를 생성하지 않았습니다. 서버 메시지: {message}",
   "errors.billing": "결제 문제로 이 작업을 수행할 수 없습니다. {url}에서 결제 정보를 확인하세요.",
   "errors.billingAccountRequired": "이 조직에 연결된 결제 계정이 없습니다. 조직 소유자가 Delino Accounts에서 결제 계정을 연결해야 합니다. {url}에서 결제를 관리하세요.",

@@ -114,5 +114,7 @@
   "discardNew": "Discard this draft?",
   "discardNewConfirm": "Starting a new workflow discards the current draft and any save error. Continue editing to keep the draft.",
   "discardNewAction": "Discard and start new",
-  "continueEditing": "Continue editing"
+  "continueEditing": "Continue editing",
+  "requestQueued": "Offline. Request queued until you reconnect.",
+  "decisionChanged": "The run changed. Review it again. The queued request was not sent."
 }

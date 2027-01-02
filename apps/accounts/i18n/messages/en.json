@@ -47,7 +47,7 @@
   "validation.emailRequired": "Enter an email address.",
   "validation.emailInvalid": "Enter an email address like name@example.com.",
   "validation.amountRequired": "Enter an amount.",
-  "validation.amountInvalid": "Enter a credit amount, for example 25,000.",
+  "validation.amountInvalid": "Enter a credit amount, for example 10,000,000.",
   "validation.amountTooPrecise": "Enter whole credits.",
   "validation.amountNotWholeCents": "Enter a multiple of 10 credits.",
   "validation.amountMin": "Enter at least {amount}.",

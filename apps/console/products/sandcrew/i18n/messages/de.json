@@ -149,6 +149,7 @@
   "credentials.kind": "Typ",
   "credentials.authJsonFile": "Datei auth.json",
   "credentials.selectedFile": "Ausgewählt: {name}",
+  "credentials.readingFile": "{name} wird gelesen…",
   "credentials.value": "Wert",
   "credentials.showValue": "Wert anzeigen",
   "session.endedWithReason": "Beendet: {reason}",
