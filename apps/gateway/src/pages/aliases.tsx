@@ -602,7 +602,7 @@ export function AliasesPage({
             </p>
             <article
               ref={previewRef}
-              className="surface-card"
+              className="surface-card decision-preview"
               aria-labelledby={previewHeadingId}
               aria-busy={simPending !== null}
               tabIndex={-1}
