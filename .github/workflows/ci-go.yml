@@ -98,38 +98,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Keep the Accounts, OwnSand and SandRun suites on separate Postgres instances.
-        # Isolate the two longest packages from other tests that compete for CPU and database I/O.
-        # The gateway shard runs the Gateway race tests beside the core packages
+        # The gateway shard runs the Gateway race tests beside the other packages
         # instead of before them, which cuts the wall time of the longest job.
-        shard:
-          [
-            core,
-            ownsand,
-            ownsand-api,
-            sandrun,
-            sandrun-layers,
-            servers,
-            gateway,
-          ]
+        shard: [core, gateway]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
       result: ${{ job.status }}
-    # Gateway runs first with disposable installation IDs in the default
-    # database. The hosted services and OwnSand end-to-end suite create
-    # uniquely named databases. The credentials exist only inside this job.
+    # The Gateway tests use disposable installation IDs in the default database.
+    # The credentials exist only inside this job.
     services:
       postgres:
         image: postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
         env:
           POSTGRES_PASSWORD: ci
-          # The tests run in parallel, and the dbtestslot package sizes its
-          # limit of concurrent Postgres-backed tests from max_connections.
-          # The default of 100 allows 10 such tests at a time, fewer than the
-          # 16 that `go test` runs on the 4-CPU runner (4 test binaries with 4
-          # parallel tests each). initdb -c (Postgres 16 and later) writes the
-          # setting into postgresql.conf.
+          # `go test` runs up to 16 tests at a time on the 4-CPU runner (4 test
+          # binaries with 4 parallel tests each), so raise the default of 100
+          # connections. initdb -c (Postgres 16 and later) writes the setting
+          # into postgresql.conf.
           POSTGRES_INITDB_ARGS: -c max_connections=300
         ports:
           - 5432:5432
@@ -191,28 +177,6 @@ jobs:
           # A run whose `go.sum` differs from main restores the newest main
           # entry of the same platform and Go version.
           restore-keys: ${{ steps.go-cache-key.outputs.prefix }}
-      # Only the OwnSand launcher and TypeScript SDK end-to-end tests need Node.js.
-      - if: matrix.shard == 'ownsand'
-        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
-      - if: matrix.shard == 'ownsand'
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - name: Find the pnpm store
-        if: matrix.shard == 'ownsand'
-        id: pnpm-store
-        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - name: Restore the pnpm store
-        if: matrix.shard == 'ownsand'
-        # Restore only: the changesets job saves this cache on main.
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.pnpm-store.outputs.path }}
-          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: pnpm-store-${{ runner.os }}-${{ runner.arch }}-
-      - if: matrix.shard == 'ownsand'
-        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Check the module and run Gateway replica tests with the race detector
         if: matrix.shard == 'gateway'
         env:
@@ -226,19 +190,8 @@ jobs:
         shell: bash
         env:
           SHARD: ${{ matrix.shard }}
-          GATEWAY_API_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
-          ACCOUNTS_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
-          OWNSAND_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
-          SANDRUN_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
-          SANDCREW_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
-          SANDFLOW_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
-          LINO_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
-          OWNSAND_E2E: "1"
         # -count=1 bypasses cached test results, so every run executes the
         # tests; the restored build cache only skips recompilation.
-        # -timeout=15m raises the 10-minute per-binary default: the ownsand-api
-        # `internal/api` package runs 335-574 s on a normal runner, so a slower
-        # runner would otherwise panic with a timeout while no test is stuck.
         run: |
           set -euo pipefail
           # Capture go list separately so an error cannot leave a partial suite.
@@ -246,24 +199,14 @@ jobs:
           packages=()
           while IFS= read -r package; do
             [[ -n "$package" ]] || continue
-            case "$package/" in
-              github.com/delinoio/mono/servers/ownsand-api/internal/api/*) shard=ownsand-api ;;
-              github.com/delinoio/mono/servers/ownsand-api/*) shard=ownsand ;;
-              github.com/delinoio/mono/servers/sandrun-api/internal/layers/*) shard=sandrun-layers ;;
-              github.com/delinoio/mono/servers/sandrun-api/*) shard=sandrun ;;
-              github.com/delinoio/mono/servers/*) shard=servers ;;
-              *) shard=core ;;
-            esac
-            if [[ "$shard" == "$SHARD" ]]; then
-              packages+=("$package")
-            fi
+            packages+=("$package")
           done <<< "$package_list"
           if ((${#packages[@]} == 0)); then
             echo "::error::No Go packages for $SHARD"
             exit 1
           fi
           echo "Testing ${#packages[@]} packages in $SHARD"
-          go test -count=1 -timeout=15m "${packages[@]}"
+          go test -count=1 "${packages[@]}"
       - name: Save Go module and build caches
         # Only core saves the shared key, and only gateway saves the race
         # build key. Their keys differ, so the two jobs cannot race to save.
@@ -285,13 +228,10 @@ jobs:
             if [[ "$SHARD" == gateway ]]; then
               echo 'Gateway with PostgreSQL: go mod verify; go mod tidy -diff; go test -race -count=1 ./apps/gateway ./cmds/delino-gateway/... ./oss-servers/gateway/... ./protos/delino/gateway/...'
             else
-              if [[ "$SHARD" == ownsand ]]; then
-                echo 'OwnSand SDK setup: pnpm install --frozen-lockfile --ignore-scripts'
-              fi
-              echo "Shard: $SHARD. Commands: go list ./...; go test -count=1 -timeout=15m for the selected packages with Postgres and OWNSAND_E2E=1"
+              echo "Shard: $SHARD. Commands: go list ./...; go test -count=1 for every listed package"
             fi
             echo "Result: $RESULT"
-            echo 'Runtime, deployment and release acceptance: not performed. The OwnSand end-to-end suite uses the process test runtime, not a hypervisor. The go-fmt and go-vet jobs check formatting and vet findings, and the protos job checks the protobuf schemas and bindings.'
+            echo 'Runtime, deployment and release acceptance: not performed. The go-fmt and go-vet jobs check formatting and vet findings, and the protos job checks the protobuf schemas and bindings.'
           } >> "$GITHUB_STEP_SUMMARY"
   protos:
     # Every protobuf input is also a Go input, so the planner's `go` output

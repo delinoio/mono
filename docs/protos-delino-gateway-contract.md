@@ -64,7 +64,7 @@ The `catalog.search` JSON result keeps `ID`, `Name`, `Listings` and `References`
 
 ### Cloud management
 
-`cloud.proto` defines `delino.gateway.v1.CloudService`. The TypeScript package exports `v1/cloud_pb`. This service is available on [Gateway Cloud](servers-gateway-api-contract.md) only. Register, list, inspect, rotate and revoke installations as their Logto owner. Publish a complete installation configuration with the expected version. Credentials are returned only on registration and rotation. Installations use the existing `HybridService` for Fetch and Deliver.
+`cloud.proto` defines `delino.gateway.v1.CloudService`. The TypeScript package exports `v1/cloud_pb`. This service is available on Gateway Cloud only. Register, list, inspect, rotate and revoke installations as their Logto owner. Publish a complete installation configuration with the expected version. Credentials are returned only on registration and rotation. Installations use the existing `HybridService` for Fetch and Deliver.
 
 ## Storage
 

@@ -2,8 +2,7 @@
 
 import { trimGoSpace } from "./go-space.ts";
 
-// Invitation email addresses follow the Accounts API rules
-// (servers/accounts-api/internal/api/validate.go, invitationEmail) and the
+// Invitation email addresses follow the Accounts API rules and the
 // checks of the Accounts web app (apps/accounts/src/forms.ts, checkEmail).
 // Keep this module equal to the Accounts check: an address that Accounts
 // accepts must reach the API, and an address that Accounts rejects must not be

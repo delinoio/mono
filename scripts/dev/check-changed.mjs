@@ -308,17 +308,8 @@ export function hostGoPackages(root, patterns, env = process.env) {
   };
 }
 
-// The shared Go modules of the servers. `servers/internal` has no
-// `package.json`, so it is not a workspace package although its path matches
-// the `servers/<name>/` pattern. Only `devlauncher` is covered by the launcher
-// filters of `workspaceFilter`; every other module is a shared input.
-const sharedServerModules = "servers/internal/";
-const launcherModules = "servers/internal/devlauncher/";
-
 // A path inside one workspace package directory.
 function isPackagePath(path) {
-  if (path.startsWith(sharedServerModules) && !path.startsWith(launcherModules))
-    return false;
   return (
     new RegExp(`^(${workspaceRoots.join("|")})/[^/]+/`).test(path) ||
     workspacePackageDirs.some((dir) => path.startsWith(`${dir}/`))
@@ -341,12 +332,6 @@ export function workspaceFilter(paths, base, e2e = false) {
   // These inputs span packages without pnpm dependency edges.
   if (paths.some(isGatewaySource)) {
     filters.push("--filter=@delino-gateway/gateway", "--filter=@apps/gateway");
-  }
-  // The launcher tests of these servers cover the shared launcher rules. The
-  // module is in no package, so a Git range filter selects none of them.
-  if (paths.some((path) => path.startsWith(launcherModules))) {
-    for (const server of ["accounts", "ownsand", "sandcrew", "sandrun"])
-      filters.push(`--filter=@servers/${server}-api`);
   }
   return filters;
 }
@@ -618,11 +603,6 @@ export function main(
   if (!docsOnly && selection.e2e && !values.e2e) {
     stdout.write(
       "check_changed_note the change selects the e2e suites; CI runs them, or rerun with --e2e\n",
-    );
-  }
-  if (!docsOnly && selection.e2eApi) {
-    stdout.write(
-      "check_changed_note the change selects the real API browser suites; CI runs them, or run pnpm test:e2e:api (docs/repository-e2e-contract.md#real-api-suites)\n",
     );
   }
   const failed = [];

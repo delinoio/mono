@@ -11,18 +11,16 @@ Let people run model requests through a Delino-hosted endpoint with their own pr
 ## Domain Ownership Map
 
 - `apps/console/products/gateway-cloud/` owns the Apache-2.0 web console at `https://console.delino.io/orgs/{slug}/gateway`. It embeds the pages of the [self-hosted console](apps-delino-gateway-contract.md#hosted-use).
-- `servers/gateway-api/` owns the FSL-1.1-ALv2 service at `gateway.api.delino.io`.
 - The [Gateway project](project-delino-gateway.md) owns the shared Apache-2.0 engine, operator command and v1 Connect API.
 - [Cloud commands](cmds-delino-gateway-contract.md) use the shared Logto device flow for both hosted workspaces and customer installations.
 
 ## Domain Contract Documents
 
-- [Hosted Gateway API](servers-gateway-api-contract.md)
 - [Web console](apps-delino-gateway-cloud-foundation.md)
 
 ## Cross-Domain Invariants
 
-The hosted `gateway-api` runs on [Fly Machines](repository-workflow-contract.md#fly-machines) in Ashburn. This exception to the shared VPS default isolates its deployment from the OwnSand relay.
+The hosted API is at `https://gateway.api.delino.io`.
 
 Only a verified Logto user can provision hosted workspaces and delegate access to them. That user can issue a service token so that a program, such as an AI agent, manages one of the user's teams or workspaces without a new sign-in. The token has only the permissions that the user selected and only while the user has them. It works only on `ManagementService/Execute`. It cannot manage services, roles, teams or sessions, register Hybrid installations or run inference. The server retains only its digest and supports an optional expiry of at most 365 days and revocation.
 
@@ -36,7 +34,7 @@ The console offers every language of the [localization contract](repository-loca
 
 ## Change Policy
 
-Update the API contract with changes to authorization, persistence and provider handling. Update the console with each change to the permitted management actions. Keep hosted dependencies out of the standalone command.
+Update the console with each change to the permitted management actions. Keep hosted dependencies out of the standalone command.
 
 ## References
 

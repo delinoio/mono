@@ -320,14 +320,14 @@ export function formatMonth(value: UtcMonth, lang = englishText.lang): string {
 /**
  * The `resource_exhausted` message of `CreateInvitation` when the inviter or
  * the address reached its limit in 24 hours (the contract of
- * `servers/accounts-api`).
+ * the Accounts API).
  */
 const INVITATION_LIMIT_MESSAGE = "too many invitations; try again later";
 
 /**
  * The `failed_precondition` message of `AcceptInvitation` when the invitation
  * is expired, revoked, already accepted, or its billing account was deleted
- * (the contract of `servers/accounts-api`).
+ * (the contract of the Accounts API).
  */
 const INVALID_INVITATION_MESSAGE = "the invitation is no longer valid";
 

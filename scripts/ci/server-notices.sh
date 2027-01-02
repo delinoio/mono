@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Writes THIRD-PARTY-LICENSES.txt for a server container image: the license
+# Writes THIRD-PARTY-LICENSES.txt for a Linux executable: the license
 # files of every third-party Go module, and of third-party code in the
 # directories of its linked packages, that the production command package
-# links when it is built for linux/amd64 with CGO disabled, exactly like the
-# `build-servers` job of `.github/workflows/deploy.yml` builds it.
+# links when it is built for linux/amd64 with CGO disabled.
 #
 # Usage: scripts/ci/server-notices.sh <service> <package> <output-file>
-#   service      the server name, used in the file header.
+#   service      the program name, used in the file header.
 #   package      the Go package of the production command, relative to the
-#                current directory, for example ./servers/accounts-api/cmd/accounts-api.
+#                current directory, for example ./cmds/ownsand-guest.
 #   output-file  the path of the bundle. It is written only after discovery
 #                succeeds and every linked third-party module has a license file.
 #
@@ -31,8 +30,7 @@ service="$1"
 package="$2"
 out="$3"
 
-# Build settings of the server images (the VPS runs linux/amd64
-# containers on a distroless static base). They decide which modules link.
+# Build settings of the executable. They decide which modules link.
 export GOOS=linux GOARCH=amd64 CGO_ENABLED=0
 
 work="$(mktemp -d)"
@@ -113,7 +111,7 @@ while IFS=$'\037' read -r -u 3 module version module_dir; do
 done 3< "$sorted_modules"
 
 if (( count == 0 )); then
-  # Every server links at least one third-party module; an empty list means
+  # Every program links at least one third-party module; an empty list means
   # that the discovery did not see the dependencies.
   echo "::error::The Go package $package of $service links no third-party module; the dependency discovery is incomplete." >&2
   exit 1

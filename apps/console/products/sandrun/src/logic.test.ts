@@ -1442,8 +1442,7 @@ describe("runner profile form", () => {
   );
 
   // The cases are the boundaries a native check on APFS (macOS 27.2.1)
-  // measured; they match TestWorkspacePaths in
-  // servers/sandrun-api/internal/profile/validate_test.go.
+  // measured; the SandRun API applies the same limits.
   test.each([
     ["255 ASCII characters", "/" + "a".repeat(255) + "/work", true],
     ["256 ASCII characters", "/" + "a".repeat(256) + "/work", false],
@@ -1538,8 +1537,7 @@ describe("runner profile form", () => {
     ).toEqual({});
   });
 
-  // The cases match TestWorkspacePaths in
-  // servers/sandrun-api/internal/profile/validate_test.go. The Linux limit
+  // The SandRun API applies the same limits. The Linux limit
   // counts UTF-8 bytes, the file name limit of ext4.
   test.each([
     ["255 ASCII characters", "/" + "a".repeat(255) + "/work", true],

@@ -21,7 +21,7 @@ Go. The command runs on Linux, macOS and Windows. It has no configuration file a
 
 - Users who run an agent in a terminal.
 - `tauri-plugin-byoa` and other programs that start `byoa serve --stdio`.
-- Go programs that import the packages. They must not depend on `servers/` or `cmds/`.
+- Go programs that import the packages. They must not depend on `cmds/`.
 
 ## Interfaces and Contracts
 

@@ -519,8 +519,7 @@ const (
 	// `.sandrun-download-<uuid>.tar` is 58.
 	guestSiblingSuffixLimit = 64
 	// workspaceFinalSegmentLimit is the largest final segment of a workspace
-	// path in UTF-8 bytes. Keep it equal to MaxWorkspaceFinalSegment in
-	// servers/sandrun-api/internal/profile/validate.go.
+	// path in UTF-8 bytes. Keep it equal to the limit of the API.
 	workspaceFinalSegmentLimit = guestFileNameLimit - guestSiblingSuffixLimit
 )
 

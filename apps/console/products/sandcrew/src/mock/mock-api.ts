@@ -101,10 +101,7 @@ export const MOCK_USER = MOCK_USER_ID;
 /** The size limit of a `CODEX_AUTH_JSON` credential value (64 KiB). */
 const CODEX_AUTH_JSON_MAX_BYTES = 64 * 1024;
 
-/**
- * Session secret limits of the control plane contract
- * (`servers-sandcrew-api-foundation.md#credentials-and-secrets`).
- */
+/** Session secret limits of the control plane. */
 const SESSION_SECRET_LIMITS = {
   /** Secrets per organization and user. */
   maxCount: 100,
@@ -2956,7 +2953,7 @@ export function createMockTransport(
           throw new ConnectError("value is empty", Code.InvalidArgument);
         }
         // Validate before the replace below so a rejected request keeps the
-        // saved row (`servers-sandcrew-api-foundation.md#credentials-and-secrets`).
+        // saved row.
         validateVendorCredential(req.vendor, req.kind, req.value);
         const ownerUserId = req.scope === CredentialScope.USER ? MOCK_USER : "";
         const index = credentials.findIndex(

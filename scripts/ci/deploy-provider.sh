@@ -4,9 +4,7 @@
 # Provider helpers of `.github/workflows/deploy.yml`. The exit code of
 # `wrangler pages deploy` is not a deployment verdict: the CLI can exit 0
 # before the deployment has a final status. These helpers read the deployment
-# ID and wait for an explicit terminal status. VPS server deployments need
-# no helper: `vps-deploy.sh` waits for the health check itself and its
-# exit code is the verdict.
+# ID and wait for an explicit terminal status.
 #
 # Usage:
 #   deploy-provider.sh pages-id <wrangler-output-file>

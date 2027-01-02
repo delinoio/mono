@@ -14,7 +14,6 @@
 - [Authentication](repository-auth-contract.md)
 - [Billing currency, precision and shared billing accounts](repository-billing-contract.md)
 - [End-to-end testing](repository-e2e-contract.md)
-- [Local Console and mobile Bug Bash](repository-qa-contract.md)
 - [Localization](repository-localization-contract.md)
 
 ## Templates
@@ -47,7 +46,6 @@
 ### delino-gateway-cloud
 
 - [Project index](project-delino-gateway-cloud.md)
-- [Hosted Gateway API](servers-gateway-api-contract.md)
 - [Web console foundation](apps-delino-gateway-cloud-foundation.md)
 
 ### delino-site
@@ -64,7 +62,6 @@
 
 - [Project index](project-accounts.md)
 - [Web app foundation](apps-accounts-foundation.md)
-- [API server foundation](servers-accounts-api-foundation.md)
 - [Connect RPC API contract](protos-accounts-api-contract.md)
 
 ### delino-auth
@@ -90,9 +87,6 @@
 ### ownsand
 
 - [Project index](project-ownsand.md)
-- [Control plane foundation](servers-ownsand-api-foundation.md)
-- [Billing contract](servers-ownsand-billing-contract.md)
-- [R2 clean-up](servers-ownsand-r2-cleanup.md)
 - [Device agent and guest helper foundation](cmds-ownsand-agent-foundation.md)
 - [Local device management](cmds-ownsand-local-management.md)
 - [Independent service installers](cmds-ownsand-packaging.md)
@@ -106,7 +100,6 @@
 ### sandrun
 
 - [Project index](project-sandrun.md)
-- [Control plane foundation](servers-sandrun-api-foundation.md)
 - [Connect RPC API contract](protos-sandrun-api-contract.md)
 - [Web console foundation](apps-sandrun-console-foundation.md)
 - [Command-line interface foundation](cmds-sandrun-cli-foundation.md)
@@ -115,7 +108,6 @@
 ### sandcrew
 
 - [Project index](project-sandcrew.md)
-- [Control plane foundation](servers-sandcrew-api-foundation.md)
 - [Web console foundation](apps-sandcrew-console-foundation.md)
 - [Guest bridge foundation](cmds-sandcrew-bridge-foundation.md)
 - [Connect RPC API and bridge event contract](protos-sandcrew-api-contract.md)
@@ -124,9 +116,6 @@
 
 - [Project index](project-sandflow.md)
 - [protos-sandflow-api-contract](protos-sandflow-api-contract.md)
-- [servers-sandflow-api-foundation](servers-sandflow-api-foundation.md)
-- [servers-sandflow-engine](servers-sandflow-engine.md)
-- [servers-sandflow-executor](servers-sandflow-executor.md)
 - [apps-sandflow-console](apps-sandflow-console.md)
 - [packages-sandflow-sdk](packages-sandflow-sdk.md)
 
@@ -134,9 +123,6 @@
 
 - [Project index](project-lino.md)
 - [protos-lino-api-contract](protos-lino-api-contract.md)
-- [servers-lino-api-foundation](servers-lino-api-foundation.md)
-- [servers-lino-assistant](servers-lino-assistant.md)
-- [servers-lino-memory](servers-lino-memory.md)
 - [apps-lino-foundation](apps-lino-foundation.md)
 - [apps-lino-desktop](apps-lino-desktop.md)
 - [apps-lino-onboarding](apps-lino-onboarding.md)

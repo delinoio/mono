@@ -77,8 +77,8 @@ type SyncResult struct {
 }
 
 // Sync copies a local working tree into the workspace path of a running
-// dev session, as the "Dev session sync" section of
-// docs/servers-sandrun-api-foundation.md defines it:
+// dev session, as docs/packages-sandrun-sdk-foundation.md
+// defines it:
 //
 //  1. The file list is `git ls-files --cached --others --exclude-standard`
 //     in LocalDir; submodules and nested repositories are skipped.

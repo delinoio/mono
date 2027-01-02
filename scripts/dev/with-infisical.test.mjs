@@ -346,14 +346,8 @@ const exported = (entries) => JSON.stringify(entries);
 
 test("parseArguments accepts one folder and a command", () => {
   assert.deepEqual(
-    parseArguments([
-      "--path=/servers/accounts-api",
-      "--",
-      "node",
-      "dev.mjs",
-      "--x",
-    ]),
-    { folder: "/servers/accounts-api", command: ["node", "dev.mjs", "--x"] },
+    parseArguments(["--path=/apps/console", "--", "node", "dev.mjs", "--x"]),
+    { folder: "/apps/console", command: ["node", "dev.mjs", "--x"] },
   );
   assert.deepEqual(parseArguments(["--path=/", "--", "node"]), {
     folder: "/",
@@ -399,13 +393,6 @@ test("each launcher uses its documented Infisical folder", () => {
     "apps/console#dev",
     "oss-servers/gateway/dev#dev",
     "oss-servers/gateway/dev#dev:gateway",
-    "servers/accounts-api#dev",
-    "servers/gateway-api#dev",
-    "servers/lino-api#dev",
-    "servers/ownsand-api#dev",
-    "servers/sandcrew-api#dev",
-    "servers/sandflow-api#dev",
-    "servers/sandrun-api#dev",
   ]);
 });
 
@@ -802,7 +789,7 @@ test(
           },
         });
         const result = await startLauncher(f, [
-          "--path=/servers/accounts-api",
+          "--path=/apps/console",
           ...commandArgs(3),
         ]).exit(`the launch with ${config}`);
         assert.equal(result.code, 3, result.stderr);
@@ -810,7 +797,7 @@ test(
         // configuration, with the pinned arguments.
         // The CLI does not see the servers' LOG_LEVEL; the command does.
         assert.deepEqual(JSON.parse(readFileSync(f.infisicalArgs, "utf8")), {
-          args: exportArguments("/servers/accounts-api"),
+          args: exportArguments("/apps/console"),
           cwd: f.root,
           LOG_LEVEL: null,
         });
@@ -826,7 +813,7 @@ test(
           {
             event: "dev_env_infisical",
             environment: "dev",
-            folder: "/servers/accounts-api",
+            folder: "/apps/console",
             config,
             variables: 1,
             reservedSkipped: 1,

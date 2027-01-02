@@ -3,8 +3,8 @@
 ## Scope
 
 `packages/sandflow-sdk/workflow.d.ts` declares the authoring API.
-`servers/sandflow-api/worker/src/replay.rs` embeds the SDK runtime from `servers/sandflow-api/internal/sje/runtime.ts`, prepares one TypeScript module and validates the resulting operation journal.
-The [executor](servers-sandflow-executor.md) runs that module in a disposable OwnSand guest or the selected SandRun profile.
+SandFlow embeds the SDK runtime, prepares one TypeScript module and validates the resulting operation journal.
+The executor runs that module in a disposable OwnSand guest or the selected SandRun profile.
 
 ## Runtime and Language
 
@@ -72,7 +72,7 @@ Exec accepts an argument array and optional cwd, environment, timeout in seconds
 
 ## Storage
 
-The [engine](servers-sandflow-engine.md) stores the workflow version, input and ordered operations with their results.
+The engine stores the workflow version, input and ordered operations with their results.
 SJE does not expose a cross-process heap snapshot for this runner. Start a fresh process for each turn and replay the saved results in invocation order.
 The journal holds only completed results and batch boundaries. A pending or failed attempt suspends replay until it completes or the owner resolves it. Wait for every operation in a replayed batch before resolving that batch's promises.
 This preserves invocation order when separate branches reach their first operation after different numbers of microtasks.
@@ -94,9 +94,7 @@ Return fixed errors and operation ordinals. Keep all source, input, results and 
 
 ## Build and Test
 
-Run `cargo test --locked -p sandflow-worker` to validate the journal and replay. To test the embedded runtime with trusted fixtures, set `SANDFLOW_TEST_SJE` to the absolute path to the pinned CLI and run `go test ./servers/sandflow-api/internal/sje`.
-The production service has no local execution path.
-Test repeated names, parallel groups, rejection, malformed data and replay after a process restart.
+The declarations have no build or test task in this repository.
 
 ## Dependencies and Integrations
 

@@ -340,8 +340,7 @@ function ToolCallView({ item }: { item: ToolCallItem }) {
 
 /**
  * The limits that the control plane applies when it records the options of a
- * permission request (`maxOptions` and `maxID` of the collector in
- * servers/sandcrew-api). AnswerPermission rejects every other option ID with
+ * permission request. AnswerPermission rejects every other option ID with
  * `invalid_argument`.
  */
 const MAX_ANSWERABLE_OPTIONS = 100;

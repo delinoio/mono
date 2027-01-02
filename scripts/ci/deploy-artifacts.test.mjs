@@ -29,14 +29,7 @@ function buildArtifact(
   name,
   { attempt = 1, plan = 20, expired = false } = {},
 ) {
-  return {
-    id,
-    name:
-      name === "static-sites"
-        ? `${name}-${plan}-${attempt}`
-        : `server-${plan}-${attempt}-${name}`,
-    expired,
-  };
+  return { id, name: `${name}-${plan}-${attempt}`, expired };
 }
 
 function selectArtifacts(
@@ -49,7 +42,6 @@ function selectArtifacts(
     plan = 20,
     siteId = "",
     hasSites = Boolean(siteId),
-    serverIds = { "accounts-api": "101", "ownsand-api": "102" },
   },
 ) {
   const dir = scratch(t);
@@ -68,11 +60,6 @@ function selectArtifacts(
       GITHUB_RUN_ID: "42",
       GITHUB_RUN_ATTEMPT: String(attempt),
       GITHUB_OUTPUT: output,
-      SERVER_ARTIFACT_IDS: JSON.stringify(serverIds),
-      SERVERS: JSON.stringify([
-        { name: "@servers/accounts-api", imageName: "accounts-api" },
-        { name: "@servers/ownsand-api", imageName: "ownsand-api" },
-      ]),
       HAS_STATIC_SITES: String(hasSites),
       SITE_ARTIFACT_ID: String(siteId),
     },
@@ -80,196 +67,125 @@ function selectArtifacts(
   return { ...result, output: readFileSync(output, "utf8") };
 }
 
+const other = buildArtifact(101, "other-build");
+
 test(
-  "deploy selects artifacts for full, downstream-only and mixed reruns",
+  "deploy selects the site artifact for full and downstream-only reruns",
   { skip },
   async (t) => {
-    const oldArtifacts = [
-      buildArtifact(101, "accounts-api"),
-      buildArtifact(102, "ownsand-api"),
-      buildArtifact(103, "static-sites"),
-    ];
+    const oldArtifacts = [other, buildArtifact(103, "static-sites")];
     for (const scenario of [
       {
-        title: "first attempt uses outputs from both builds",
+        title: "first attempt uses the output of the build",
         attempt: 1,
         builds: [],
-        servers: "101,102",
         siteId: 103,
       },
       {
-        title: "full rerun replaces the plan and all builds",
+        title: "full rerun replaces the plan and the build",
         plan: 30,
-        builds: [
-          buildArtifact(201, "accounts-api", { attempt: 2, plan: 30 }),
-          buildArtifact(202, "ownsand-api", { attempt: 2, plan: 30 }),
-          buildArtifact(203, "static-sites", { attempt: 2, plan: 30 }),
-        ],
-        serverIds: { "accounts-api": "201", "ownsand-api": "202" },
-        servers: "201,202",
+        builds: [buildArtifact(203, "static-sites", { attempt: 2, plan: 30 })],
         siteId: 203,
       },
       {
-        title: "downstream-only rerun reuses both servers and the site",
+        title: "downstream-only rerun reuses the site",
         builds: [],
-        servers: "101,102",
         siteId: 103,
       },
       {
-        title: "failed-jobs rerun combines outputs from different attempts",
-        builds: [buildArtifact(201, "accounts-api", { attempt: 2 })],
-        serverIds: { "accounts-api": "201", "ownsand-api": "102" },
-        servers: "201,102",
-        siteId: 103,
-      },
-      {
-        title: "a later rerun accepts two earlier producer IDs",
+        title: "a later rerun accepts an earlier producer ID",
         attempt: 3,
-        builds: [buildArtifact(201, "accounts-api", { attempt: 2 })],
-        serverIds: { "accounts-api": "201", "ownsand-api": "102" },
-        servers: "201,102",
-        siteId: 103,
+        builds: [buildArtifact(203, "static-sites", { attempt: 2 })],
+        siteId: 203,
       },
     ]) {
       await t.test(scenario.title, (t) => {
-        const data = {
+        const result = selectArtifacts(t, "static-sites", {
           plan: scenario.plan,
           attempt: scenario.attempt,
-          serverIds: scenario.serverIds,
           artifacts: [...oldArtifacts, ...scenario.builds],
           siteId: scenario.siteId,
-        };
-        for (const [target, ids] of [
-          ["servers", scenario.servers],
-          ["static-sites", scenario.siteId],
-        ]) {
-          const result = selectArtifacts(t, target, data);
-          assert.equal(result.status, 0, result.stderr);
-          assert.equal(result.output, `ids=${ids}\n`);
-        }
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.output, `ids=${scenario.siteId}\n`);
       });
     }
   },
 );
 
 test(
-  "deploy fails closed when a build artifact or its producer is invalid",
+  "deploy fails closed when the site artifact or its producer is invalid",
   { skip },
   async (t) => {
-    const accounts = buildArtifact(101, "accounts-api");
-    const ownsand = buildArtifact(102, "ownsand-api");
     const sites = buildArtifact(103, "static-sites");
     for (const [label, target, data, error] of [
       [
-        "same-name replacement of a producer artifact",
-        "servers",
-        { artifacts: [{ ...accounts, id: 201 }, ownsand] },
-        /server artifact for accounts-api with ID 101, found 0/,
-      ],
-      [
-        "missing",
-        "servers",
-        { artifacts: [ownsand] },
-        /server artifact for accounts-api with ID 101, found 0/,
-      ],
-      [
-        "wrong plan",
-        "servers",
-        {
-          artifacts: [
-            ownsand,
-            buildArtifact(101, "accounts-api", { plan: 30 }),
-          ],
-        },
-        /Server artifact 101 for accounts-api does not belong to plan 20/,
-      ],
-      [
-        "wrong server",
-        "servers",
-        { artifacts: [buildArtifact(101, "lino-api"), ownsand] },
-        /Server artifact 101 for accounts-api .* invalid name or attempt/,
-      ],
-      [
-        "future attempt",
-        "servers",
-        {
-          artifacts: [
-            buildArtifact(101, "accounts-api", { attempt: 3 }),
-            ownsand,
-          ],
-        },
-        /Server artifact 101 for accounts-api .* invalid name or attempt/,
+        "same-name replacement of the producer artifact",
+        "static-sites",
+        { artifacts: [{ ...sites, id: 203 }, other] },
+        /static-site artifact with ID 103, found 0/,
       ],
       [
         "expired",
-        "servers",
-        { artifacts: [ownsand, { ...accounts, expired: true }] },
-        /Unusable server artifact 101 for accounts-api/,
+        "static-sites",
+        { artifacts: [other, { ...sites, expired: true }] },
+        /Unusable artifact static-sites-20-1/,
       ],
       [
         "ambiguous",
-        "servers",
-        { artifacts: [ownsand, accounts, accounts] },
-        /server artifact for accounts-api with ID 101, found 2/,
+        "static-sites",
+        { artifacts: [other, sites, sites] },
+        /static-site artifact with ID 103, found 2/,
       ],
       [
-        "missing producer output",
-        "servers",
-        { serverIds: { "ownsand-api": "102" } },
-        /No valid build artifact ID for accounts-api/,
-      ],
-      [
-        "empty producer output",
-        "servers",
-        { serverIds: { "accounts-api": "", "ownsand-api": "102" } },
-        /No valid build artifact ID for accounts-api/,
-      ],
-      [
-        "malformed producer output",
-        "servers",
-        { serverIds: { "accounts-api": "101,102", "ownsand-api": "102" } },
-        /No valid build artifact ID for accounts-api/,
+        "future attempt",
+        "static-sites",
+        {
+          artifacts: [
+            other,
+            buildArtifact(103, "static-sites", { attempt: 3 }),
+          ],
+        },
+        /does not belong to plan 20/,
       ],
       [
         "incomplete artifact pagination",
-        "servers",
+        "static-sites",
         { artifactCount: 4 },
         /Incomplete artifacts list/,
       ],
       [
-        "expired site before server deployment",
-        "servers",
-        {
-          artifacts: [accounts, ownsand, { ...sites, expired: true }],
-          siteId: 103,
-        },
-        /Unusable artifact static-sites-20-1/,
-      ],
-      [
         "empty site ID",
         "static-sites",
-        { hasSites: true },
+        { siteId: "", hasSites: true },
+        /No valid static-site build artifact ID/,
+      ],
+      [
+        "malformed site ID",
+        "static-sites",
+        { siteId: "103,104" },
         /No valid static-site build artifact ID/,
       ],
       [
         "missing site artifact",
         "static-sites",
-        { artifacts: [accounts, ownsand], siteId: 103 },
+        { artifacts: [other] },
         /static-site artifact with ID 103, found 0/,
       ],
       [
         "wrong site plan",
         "static-sites",
         {
-          artifacts: [buildArtifact(103, "static-sites", { plan: 30 })],
-          siteId: 103,
+          artifacts: [other, buildArtifact(103, "static-sites", { plan: 30 })],
         },
         /does not belong to plan 20/,
       ],
+      ["unknown target", "other", {}, /No artifact selection for other/],
     ]) {
       await t.test(label, (t) => {
         const result = selectArtifacts(t, target, {
-          artifacts: [accounts, ownsand, sites],
+          artifacts: [other, sites],
+          siteId: 103,
           ...data,
         });
         assert.ok(result.status > 0, result.stderr);

@@ -10,7 +10,7 @@ import "google/protobuf/timestamp.proto";
 option go_package = "github.com/delinoio/mono/protos/delino/sandcrew/v1;sandcrewv1";
 
 // The bridge schema: the messages that the guest bridge
-// (cmds/sandcrew-bridge) and the control plane (servers/sandcrew-api)
+// (cmds/sandcrew-bridge) and the control plane
 // exchange as protobuf JSON. The bridge writes one BridgeEvent per line to
 // its stdout and its guest event log, the control plane writes one
 // BridgeInput per inbox file and one BridgeStartConfig as `start.json`. The

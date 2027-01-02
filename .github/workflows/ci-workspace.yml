@@ -11,8 +11,6 @@ on:
     outputs:
       workspace-packages:
         value: ${{ jobs.workspace-packages.outputs.result || 'skipped' }}
-      workspace-servers:
-        value: ${{ jobs.workspace-servers.outputs.result || 'skipped' }}
 permissions:
   contents: read
 jobs:
@@ -100,13 +98,12 @@ jobs:
         uses: vercel/setup-turborepo-remote-cache-action@49d7b1b46ba4c9251e1977986bfe18336feabc8f # v1.1.0
         with:
           team: ${{ vars.TURBO_TEAM }}
-      - name: Build, lint, typecheck and test workspace packages outside servers/
+      - name: Build, lint, typecheck and test workspace packages
         # Every selected package runs: `--affected` selects no package when
         # only a root input such as `package.json`, `turbo.json` or `go.mod`
-        # changes. The workspace-packages and workspace-servers filters are
-        # complements, so together they select every package, including a
-        # package added under a new workspace root. `--continue` reports the
-        # failures of every package in one run.
+        # changes. Without a filter, Turbo also selects a package added under a
+        # new workspace root. `--continue` reports the failures of every
+        # package in one run.
         #
         # `--concurrency=2`: each test runner starts several workers, and at
         # Turbo's default concurrency the builds and test suites shared the
@@ -126,7 +123,7 @@ jobs:
           # workflow uses no cache, so a written artifact cannot reach a
           # deployed build. See docs/repository-workflow-contract.md.
           TURBO_CACHE: ${{ github.ref == 'refs/heads/main' && 'local:rw,remote:rw' || 'local:rw,remote:r' }}
-        run: pnpm exec turbo run build lint typecheck test --continue --concurrency=2 '--filter=!./servers/*'
+        run: pnpm exec turbo run build lint typecheck test --continue --concurrency=2
       - name: Record validation result
         if: always()
         env:
@@ -140,104 +137,8 @@ jobs:
         run: |
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
-            echo "Commands: pnpm install --frozen-lockfile --ignore-scripts; pnpm exec turbo run build lint typecheck test --continue --concurrency=2 '--filter=!./servers/*'"
+            echo "Commands: pnpm install --frozen-lockfile --ignore-scripts; pnpm exec turbo run build lint typecheck test --continue --concurrency=2"
             echo "Turbo cache: $TURBO_CACHE (remote cache: ${REMOTE_CACHE}); a cache hit replays the saved result of a task without running it"
             echo "Result: $RESULT"
             echo 'Scope: package build output, lint, typecheck and unit tests without a database. Deployment, Tauri bundles, app launch and release acceptance: not performed.'
-          } >> "$GITHUB_STEP_SUMMARY"
-  workspace-servers:
-    name: Workspace servers
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    outputs:
-      result: ${{ job.status }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      # The server packages wrap the Go toolchain in their package scripts.
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          # The go-test job owns the Go cache. setup-go cannot restore without
-          # saving, so its cache would save an entry from every pull request
-          # under a key of its own.
-          cache: false
-      - name: Resolve Go cache paths and key
-        id: go-cache-key
-        shell: bash
-        env:
-          CACHE_INPUTS_HASH: ${{ hashFiles('go.sum') }}
-        run: |
-          set -euo pipefail
-          # The go-test job's key: this job only restores that cache.
-          prefix="go-test-$RUNNER_OS-$RUNNER_ARCH-${ImageOS:-unknown}-$(go env GOVERSION)-"
-          {
-            echo "prefix=$prefix"
-            echo "key=$prefix$CACHE_INPUTS_HASH"
-            echo 'paths<<EOF'
-            go env GOCACHE GOMODCACHE
-            echo 'EOF'
-          } >> "$GITHUB_OUTPUT"
-      - name: Restore the go-test module and build caches
-        # Restore only: the go-test job saves this cache on main. The build
-        # cache skips most compilation; without it this job compiles every
-        # package from scratch.
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.go-cache-key.outputs.paths }}
-          key: ${{ steps.go-cache-key.outputs.key }}
-          restore-keys: ${{ steps.go-cache-key.outputs.prefix }}
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - name: Find the pnpm store
-        id: pnpm-store
-        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - name: Restore the pnpm store
-        # Restore only: the changesets job saves this cache on main.
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.pnpm-store.outputs.path }}
-          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: pnpm-store-${{ runner.os }}-${{ runner.arch }}-
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Build server packages
-        id: build
-        # The go-vet and go-test jobs own the Go checks of these packages:
-        # their `lint` and `test` scripts would repeat `go vet` and the Go
-        # tests, without a database. ci-workflows.test.mjs fails when a server
-        # package gets a check that no CI job runs. Every selected package
-        # runs: `--affected` selects no package when only a root input such as
-        # `package.json`, `turbo.json` or `go.mod` changes. The
-        # workspace-packages and workspace-servers filters are complements, so
-        # together they select every package, including a package added under a
-        # new workspace root. `--continue` reports the failures of every
-        # package in one run.
-        run: pnpm exec turbo run build --continue '--filter=./servers/*'
-      - name: Test the development launchers of server packages
-        # The launcher tests have time limits, and those of accounts-api build
-        # and start the real server. The build step runs first, so its Go build
-        # does not compete with these tests and the Go build cache already has
-        # the compiled packages. `--concurrency=2` runs at most two launcher
-        # suites at the same time on the CPUs of the runner. This step also runs
-        # after a failed build, to report the launcher failures too, but not
-        # after a cancellation or a failed setup step (GitHub then skips the
-        # build step).
-        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
-        run: pnpm exec turbo run test:launcher --continue --concurrency=2 '--filter=./servers/*'
-      - name: Record validation result
-        if: always()
-        env:
-          RESULT: ${{ job.status }}
-          COMPARISON_BASE: ${{ inputs.base }}
-          COMPARISON_HEAD: ${{ inputs.head }}
-        run: |
-          {
-            echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
-            echo "Commands: pnpm install --frozen-lockfile --ignore-scripts; pnpm exec turbo run build --continue '--filter=./servers/*'; pnpm exec turbo run test:launcher --continue --concurrency=2 '--filter=./servers/*'"
-            echo "Result: $RESULT"
-            echo 'Scope: package build output and development launcher tests. The go-vet and go-test jobs check the Go code. Deployment and release acceptance: not performed.'
           } >> "$GITHUB_STEP_SUMMARY"

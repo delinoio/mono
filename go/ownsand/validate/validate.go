@@ -6,8 +6,7 @@
 // page size. Every failure is an *Error with the INVALID_ARGUMENT code; its
 // message names the field and the rule and never contains the field value,
 // because values can be sandbox content or labels, which components never
-// log. The owning contracts are docs/protos-ownsand-api-contract.md and
-// docs/servers-ownsand-api-foundation.md.
+// log. The owning contract is docs/protos-ownsand-api-contract.md.
 package validate
 
 import (

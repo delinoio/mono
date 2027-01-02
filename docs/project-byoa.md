@@ -56,7 +56,7 @@ All components use Apache-2.0.
 - `@delino/byoa-protocol` depends only on `@bufbuild/protobuf`.
 - `@delino/byoa-react` has React as a peer dependency. It does not depend on `delino-ui`, `@ui-sdk/core`, `@ui-sdk/react` or Tauri.
 - The three npm packages have the same version and are released together. The [deployment workflow](repository-workflow-contract.md#npm-packages) publishes them to npm. The `byoa` command has its own version. The [protocol version](protos-byoa-contract.md#versions) decides whether they work together.
-- The Go code that runs an agent is a public Go package, so that the [SandCrew bridge](cmds-sandcrew-bridge-foundation.md) can use it later. It must not import code from `servers/` or `cmds/`.
+- The Go code that runs an agent is a public Go package, so that the [SandCrew bridge](cmds-sandcrew-bridge-foundation.md) can use it later. It must not import code from `cmds/`.
 
 ### Installation
 

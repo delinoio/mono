@@ -13,11 +13,7 @@ export const Runner = Object.freeze({
   Rust: "rust",
 });
 
-const sdkRelay = "packages/ownsand-sdk/src/e2e.test.ts";
-
 function runnerFor(path, source) {
-  // The SDK test skips without the stack started by the Go relay harness.
-  if (path === sdkRelay) return Runner.Go;
   if (path.endsWith("_test.go") && !/(^|\/)testdata\//.test(path))
     return Runner.Go;
   if (/^apps\/[^/]+\/e2e\/.+\.e2e\.ts$/.test(path)) return Runner.Browser;
@@ -63,15 +59,11 @@ export function changedTests(cwd, base, head) {
 }
 
 function goCommands(paths) {
-  const files = paths.filter((path) => path !== sdkRelay);
   const packages = JSON.parse(
-    execFileSync("go", ["run", "./scripts/ci/flakygo", ...files], {
+    execFileSync("go", ["run", "./scripts/ci/flakygo", ...paths], {
       encoding: "utf8",
     }),
   );
-  if (paths.includes(sdkRelay)) {
-    (packages["servers/ownsand-api/e2e"] ??= []).push("TestTypeScriptSDKRelay");
-  }
   return Object.entries(packages).map(([dir, names]) => ({
     cwd: ".",
     args: [

@@ -31,12 +31,12 @@ Every Delino-hosted service uses [Delino Accounts](project-accounts.md) for bill
 
 - Delino Accounts owns payment methods, billing contacts, the payment-provider integration, balances, credits, charges and invoices. It is the only component that calls a payment provider.
 - Other services must not integrate a payment provider directly, store payment methods or keep their own balances or credits.
-- Other services report billable usage or charges to the Delino Accounts API at `https://accounts.api.delino.io`. Each service owns the pricing of its own products and documents it in its domain contract. Record each consuming service in the [API server contract](servers-accounts-api-foundation.md) before it calls the API.
+- Other services report billable usage or charges to the Delino Accounts API at `https://accounts.api.delino.io`. Each service owns the pricing of its own products and documents it in its domain contract.
 - User-facing billing management lives in the Delino Accounts web app at `https://accounts.delino.io`. Other services link to it. They must not build their own payment or invoice pages.
 
 ## Shared billing accounts and prepaid credits
 
-The [Delino Accounts API server contract](servers-accounts-api-foundation.md) and [protos contract](protos-accounts-api-contract.md) own the details. Billing accounts, prepaid credits, the Paddle integration, the billing emails, usage reports, organization links and billing statuses are implemented in `accounts-api`.
+The [Delino Accounts protos contract](protos-accounts-api-contract.md) owns the details. Billing accounts, prepaid credits, the Paddle integration, the billing emails, usage reports, organization links and billing statuses are implemented in `accounts-api`.
 
 - Billing accounts: Delino Accounts keeps shared billing accounts with the roles `owner`, `admin` and `viewer`. Any Logto user can create one. One billing account can pay for organizations of several services. Each organization of a service links to at most one billing account. The organization owner links the organization in Delino Accounts.
 - Prepaid credits: services charge from prepaid credits in the billing account, never by a direct payment per charge. Usage is deducted also when the balance goes below zero, down to exactly -2^63 micro-USD; a negative balance is debt. A usage report whose exact result would be below that floor is rejected atomically with `failed_precondition` and retried later by the sender, as the [protos contract](protos-accounts-api-contract.md#usage-reports) describes.
@@ -51,7 +51,6 @@ The [Delino Accounts API server contract](servers-accounts-api-foundation.md) an
 
 - [Repository defaults](repository-defaults.md)
 - [Delino Accounts project index](project-accounts.md)
-- [Delino Accounts API server contract](servers-accounts-api-foundation.md)
 - [Delino Accounts protos contract](protos-accounts-api-contract.md)
 
 ## Shared product billing
@@ -60,6 +59,6 @@ The organization owner links OwnSand, SandRun, SandFlow and Gateway Cloud to one
 
 ## Usage delivery
 
-For SandRun, SandFlow and Gateway Cloud, grant each machine client `accounts:report-usage` and set its service mapping in Accounts before deployment. Keep service credentials in Infisical. New paid work requires a linked account with status `ALLOWED`. Treat missing links, blocked and suspended accounts and status lookup failures as unavailable for new paid work. Keep reads, cleanup and account recovery available.
+New paid work requires a linked account with status `ALLOWED`. Treat missing links, blocked and suspended accounts and status lookup failures as unavailable for new paid work. Keep reads, cleanup and account recovery available.
 
-Each service stores a counter and the exact amount in its database per organization, meter and aligned five-minute UTC window. A first report attempt freezes the window. Workers claim closed windows with row locks and send one report per call outside the transaction. Failed attempts and missing or mismatched acknowledgements retry after 30 seconds with exponential backoff capped at 16 minutes. A matching duplicate is a successful delivery. Log unattributed usage. Accounts keeps the ledger and the authoritative usage history.
+Services report usage per organization, meter and aligned five-minute UTC window. Accounts keeps the ledger and the authoritative usage history.

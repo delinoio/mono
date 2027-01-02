@@ -913,20 +913,6 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
 
-  servers/accounts-api: {}
-
-  servers/gateway-api: {}
-
-  servers/lino-api: {}
-
-  servers/ownsand-api: {}
-
-  servers/sandcrew-api: {}
-
-  servers/sandflow-api: {}
-
-  servers/sandrun-api: {}
-
 packages:
 
   '@agentclientprotocol/codex-acp@2.14.1':

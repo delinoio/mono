@@ -17,7 +17,7 @@ import { renderApp } from "./testing/render.tsx";
 /**
  * The literal wire message of the server contract. Do not import it from
  * `format.ts`: the tests then fail when only the constant in `format.ts`
- * drifts from the text that `servers/accounts-api` returns.
+ * drifts from the text that the Accounts API returns.
  */
 const INVALID_MESSAGE = "the invitation is no longer valid";
 const FRESH_TOKEN = "bai_fresh-token";

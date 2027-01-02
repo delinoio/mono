@@ -88,8 +88,8 @@ function parseIntervalSeconds(text: string, lang: string): number | null {
 // characters.
 const nameByteLimit = 200;
 // The SandFlow worker builds a program only from a module whose first
-// statement is an async default export. This mirrors ENTRY in
-// servers/sandflow-api/worker/src/replay.rs: keep both in step.
+// statement is an async default export. This mirrors the
+// check of the worker: keep both in step.
 // Rust's \s uses Unicode White_Space and its \b after "async" excludes
 // every Unicode word character. JavaScript's \s and \b differ on both.
 // The worker uses Rust's linear-time regex engine, but JavaScript backtracks.

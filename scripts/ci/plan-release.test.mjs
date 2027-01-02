@@ -38,34 +38,23 @@ test("pull requests run formatting even without formattable files", (t) => {
   );
 });
 
-test("VPS validation selects fixtures for provisioning inputs", async (t) => {
-  for (const [path, selected] of [
-    ["scripts/vps/provision.sh", true],
-    ["scripts/vps/configure-docker-logs.sh", true],
-    ["scripts/vps/start-caddy.sh", true],
-    ["assets/image.svg", false],
-  ]) {
-    await t.test(path, (t) => {
-      const f = fixture(t);
-      f.write(path);
-      assert.deepEqual(plan(f.cwd, f.base, f.commit()), {
-        format: false,
-        fixtures: selected,
-        fixtureTests: [],
-        changesets: false,
-        go: false,
-        rust: false,
-        sandflowWorker: false,
-        e2e: false,
-        e2eApi: false,
-        workspace: false,
-        workflows: false,
-        delidev: false,
-        lino: false,
-        licenses: false,
-      });
-    });
-  }
+test("an unrelated asset selects no check", (t) => {
+  const f = fixture(t);
+  f.write("assets/image.svg");
+  assert.deepEqual(plan(f.cwd, f.base, f.commit()), {
+    format: false,
+    fixtures: false,
+    fixtureTests: [],
+    changesets: false,
+    go: false,
+    rust: false,
+    e2e: false,
+    workspace: false,
+    workflows: false,
+    delidev: false,
+    lino: false,
+    licenses: false,
+  });
 });
 
 test("only turbo.json files select Turbo configuration fixtures", (t) => {
@@ -105,7 +94,7 @@ test("deleted and renamed turbo.json files select fixtures", (t) => {
   const f = fixture(t);
   f.write("packages/old-lib/turbo.json");
   f.write("apps/old-app/turbo.json");
-  f.write("servers/old-server/turbo.json");
+  f.write("apps/old-site/turbo.json");
   const base = f.commit();
   f.git("rm", "--quiet", "packages/old-lib/turbo.json");
   // --no-renames reports a moved file as a deletion plus an addition.
@@ -114,10 +103,10 @@ test("deleted and renamed turbo.json files select fixtures", (t) => {
   assert.equal(result.fixtures, true);
 
   const g = fixture(t);
-  g.write("servers/old-server/turbo.json");
+  g.write("apps/old-site/turbo.json");
   const renameBase = g.commit();
-  g.write("servers/new-server/readme.txt", "kept\n");
-  g.git("mv", "servers/old-server/turbo.json", "servers/new-server/turbo.json");
+  g.write("apps/new-site/readme.txt", "kept\n");
+  g.git("mv", "apps/old-site/turbo.json", "apps/new-site/turbo.json");
   assert.equal(plan(g.cwd, renameBase, g.commit()).fixtures, true);
 
   // A deleted turbo.json at an unsupported depth stays unselected.
@@ -133,7 +122,6 @@ test("workspace package manifests select fixtures", async (t) => {
     "apps/accounts/package.json",
     "apps/delino-docs/package.json",
     "apps/delino-site/package.json",
-    "servers/accounts-api/package.json",
     "packages/new-lib/package.json",
     "protos/delino/ownsand/package.json",
   ]) {
@@ -543,7 +531,7 @@ test("release file selection ignores files that no release declares", async (t) 
   });
   await t.test("a file that only a non-release package declares", (t) => {
     const f = fixture(t);
-    writeReleasePackage(f, { target: "vps" });
+    writeReleasePackage(f, { target: "cloudflare-pages" });
     const base = f.commit();
     f.write("cmds/ownsand-agent/entitlements.plist", "changed\n");
     assert.equal(plan(f.cwd, base, f.commit()).changesets, false);

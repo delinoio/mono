@@ -17,12 +17,6 @@ import { fileURLToPath } from "node:url";
 const skillPath = fileURLToPath(
   new URL("../../.agents/skills/setup-infisical-dev/SKILL.md", import.meta.url),
 );
-const productionPath = fileURLToPath(
-  new URL(
-    "../../.agents/skills/setup-infisical-dev/references/production.md",
-    import.meta.url,
-  ),
-);
 const VerifiedOrigin = "https://infisical.example.org";
 const posixOnly = {
   skip:
@@ -43,13 +37,13 @@ const SelectorNames = [
   "INFISICAL_PROJECT_ID",
 ];
 
-function skillText(path = skillPath) {
+function skillText() {
   // A Windows checkout can convert the file to CRLF line endings.
-  return readFileSync(path, "utf8").replace(/\r\n/g, "\n");
+  return readFileSync(skillPath, "utf8").replace(/\r\n/g, "\n");
 }
 
-function shBlocks(path = skillPath) {
-  return [...skillText(path).matchAll(/```sh\n([\s\S]*?)```/g)].map(
+function shBlocks() {
+  return [...skillText().matchAll(/```sh\n([\s\S]*?)```/g)].map(
     (match) => match[1],
   );
 }
@@ -59,7 +53,7 @@ function shBlocks(path = skillPath) {
 function inventoryCommand() {
   const block = shBlocks().find((text) => text.includes("infisical export"));
   assert.ok(block, "the skill documents an infisical export command");
-  return block.replace("<folder>", "/servers/example");
+  return block.replace("<folder>", "/apps/example");
 }
 
 // Extracts the documented target-resolution block (the sh block that looks up
@@ -71,16 +65,6 @@ function targetCommand(environment = "dev") {
   assert.ok(block, "the skill documents a target resolution command");
   return block
     .replace("<environment>", environment)
-    .replace("<verified-origin>", VerifiedOrigin);
-}
-
-function productionInventory(server = "accounts-api") {
-  const block = shBlocks(productionPath).find((text) =>
-    text.includes("infisical export"),
-  );
-  assert.ok(block, "production documents a scoped inventory command");
-  return block
-    .replace("<server>", server)
     .replace("<verified-origin>", VerifiedOrigin);
 }
 
@@ -260,87 +244,9 @@ test(
   },
 );
 
-test(
-  "production targets the confirmed host and exports only direct shared names",
-  posixOnly,
-  () => {
-    withCheckout(({ dir, env, callLog }) => {
-      const options = {
-        encoding: "utf8",
-        cwd: dir,
-        env: {
-          ...env,
-          INFISICAL_ENVIRONMENT: "dev",
-          INFISICAL_SECRET_PATH: "/apps/example",
-          INFISICAL_DOMAIN: "https://other.example.org",
-          LOG_LEVEL: "debug",
-          LOG_DESTINATION: "stdout",
-        },
-      };
-      const target = spawnSync("sh", ["-c", targetCommand("prod")], options);
-      assert.equal(target.status, 0, target.stderr);
-      assert.equal(
-        target.stdout,
-        "project: Dev Project\norganization: Dev Org\nenvironment: prod\n",
-      );
-      const result = spawnSync("bash", ["-c", productionInventory()], options);
-      assert.equal(result.status, 0, result.stderr);
-      assert.equal(result.stdout, "A_NAME\nB_NAME\n");
-      assert.equal(result.stderr, "");
-      const recorded = calls(callLog);
-      assert.equal(recorded.length, 3);
-      for (const call of recorded) {
-        assert.ok(call.includes(`--domain=${VerifiedOrigin}`), call);
-        assert.ok(call.includes(`project=${LinkedProjectId}`), call);
-        assert.ok(call.includes("token=unset ua=unset legacy=unset"), call);
-      }
-      const flags = recorded[2].split(" ");
-      for (const flag of [
-        "--env=prod",
-        "--path=/servers/accounts-api",
-        "--include-imports=false",
-        "--secret-overriding=false",
-        "--expand=false",
-      ]) {
-        assert.ok(flags.includes(flag), flag);
-      }
-    });
-  },
-);
-
-test("prod rejects failed exports even with valid JSON", posixOnly, () => {
-  withCheckout(({ dir, env }) => {
-    const result = spawnSync("bash", ["-c", productionInventory()], {
-      encoding: "utf8",
-      cwd: dir,
-      env: { ...env, EXPORT_STATUS: "7" },
-    });
-    assert.notEqual(result.status, 0);
-    assert.equal(result.stdout, "");
-    assert.equal(result.stderr, "");
-  });
-});
-
-test("production requires a verified organization", posixOnly, () => {
-  withCheckout(({ dir, env }) => {
-    const result = spawnSync("sh", ["-c", targetCommand("prod")], {
-      encoding: "utf8",
-      cwd: dir,
-      env: { ...env, ORG_LIST_ROWS: "unmatched" },
-    });
-    assert.notEqual(result.status, 0);
-    assert.equal(result.stdout, "");
-    assert.ok(!result.stderr.includes(LinkedOrganizationId));
-  });
-});
-
 test("unsupported targets stop before contacting Infisical", posixOnly, () => {
   withCheckout(({ dir, env, callLog }) => {
-    for (const command of [
-      targetCommand("staging"),
-      productionInventory("../apps/example"),
-      productionInventory("accounts-api/child"),
-    ]) {
+    for (const command of [targetCommand("staging"), targetCommand("prod")]) {
       const result = spawnSync("bash", ["-c", command], { cwd: dir, env });
       assert.notEqual(result.status, 0);
     }
@@ -476,7 +382,7 @@ test("the letter-case check prints only the names of selector variants", () => {
 test("every documented CLI command clears the project and token selectors", () => {
   const prefix = SelectorNames.map((name) => `-u ${name}`).join(" ");
   const commands = [];
-  for (const block of [...shBlocks(), ...shBlocks(productionPath)]) {
+  for (const block of shBlocks()) {
     // Join the shell line continuations, then keep each command that starts a
     // process that reads the Infisical project: the CLI itself.
     for (const line of block.replace(/\\\n\s*/g, " ").split("\n")) {

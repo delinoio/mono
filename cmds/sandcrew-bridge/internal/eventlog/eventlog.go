@@ -34,7 +34,7 @@ var ErrWriteFailed = errors.New("eventlog: event log write failed")
 var ErrEncode = errors.New("eventlog: event could not be encoded")
 
 // MaxLineBytes is the largest encoded event line, including its newline. It
-// is the line limit of the collector in servers/sandcrew-api, so every line
+// is the line limit of the SandCrew collector, so every line
 // that the log holds is also a line that the collector reads on stdout and
 // on replay. A line of exactly MaxLineBytes is valid.
 const MaxLineBytes = 4 << 20

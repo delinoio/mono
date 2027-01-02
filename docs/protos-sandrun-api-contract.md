@@ -16,7 +16,7 @@ SandRun integrates GitHub Actions CI with OwnSand's shared priority queue and re
 
 ## Users and Operators
 
-- [`sandrun-api`](servers-sandrun-api-foundation.md), which serves the services.
+- `sandrun-api`, which serves the services.
 - The [console](apps-sandrun-console-foundation.md), the [CLI](cmds-sandrun-cli-foundation.md) and the [SDKs](packages-sandrun-sdk-foundation.md), which call them.
 
 ## Interfaces and Contracts
@@ -32,15 +32,15 @@ SandRun integrates GitHub Actions CI with OwnSand's shared priority queue and re
 - Every public RPC is unary or server-streaming. SandRun has no client-streaming or bidirectional RPC.
 - Errors use Connect error codes. Detail messages never contain credentials.
 - Stored credential fields exist only in request messages of set operations. Response messages carry `credential_set` (bool) and `credential_set_at` instead. The only exceptions are the two one-time secrets: the personal API key secret in `CreateApiKeyResponse` and the invitation secret in `CreateInvitationResponse`.
-- Every RPC accepts a Logto user access token. Only `DevSessionService` RPCs accept a personal API key. `DevSessionService` RPCs, `OrganizationService.ListOrganizations` and `OrganizationService.GetOrganization` also accept a machine-to-machine access token with the scope `sandrun:act-for-user` and the header `Delino-Acting-User`, according to the [control plane contract](servers-sandrun-api-foundation.md#delegated-authentication).
+- Every RPC accepts a Logto user access token. Only `DevSessionService` RPCs accept a personal API key. `DevSessionService` RPCs, `OrganizationService.ListOrganizations` and `OrganizationService.GetOrganization` also accept a machine-to-machine access token with the scope `sandrun:act-for-user` and the header `Delino-Acting-User`.
 - Enum value names follow the buf `STANDARD` lint rule: each value has the upper-snake-case enum name as its prefix (for example `REQUEST_STATE_QUEUED`, `OWN_SAND_LINK_STATE_ACTIVE` and `GIT_HUB_INSTALLATION_STATE_ACTIVE`). The tables below list the values without the prefix.
 - A server-streaming RPC returns a `<Rpc>Response` message that wraps its event, so that every RPC has its own response type.
 
 ### Public services
 
-With the [Accounts directory](servers-sandrun-api-foundation.md#shared-directory), use Accounts for organization and membership administration. SandRun provides `GetOrganization`, `ListOrganizations` and `UpdateOrganizationSettings`. Only direct users can list organizations. Delegated clients must supply the selected organization on resource requests. Direct session operations cannot address sessions created by a delegated client, or vice versa.
+With the Accounts directory, use Accounts for organization and membership administration. SandRun provides `GetOrganization`, `ListOrganizations` and `UpdateOrganizationSettings`. Only direct users can list organizations. Delegated clients must supply the selected organization on resource requests. Direct session operations cannot address sessions created by a delegated client, or vice versa.
 
-The control plane serves every public service at `https://sandrun.api.delino.io`. Every hosted RPC except `OrganizationService.ListOrganizations` takes an `organization_id`. The [control plane contract](servers-sandrun-api-foundation.md#authorization) owns the role that each RPC requires.
+The control plane serves every public service at `https://sandrun.api.delino.io`. Every hosted RPC except `OrganizationService.ListOrganizations` takes an `organization_id`. The control plane owns the role that each RPC requires.
 
 | Service                | RPC                          | Kind             | Purpose                                                                                                                                                                                                                                                                                                                          |
 | ---------------------- | ---------------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -77,7 +77,7 @@ The control plane serves every public service at `https://sandrun.api.delino.io`
 |                        | `ListRunners`                | unary            | List runners, with optional profile and state filters; ended runners only on request.                                                                                                                                                                                                                                            |
 |                        | `GetRunner`                  | unary            | Read one runner.                                                                                                                                                                                                                                                                                                                 |
 |                        | `DeleteRunner`               | unary            | Delete a runner and its sandbox.                                                                                                                                                                                                                                                                                                 |
-|                        | `GetCapacity`                | unary            | Return the device pool view of the [control plane](servers-sandrun-api-foundation.md#capacity-view).                                                                                                                                                                                                                             |
+|                        | `GetCapacity`                | unary            | Return the device pool view of the control plane.                                                                                                                                                                                                                                                                                |
 |                        | `WatchQueue`                 | server-streaming | Stream request and runner changes of an organization for live views. A user can open up to 16 streams across all organizations. More fail with `resource_exhausted`.                                                                                                                                                             |
 | `ApiKeyService`        | `CreateApiKey`               | unary            | Create a personal API key of the caller with a name and an optional expiry. Returns the secret once.                                                                                                                                                                                                                             |
 |                        | `ListApiKeys`                | unary            | List the caller's own keys with name, display prefix, expiry, last use and state, without secrets.                                                                                                                                                                                                                               |
@@ -103,7 +103,7 @@ The control plane serves every public service at `https://sandrun.api.delino.io`
 
 ### OwnSand link and GitHub messages
 
-With the [Accounts directory](servers-sandrun-api-foundation.md#shared-directory), `GetOwnSandLink` returns an active link to the same organization with `credential_set=false` and no `credential_set_at`. Do not prompt for a key. Only test fixtures use the historical manual link rules below.
+With the Accounts directory, `GetOwnSandLink` returns an active link to the same organization with `credential_set=false` and no `credential_set_at`. Do not prompt for a key. Only test fixtures use the historical manual link rules below.
 
 - `SetOwnSandLinkRequest` carries `ownsand_organization_id` and the credential `ownsand_api_key`. `OwnSandLink` carries the immutable UUID v7 `ownsand_link_id`, the state, `credential_set` and `credential_set_at`. `GetOwnSandLinkResponse` has no `link` when the organization has no link.
 - `SetOwnSandLinkRequest` accepts an optional `expected_ownsand_link_id`. A supplied ID must be a UUID v7 and limits the write to an existing link with that ID and the requested OwnSand organization. If the link is missing, has changed, or is being removed, the RPC returns `failed_precondition` and records no link change or audit event. With the field absent, callers can create a link or replace the key on the current link to the requested OwnSand organization.
@@ -115,7 +115,7 @@ With the [Accounts directory](servers-sandrun-api-foundation.md#shared-directory
 
 ### Runner profile messages
 
-`RunnerProfile` carries the fields of the [control plane runner profile table](servers-sandrun-api-foundation.md#runner-profiles). `source` is a `oneof` of `base_image` (`GuestOs`) and `ownsand_template_id`. `CreateRunnerProfile` sets every field. `UpdateRunnerProfile` uses a field mask and rejects a change of `workload_kind` with `invalid_argument`.
+`RunnerProfile` carries the fields of the control plane runner profile table. `source` is a `oneof` of `base_image` (`GuestOs`) and `ownsand_template_id`. `CreateRunnerProfile` sets every field. `UpdateRunnerProfile` uses a field mask and rejects a change of `workload_kind` with `invalid_argument`.
 
 Only `GITHUB_JOB` and `DEV_SESSION` are valid workloads. The schema reserves the removed agent integration field, workload and audit values.
 
@@ -125,7 +125,7 @@ Use `base_image` or `ownsand_template_id` to replace the source. If the mask nam
 
 Set `UpdateRunnerProfileRequest.require_base_image` when a change to `guest_os` also changes the matching base image. If the stored source is not a base image, the RPC returns `failed_precondition` without changing the profile or audit history. Leave this flag false for an explicit switch from a template to a base image.
 
-Create and update return `invalid_argument` for a runner profile whose resulting `guest_os` is `WINDOWS`, for a `base_image` and for an `ownsand_template_id` source. OwnSand Windows guests require `NONE` networking, and SandRun requires `OUTBOUND` ([Runner profiles](servers-sandrun-api-foundation.md#runner-profiles)).
+Create and update return `invalid_argument` for a runner profile whose resulting `guest_os` is `WINDOWS`, for a `base_image` and for an `ownsand_template_id` source. OwnSand Windows guests require `NONE` networking, and SandRun requires `OUTBOUND`.
 
 Use `resources` to replace all resource values. Use `resources.vcpu_count`, `resources.memory_mib` or `resources.disk_gib` to change individual values. The server keeps the current value of each omitted resource and validates the resulting profile.
 
@@ -139,14 +139,14 @@ When the OwnSand link is `ACTIVE`, `CreateRunnerProfile` checks template sources
 
 ### Runner profile lifetimes
 
-`RunnerProfile.max_ttl` and `DevSessionProfile.max_ttl` are absent for a `DEV_SESSION` profile without a maximum lifetime. `CreateRunnerProfile` accepts an absent `max_ttl` for `DEV_SESSION` only. In `UpdateRunnerProfile`, the mask path `max_ttl` with no value removes the maximum lifetime of a `DEV_SESSION` profile and returns `invalid_argument` for GitHub jobs. A present `max_ttl` of zero is not an absent one and returns `invalid_argument`. See the [runner profile rules](servers-sandrun-api-foundation.md#runner-profiles).
+`RunnerProfile.max_ttl` and `DevSessionProfile.max_ttl` are absent for a `DEV_SESSION` profile without a maximum lifetime. `CreateRunnerProfile` accepts an absent `max_ttl` for `DEV_SESSION` only. In `UpdateRunnerProfile`, the mask path `max_ttl` with no value removes the maximum lifetime of a `DEV_SESSION` profile and returns `invalid_argument` for GitHub jobs. A present `max_ttl` of zero is not an absent one and returns `invalid_argument`.
 
 ### Personal API key and dev session messages
 
 - `ApiKey`: `api_key_id`, `name`, `display_prefix`, `state`, `created_at`, `expires_at` (absent when the key does not expire), `last_used_at` and `revoked_at`. `CreateApiKeyResponse` adds the `secret` field once.
 - `CreateApiKey` truncates the requested expiry to whole microseconds. It returns `invalid_argument` if the resulting expiry is at or before the time the server can issue the key. On success, `expires_at` contains the stored expiry when the request supplied one.
-- `DevSession`: `dev_session_id` (the request ID), `runner_profile_id`, `owner_user_id`, `label`, `guest_os`, `workspace_path`, `state` (`RequestState`), `end_reason`, `queued_at`, `started_at`, `ended_at`, `runner_id` and `ownsand_device_id` when a runner serves it. `runner_profile_name`, `guest_os` and `workspace_path` of a queued session that never received a runner come from the details that the request stored at its creation once its runner profile is deleted ([Dev sessions](servers-sandrun-api-foundation.md#dev-sessions)). `paused_at` is the time of the last completed pause and stays set after a resume. `resume_queued_at` is set in `RESUME_QUEUED` and `RESUMING` only. `device_state` (`DeviceState`) is set while a runner serves the session. `ListDevSessionProfiles` reports `max_ttl` as absent for a profile without a maximum lifetime. See the [runner profile settings](servers-sandrun-api-foundation.md#runner-profiles) of `idle_ttl` and `max_ttl`.
-- `PauseDevSessionRequest` and `ResumeDevSessionRequest`: `organization_id` and `dev_session_id`. Each response returns the dev session. The [control plane contract](servers-sandrun-api-foundation.md#dev-session-pause-and-resume) owns the states that each call accepts.
+- `DevSession`: `dev_session_id` (the request ID), `runner_profile_id`, `owner_user_id`, `label`, `guest_os`, `workspace_path`, `state` (`RequestState`), `end_reason`, `queued_at`, `started_at`, `ended_at`, `runner_id` and `ownsand_device_id` when a runner serves it. `runner_profile_name`, `guest_os` and `workspace_path` of a queued session that never received a runner come from the details that the request stored at its creation once its runner profile is deleted. `paused_at` is the time of the last completed pause and stays set after a resume. `resume_queued_at` is set in `RESUME_QUEUED` and `RESUMING` only. `device_state` (`DeviceState`) is set while a runner serves the session. `ListDevSessionProfiles` reports `max_ttl` as absent for a profile without a maximum lifetime.
+- `PauseDevSessionRequest` and `ResumeDevSessionRequest`: `organization_id` and `dev_session_id`. Each response returns the dev session. The control plane owns the states that each call accepts.
 - `ListDevSessionsRequest`: An explicit `owner_user_id` returns `invalid_argument` if it is empty or contains a NUL character. When `states` is empty, `include_ended` includes terminal dev sessions if true and limits results to the non-terminal states `QUEUED`, `STARTING`, `RUNNING`, `PAUSING`, `PAUSED`, `RESUME_QUEUED` and `RESUMING` if false. When `states` is nonempty, the server returns only the specified states. For example, `states = [ENDED]` selects ended sessions even if `include_ended` is false, and `states = [RUNNING]` selects running sessions even if `include_ended` is true.
 - `ExecDevSessionRequest`: `organization_id`, `dev_session_id`, `exec_id`, `command` (argument array), `env` (string map), optional `working_directory` and optional `timeout`. `AttachDevSessionExecRequest`: `organization_id`, `dev_session_id`, `exec_id`, `stdout_offset` and `stderr_offset`.
 - `ExecDevSessionResponse` and `AttachDevSessionExecResponse` wrap one `DevSessionExecEvent`. `DevSessionExecEvent` is a `oneof` of `keepalive`, `started`, `output_truncated` (next offsets for both streams), `stdout` and `stderr` (`offset` and `data`), `exited` (`oneof` of `exit_code` or `signal`, and `timed_out`), `failed` (`ExecFailureReason` and a message) and `sandbox_ended` (the OwnSand end reason as text). It copies the meaning of the OwnSand exec events and does not import OwnSand schemas.
@@ -209,7 +209,7 @@ Each `output_truncated` event gives the next stdout and stderr offsets for resum
 
 ## Storage
 
-The schemas define no storage. The [control plane contract](servers-sandrun-api-foundation.md#storage) owns persistence.
+The schemas define no storage. The control plane owns persistence.
 
 ## Security
 
@@ -235,13 +235,12 @@ Generated code does not log. Components never log credential fields of request m
 
 ## Change Triggers
 
-- Update the [project index](project-sandrun.md) and the [control plane contract](servers-sandrun-api-foundation.md) when a service, message or enum changes behavior.
+- Update the [project index](project-sandrun.md) and the control plane when a service, message or enum changes behavior.
 - Update the console, CLI and SDK contracts when their surface changes.
 - Update the root `AGENTS.md` only when development procedures, directory ownership or development rules change; follow the [instruction-update policy](README.md#instruction-update-policy).
 
 ## References
 
 - [project-sandrun.md](project-sandrun.md)
-- [servers-sandrun-api-foundation.md](servers-sandrun-api-foundation.md)
 - [protos-ownsand-api-contract.md](protos-ownsand-api-contract.md)
 - [repository-defaults.md](repository-defaults.md)

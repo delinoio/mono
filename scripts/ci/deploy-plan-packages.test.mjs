@@ -73,7 +73,6 @@ test("only a Gateway version bump selects image publication", (t) => {
     main({ argv: [input], env: { GITHUB_OUTPUT: output }, repoRoot: root });
     const result = readFileSync(output, "utf8").split("\n");
     assert.ok(result.includes(`gateway_version=${version}`));
-    assert.ok(result.includes("has_servers=false"));
     assert.ok(result.includes("has_static_sites=false"));
   }
 });

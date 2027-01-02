@@ -63,9 +63,8 @@ type DownloadResult struct {
 	Warnings []string `json:"warnings,omitempty"`
 }
 
-// Download copies a guest file or directory to a local path, as the "Dev
-// session download" section of docs/servers-sandrun-api-foundation.md defines
-// it. A directory is packed with the guest tar into a temporary archive
+// Download copies a guest file or directory to a local path, as
+// docs/packages-sandrun-sdk-foundation.md defines it. A directory is packed with the guest tar into a temporary archive
 // next to the workspace, read with ReadDevSessionFile and extracted
 // locally. The SDK removes the guest archive as soon as it has read the
 // archive completely, before the local extraction, or when the download fails

@@ -9,15 +9,12 @@ test("workspace package paths and root task inputs select workspace tasks", asyn
     "apps/accounts/src/App.tsx",
     "packages/delino-ui/src/slider.tsx",
     "packages/ownsand-sdk/rstest.config.ts",
-    "servers/accounts-api/scripts/dev.test.mjs",
-    "servers/ownsand-api/internal/api/server.go",
     ".github/workflows/ci-workspace.yml",
     ".nvmrc",
     "go.mod",
     "go.sum",
     "Cargo.toml",
     "Cargo.lock",
-    "rust-toolchain",
     "package.json",
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
@@ -34,7 +31,6 @@ test("workspace package paths and root task inputs select workspace tasks", asyn
   const f = fixture(t);
   f.write("apps/AGENTS.md");
   f.write("packages/README.md");
-  f.write("servers/LICENSE");
   f.write("docs/packages-delino-ui-foundation.md");
   f.write("patches/README.md");
   f.write("crates/example/src/lib.rs");
@@ -67,7 +63,6 @@ test("pnpm patch edits, deletions and renames select jobs with frozen installs",
         "changesets",
         "go",
         "e2e",
-        "e2eApi",
         "workspace",
         "delidev",
         "lino",
@@ -98,7 +93,6 @@ test("frozen installs read the shared Node and workspace inputs", async (t) => {
         "changesets",
         "go",
         "e2e",
-        "e2eApi",
         "workspace",
         "delidev",
         "lino",
@@ -139,10 +133,7 @@ test("attributes that control the Rspress logos select workspace and site suites
       const f = fixture(t);
       f.write(path, contents);
       const selected = plan(f.cwd, f.base, f.commit());
-      assert.deepEqual(
-        [selected.workspace, selected.e2e, selected.e2eApi],
-        [true, true, false],
-      );
+      assert.deepEqual([selected.workspace, selected.e2e], [true, true]);
     });
   }
   const f = fixture(t);
@@ -185,7 +176,6 @@ test("changes to CI orchestration select the full validation in GitHub Actions",
         "rust",
         "rustPlatforms",
         "e2e",
-        "e2eApi",
         "workspace",
         "workflows",
         "delidev",
@@ -226,9 +216,7 @@ test("CI workflow changes select only their own suites and wiring tests", (t) =>
         changesets: false,
         go: false,
         rust: false,
-        sandflowWorker: false,
         e2e: false,
-        e2eApi: false,
         workspace: false,
         workflows: true,
         delidev: false,
@@ -237,14 +225,13 @@ test("CI workflow changes select only their own suites and wiring tests", (t) =>
       };
       if (suite) expected[suite] = true;
       if (suite === "e2e") {
-        expected.e2eApi = true;
         expected.fixtureTests.push(
           "scripts/ci/e2e-summary-cache-outcome.test.mjs",
         );
       }
-      // The planner tests check the static workflow structure and the Go test
-      // command of these workflows.
-      if (name === "CI" || name === "ci-static" || suite === "rust")
+      // The planner tests check the static workflow structure of these
+      // workflows.
+      if (name === "CI" || name === "ci-static")
         expected.fixtureTests.push("scripts/ci/plan-checks.test.mjs");
       if (name === "ci-tooling") expected.fixtureTests = [];
       assert.deepEqual(plan(f.cwd, base, head), expected, path);
@@ -311,9 +298,7 @@ test("the actionlint config selects fixtures and workflow lint", async (t) => {
         changesets: false,
         go: false,
         rust: false,
-        sandflowWorker: false,
         e2e: false,
-        e2eApi: false,
         workspace: false,
         workflows: selected,
         delidev: false,
@@ -344,9 +329,7 @@ test("the workflow contract selects fixtures but not the workflow lint", async (
         changesets: false,
         go: false,
         rust: false,
-        sandflowWorker: false,
         e2e: false,
-        e2eApi: false,
         workspace: false,
         workflows: false,
         delidev: false,
@@ -375,9 +358,9 @@ test("deleted workspace package files still select workspace tasks", (t) => {
 
 test("deleted Go files still select Go checks", (t) => {
   const f = fixture(t);
-  f.write("servers/example/old.go");
+  f.write("cmds/example/old.go");
   const base = f.commit();
-  f.git("rm", "--quiet", "servers/example/old.go");
+  f.git("rm", "--quiet", "cmds/example/old.go");
   assert.equal(plan(f.cwd, base, f.commit()).go, true);
 });
 
@@ -395,9 +378,7 @@ test("deleted inputs and renamed paths still select affected fixtures", (t) => {
     changesets: false,
     go: false,
     rust: false,
-    sandflowWorker: false,
     e2e: false,
-    e2eApi: false,
     workspace: false,
     workflows: false,
     delidev: false,
@@ -418,9 +399,7 @@ test("deleted documentation has no remaining formatting input", (t) => {
     changesets: false,
     go: false,
     rust: false,
-    sandflowWorker: false,
     e2e: false,
-    e2eApi: false,
     workspace: false,
     workflows: false,
     delidev: false,

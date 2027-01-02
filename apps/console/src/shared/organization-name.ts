@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Organization names follow the Accounts API rules
-// (servers/accounts-api/internal/api/validate.go, billingAccountName):
+// Organization names follow the Accounts API rules:
 // the server removes leading and trailing white space with Go's
 // `strings.TrimSpace` (see `trimGoSpace`), then requires 1 to 100 Unicode
 // code points.

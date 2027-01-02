@@ -53,7 +53,6 @@ test("an empty plan publishes no changeset file artifact", { skip }, (t) => {
   const { work } = releaseFixture(t);
   const plan = planRelease(work);
   assert.equal(plan.outputs.has_changesets, "false");
-  assert.equal(plan.outputs.has_servers, "false");
   assert.equal(plan.outputs.has_static_sites, "false");
   assert.equal(plan.outputs.has_binaries, "false");
   assert.deepEqual(plan.ids, { changesets: [], consumedChangesets: [] });

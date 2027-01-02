@@ -27,12 +27,10 @@ jobs:
         image: postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
         env:
           POSTGRES_PASSWORD: ci
-          # The tests run in parallel, and the dbtestslot package sizes its
-          # limit of concurrent Postgres-backed tests from max_connections.
-          # The default of 100 allows 10 such tests at a time, fewer than the
-          # 16 that `go test` runs on the 4-CPU runner (4 test binaries with 4
-          # parallel tests each). initdb -c (Postgres 16 and later) writes the
-          # setting into postgresql.conf.
+          # `go test` runs up to 16 tests at a time on the 4-CPU runner (4 test
+          # binaries with 4 parallel tests each), so raise the default of 100
+          # connections. initdb -c (Postgres 16 and later) writes the setting
+          # into postgresql.conf.
           POSTGRES_INITDB_ARGS: -c max_connections=300
         ports:
           - 5432:5432
@@ -101,31 +99,10 @@ jobs:
         env:
           DELINO_GATEWAY_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
         run: bash scripts/ci/repeat-tests.sh go test -race -v -count=1 -shuffle=on ./apps/gateway ./cmds/delino-gateway/... ./oss-servers/gateway/... ./protos/delino/gateway/...
-      - name: Go with PostgreSQL and OwnSand end-to-end tests
+      - name: Go
         # Run after a test failure, but never after cancellation or failed setup.
         if: "!cancelled() && (steps.gateway.outcome == 'success' || steps.gateway.outcome == 'failure')"
-        env:
-          GATEWAY_API_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
-          ACCOUNTS_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
-          OWNSAND_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
-          SANDRUN_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
-          SANDCREW_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
-          SANDFLOW_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
-          LINO_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
-          OWNSAND_E2E: "1"
-        # The default test binary timeout of 10 minutes is too short for the
-        # package `servers/ownsand-api/internal/api`. It has 767 top-level
-        # tests. Most of them wait for real time while they hold one of the 4
-        # parallel slots of the 4-CPU runner. The package takes about 220
-        # seconds alone in its `ci-go.yml` shard. Here, `./...` runs all
-        # packages at once, and the package took 330 to 520 seconds. In one
-        # batch, all 5 rounds reached the 10 minute limit although no test was
-        # stuck: each goroutine dump showed 715 to 763 of 767 tests finished,
-        # a different set of tests running for 4 seconds or less, and the
-        # others queued for a parallel slot. A real deadlock still fails the
-        # round after 20 minutes. Return to the default when the package takes
-        # less than 5 minutes under this load.
-        run: bash scripts/ci/repeat-tests.sh go test -v -count=1 -shuffle=on -timeout 20m ./...
+        run: bash scripts/ci/repeat-tests.sh go test -v -count=1 -shuffle=on ./...
   go-platforms:
     if: github.ref == 'refs/heads/main'
     strategy:
@@ -183,7 +160,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [tooling, packages, servers]
+        suite: [tooling, packages]
         include:
           # The browser suites use one runner each for the two halves of the
           # Console rounds and one for all other suites. Suites that share a
@@ -215,12 +192,7 @@ jobs:
         run: bash scripts/ci/repeat-tests.sh pnpm test:tooling
       - name: Workspace packages
         if: matrix.suite == 'packages'
-        run: |
-          bash scripts/ci/repeat-tests.sh pnpm exec turbo run test --continue --cache=local:,remote: '--filter=!./servers/*'
-      - name: Workspace servers
-        if: matrix.suite == 'servers'
-        run: |
-          bash scripts/ci/repeat-tests.sh pnpm exec turbo run test --continue --cache=local:,remote: '--filter=./servers/*'
+        run: "bash scripts/ci/repeat-tests.sh pnpm exec turbo run test --continue --cache=local:,remote:"
       - name: Install Chromium
         if: matrix.suite == 'browser'
         run: pnpm --filter @apps/accounts exec e2e-web install chromium --with-deps
