@@ -21,15 +21,17 @@ Toutes les commandes acceptent `--state-dir <directory>` et `--no-color`. La var
 
 ### enroll
 
-Exécutez `ownsand-agent enroll` dans un terminal. Ouvrez le lien sur un appareil de confiance, connectez-vous et choisissez l’organisation. Vérifiez le nom de l’appareil et la plateforme. Saisissez le code affiché dans le terminal et approuvez la demande dans les 10 minutes. N’approuvez que les demandes que vous avez vous-même lancées. Seuls le propriétaire et les [administrateurs](/fr/guide/ownsand/organizations#roles) d’OwnSand peuvent approuver un appareil. Si le lien expire, relancez la commande.
+Exécutez `ownsand-agent enroll` dans un terminal. Sans option de jeton, une session dans un terminal lance l’approbation dans le navigateur, tandis qu’une entrée redirigée lit une ligne comme jeton d’inscription. Ouvrez le lien sur un appareil de confiance, connectez-vous et choisissez l’organisation. Vérifiez le nom de l’appareil et la plateforme. Saisissez le code affiché dans le terminal et approuvez la demande dans les 10 minutes. N’approuvez que les demandes que vous avez vous-même lancées. Seuls le propriétaire et les [administrateurs](/fr/guide/ownsand/organizations#roles) d’OwnSand peuvent approuver un appareil. Si le lien expire, relancez la commande.
 
 Pour une connexion SSH sans terminal, utilisez `--browser` pour afficher le lien. Pour automatiser l’inscription, créez un jeton à usage unique dans **Jetons d’inscription** et transmettez-le à la commande via un tube, ou utilisez `--token-file`. Pour coller un jeton dans un terminal, utilisez `--token-stdin`.
 
-| Option         | Valeur par défaut                                                                                | Signification                  |
-| -------------- | ------------------------------------------------------------------------------------------------ | ------------------------------ |
-| `--token-file` | Approbation dans le navigateur depuis un terminal, lecture d’une ligne si l’entrée est redirigée | Fichier contenant le jeton     |
-| `--name`       | Nom d’hôte de la machine                                                                         | Nom de l’appareil dans OwnSand |
-| `--api-url`    | `https://ownsand-relay.api.delino.io`                                                            | Adresse du plan de contrôle    |
+| Option          | Valeur par défaut                     | Signification                                               |
+| --------------- | ------------------------------------- | ----------------------------------------------------------- |
+| `--browser`     | désactivé                             | Forcer l’approbation dans le navigateur et afficher le lien |
+| `--token-stdin` | désactivé                             | Lire le jeton d’inscription depuis l’entrée standard        |
+| `--token-file`  | aucun                                 | Fichier contenant le jeton                                  |
+| `--name`        | Nom d’hôte de la machine              | Nom de l’appareil dans OwnSand                              |
+| `--api-url`     | `https://ownsand-relay.api.delino.io` | Adresse du plan de contrôle                                 |
 
 Vous ne pouvez pas passer le jeton en argument, car les autres utilisateurs locaux peuvent lire les arguments d’un processus. En cas de panne réseau pendant l’inscription, relancez la commande avec le même jeton. Un jeton permet d’ajouter un seul appareil.
 

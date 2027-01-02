@@ -22,7 +22,7 @@
 
 4. Exécutez `delino ownsand help`. Cette commande affiche la liste des commandes.
 
-Le même fichier contient également les commandes [SandRun](/fr/guide/sandrun/cli), [SandCrew](/fr/guide/sandcrew) et [SandFlow](/fr/guide/sandflow). `delino version` affiche la version. La CLI ne se met pas à jour automatiquement. Pour la mettre à jour, installez le fichier de la nouvelle version.
+Le même fichier contient également les commandes [SandRun](/fr/guide/sandrun/cli), [SandCrew](/fr/guide/sandcrew) et [SandFlow](/fr/guide/sandflow), ainsi que des commandes partagées telles que `delino mcp`, `delino whoami` et `delino version`. La CLI ne se met pas à jour automatiquement. Pour la mettre à jour, installez le fichier de la nouvelle version.
 
 ## Connexion {#sign-in}
 
@@ -108,15 +108,17 @@ L’option `--state` de `sandbox list` accepte les valeurs `queued`, `creating`,
 
 Gérez les membres de l’équipe dans [Delino Console](https://console.delino.io) sous **Paramètres** → **Membres**. Seul le propriétaire peut nommer des administrateurs ou transférer la propriété. Un administrateur peut retirer des membres ordinaires. Le propriétaire administre tous les produits. Dans **Paramètres** → **Autorisations**, il accorde aux autres membres, y compris aux administrateurs de l’organisation, un accès par produit.
 
-| Commande                                     | Accès       | Options                                                                |
-| -------------------------------------------- | ----------- | ---------------------------------------------------------------------- |
-| `delino ownsand billing status`              | Clé API     | Avec une clé API, la commande n’affiche ni le solde ni la consommation |
-| `delino ownsand org list`                    | utilisateur | `--page-size`, `--page-token`                                          |
-| `delino ownsand org get`                     | utilisateur |                                                                        |
-| `delino ownsand api-key create`              | utilisateur | `--name` (obligatoire)                                                 |
-| `delino ownsand api-key list`                | utilisateur | `--page-size`, `--page-token`                                          |
-| `delino ownsand api-key revoke <api-key-id>` | utilisateur |                                                                        |
-| `delino login`, `delino logout`              |             | Voir [Connexion](#sign-in)                                             |
+| Commande                                                       | Accès       | Options                                                                                               |
+| -------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------- |
+| `delino ownsand billing status`                                | Clé API     | Avec une clé API, la commande n’affiche ni le solde ni la consommation                                |
+| `delino ownsand org list`                                      | utilisateur | `--page-size`, `--page-token`                                                                         |
+| `delino ownsand org get`                                       | utilisateur |                                                                                                       |
+| `delino ownsand api-key create`                                | utilisateur | `--name` (obligatoire). Clés API de l’organisation uniquement (propriétaire ou administrateur)        |
+| `delino ownsand api-key list`                                  | utilisateur | `--page-size`, `--page-token`. Clés API de l’organisation uniquement (propriétaire ou administrateur) |
+| `delino ownsand api-key revoke <api-key-id>`                   | utilisateur | Clés API de l’organisation uniquement (propriétaire ou administrateur)                                |
+| `delino login`, `delino logout`, `delino whoami`, `delino mcp` |             | Commandes partagées de la CLI ; voir [Connexion](#sign-in)                                            |
+
+Les sous-commandes `api-key` gèrent uniquement les clés API de l’organisation. Utilisez la console pour gérer les clés API personnelles.
 
 **Attention :** les commandes `delete`, `remove` et `revoke` ne demandent pas de confirmation.
 

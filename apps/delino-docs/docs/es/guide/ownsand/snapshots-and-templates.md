@@ -50,7 +50,7 @@ En la consola, abra el sandbox y seleccione **Crear instantánea**. Luego abra *
 
 - Una instantánea contiene el disco completo. Un sandbox nuevo creado a partir de ella arranca desde el disco, como cuando se enciende un equipo, así que al principio no hay ningún programa en ejecución.
 - En un sandbox de Linux, `/tmp`, `/run` y `/dev/shm` se almacenan en la memoria, por lo que sus archivos desaparecen al volver a arrancar.
-- Un sandbox en ejecución se pausa brevemente mientras el dispositivo copia el disco y luego reanuda su actividad. Pueden faltar archivos que un programa aún no haya escrito en el disco. En el caso de las bases de datos, detenga primero el programa.
+- Un sandbox en ejecución se pausa brevemente mientras el dispositivo copia el disco y luego reanuda su actividad. En dispositivos Linux en modo `OUTBOUND`, las instantáneas de solo disco ejecutan una sincronización de mejor esfuerzo y congelan el sistema de archivos raíz del invitado mediante `ownsand-guest`. Esto requiere una imagen de Linux con un asistente invitado compatible; de lo contrario, la captura falla con `FAILED_PRECONDITION`. Aún pueden faltar archivos que un programa no haya escrito todavía en el disco. Para garantizar coherencia a nivel de aplicación en bases de datos, detenga primero el programa.
 - Puede crear una instantánea de un sandbox en ejecución o en pausa.
 
 ### Estado de la memoria
@@ -78,18 +78,19 @@ Una instantánea nueva permanece en el dispositivo que la creó. Solo este dispo
 2. Espere a que la consola muestre **Exportado**. En la CLI, el valor de `export_state` es `SNAPSHOT_EXPORT_STATE_EXPORTED`.
 3. Cree un sandbox a partir de la instantánea o de su plantilla. Si el dispositivo seleccionado no tiene una copia, primero descarga la instantánea. El sandbox permanece en el estado de creación durante la descarga. La descarga debe finalizar en un plazo de 2 horas y antes de que venza el TTL máximo del sandbox, si lo tiene.
 
-| Estado de exportación      | Significado                                                                                           |
-| -------------------------- | ----------------------------------------------------------------------------------------------------- |
-| **Solo en su dispositivo** | La instantánea es local                                                                               |
-| **Exportando**             | El dispositivo está subiendo la instantánea                                                           |
-| **Exportado**              | La copia está completa                                                                                |
-| **Error de exportación**   | La subida se interrumpió, por ejemplo, porque el dispositivo estaba desconectado. Vuelva a exportarla |
+| Estado de exportación      | Significado                                                                                                                                            |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Solo en su dispositivo** | La instantánea es local                                                                                                                                |
+| **Exportando**             | El dispositivo está subiendo la instantánea                                                                                                            |
+| **Exportado**              | La copia está completa                                                                                                                                 |
+| **Error de exportación**   | La subida se interrumpió, por ejemplo, porque el dispositivo estaba desconectado o la exportación quedó incompleta durante 7 días. Vuelva a exportarla |
 
 Antes de exportar, tenga en cuenta lo siguiente:
 
 - Una instantánea exportada solo se puede ejecutar en dispositivos con el mismo sistema operativo y la misma arquitectura que el dispositivo original. Una instantánea de macOS también necesita un Mac compatible con su modelo de hardware.
 - El tamaño de la exportación corresponde al tamaño total del disco, no solo a la parte utilizada. Una instantánea de un sandbox con un disco de 20 GiB ocupa al menos 20 GiB. Usted paga por el [almacenamiento](/es/guide/accounts-billing/prices) hasta que elimine la instantánea, y como mínimo por 24 horas en cada exportación. Para las plantillas que vaya a exportar, use un disco pequeño.
 - El dispositivo necesita espacio libre en el disco para guardar una copia temporal durante la exportación o la descarga.
+- Las exportaciones de instantáneas que quedan incompletas fallan automáticamente tras 7 días, y OwnSand limpia las partes subidas.
 - Una instantánea exportada se conserva cuando se elimina su dispositivo. Una instantánea local se pierde al eliminar su dispositivo.
 
 No puede eliminar solo la copia exportada. En su lugar, elimine la instantánea.

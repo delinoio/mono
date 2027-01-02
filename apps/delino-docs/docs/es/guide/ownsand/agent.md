@@ -21,15 +21,17 @@ Todos los comandos admiten `--state-dir <directory>` y `--no-color`. La variable
 
 ### enroll
 
-Ejecute `ownsand-agent enroll` en un terminal. Abra el enlace en un dispositivo de confianza, inicie sesión y elija la organización. Compruebe el nombre y la plataforma del dispositivo. Introduzca el código del terminal y apruebe la solicitud en un plazo de 10 minutos. Apruebe únicamente las solicitudes que haya iniciado usted. Solo el propietario y los [administradores](/es/guide/ownsand/organizations#roles) de OwnSand pueden aprobar un dispositivo. Si el enlace caduca, vuelva a ejecutar el comando.
+Ejecute `ownsand-agent enroll` en un terminal. Sin una opción de token, una sesión de terminal inicia la aprobación en el navegador, mientras que una entrada redirigida lee una línea como token de registro. Abra el enlace en un dispositivo de confianza, inicie sesión y elija la organización. Compruebe el nombre y la plataforma del dispositivo. Introduzca el código del terminal y apruebe la solicitud en un plazo de 10 minutos. Apruebe únicamente las solicitudes que haya iniciado usted. Solo el propietario y los [administradores](/es/guide/ownsand/organizations#roles) de OwnSand pueden aprobar un dispositivo. Si el enlace caduca, vuelva a ejecutar el comando.
 
 Para usar SSH sin terminal, utilice `--browser` para mostrar el enlace. Para automatizar el proceso, cree un token de un solo uso en **Tokens de registro** y páselo al comando mediante una canalización, o utilice `--token-file`. Para pegar un token en un terminal, utilice `--token-stdin`.
 
-| Opción         | Valor predeterminado                                                                                   | Significado                       |
-| -------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------- |
-| `--token-file` | Aprobación en el navegador si se usa un terminal; una línea de la entrada redirigida en caso contrario | Archivo que contiene el token     |
-| `--name`       | Nombre de host del equipo                                                                              | Nombre del dispositivo en OwnSand |
-| `--api-url`    | `https://ownsand-relay.api.delino.io`                                                                  | Dirección del plano de control    |
+| Opción          | Valor predeterminado                  | Significado                                              |
+| --------------- | ------------------------------------- | -------------------------------------------------------- |
+| `--browser`     | desactivado                           | Forzar la aprobación en el navegador y mostrar el enlace |
+| `--token-stdin` | desactivado                           | Leer el token de registro de la entrada estándar         |
+| `--token-file`  | ninguno                               | Archivo que contiene el token                            |
+| `--name`        | Nombre de host del equipo             | Nombre del dispositivo en OwnSand                        |
+| `--api-url`     | `https://ownsand-relay.api.delino.io` | Dirección del plano de control                           |
 
 No puede pasar el token como argumento, ya que otros usuarios locales pueden leer los argumentos de un proceso. Si la red falla durante el registro, vuelva a ejecutar el comando con el mismo token. Cada token permite añadir un dispositivo.
 

@@ -34,28 +34,30 @@ sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096
 
 ## Opções de criação {#options}
 
-| Opção                  | Flags da CLI                            | Obrigatória | Regras                                                                                                           |
-| ---------------------- | --------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------- |
-| Origem                 | `--image`, `--template` ou `--snapshot` | sim         | Exatamente uma. `--image` aceita `linux`, `macos` ou `windows`                                                   |
-| vCPUs                  | `--vcpu`                                | sim         | No mínimo 1 e no máximo o limite de vCPUs do dispositivo                                                         |
-| Memória                | `--memory`                              | sim         | Em MiB                                                                                                           |
-| Disco                  | `--disk`                                | sim         | Em GiB. No mínimo o tamanho da imagem base ou do disco do snapshot                                               |
-| TTL de inatividade     | `--idle-ttl`                            | sim         | Não pode exceder o TTL máximo. Sem um TTL máximo, o limite é de 7 dias                                           |
-| TTL máximo             | `--max-ttl`                             | não         | No máximo 7 dias (`7d` ou `168h`). Sem essa opção, o sandbox [não tem limite máximo de duração](#no-maximum-ttl) |
-| Prioridade             | `--priority`                            | não         | `high`, `normal` (padrão) ou `low`. As solicitações na fila com maior prioridade iniciam primeiro                |
-| Espera na fila         | `--max-queue-wait`                      | não         | Tempo de espera por capacidade, no máximo `24h`. Sem essa opção, apenas o posicionamento imediato é tentado      |
-| Rede                   | `--network`                             | não         | `outbound` (padrão) ou `none`. Sandboxes do Windows exigem `none`                                                |
-| Dispositivo            | `--device`                              | não         | ID do dispositivo a usar                                                                                         |
-| Filtros de dispositivo | `--os`, `--arch`                        | não         | `linux`, `macos` ou `windows` e `amd64` ou `arm64`                                                               |
-| Rótulos                | `--label <key>=<value>`                 | não         | No máximo 32. Uma chave tem de 1 a 63 bytes e um valor tem no máximo 255 bytes                                   |
+| Opção                  | Flags da CLI                            | Obrigatória | Regras                                                                                                                        |
+| ---------------------- | --------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Origem                 | `--image`, `--template` ou `--snapshot` | sim         | Exatamente uma. `--image` aceita `linux`, `macos` ou `windows`                                                                |
+| vCPUs                  | `--vcpu`                                | sim         | No mínimo 1 e no máximo o limite de vCPUs do dispositivo                                                                      |
+| Memória                | `--memory`                              | sim         | Em MiB                                                                                                                        |
+| Disco                  | `--disk`                                | sim         | Em GiB. No mínimo o tamanho da imagem base ou do disco do snapshot                                                            |
+| TTL de inatividade     | `--idle-ttl`                            | sim         | Não pode exceder o TTL máximo. Sem um TTL máximo, o limite é de 7 dias                                                        |
+| TTL máximo             | `--max-ttl`                             | não         | No máximo 7 dias (`7d` ou `168h`). Sem essa opção, o sandbox [não tem limite máximo de duração](#no-maximum-ttl)              |
+| Prioridade             | `--priority`                            | não         | `high`, `normal` (padrão) ou `low`. As solicitações na fila com maior prioridade iniciam primeiro. Apenas CLI e SDK           |
+| Espera na fila         | `--max-queue-wait`                      | não         | Tempo de espera por capacidade, no máximo `24h`. Sem essa opção, apenas o posicionamento imediato é tentado. Apenas CLI e SDK |
+| Rede                   | `--network`                             | não         | `outbound` (padrão) ou `none`. Sandboxes do Windows exigem `none`                                                             |
+| Dispositivo            | `--device`                              | não         | ID do dispositivo a usar                                                                                                      |
+| Filtros de dispositivo | `--os`, `--arch`                        | não         | `linux`, `macos` ou `windows` e `amd64` ou `arm64`                                                                            |
+| Rótulos                | `--label <key>=<value>`                 | não         | No máximo 32. Uma chave tem de 1 a 63 bytes e um valor tem no máximo 255 bytes                                                |
 
-A CLI aceita durações como `90s`, `30m`, `8h` e `7d`.
+A CLI aceita durações como `90s`, `30m`, `8h` e `7d`. Prioridade (`--priority`) e espera na fila (`--max-queue-wait`) são opções exclusivas da CLI e do SDK e não aparecem na caixa de diálogo **Criar um sandbox** do console.
 
 **Aviso:** Não coloque segredos nos rótulos. Todos os membros e todas as chaves de API podem lê-los.
 
 Depois de criar um sandbox, você não pode alterar seus recursos, limites de tempo, rede ou rótulos. A CLI não permite filtrar por rótulo. No console, a pesquisa na página **Sandboxes** também abrange os rótulos.
 
 ## Como o OwnSand seleciona um dispositivo {#placement}
+
+Antes do posicionamento a frio, `CreateSandbox` verifica primeiro se há uma máquina virtual em execução correspondente em um pool pré-aquecido da organização. Se nenhuma corresponder, o OwnSand seleciona um dispositivo para o posicionamento a frio.
 
 Sem `--device`, o OwnSand considera todos os dispositivos que:
 

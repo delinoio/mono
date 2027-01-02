@@ -75,17 +75,17 @@
 
 以下原因对应的错误码为 `unavailable`。请稍后重试：
 
-| 原因                                                                                                                                | 解决方法                                                                        |
-| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `the device is offline`                                                                                                             | 请参阅[设备离线](#offline)                                                      |
-| `the device paused new work`                                                                                                        | 设备已暂停接收新工作。准备好再次接收沙箱时请恢复运行                            |
-| `running sandboxes hold the vCPU capacity`，以及针对内存和磁盘的类似消息                                                            | 等待或删除沙箱。已暂停的沙箱也会占用资源容量                                    |
-| `the device does not have enough free disk space`                                                                                   | 删除快照，或释放设备上的磁盘空间                                                |
-| `the host has insufficient available memory`                                                                                        | 计算机的可用内存少于沙箱所需的内存。请关闭设备上的程序，或减少请求的内存        |
-| `the device already runs two macOS guests`                                                                                          | 等待或删除一个 macOS 沙箱                                                       |
-| `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | 源自同一原始沙箱的 macOS 沙箱一次只能运行一个。请等待或删除另一个沙箱           |
-| `the device has not reported its capabilities`                                                                                      | 代理程序刚刚建立连接。请在一分钟后重试                                          |
-| `the device is draining for an agent update`、`the device is installing an agent update`、`the device runs a revoked agent version` | 等待当前沙箱结束且[更新](/zh-Hans/guide/ownsand/manage-devices#updates)安装完成 |
+| 原因                                                                                                                                 | 解决方法                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `the device is offline`                                                                                                              | 请参阅[设备离线](#offline)                                                                               |
+| `the device paused new work`                                                                                                         | 该设备已在本地暂停接收新工作（例如通过 Lino 等本地桌面应用暂停）。准备好再次接收沙箱时，请在该设备上恢复 |
+| `running sandboxes hold the vCPU capacity`、`running sandboxes hold the memory capacity`、`running sandboxes hold the disk capacity` | 等待或删除沙箱。已暂停的沙箱也会占用资源容量                                                             |
+| `the device does not have enough free disk space`                                                                                    | 删除快照，或释放设备上的磁盘空间                                                                         |
+| `the host has insufficient available memory`                                                                                         | 计算机的可用内存少于沙箱所需的内存。请关闭设备上的程序，或减少请求的内存                                 |
+| `the device already runs two macOS guests`                                                                                           | 等待或删除一个 macOS 沙箱                                                                                |
+| `a running sandbox uses the macOS machine identifier of the snapshot`                                                                | 源自同一原始沙箱的 macOS 沙箱一次只能运行一个。请等待或删除另一个沙箱                                    |
+| `the device has not reported its capabilities`                                                                                       | 代理程序刚刚建立连接。请在一分钟后重试                                                                   |
+| `the device is draining for an agent update`、`the device is installing an agent update`、`the device runs a revoked agent version`  | 等待当前沙箱结束且[更新](/zh-Hans/guide/ownsand/manage-devices#updates)安装完成                          |
 
 错误 `device not found` 表示 `--device` 指定的设备在此组织中不存在。
 
@@ -103,7 +103,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 - **客户机未响应。** 沙箱会在一段时间内处于正在创建状态，然后失败。如果使用自己的 Linux 镜像，请检查 `/sbin/init` 是否为客户机辅助程序、该辅助程序是否为适用于设备架构的静态链接可执行文件，以及镜像是否不含分区表。
 - **无法设置 jail。** 在 Linux 上，状态目录所在的文件系统以 `noexec` 或 `nodev` 挂载，或者 Firecracker 不是静态链接的可执行文件。请参阅 [Firecracker jail](/zh-Hans/guide/ownsand/linux-devices#jail)。
 - **网络无法启动。** 在 Linux 上，设备的某个网络接口使用了 `172.30.0.0/16` 范围内的地址，或 `nft` 报告了错误。请使用 `--network none` 进行测试。
-- **设备没有可用磁盘空间**，或限额恰好在同一时间发生了变化。
+- **设备没有可用磁盘空间，或限额发生了变化。** 请检查可用磁盘空间和设备限额。
 - **已导出的快照下载失败。** 请检查设备是否可以连接到 `*.r2.cloudflarestorage.com`。
 
 ## 沙箱意外结束 {#ended}
@@ -135,16 +135,16 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 ## 暂停、恢复、快照和模板 {#snapshots}
 
-| 消息                                                                                 | 原因和解决方法                                 |
-| ------------------------------------------------------------------------------------ | ---------------------------------------------- |
-| `the agent did not confirm the sandbox command`                                      | 设备未在 60 秒内响应。请查看沙箱状态，然后重试 |
-| `the sandbox's device is offline`                                                    | 请参阅[设备离线](#offline)                     |
-| `PauseSandbox is not allowed in state ...` 及类似消息                                | 沙箱不处于运行中或已暂停状态                   |
-| `only a ready snapshot can be exported`、`only a ready snapshot can back a template` | 等待快照就绪。如果创建失败，请重新创建快照     |
-| `a template references the snapshot`                                                 | 先删除模板                                     |
-| `a template with this name already exists`                                           | 使用其他名称                                   |
-| `no device that holds the snapshot has a live agent channel`                         | 存有快照的设备已离线                           |
-| `invalid resources.disk_gib: must be at least the snapshot's disk size`              | 请求更大的磁盘                                 |
+| 消息                                                                                                     | 原因和解决方法                                 |
+| -------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `the agent did not confirm the sandbox command`、`the agent did not confirm the requested sandbox state` | 设备未在 60 秒内响应。请查看沙箱状态，然后重试 |
+| `the sandbox's device is offline`、`the sandbox's device has no live agent channel`                      | 请参阅[设备离线](#offline)                     |
+| `PauseSandbox is not allowed in state ...` 及类似消息                                                    | 沙箱不处于运行中或已暂停状态                   |
+| `only a ready snapshot can be exported`、`only a ready snapshot can back a template`                     | 等待快照就绪。如果创建失败，请重新创建快照     |
+| `a template references the snapshot`                                                                     | 先删除模板                                     |
+| `a template with this name already exists`                                                               | 使用其他名称                                   |
+| `no device that holds the snapshot has a live agent channel`                                             | 存有快照的设备已离线                           |
+| `invalid resources.disk_gib: must be at least the snapshot's disk size`                                  | 请求更大的磁盘                                 |
 
 ## 访问 {#access}
 

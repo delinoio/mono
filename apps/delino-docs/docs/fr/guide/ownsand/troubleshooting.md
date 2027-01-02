@@ -75,17 +75,17 @@ Les motifs suivants correspondent au code `failed_precondition`. Modifiez la req
 
 Les motifs suivants correspondent au code `unavailable`. Réessayez plus tard :
 
-| Motif                                                                                                                               | Solution                                                                                                                                              |
-| ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `the device is offline`                                                                                                             | Consultez la section [L’appareil est hors ligne](#offline)                                                                                            |
-| `the device paused new work`                                                                                                        | L’appareil a mis en pause les nouvelles tâches. Reprenez son activité lorsqu’il est de nouveau prêt à accepter des bacs à sable                       |
-| `running sandboxes hold the vCPU capacity`, et les messages équivalents pour la mémoire et le disque                                | Patientez ou supprimez des bacs à sable. Les bacs à sable en pause occupent également des ressources                                                  |
-| `the device does not have enough free disk space`                                                                                   | Supprimez des instantanés ou libérez de l’espace disque sur l’appareil                                                                                |
-| `the host has insufficient available memory`                                                                                        | L’ordinateur dispose de moins de mémoire libre que ce dont le bac à sable a besoin. Fermez des programmes sur l’appareil ou demandez moins de mémoire |
-| `the device already runs two macOS guests`                                                                                          | Patientez ou supprimez un bac à sable macOS                                                                                                           |
-| `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | Un seul bac à sable macOS issu de la même machine d’origine peut s’exécuter à la fois. Patientez ou supprimez l’autre bac à sable                     |
-| `the device has not reported its capabilities`                                                                                      | L’agent vient de se connecter. Réessayez dans une minute                                                                                              |
-| `the device is draining for an agent update`, `the device is installing an agent update`, `the device runs a revoked agent version` | Attendez que les bacs à sable en cours d’exécution se terminent et que la [mise à jour](/fr/guide/ownsand/manage-devices#updates) soit installée      |
+| Motif                                                                                                                                | Solution                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `the device is offline`                                                                                                              | Consultez la section [L’appareil est hors ligne](#offline)                                                                                                                                                                                    |
+| `the device paused new work`                                                                                                         | Les nouvelles tâches ont été mises en pause localement sur l’appareil (par exemple, depuis une application de bureau locale telle que Lino). Reprenez son activité sur cet appareil lorsqu’il est de nouveau prêt à accepter des bacs à sable |
+| `running sandboxes hold the vCPU capacity`, `running sandboxes hold the memory capacity`, `running sandboxes hold the disk capacity` | Patientez ou supprimez des bacs à sable. Les bacs à sable en pause occupent également des ressources                                                                                                                                          |
+| `the device does not have enough free disk space`                                                                                    | Supprimez des instantanés ou libérez de l’espace disque sur l’appareil                                                                                                                                                                        |
+| `the host has insufficient available memory`                                                                                         | L’ordinateur dispose de moins de mémoire libre que ce dont le bac à sable a besoin. Fermez des programmes sur l’appareil ou demandez moins de mémoire                                                                                         |
+| `the device already runs two macOS guests`                                                                                           | Patientez ou supprimez un bac à sable macOS                                                                                                                                                                                                   |
+| `a running sandbox uses the macOS machine identifier of the snapshot`                                                                | Un seul bac à sable macOS issu de la même machine d’origine peut s’exécuter à la fois. Patientez ou supprimez l’autre bac à sable                                                                                                             |
+| `the device has not reported its capabilities`                                                                                       | L’agent vient de se connecter. Réessayez dans une minute                                                                                                                                                                                      |
+| `the device is draining for an agent update`, `the device is installing an agent update`, `the device runs a revoked agent version`  | Attendez que les bacs à sable en cours d’exécution se terminent et que la [mise à jour](/fr/guide/ownsand/manage-devices#updates) soit installée                                                                                              |
 
 L’erreur `device not found` signifie que `--device` désigne un appareil qui n’existe pas dans cette organisation.
 
@@ -103,7 +103,7 @@ Causes courantes :
 - **Le système invité ne répond pas.** Le bac à sable reste un certain temps en cours de création, puis échoue. Dans votre propre image Linux, vérifiez que `/sbin/init` est l’utilitaire invité, que cet utilitaire est un exécutable statique adapté à l’architecture de l’appareil et que l’image ne contient pas de table de partitions.
 - **La jail ne peut pas être mise en place.** Sous Linux, le répertoire d’état se trouve sur un système de fichiers monté avec `noexec` ou `nodev`, ou Firecracker n’est pas un exécutable statique. Consultez [Jail Firecracker](/fr/guide/ownsand/linux-devices#jail).
 - **Le réseau ne peut pas démarrer.** Sous Linux, une interface de l’appareil utilise une adresse dans la plage `172.30.0.0/16`, ou `nft` a signalé une erreur. Faites un essai avec `--network none`.
-- **L’appareil n’a plus d’espace disque disponible**, ou une limite a été modifiée au même moment.
+- **L’appareil n’a plus d’espace disque disponible ou une limite a changé.** Vérifiez l’espace disque libre et les limites de l’appareil.
 - **Le téléchargement d’un instantané exporté a échoué.** Vérifiez que l’appareil peut joindre `*.r2.cloudflarestorage.com`.
 
 ## Le bac à sable se termine de manière inattendue {#ended}
@@ -135,16 +135,16 @@ Causes courantes :
 
 ## Mise en pause, reprise, instantanés et modèles {#snapshots}
 
-| Message                                                                              | Cause et solution                                                                             |
-| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| `the agent did not confirm the sandbox command`                                      | L’appareil n’a pas répondu dans les 60 secondes. Consultez l’état du bac à sable et réessayez |
-| `the sandbox's device is offline`                                                    | Consultez la section [L’appareil est hors ligne](#offline)                                    |
-| `PauseSandbox is not allowed in state ...` et messages similaires                    | Le bac à sable n’est ni en cours d’exécution ni en pause                                      |
-| `only a ready snapshot can be exported`, `only a ready snapshot can back a template` | Attendez que l’instantané soit prêt. Si sa création a échoué, créez-en un autre               |
-| `a template references the snapshot`                                                 | Supprimez d’abord le modèle                                                                   |
-| `a template with this name already exists`                                           | Utilisez un autre nom                                                                         |
-| `no device that holds the snapshot has a live agent channel`                         | L’appareil qui contient l’instantané est hors ligne                                           |
-| `invalid resources.disk_gib: must be at least the snapshot's disk size`              | Demandez un disque plus grand                                                                 |
+| Message                                                                                                  | Cause et solution                                                                             |
+| -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `the agent did not confirm the sandbox command`, `the agent did not confirm the requested sandbox state` | L’appareil n’a pas répondu dans les 60 secondes. Consultez l’état du bac à sable et réessayez |
+| `the sandbox's device is offline`, `the sandbox's device has no live agent channel`                      | Consultez la section [L’appareil est hors ligne](#offline)                                    |
+| `PauseSandbox is not allowed in state ...` et messages similaires                                        | Le bac à sable n’est ni en cours d’exécution ni en pause                                      |
+| `only a ready snapshot can be exported`, `only a ready snapshot can back a template`                     | Attendez que l’instantané soit prêt. Si sa création a échoué, créez-en un autre               |
+| `a template references the snapshot`                                                                     | Supprimez d’abord le modèle                                                                   |
+| `a template with this name already exists`                                                               | Utilisez un autre nom                                                                         |
+| `no device that holds the snapshot has a live agent channel`                                             | L’appareil qui contient l’instantané est hors ligne                                           |
+| `invalid resources.disk_gib: must be at least the snapshot's disk size`                                  | Demandez un disque plus grand                                                                 |
 
 ## Accès {#access}
 

@@ -138,7 +138,8 @@ El programa muestra `hello` y la arquitectura del sandbox.
 - Llame a `WaitStable` antes de usar el sandbox. La llamada finaliza cuando el sandbox está en ejecución, está en pausa, ha fallado o se ha eliminado. No tiene un límite de tiempo propio, así que use un contexto con un plazo.
 - Si omite `MaxTTL` o le asigna el valor 0, el sandbox [no tiene un tiempo de vida máximo](/es/guide/ownsand/sandboxes#no-maximum-ttl). `IdleTTL` siempre es obligatorio.
 - Compare siempre el estado con `SANDBOX_STATE_RUNNING`. `WaitStable` no devuelve un error si el sandbox ha fallado.
-- `client.Sandbox("", sandboxID)` devuelve un objeto para gestionar un sandbox existente.
+- Configure `Priority` y `MaxQueueWait` en `CreateSandboxParams` para poner en cola las solicitudes cuando la capacidad no esté disponible temporalmente. Llame a `CreateSandboxParams.WarmPoolRequest` para construir una solicitud `CreateWarmPoolRequest` coincidente.
+- `client.Sandbox("", sandboxID)` devuelve `(*Sandbox, error)` para un sandbox existente.
 - `Pause`, `Resume`, `Snapshot`, `Get` y `Delete` son métodos de ese objeto.
 - `Close` cierra la conexión con el dispositivo. No elimina el sandbox ni detiene los comandos.
 
@@ -169,6 +170,8 @@ Para continuar un comando desde otro proceso, asigne a `ExecID` un UUID de versi
 | `WriteFileBytes` | Escribe un `[]byte` en un archivo                                                                                               |
 | `ReadFile`       | Lee un archivo, escribe su contenido en un `io.Writer` y devuelve su tamaño                                                     |
 | `ReadFileBytes`  | Lee un archivo y carga su contenido en memoria                                                                                  |
+| `ReadFileFrom`   | Transmite un archivo desde un desplazamiento (`FileReadParams`), con compatibilidad para lecturas reanudables                   |
+| `OpenFileWrite`  | Abre un identificador `*FileWrite` por fragmentos (`FileWriteParams`) para escrituras continuas reanudables                     |
 
 Las reglas para las rutas son las mismas que las de [la CLI](/es/guide/ownsand/commands-and-files#copy-files).
 
@@ -176,13 +179,16 @@ Las reglas para las rutas son las mismas que las de [la CLI](/es/guide/ownsand/c
 
 El cliente también permite acceder a cada grupo de llamadas a la API. Las solicitudes y respuestas se encuentran en el paquete `github.com/delinoio/mono/protos/delino/ownsand/v1`.
 
-| Método               | Recursos                                        | Clave de API     |
-| -------------------- | ----------------------------------------------- | ---------------- |
-| `client.Sandboxes()` | Sandboxes                                       | Sí               |
-| `client.WarmPools()` | Grupos precalentados                            | Sí               |
-| `client.Snapshots()` | Instantáneas y plantillas                       | Sí               |
-| `client.Devices()`   | Dispositivos y política de versiones del agente | Solo lectura     |
-| `client.Billing()`   | Estado de facturación                           | Solo `GetStatus` |
+| Método                   | Recursos                                             | Clave de API      |
+| ------------------------ | ---------------------------------------------------- | ----------------- |
+| `client.Sandboxes()`     | Sandboxes                                            | Sí                |
+| `client.WarmPools()`     | Grupos precalentados                                 | Sí                |
+| `client.Snapshots()`     | Instantáneas y plantillas                            | Sí                |
+| `client.Devices()`       | Dispositivos y política de versiones del agente      | Solo lectura      |
+| `client.Billing()`       | Estado de facturación                                | Solo `GetStatus`  |
+| `client.Organizations()` | Organizaciones                                       | No (solo usuario) |
+| `client.APIKeys()`       | Claves de API de la organización                     | No (solo usuario) |
+| `client.DataPath()`      | Señalización y retransmisión de ruta de datos propia | Sí                |
 
 Este ejemplo lee todas las páginas de la lista de dispositivos:
 

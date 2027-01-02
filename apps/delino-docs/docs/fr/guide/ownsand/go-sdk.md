@@ -138,7 +138,8 @@ Le programme affiche `hello` et l’architecture du bac à sable.
 - Appelez `WaitStable` avant d’utiliser le bac à sable. La méthode se termine lorsque le bac à sable est en cours d’exécution, en pause, en échec ou supprimé. Elle n’impose aucun délai maximal : utilisez donc un contexte avec une échéance.
 - Si vous omettez `MaxTTL` ou lui attribuez la valeur 0, le bac à sable n’a [aucune durée de vie maximale](/fr/guide/ownsand/sandboxes#no-maximum-ttl). `IdleTTL` est toujours obligatoire.
 - Comparez toujours l’état à `SANDBOX_STATE_RUNNING`. `WaitStable` ne renvoie pas d’erreur lorsqu’un bac à sable est en échec.
-- `client.Sandbox("", sandboxID)` renvoie une référence à un bac à sable existant.
+- Définissez `Priority` et `MaxQueueWait` sur `CreateSandboxParams` pour mettre les requêtes en file d’attente lorsque la capacité est temporairement indisponible. Appelez `CreateSandboxParams.WarmPoolRequest` pour construire une requête `CreateWarmPoolRequest` correspondante.
+- `client.Sandbox("", sandboxID)` renvoie `(*Sandbox, error)` pour un bac à sable existant.
 - `Pause`, `Resume`, `Snapshot`, `Get` et `Delete` sont des méthodes de cette référence.
 - `Close` ferme la connexion à l’appareil. Cette méthode ne supprime pas le bac à sable et n’arrête pas les commandes.
 
@@ -169,6 +170,8 @@ Pour reprendre le suivi d’une commande depuis un autre processus, attribuez à
 | `WriteFileBytes` | Écrire un `[]byte` dans un fichier                                                                                    |
 | `ReadFile`       | Lire un fichier dans un `io.Writer` et renvoyer sa taille                                                             |
 | `ReadFileBytes`  | Charger un fichier en mémoire                                                                                         |
+| `ReadFileFrom`   | Transférer un fichier en flux continu depuis un décalage (`FileReadParams`), avec prise en charge de la reprise       |
+| `OpenFileWrite`  | Ouvrir une poignée `*FileWrite` par blocs (`FileWriteParams`) pour des écritures en flux continu avec reprise         |
 
 Les règles relatives aux chemins sont les mêmes que pour [la CLI](/fr/guide/ownsand/commands-and-files#copy-files).
 
@@ -176,13 +179,16 @@ Les règles relatives aux chemins sont les mêmes que pour [la CLI](/fr/guide/ow
 
 Le client donne également accès à chaque groupe d’appels d’API. Les requêtes et les réponses sont définies dans le package `github.com/delinoio/mono/protos/delino/ownsand/v1`.
 
-| Méthode              | Ressources                                   | Clé API                |
-| -------------------- | -------------------------------------------- | ---------------------- |
-| `client.Sandboxes()` | Bacs à sable                                 | Oui                    |
-| `client.WarmPools()` | Pools préchauffés                            | Oui                    |
-| `client.Snapshots()` | Instantanés et modèles                       | Oui                    |
-| `client.Devices()`   | Appareils et politique de version de l’agent | Lecture seule          |
-| `client.Billing()`   | État de la facturation                       | `GetStatus` uniquement |
+| Méthode                  | Ressources                                         | Clé API                      |
+| ------------------------ | -------------------------------------------------- | ---------------------------- |
+| `client.Sandboxes()`     | Bacs à sable                                       | Oui                          |
+| `client.WarmPools()`     | Pools préchauffés                                  | Oui                          |
+| `client.Snapshots()`     | Instantanés et modèles                             | Oui                          |
+| `client.Devices()`       | Appareils et politique de version de l’agent       | Lecture seule                |
+| `client.Billing()`       | État de la facturation                             | `GetStatus` uniquement       |
+| `client.Organizations()` | Organisations                                      | Non (utilisateur uniquement) |
+| `client.APIKeys()`       | Clés API de l’organisation                         | Non (utilisateur uniquement) |
+| `client.DataPath()`      | Signalisation et relais de chemin de données dédié | Oui                          |
 
 Cet exemple lit toutes les pages de la liste des appareils :
 

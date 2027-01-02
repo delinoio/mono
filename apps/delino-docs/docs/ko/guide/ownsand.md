@@ -4,14 +4,14 @@ OwnSand는 팀이 소유한 기기를 프라이빗 샌드박스 클라우드로 
 
 ## 사용 대상
 
-테스트 환경, 코딩 에이전트, 신뢰할 수 없는 코드를 실행하는 작업 등 자체 하드웨어에서 단기간 사용할 격리된 머신이 필요할 때 OwnSand를 사용하세요. [SandRun](/ko/guide/sandrun)은 OwnSand를 사용해 GitHub Actions 작업과 개발 세션을 실행합니다.
+테스트 환경, 코딩 에이전트, 신뢰할 수 없는 코드를 실행하는 작업 등 자체 하드웨어에서 단기간 사용할 격리된 환경이 필요할 때 OwnSand를 사용하세요. [SandRun](/ko/guide/sandrun)은 OwnSand를 사용해 GitHub Actions 작업과 개발 세션을 실행합니다.
 
 OwnSand는 컴퓨터를 제공하지 않습니다. 샌드박스를 생성하려면 먼저 Linux, macOS 또는 Windows 기기를 한 대 이상 추가해야 합니다.
 
 ## OwnSand 작동 방식
 
 - **조직**에는 기기, 샌드박스, 멤버, API 키가 속합니다. 조직 간에는 아무것도 공유되지 않습니다.
-- **기기**는 OwnSand 기기 에이전트를 실행하는 머신입니다. 각 기기는 하나의 조직에 속합니다.
+- **기기**는 OwnSand 기기 에이전트를 실행하는 컴퓨터입니다. 각 기기는 하나의 조직에 속합니다.
 - **컨트롤 플레인**은 Delino가 호스팅하는 서비스입니다. 각 샌드박스에 사용할 기기를 선택하고 접근 권한을 확인합니다. 샌드박스를 직접 실행하지는 않습니다.
 - **기본 이미지**는 새 샌드박스를 시작할 때 사용하는 디스크입니다. 직접 설치하거나 빌드하며, 기기에 보관됩니다.
 - **샌드박스**는 한 기기에서 실행되는 가상 머신입니다. 종료될 때까지 같은 기기에 유지됩니다.
@@ -55,15 +55,15 @@ OwnSand는 컴퓨터를 제공하지 않습니다. 샌드박스를 생성하려�
 ## 샌드박스 사용
 
 - [샌드박스](/ko/guide/ownsand/sandboxes): 생성 옵션, 상태, 시간 제한, 일시 중지 및 재개 방법을 설명합니다.
-- [명령과 파일](/ko/guide/ownsand/commands-and-files): 명령을 실행하고 파일을 복사하는 방법을 안내합니다.
+- [명령 및 파일](/ko/guide/ownsand/commands-and-files): 명령을 실행하고 파일을 복사하는 방법을 안내합니다.
 - [스냅샷과 템플릿](/ko/guide/ownsand/snapshots-and-templates): 준비된 샌드박스를 저장하고 이를 기반으로 새 샌드박스를 시작하는 방법을 안내합니다.
 - [네트워킹](/ko/guide/ownsand/networking): 네트워크 모드, 연결, 방화벽 규칙을 설명합니다.
 
 ## 관리 및 참조
 
-- [조직과 접근 권한](/ko/guide/ownsand/organizations): 멤버, 역할, API 키를 설명합니다.
-- [명령줄 도구](/ko/guide/ownsand/cli), [기기 에이전트](/ko/guide/ownsand/agent), [Go SDK](/ko/guide/ownsand/go-sdk).
-- [보안과 데이터](/ko/guide/ownsand/security): 어떤 데이터가 어디에 저장되는지 설명하고 자격 증명을 교체하는 방법을 안내합니다.
+- [조직 및 접근 권한](/ko/guide/ownsand/organizations): 멤버, 역할, API 키를 설명합니다.
+- [명령줄 도구](/ko/guide/ownsand/cli), [기기 에이전트](/ko/guide/ownsand/agent), [Go SDK](/ko/guide/ownsand/go-sdk)의 사용법을 안내합니다.
+- [보안 및 데이터](/ko/guide/ownsand/security): 어떤 데이터가 어디에 저장되는지 설명하고 자격 증명을 교체하는 방법을 안내합니다.
 - [문제 해결](/ko/guide/ownsand/troubleshooting): 메시지, 원인, 해결 방법을 안내합니다.
 
 [계정 및 결제](/ko/guide/accounts-billing)에서 OwnSand 요금을 확인할 수 있습니다.

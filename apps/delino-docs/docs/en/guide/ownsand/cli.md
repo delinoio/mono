@@ -22,7 +22,7 @@ Use `delino ownsand` to create and work with sandboxes from a terminal, a script
 
 4. Run `delino ownsand help`. It prints the list of commands.
 
-The same file also contains the [SandRun](/guide/sandrun/cli), [SandCrew](/guide/sandcrew) and [SandFlow](/guide/sandflow) commands. `delino version` prints the version. The CLI does not update itself. To update it, install the newer file.
+The same file also contains the [SandRun](/guide/sandrun/cli), [SandCrew](/guide/sandcrew) and [SandFlow](/guide/sandflow) commands, as well as shared commands such as `delino mcp`, `delino whoami` and `delino version`. The CLI does not update itself. To update it, install the newer file.
 
 ## Sign in {#sign-in}
 
@@ -108,15 +108,17 @@ Each command accepts `--help`. Use the full IDs that the CLI and the console sho
 
 Manage team members in [Delino Console](https://console.delino.io) under **Settings** → **Members**. Only the owner can appoint admins or transfer ownership. An admin can remove ordinary members. The owner has admin access to every product. For everyone else, including organization admins, the owner grants access to each product under **Settings** → **Permissions**.
 
-| Command                                      | Access  | Flags                                                  |
-| -------------------------------------------- | ------- | ------------------------------------------------------ |
-| `delino ownsand billing status`              | API key | With an API key, it does not show the balance or usage |
-| `delino ownsand org list`                    | user    | `--page-size`, `--page-token`                          |
-| `delino ownsand org get`                     | user    |                                                        |
-| `delino ownsand api-key create`              | user    | `--name` (required)                                    |
-| `delino ownsand api-key list`                | user    | `--page-size`, `--page-token`                          |
-| `delino ownsand api-key revoke <api-key-id>` | user    |                                                        |
-| `delino login`, `delino logout`              |         | See [Sign in](#sign-in)                                |
+| Command                                                        | Access  | Flags                                                                      |
+| -------------------------------------------------------------- | ------- | -------------------------------------------------------------------------- |
+| `delino ownsand billing status`                                | API key | With an API key, it does not show the balance or usage                     |
+| `delino ownsand org list`                                      | user    | `--page-size`, `--page-token`                                              |
+| `delino ownsand org get`                                       | user    |                                                                            |
+| `delino ownsand api-key create`                                | user    | `--name` (required). Organization API keys only (owner or admin)           |
+| `delino ownsand api-key list`                                  | user    | `--page-size`, `--page-token`. Organization API keys only (owner or admin) |
+| `delino ownsand api-key revoke <api-key-id>`                   | user    | Organization API keys only (owner or admin)                                |
+| `delino login`, `delino logout`, `delino whoami`, `delino mcp` |         | Shared CLI commands; see [Sign in](#sign-in)                               |
+
+The `api-key` subcommands manage organization API keys only. Use the console to manage personal API keys.
 
 **Warning:** The commands `delete`, `remove` and `revoke` do not ask for confirmation.
 

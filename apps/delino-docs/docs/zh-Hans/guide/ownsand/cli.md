@@ -22,7 +22,7 @@
 
 4. 运行 `delino ownsand help`。该命令会打印命令列表。
 
-同一个文件还包含 [SandRun](/zh-Hans/guide/sandrun/cli)、[SandCrew](/zh-Hans/guide/sandcrew) 和 [SandFlow](/zh-Hans/guide/sandflow) 命令。`delino version` 会打印版本号。CLI 不会自动更新。如需更新，请安装较新版本的文件。
+同一个文件还包含 [SandRun](/zh-Hans/guide/sandrun/cli)、[SandCrew](/zh-Hans/guide/sandcrew) 和 [SandFlow](/zh-Hans/guide/sandflow) 命令，以及 `delino mcp`、`delino whoami` 和 `delino version` 等共享命令。CLI 不会自动更新。如需更新，请安装较新版本的文件。
 
 ## 登录 {#sign-in}
 
@@ -108,15 +108,17 @@ delino ownsand device list
 
 请在 [Delino Console](https://console.delino.io) 的**设置** → **成员**中管理团队成员。只有所有者可以指定管理员或转让所有权。管理员可以移除普通成员。 所有者拥有所有产品的管理权限。对于包括组织管理员在内的其他成员，所有者需在**设置** → **权限**中逐个授予产品访问权限。
 
-| 命令                                         | 访问方式 | 选项                              |
-| -------------------------------------------- | -------- | --------------------------------- |
-| `delino ownsand billing status`              | API 密钥 | 使用 API 密钥时，不显示余额和用量 |
-| `delino ownsand org list`                    | 用户     | `--page-size`、`--page-token`     |
-| `delino ownsand org get`                     | 用户     |                                   |
-| `delino ownsand api-key create`              | 用户     | `--name`（必填）                  |
-| `delino ownsand api-key list`                | 用户     | `--page-size`、`--page-token`     |
-| `delino ownsand api-key revoke <api-key-id>` | 用户     |                                   |
-| `delino login`、`delino logout`              |          | 参见[登录](#sign-in)              |
+| 命令                                                           | 访问方式 | 选项                                                               |
+| -------------------------------------------------------------- | -------- | ------------------------------------------------------------------ |
+| `delino ownsand billing status`                                | API 密钥 | 使用 API 密钥时，不显示余额和用量                                  |
+| `delino ownsand org list`                                      | 用户     | `--page-size`、`--page-token`                                      |
+| `delino ownsand org get`                                       | 用户     |                                                                    |
+| `delino ownsand api-key create`                                | 用户     | `--name`（必填）。仅限组织 API 密钥（所有者或管理员）              |
+| `delino ownsand api-key list`                                  | 用户     | `--page-size`、`--page-token`。仅限组织 API 密钥（所有者或管理员） |
+| `delino ownsand api-key revoke <api-key-id>`                   | 用户     | 仅限组织 API 密钥（所有者或管理员）                                |
+| `delino login`、`delino logout`、`delino whoami`、`delino mcp` |          | 共享 CLI 命令；参见[登录](#sign-in)                                |
+
+`api-key` 子命令仅管理组织 API 密钥。如需管理个人 API 密钥，请使用控制台。
 
 **警告：** `delete`、`remove` 和 `revoke` 命令不会要求确认。
 

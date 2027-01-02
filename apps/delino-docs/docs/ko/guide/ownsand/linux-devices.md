@@ -1,6 +1,6 @@
 # Linux 기기
 
-Linux 기기는 각 샌드박스를 KVM에서 Firecracker microVM으로 실행합니다. 이 페이지에서는 요구 사항과 에이전트가 기기에서 변경하는 사항을 설명합니다. 설치 단계는 [빠른 시작](/ko/guide/ownsand/quickstart#install-the-agent)을 참조하세요.
+Linux 기기는 각 샌드박스를 KVM에서 Firecracker microVM으로 실행합니다. 이 페이지에서는 요구 사항과 에이전트가 기기에서 변경하는 사항을 설명합니다. 설치 단계는 [빠른 시작](/ko/guide/ownsand/quickstart#install-the-agent)을 참고하세요.
 
 ## 요구 사항
 
