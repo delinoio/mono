@@ -1226,6 +1226,73 @@ describe("chat view", () => {
     expect(screen.getByText("Answer: Always reject")).toBeTruthy();
   });
 
+  test("distinguishes one-time and persistent permission choices with the same label", async () => {
+    const options = [
+      create(PermissionOptionSchema, {
+        optionId: "once",
+        name: "Allow",
+        kind: PermissionOptionKind.ALLOW_ONCE,
+      }),
+      create(PermissionOptionSchema, {
+        optionId: "always",
+        name: "Allow",
+        kind: PermissionOptionKind.ALLOW_ALWAYS,
+      }),
+    ];
+    for (const [optionId, label] of [
+      ["once", "Allow (once)"],
+      ["always", "Allow (always)"],
+    ] as const) {
+      const item: PermissionItem = {
+        kind: ChatItemKind.Permission,
+        key: `synthetic-${optionId}`,
+        permissionRequestId: `synthetic-request-${optionId}`,
+        toolCallId: `synthetic-tool-call-${optionId}`,
+        toolTitle: "synthetic command",
+        options,
+        response: undefined,
+      };
+      const answers: [string, string][] = [];
+      const pending = render(
+        <ChatItemView
+          item={item}
+          actions={{
+            answer: async (requestId, answered) => {
+              answers.push([requestId, answered]);
+            },
+          }}
+        />,
+      );
+      expect(
+        screen.getAllByRole("button").map((button) => button.textContent),
+      ).toEqual(["Allow (once)", "Allow (always)"]);
+      const button = screen.getByRole("button", { name: label });
+      act(() => button.focus());
+      await act(async () => {
+        fireEvent.keyDown(button, { key: "Enter" });
+        // A native button turns Enter into a click; happy-dom does not.
+        fireEvent.click(button);
+      });
+      expect(answers).toEqual([[item.permissionRequestId, optionId]]);
+      pending.unmount();
+
+      render(
+        <ChatItemView
+          item={{
+            ...item,
+            response: create(PermissionResponseSchema, {
+              outcome: PermissionOutcome.SELECTED,
+              optionId,
+            }),
+          }}
+          actions={{}}
+        />,
+      );
+      expect(screen.getByText(`Answer: ${label}`)).toBeTruthy();
+      cleanup();
+    }
+  });
+
   test("answers a permission request with one button per option", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),
