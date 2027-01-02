@@ -203,6 +203,143 @@ describe("chat view", () => {
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
   });
 
+  test("retires Stop when the agent exits before session metadata catches up", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const target = {
+      organizationId: ACME,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const { session: initial } = await createClient(
+      SessionService,
+      base,
+    ).getSession(target);
+    const running: Session = { ...initial!, state: SessionState.RUNNING };
+    const ended: Session = {
+      ...running,
+      state: SessionState.ENDED,
+      endReason: SessionEndReason.AGENT_EXITED,
+    };
+    const deliver = holdResponse();
+    const reconnect = holdResponse();
+    let watches = 0;
+    let endedMetadata = false;
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        getSession() {
+          return { session: endedMetadata ? ended : running };
+        },
+        listSessionEvents() {
+          return {
+            events: [
+              create(TranscriptEventSchema, {
+                sequence: 1n,
+                event: {
+                  case: "sessionState",
+                  value: { state: AgentActivity.WORKING },
+                },
+              }),
+            ],
+          };
+        },
+        async *watchSession(_request, { signal }) {
+          watches++;
+          if (watches === 1) {
+            await deliver.promise;
+            if (signal.aborted) return;
+            yield create(WatchSessionResponseSchema, {
+              event: {
+                case: "transcriptEvent",
+                value: create(TranscriptEventSchema, {
+                  sequence: 2n,
+                  event: {
+                    case: "turnEnded",
+                    value: { stopReason: StopReason.END_TURN },
+                  },
+                }),
+              },
+            });
+            yield create(WatchSessionResponseSchema, {
+              event: {
+                case: "transcriptEvent",
+                value: create(TranscriptEventSchema, {
+                  sequence: 3n,
+                  event: {
+                    case: "agentExited",
+                    value: { exitCodeUnsigned: 7 },
+                  },
+                }),
+              },
+            });
+            throw new ConnectError("connection reset", Code.Unavailable);
+          }
+          await reconnect.promise;
+          if (signal.aborted) return;
+          endedMetadata = true;
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "caughtUp", value: {} },
+          });
+          if (!signal.aborted) {
+            await new Promise<void>((resolve) =>
+              signal.addEventListener("abort", () => resolve(), {
+                once: true,
+              }),
+            );
+          }
+        },
+      }),
+    );
+    const fixtureMethods = ["GetSession", "ListSessionEvents"];
+    const transport: Transport = {
+      unary(method, ...args) {
+        return fixtureMethods.includes(method.name)
+          ? fixture.unary(method, ...args)
+          : base.unary(method, ...args);
+      },
+      stream(method, ...args) {
+        return method.name === "WatchSession"
+          ? fixture.stream(method, ...args)
+          : base.stream(method, ...args);
+      },
+    };
+    const advance = (ms: number) =>
+      act(async () => {
+        await rs.advanceTimersByTimeAsync(ms);
+      });
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        renderConsole(chatPath, { transport });
+      });
+      await advance(100);
+      // Before the exit the running metadata and working activity show Stop.
+      expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+      expect(watches).toBe(1);
+
+      await act(async () => deliver.resolve());
+      await advance(100);
+      expect(screen.getByText("The agent exited with code 7.")).toBeTruthy();
+      expect(screen.getByText("Reconnecting to the session…")).toBeTruthy();
+      // The stale metadata still reports a running session, but the
+      // transcript confirmed that the agent exited, so there is no turn to
+      // stop. Do not activate Stop.
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+
+      await advance(1_000);
+      expect(watches).toBe(2);
+      await act(async () => reconnect.resolve());
+      await advance(100);
+      expect(
+        screen.getByRole("region", { name: "Session ended" }),
+      ).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    } finally {
+      deliver.resolve();
+      reconnect.resolve();
+      cleanup();
+      rs.useRealTimers();
+    }
+  });
+
   test("resumes after the final transcript event when a chat stream closes cleanly", async () => {
     const requested: bigint[] = [];
     const message = (sequence: bigint) =>

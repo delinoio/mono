@@ -591,6 +591,9 @@ export function buildTranscript(
         });
         break;
       case "agentExited":
+        // The agent process is gone, so the old working state has no turn for
+        // Stop even while session metadata catches up after a disconnect.
+        result.activity = AgentActivity.IDLE;
         items.push({
           kind: ChatItemKind.AgentExited,
           key,
