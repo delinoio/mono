@@ -1557,9 +1557,13 @@ function Output({ json, id }: { json: string; id?: string }) {
     typeof value.exitCode === "number" &&
     Number.isSafeInteger(value.exitCode)
   ) {
+    // Keep the stored token so the compact view does not normalize a number
+    // such as 1.0 or -0.
+    const exitCode =
+      rawTopLevelValue(json, "exitCode") ?? String(value.exitCode);
     return (
       <pre id={id}>
-        <code>exitCode {value.exitCode}</code>
+        <code>exitCode {exitCode}</code>
         {"\nstdout\n"}
         {value.stdout}
         {"\nstderr\n"}

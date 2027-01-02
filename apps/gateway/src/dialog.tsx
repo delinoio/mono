@@ -13,6 +13,7 @@ import {
   asArray,
   asRecord,
   BadgeTone,
+  dateTimeInputValue,
   formatCell,
   redactValue,
   sameValue,
@@ -72,6 +73,8 @@ export type DialogView =
   | {
       action: Action;
       initial?: Record<string, string>;
+      // UTC instants displayed as local dates until the operator edits them.
+      initialDates?: Record<string, string>;
       // The provider row that an open Delete form selected.
       provider?: Values;
       choices?: Record<string, Choice[]>;
@@ -931,6 +934,11 @@ export function OperationDialog({
       }));
   }, [directory, scopeParentField, scopeParentLocked]);
 
+  const untouchedDates = useRef<Record<string, string>>({});
+  useLayoutEffect(() => {
+    untouchedDates.current = "action" in view ? { ...view.initialDates } : {};
+  }, [view]);
+
   useLayoutEffect(() => {
     setSelectedScopeParent(
       scopeParentField && "action" in view
@@ -1149,6 +1157,11 @@ export function OperationDialog({
       setFeedbackAttempt((attempt) => attempt + 1);
     try {
       const form = new FormData(formElement);
+      // A datetime-local field cannot identify which occurrence of a repeated
+      // hour it displays. Use the original instant until that field changes.
+      for (const [field, instant] of Object.entries(untouchedDates.current)) {
+        if (instant) form.set(field, instant);
+      }
       if (
         view.action === "provider.delete" ||
         view.action === "credential.revoke"
@@ -1422,6 +1435,11 @@ export function OperationDialog({
           ) : (
             <form
               key={view.action}
+              onChange={(event) => {
+                if (event.target instanceof HTMLInputElement) {
+                  delete untouchedDates.current[event.target.name];
+                }
+              }}
               autoComplete="off"
               noValidate
               onSubmit={submit}
@@ -1446,7 +1464,13 @@ export function OperationDialog({
                   <Input
                     key={field[0]}
                     field={field}
-                    initial={view.initial?.[field[0]]}
+                    initial={
+                      view.initialDates?.[field[0]]
+                        ? dateTimeInputValue(view.initialDates[field[0]], {
+                            seconds: true,
+                          })
+                        : view.initial?.[field[0]]
+                    }
                     choices={
                       field[0] === scopeParentField && scopeParentChoices
                         ? scopeParentChoices

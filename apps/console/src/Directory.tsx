@@ -213,8 +213,12 @@ export function Directory({
     enabled: personal.isSuccess,
     queryFn: async ({ signal }) => {
       const result: Organization[] = [];
+      const seenTokens = new Set<string>();
       let pageToken = "";
       do {
+        if (seenTokens.has(pageToken))
+          throw new Error("Repeated organization page token");
+        seenTokens.add(pageToken);
         const page = await api.listOrganizations(
           { pageSize: 200, pageToken },
           { signal },
