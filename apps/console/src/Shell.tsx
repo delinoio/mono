@@ -211,6 +211,8 @@ const CREATE_ORG_VALUE = "__create_organization__";
 const PRODUCT_OVERVIEW_VALUE = "__overview__";
 const PRODUCT_SETTINGS_VALUE = "__settings__";
 
+type SwitcherMenu = "organization" | "product";
+
 interface ConsoleTopBarProps {
   onHomeClick?: typeof followConsoleLink;
   organizations?: readonly Organization[];
@@ -247,6 +249,7 @@ export function ConsoleTopBar({
   const { t, setLanguage } = useI18n();
   const isCompact = useMediaQuery("(max-width: 900px)");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [openSwitcher, setOpenSwitcher] = useState<SwitcherMenu | null>(null);
   const [failedLanguage, setFailedLanguage] = useState<string | null>(null);
   const latestLanguageSelection = useRef(0);
   const selectLanguage = (language: string) => {
@@ -262,6 +265,11 @@ export function ConsoleTopBar({
       setAccountMenuOpen(false);
     }
   }, [isCompact]);
+  useEffect(() => {
+    const dismissSwitcher = () => setOpenSwitcher(null);
+    window.addEventListener("popstate", dismissSwitcher);
+    return () => window.removeEventListener("popstate", dismissSwitcher);
+  }, []);
   const homeHref = currentOrg ? `${organizationPath(currentOrg.slug)}/` : "/";
   const personalOrgs =
     organizations?.filter((item) => item.kind === OrganizationKind.PERSONAL) ??
@@ -305,6 +313,16 @@ export function ConsoleTopBar({
                   /
                 </span>
                 <Menu
+                  open={openSwitcher === "organization"}
+                  onOpenChange={(open) => {
+                    setOpenSwitcher((current) =>
+                      open
+                        ? "organization"
+                        : current === "organization"
+                          ? null
+                          : current,
+                    );
+                  }}
                   onAction={(value) => {
                     if (value === CREATE_ORG_VALUE) {
                       onCreateOrganization?.();
@@ -457,6 +475,12 @@ export function ConsoleTopBar({
                   /
                 </span>
                 <Menu
+                  open={openSwitcher === "product"}
+                  onOpenChange={(open) => {
+                    setOpenSwitcher((current) =>
+                      open ? "product" : current === "product" ? null : current,
+                    );
+                  }}
                   onAction={(value) => {
                     const base = organizationPath(currentOrg.slug);
                     if (value === PRODUCT_OVERVIEW_VALUE) {

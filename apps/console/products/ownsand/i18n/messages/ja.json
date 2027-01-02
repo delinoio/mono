@@ -529,6 +529,8 @@
   "settings.organizationId": "組織 ID",
   "settings.yourRole": "あなたのロール",
   "agentPolicy.versionRequired": "固定するエージェントのバージョンを入力してください（例: {example}）。",
+  "agentPolicy.versionTooLong": "エージェントのバージョンは 64 バイト以内にしてください。",
+  "agentPolicy.versionWhitespace": "エージェントのバージョンには、スペース、タブ、または改行を含めることはできません。",
   "agentPolicy.saved": "エージェントのバージョンポリシーを保存しました。",
   "agentPolicy.title": "エージェントのバージョンポリシー",
   "agentPolicy.description": "この組織のデバイスにインストールするエージェントのバージョンを指定します。",

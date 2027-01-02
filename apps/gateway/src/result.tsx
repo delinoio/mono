@@ -122,6 +122,26 @@ function extractOneTimeToken(data: unknown): string | null {
   return null;
 }
 
+function hasRate(value: unknown): boolean {
+  return value != null && value !== "";
+}
+
+/** Effective rates of one tier, including rates it inherits from the base. */
+function tierRates(item: Values, tier: Values) {
+  const input = hasRate(tier.InputUSD) ? tier.InputUSD : item.InputUSD;
+  const output = hasRate(tier.OutputUSD) ? tier.OutputUSD : item.OutputUSD;
+  // A tier that names an input rate without a cache rate prices cache reads
+  // at that input rate, as the gateway does for a request in this tier.
+  const cached = hasRate(tier.CachedUSD)
+    ? tier.CachedUSD
+    : hasRate(item.CachedUSD)
+      ? hasRate(tier.InputUSD)
+        ? tier.InputUSD
+        : item.CachedUSD
+      : undefined;
+  return { input, output, cached };
+}
+
 function CompareCards({ method, items }: { method: string; items: Values[] }) {
   return (
     <div className="compare-grid">
@@ -131,6 +151,15 @@ function CompareCards({ method, items }: { method: string; items: Values[] }) {
         // cards stay distinct when two aliases share a model.
         const alias = item.Alias ? String(item.Alias) : "";
         const model = item.Model ? String(item.Model) : "";
+        const tiers = asArray<Values>(item.Tiers)
+          .map((tier) => asRecord(tier))
+          .filter(
+            (tier) =>
+              typeof tier.AboveInput === "number" &&
+              Number.isFinite(tier.AboveInput) &&
+              tier.AboveInput > 0,
+          );
+        const tiered = tiers.length > 0;
         const heading = alias
           ? model
             ? `${alias} → ${model}`
@@ -167,6 +196,16 @@ function CompareCards({ method, items }: { method: string; items: Values[] }) {
                     </dd>
                   </div>
                 )}
+                {tiered && (
+                  <div className="kv-row">
+                    <dt>{t("result.pricing")}</dt>
+                    <dd>
+                      <Badge tone={BadgeTone.Accent}>
+                        {t("result.tiered")}
+                      </Badge>
+                    </dd>
+                  </div>
+                )}
                 {item.InputUSD != null && (
                   <div className="kv-row">
                     <dt>{t("common.input1m")}</dt>
@@ -183,6 +222,49 @@ function CompareCards({ method, items }: { method: string; items: Values[] }) {
                     </dd>
                   </div>
                 )}
+                {hasRate(item.CachedUSD) && (
+                  <div className="kv-row">
+                    <dt>{t("result.cached1m")}</dt>
+                    <dd className="cell-numeric">
+                      {formatPerMillionUSD(item.CachedUSD)}
+                    </dd>
+                  </div>
+                )}
+                {tiers.map((tier, tierIndex) => {
+                  const rates = tierRates(item, tier);
+                  return (
+                    <div
+                      className="kv-row"
+                      key={`${String(tier.AboveInput)}-${tierIndex}`}
+                    >
+                      <dt>
+                        {t("priceReview.tier", {
+                          tokens: formatNumber(tier.AboveInput),
+                        })}
+                      </dt>
+                      <dd className="tier-rates">
+                        {hasRate(rates.input) && (
+                          <span>
+                            {t("common.input1m")}{" "}
+                            {formatPerMillionUSD(rates.input)}
+                          </span>
+                        )}
+                        {hasRate(rates.output) && (
+                          <span>
+                            {t("common.output1m")}{" "}
+                            {formatPerMillionUSD(rates.output)}
+                          </span>
+                        )}
+                        {hasRate(rates.cached) && (
+                          <span>
+                            {t("result.cached1m")}{" "}
+                            {formatPerMillionUSD(rates.cached)}
+                          </span>
+                        )}
+                      </dd>
+                    </div>
+                  );
+                })}
                 {Array.isArray(item.Features) && item.Features.length > 0 && (
                   <div className="kv-row">
                     <dt>{t("result.features")}</dt>

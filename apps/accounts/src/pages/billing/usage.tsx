@@ -12,7 +12,7 @@ import {
 import { Badge } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { DataTable, DataTableRegion } from "delino-ui/data-table";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LIST_PAGE_SIZE } from "../../api.ts";
 import { useBillingAccount } from "../../components/shell.tsx";
 import { useCurrentUtcMonth } from "../../current-utc-month.ts";
@@ -137,6 +137,35 @@ function UsageSummary() {
       return page;
     },
   });
+  // A service change can cancel a continuation and refresh only the pages
+  // already in the cache. Keep the requested depth, never the old cursor.
+  const pendingPage = useRef<{ month: UtcMonth; depth: number } | null>(null);
+  const depth = summary.data?.pages.length ?? 0;
+  const { fetchNextPage, hasNextPage, isFetchNextPageError } = summary;
+  const blocked = isReadOnBlocked(summary);
+  useEffect(() => {
+    const pending = pendingPage.current;
+    if (!pending) return;
+    if (
+      pending.month !== month ||
+      depth >= pending.depth ||
+      !hasNextPage ||
+      isFetchNextPageError
+    ) {
+      pendingPage.current = null;
+      return;
+    }
+    if (!blocked) void fetchNextPage({ cancelRefetch: false });
+  }, [
+    month,
+    depth,
+    hasNextPage,
+    isFetchNextPageError,
+    blocked,
+    fetchNextPage,
+    // A fast refresh can finish with identical pages between renders.
+    summary.dataUpdatedAt,
+  ]);
   const rows = summary.data?.pages.flatMap((page) => page.rows) ?? [];
   const total = latestTotal ?? summary.data?.pages.at(-1)?.totalAmountUsdMicros;
   const i18n = useI18n();
@@ -279,17 +308,11 @@ function UsageSummary() {
           {summary.hasNextPage ? (
             <Button
               variant={ButtonVariant.Secondary}
-              // A refresh of the loaded pages (a window-focus refetch, for
-              // example) holds the continuation token of its first page
-              // until it finishes. Reading on with the cached token would
-              // cancel the refresh or skip rows, so wait for the refresh,
-              // and after a failed one wait for its retry. `cancelRefetch:
-              // false` keeps a click that races with a refresh from
-              // cancelling it.
-              disabled={isReadOnBlocked(summary)}
-              onClick={() =>
-                void summary.fetchNextPage({ cancelRefetch: false })
-              }
+              disabled={blocked}
+              onClick={() => {
+                pendingPage.current = { month, depth: depth + 1 };
+                void fetchNextPage({ cancelRefetch: false });
+              }}
             >
               {t("usage.showMore")}
             </Button>

@@ -9,6 +9,7 @@ import {
   BUSY,
   calls,
   click,
+  holdAcceptance,
   openTab,
   pageTokens,
   refocus,
@@ -31,6 +32,7 @@ import {
   OWNER,
   VIEWER,
 } from "./testing/fake-api.ts";
+import { deferNextCall } from "./testing/form-submit-deferral.ts";
 import { listItems } from "./testing/list-rows.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
@@ -581,6 +583,106 @@ describe("continuation of the billing history lists", () => {
   /** Whether the pagination button of a list is held back. */
   const readOnBlocked = (button: HTMLButtonElement) =>
     button.disabled || button.getAttribute("aria-disabled") === "true";
+
+  async function holdUsageContinuation(api: ReturnType<typeof createFakeApi>) {
+    const { method, more, list } = usageSummary;
+    await openTab("Usage");
+    const button = await screen.findByRole("button", { name: more });
+    expect(rowCount(list)).toBe(200);
+    const continuation = holdAcceptance();
+    api.gates.set(method, continuation.promise);
+    await click(button);
+    await waitFor(() =>
+      expect(pageTokens(api, method)).toEqual(["", nonemptyPageToken]),
+    );
+    api.gates.delete(method);
+    return continuation.resolve;
+  }
+
+  for (const { linkFirst, changeCursor } of [
+    { linkFirst: true, changeCursor: false },
+    { linkFirst: true, changeCursor: true },
+    { linkFirst: false, changeCursor: true },
+  ]) {
+    test(`keeps both usage pages when ${linkFirst ? "linking" : "page two"} finishes first and the cursor ${changeCursor ? "changes" : "stays the same"}`, async () => {
+      const api = createFakeApi();
+      const account = accountOf(api);
+      account.linked = [];
+      account.usage = [];
+      addUsageRows(account, 201);
+      const link = deferNextCall(api, "SetProductBilling");
+      const { method, more, list } = usageSummary;
+      try {
+        await renderAccount(OWNER, { api });
+        await openTab("Organizations");
+        await type(
+          await screen.findByRole("textbox", { name: "Organization slug" }),
+          "studio",
+        );
+        await click(screen.getByRole("button", { name: "Link services" }));
+        await waitFor(() =>
+          expect(calls(api, "SetProductBilling")).toHaveLength(1),
+        );
+        const releasePage = await holdUsageContinuation(api);
+        if (!linkFirst) {
+          await act(async () => releasePage());
+          await screen.findByText("usage-org-0201");
+        }
+        // Moving the last row to the front puts row 200 beyond the new cursor.
+        if (changeCursor)
+          account.usage.at(-1)!.organizationId = "usage-org-0000";
+        await act(async () => link.release());
+        await waitFor(() => expect(pageTokens(api, method)[2]).toBe(""));
+        if (linkFirst) await act(async () => releasePage());
+        await waitFor(() =>
+          expect(pageTokens(api, method)).toEqual([
+            "",
+            nonemptyPageToken,
+            "",
+            nonemptyPageToken,
+          ]),
+        );
+        const tokens = pageTokens(api, method);
+        expect(tokens[3] === tokens[1]).toBe(!changeCursor);
+        if (changeCursor) await screen.findByText("usage-org-0000");
+        await screen.findByText(
+          changeCursor ? "usage-org-0200" : "usage-org-0201",
+        );
+        expect(rowCount(list)).toBe(201);
+        expect(screen.queryByRole("button", { name: more })).toBeNull();
+      } finally {
+        link.release();
+      }
+    });
+  }
+
+  test("resumes a pending usage page only after a failed refresh succeeds on retry", async () => {
+    const api = createFakeApi();
+    const { method, list } = usageSummary;
+    const account = accountOf(api);
+    addUsageRows(account, 401 - account.usage.length);
+    const { queryClient } = await renderAccount(OWNER, { api });
+    const releasePage = await holdUsageContinuation(api);
+    api.failNext.set(method, BACKGROUND_FAILURE);
+    await act(async () => {
+      await queryClient.invalidateQueries();
+      releasePage();
+    });
+    await screen.findByText(BUSY);
+    expect(readOnBlocked(moreButton(usageSummary))).toBe(true);
+    expect(pageTokens(api, method)).toEqual(["", nonemptyPageToken, ""]);
+
+    await click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(rowCount(list)).toBe(400));
+    expect(readOnBlocked(moreButton(usageSummary))).toBe(false);
+    expect(pageTokens(api, method)).toEqual([
+      "",
+      nonemptyPageToken,
+      "",
+      "",
+      nonemptyPageToken,
+    ]);
+  });
 
   describe("usage summary totals", () => {
     const entry = usageSummary;

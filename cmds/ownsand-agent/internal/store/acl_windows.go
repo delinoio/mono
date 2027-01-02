@@ -400,10 +400,9 @@ func (p *principals) keepACE(a aceInfo, keepWorker bool) bool {
 	}
 }
 
-// openResetEntry is openStateEntry for the walk that also opens an entry whose
-// DACL has no entries. CreateFile always requests SYNCHRONIZE, which such a
-// DACL grants to nobody, so it fails even for the owner. Any other failure is
-// returned unchanged.
+// openResetEntry lets the layout checks and the child walk open a child with
+// an empty DACL. CreateFile requests SYNCHRONIZE, which an empty DACL denies
+// even to the owner. Any other failure is returned unchanged.
 func openResetEntry(path string, access uint32) (windows.Handle, windows.ByHandleFileInformation, error) {
 	h, info, err := openStateEntry(path, access)
 	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
@@ -418,9 +417,9 @@ func openResetEntry(path string, access uint32) (windows.Handle, windows.ByHandl
 }
 
 // openEmptyDACLEntry opens the entry itself, relative to its parent, and fails
-// unless its DACL is present and has no entries. NtCreateFile requests only the
-// given access: the owner keeps READ_CONTROL and WRITE_DAC, and the parent
-// directory gives FILE_READ_ATTRIBUTES.
+// unless its DACL is present and has no entries. Checking the DACL needs
+// READ_CONTROL even when the caller only wants attributes. The owner keeps
+// READ_CONTROL and WRITE_DAC, and the parent directory gives FILE_READ_ATTRIBUTES.
 func openEmptyDACLEntry(path string, access uint32) (windows.Handle, windows.ByHandleFileInformation, error) {
 	var info windows.ByHandleFileInformation
 	parent, _, err := openStateEntry(filepath.Dir(path), 0)
@@ -436,7 +435,7 @@ func openEmptyDACLEntry(path string, access uint32) (windows.Handle, windows.ByH
 	attrs.Length = uint32(unsafe.Sizeof(attrs))
 	var h windows.Handle
 	var iosb windows.IO_STATUS_BLOCK
-	if err := windows.NtCreateFile(&h, access|windows.FILE_READ_ATTRIBUTES, &attrs, &iosb, nil, 0,
+	if err := windows.NtCreateFile(&h, access|windows.FILE_READ_ATTRIBUTES|windows.READ_CONTROL, &attrs, &iosb, nil, 0,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, windows.FILE_OPEN,
 		windows.FILE_OPEN_REPARSE_POINT|windows.FILE_OPEN_FOR_BACKUP_INTENT, 0, 0); err != nil {
 		return 0, info, err

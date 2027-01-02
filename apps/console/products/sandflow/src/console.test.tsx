@@ -596,6 +596,33 @@ test.each([
   },
 );
 
+test("shows a first-operation-safe options example and explains parent on a later call", async () => {
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+  });
+  await screen.findByText("New workflow");
+  enter(messages.mode, String(Mode.TYPESCRIPT));
+  const source = (
+    screen.getByRole("textbox", { name: "TypeScript" }) as HTMLTextAreaElement
+  ).value;
+  expect(source).toContain("await command('List files', ['ls', '-la'])");
+  fireEvent.click(screen.getByText(messages.sdk));
+  const details = screen.getByText(messages.sdk).closest("details");
+  const example = details?.querySelector("pre")?.textContent ?? "";
+  const lines = example.split("\n");
+  expect(lines).toContain("options = { retries: 1, group: 'parallel' }");
+  expect(example).toContain(
+    "parent refers to the one-based ordinal of an earlier operation.",
+  );
+  const calls = lines.filter((line) => line.includes("await "));
+  expect(calls).toHaveLength(2);
+  expect(calls[0]).not.toContain("parent");
+  expect(calls[1]).toContain("{ parent: 1 }");
+});
+
 test.each([
   ["whitespace", " ".repeat(100_000)],
   ["empty block comments", "/**/".repeat(10_000)],
@@ -3323,6 +3350,85 @@ test("updates an open attempt duration while unchanged polls keep the run waitin
   } finally {
     cleanup();
     rs.useRealTimers();
+  }
+});
+
+test("distinguishes step times in the repeated hour at daylight saving rollback", async () => {
+  const previousTimeZone = process.env.TZ;
+  const wakeEdt = timestampFromMs(Date.parse("2026-11-01T05:35:00Z"));
+  const wakeEst = timestampFromMs(Date.parse("2026-11-01T06:35:00Z"));
+  const attemptEdt = timestampFromMs(Date.parse("2026-11-01T05:50:00Z"));
+  const attemptEst = timestampFromMs(Date.parse("2026-11-01T06:05:00Z"));
+  const renderScenario = () =>
+    mount(<Runs workflow={savedWorkflow("one", "Check")} />, {
+      listRuns: () => ({
+        runs: [{ runId: "run", status: Status.WAITING }],
+      }),
+      getRun: () => ({
+        run: {
+          organizationId: "studio",
+          runId: "run",
+          status: Status.WAITING,
+          steps: [
+            {
+              stepId: "first",
+              name: "First",
+              kind: Kind.SLEEP,
+              status: Status.WAITING,
+              wakeAt: wakeEdt,
+              attempts: [{ attemptId: "attempt-edt", startedAt: attemptEdt }],
+            },
+            {
+              stepId: "second",
+              name: "Second",
+              kind: Kind.SLEEP,
+              status: Status.WAITING,
+              wakeAt: wakeEst,
+              attempts: [{ attemptId: "attempt-est", startedAt: attemptEst }],
+            },
+          ],
+        },
+      }),
+    });
+  const stepTimes = (article: HTMLElement) => ({
+    wake: article.querySelector("small time")?.textContent ?? "",
+    attempt: article.querySelector(".attempt time")?.textContent ?? "",
+  });
+  try {
+    process.env.TZ = "America/New_York";
+    renderScenario();
+    const first = await screen.findByRole("article", { name: /First/ });
+    const second = await screen.findByRole("article", { name: /Second/ });
+    const firstTimes = stepTimes(first);
+    const secondTimes = stepTimes(second);
+    // 05:50 UTC is 1:50 AM EDT and 06:05 UTC is 1:05 AM EST.
+    expect(firstTimes.attempt).toContain("1:50:00 AM");
+    expect(firstTimes.attempt).toContain("EDT");
+    expect(secondTimes.attempt).toContain("1:05:00 AM");
+    expect(secondTimes.attempt).toContain("EST");
+    // 05:35 UTC and 06:35 UTC both show 1:35 AM locally.
+    expect(firstTimes.wake).toContain("1:35:00 AM");
+    expect(firstTimes.wake).toContain("EDT");
+    expect(secondTimes.wake).toContain("1:35:00 AM");
+    expect(secondTimes.wake).toContain("EST");
+    expect(firstTimes.wake).not.toBe(secondTimes.wake);
+
+    cleanup();
+    process.env.TZ = "UTC";
+    renderScenario();
+    const utcFirst = await screen.findByRole("article", { name: /First/ });
+    const utcSecond = await screen.findByRole("article", { name: /Second/ });
+    const utcFirstTimes = stepTimes(utcFirst);
+    const utcSecondTimes = stepTimes(utcSecond);
+    expect(utcFirstTimes.attempt).toContain("5:50:00 AM");
+    expect(utcSecondTimes.attempt).toContain("6:05:00 AM");
+    expect(utcFirstTimes.wake).toContain("5:35:00 AM");
+    expect(utcSecondTimes.wake).toContain("6:35:00 AM");
+    expect(utcFirstTimes.wake).not.toBe(utcSecondTimes.wake);
+  } finally {
+    cleanup();
+    if (previousTimeZone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTimeZone;
   }
 });
 
