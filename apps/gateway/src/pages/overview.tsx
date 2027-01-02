@@ -428,13 +428,13 @@ export function OverviewPage({
 
       <div className="kpi-grid">
         <KpiCard
-          label={t("common.requests")}
+          label={t("overview.meteredRequests")}
           value={
             typeof usage.Requests === "number"
               ? formatNumber(usage.Requests)
               : t("overview.unknown")
           }
-          caption={t("overview.workspaceTotal")}
+          caption={t("overview.requestCountBasis")}
           icon="M2 12h4l3-7 4 14 3-7h6"
         />
         <KpiCard

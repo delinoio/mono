@@ -1555,6 +1555,8 @@ function Output({ json, id }: { json: string; id?: string }) {
     typeof value.stdout === "string" &&
     typeof value.stderr === "string"
   ) {
+    // Keep the stored token so the compact view does not normalize a number
+    // such as 1.0 or -0.
     const exitCode = compactExitCode(
       value.exitCode,
       rawTopLevelValue(json, "exitCode"),

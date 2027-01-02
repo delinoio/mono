@@ -369,7 +369,7 @@ test("a failed first usage load keeps the setup checks and marks Requests unknow
   failing.delete("usage.get");
   refresh();
   expect(await screen.findByText("5 / 6 ready")).toBeTruthy();
-  expect(screen.getByText("42 recorded")).toBeTruthy();
+  expect(screen.getByText("Metered requests: 42")).toBeTruthy();
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
 
@@ -380,11 +380,13 @@ test("a failed usage refresh keeps the known Requests status", async () => {
     "usage.get": { Requests: 42 },
   });
   expect(await screen.findByText("5 / 6 ready")).toBeTruthy();
-  expect(screen.getByText("42 recorded")).toBeTruthy();
+  expect(screen.getByText("Metered requests: 42")).toBeTruthy();
 
   failing.add("usage.get");
   refresh();
-  expect(await screen.findByText("42 recorded · not refreshed")).toBeTruthy();
+  expect(
+    await screen.findByText("Metered requests: 42 · not refreshed"),
+  ).toBeTruthy();
   expect((await screen.findByText("5 / 6 ready")).className).toBe(
     "badge badge-warning",
   );

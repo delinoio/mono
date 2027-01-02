@@ -8273,6 +8273,76 @@ test("keeps the stored exitCode token in a compact command result", async () => 
   );
 });
 
+test("keeps stored numeric tokens verbatim in event results", async () => {
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.SUCCEEDED,
+        steps: [
+          {
+            stepId: "big-exit-code",
+            kind: Kind.EVENT,
+            name: "Big exit code",
+            status: Status.SUCCEEDED,
+            resultJson:
+              '{"exitCode":9007199254740993,"stdout":"QAo","stderr":"QAe"}',
+          },
+          {
+            stepId: "extra-key",
+            kind: Kind.EVENT,
+            name: "Extra key",
+            status: Status.SUCCEEDED,
+            resultJson:
+              '{"exitCode":9007199254740993,"stdout":"QAo","stderr":"QAe","extra":true}',
+          },
+          {
+            stepId: "infinite-exit-code",
+            kind: Kind.EVENT,
+            name: "Infinite exit code",
+            status: Status.SUCCEEDED,
+            resultJson: '{"exitCode":1e400,"stdout":"QAo","stderr":"QAe"}',
+          },
+          {
+            stepId: "decimal-exit-code",
+            kind: Kind.EVENT,
+            name: "Decimal exit code",
+            status: Status.SUCCEEDED,
+            resultJson: '{"exitCode":1.0,"stdout":"QAo","stderr":"QAe"}',
+          },
+          {
+            stepId: "negative-zero-exit-code",
+            kind: Kind.EVENT,
+            name: "Negative zero exit code",
+            status: Status.SUCCEEDED,
+            resultJson: '{"exitCode":-0,"stdout":"QAo","stderr":"QAe"}',
+          },
+        ],
+      },
+    }),
+  });
+  const outputOf = async (name: RegExp) => {
+    const article = await screen.findByRole("article", { name });
+    fireEvent.click(article.querySelector("summary")!);
+    return article.querySelector("pre")?.textContent ?? "";
+  };
+  const big = await outputOf(/Big exit code Event Succeeded$/);
+  expect(big).toBe("exitCode 9007199254740993\nstdout\nQAo\nstderr\nQAe");
+  expect(big).not.toContain("9007199254740992");
+  expect(await outputOf(/Extra key Event Succeeded$/)).toContain(
+    '"extra": true',
+  );
+  const infinite = await outputOf(/Infinite exit code Event Succeeded$/);
+  expect(infinite).toContain('"exitCode": 1e400');
+  expect(infinite).not.toContain("Infinity");
+  expect(await outputOf(/Decimal exit code Event Succeeded$/)).toContain(
+    "exitCode 1.0\nstdout\nQAo\nstderr\nQAe",
+  );
+  expect(await outputOf(/Negative zero exit code Event Succeeded$/)).toContain(
+    "exitCode -0\nstdout\nQAo\nstderr\nQAe",
+  );
+});
+
 test("retains a failed attempt output when the final result repeats it", async () => {
   const output = '{"exitCode":0,"stdout":"built","stderr":""}';
   const partial = '{"exitCode":0,"stdout":"partial","stderr":""}';

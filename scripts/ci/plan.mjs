@@ -166,6 +166,7 @@ const fixtureTestInputs = new Map([
   ["servers/sandrun-api/scripts/dev.mjs", launcherTests],
   // The modules that the Go server entry points import.
   ["servers/internal/devlauncher/coordinator.mjs", launcherTests],
+  ["servers/internal/devlauncher/diagnostics.mjs", launcherTests],
   ["servers/internal/devlauncher/env.mjs", launcherTests],
   ["servers/internal/devlauncher/group.mjs", launcherTests],
   ["servers/internal/devlauncher/launcher.mjs", launcherTests],
