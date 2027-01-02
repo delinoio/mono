@@ -343,7 +343,7 @@ describe("web push opt-in", () => {
     const dialog = await screen.findByRole("alertdialog");
     await click(within(dialog).getByRole("button", { name: "Turn off" }));
     expect(
-      await screen.findByText("No browser gets notifications"),
+      await screen.findByText("No browsers receive notifications"),
     ).toBeTruthy();
   });
 
@@ -388,7 +388,7 @@ describe("web push opt-in", () => {
     );
 
     expect(
-      await screen.findByText("No browser gets notifications"),
+      await screen.findByText("No browsers receive notifications"),
     ).toBeTruthy();
     failList = true;
     await click(
@@ -407,7 +407,7 @@ describe("web push opt-in", () => {
     expect(
       screen.getByRole("button", { name: /^Turn off notifications for / }),
     ).toHaveProperty("disabled", false);
-    expect(screen.queryByText("No browser gets notifications")).toBeNull();
+    expect(screen.queryByText("No browsers receive notifications")).toBeNull();
 
     failList = false;
     await click(screen.getByRole("button", { name: "Try again" }));
@@ -433,14 +433,14 @@ describe("web push opt-in", () => {
     expect(
       screen.queryByRole("button", { name: /^Turn off notifications for / }),
     ).toBeNull();
-    expect(screen.getByText("No browser gets notifications")).toBeTruthy();
+    expect(screen.getByText("No browsers receive notifications")).toBeTruthy();
 
     failList = false;
     await click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() =>
       expect(screen.queryByText(/The last refresh failed/)).toBeNull(),
     );
-    expect(screen.getByText("No browser gets notifications")).toBeTruthy();
+    expect(screen.getByText("No browsers receive notifications")).toBeTruthy();
     expect(
       calls.filter((call) => call.method === "DeletePushSubscription"),
     ).toHaveLength(1);
@@ -769,7 +769,7 @@ describe("web push opt-in", () => {
     });
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(
-      await screen.findByText("No browser gets notifications"),
+      await screen.findByText("No browsers receive notifications"),
     ).toBeTruthy();
     expect(deleteCalls).toBe(0);
   });
@@ -825,7 +825,7 @@ describe("web push opt-in", () => {
           ),
         ).toBeTruthy();
         expect(
-          await screen.findByText("No browser gets notifications"),
+          await screen.findByText("No browsers receive notifications"),
         ).toBeTruthy();
 
         // Allow notifications in the browser settings, then return to the tab.
@@ -1000,7 +1000,7 @@ describe("web push opt-in", () => {
     ).toBeTruthy();
     // Let the subscription list settle so that no other render can help.
     expect(
-      await screen.findByText("No browser gets notifications"),
+      await screen.findByText("No browsers receive notifications"),
     ).toBeTruthy();
     change("default");
     expect(
