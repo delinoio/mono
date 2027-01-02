@@ -410,6 +410,32 @@ test("a past retirement is neither counted nor listed", async () => {
   ).toBeTruthy();
 });
 
+test("the tab badge counts only upcoming retirements of the selected provider and window", async () => {
+  const requests = openRetirements({
+    "model.list": [
+      { Provider: "alpha", ID: "alpha-later", RetiresAt: inDays(60) },
+      { Provider: "beta", ID: "beta-soon", RetiresAt: inDays(10) },
+    ],
+  });
+  await (await request(requests, 0)).release([]);
+  const badge = () =>
+    screen.getByRole("tab", { name: /^Upcoming retirements/ }).textContent;
+  expect(badge()).toBe("Upcoming retirements1");
+
+  reopenWithProvider("alpha");
+  const alpha = await request(requests, 1);
+  expect(alpha.input).toEqual({ Days: 30, Provider: "alpha" });
+  await alpha.release([]);
+  expect(empty()).toBeTruthy();
+  expect(badge()).toBe("Upcoming retirements");
+
+  fireEvent.click(pill("90 days"));
+  const ninety = await request(requests, 2);
+  expect(ninety.input).toEqual({ Days: 90, Provider: "alpha" });
+  await ninety.release(["alpha-later"]);
+  expect(badge()).toBe("Upcoming retirements1");
+});
+
 test("a retirement expires in the row and tab count without another interaction", async () => {
   const now = Date.parse("2026-12-30T00:00:00Z");
   rs.useFakeTimers({ now, toFake: ["Date", "setTimeout", "clearTimeout"] });
