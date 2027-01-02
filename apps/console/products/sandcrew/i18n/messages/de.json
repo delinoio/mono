@@ -338,6 +338,7 @@
   "secrets.error.namePattern": "Verwenden Sie 1 bis 128 Zeichen: ASCII-Buchstaben (A-Z, a-z), Ziffern (0-9) und Unterstriche. Das erste Zeichen muss ein ASCII-Buchstabe oder ein Unterstrich sein.",
   "secrets.error.nameReserved": "Dieser Name für eine Umgebungsvariable ist reserviert. Wählen Sie einen anderen Namen.",
   "secrets.error.nameExists": "Dieser Name ist bereits vergeben. Verwenden Sie „Ersetzen“ bei diesem Secret, um den Wert zu ändern.",
+  "secrets.error.notListed": "Dieses Secret ist nicht mehr in der Liste. Schließen Sie diesen Dialog und verwenden Sie „Secret hinzufügen“, um es neu zu erstellen.",
   "secrets.error.valueTooLarge": "Der Wert ist größer als 32 KiB.",
   "notifications.unsupported": "Dieser Browser unterstützt keine Benachrichtigungen.",
   "notifications.notGranted": "Benachrichtigungen wurden nicht aktiviert, weil die Berechtigung nicht erteilt wurde. Sie können es auf dieser Seite erneut versuchen.",

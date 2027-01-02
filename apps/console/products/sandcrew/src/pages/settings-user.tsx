@@ -421,6 +421,7 @@ function SessionSecretsSection() {
   const [errors, setErrors] = useState<{
     name?: MessageKey;
     value?: MessageKey;
+    missing?: MessageKey;
   }>({});
   const [deleting, setDeleting] = useState<SessionSecret>();
 
@@ -521,14 +522,18 @@ function SessionSecretsSection() {
           // cannot run and the service would replace an existing secret.
           if (editing === null && secrets.data === undefined) return;
           const trimmedName = name.trim();
-          const nextErrors = {
+          const nextErrors: {
+            name?: MessageKey;
+            value?: MessageKey;
+            missing?: MessageKey;
+          } = {
             name: secretNameError(trimmedName),
             value:
               value === ""
-                ? ("credentials.error.enterValue" as const)
+                ? "credentials.error.enterValue"
                 : new TextEncoder().encode(value).byteLength >
                     MAX_SECRET_VALUE_BYTES
-                  ? ("secrets.error.valueTooLarge" as const)
+                  ? "secrets.error.valueTooLarge"
                   : undefined,
           };
           // Add must not overwrite a secret: the service matches names
@@ -542,8 +547,20 @@ function SessionSecretsSection() {
           ) {
             nextErrors.name = "secrets.error.nameExists";
           }
+          // Replace must not recreate a row that another view already
+          // removed: with the default write mode, the service creates a new
+          // secret when the name is gone.
+          if (editing !== null && editing !== undefined) {
+            const originalId = editing.sessionSecretId;
+            if (
+              secrets.data === undefined ||
+              !secrets.data.some((s) => s.sessionSecretId === originalId)
+            ) {
+              nextErrors.missing = "secrets.error.notListed";
+            }
+          }
           setErrors(nextErrors);
-          if (nextErrors.name || nextErrors.value) return;
+          if (nextErrors.name || nextErrors.value || nextErrors.missing) return;
           try {
             await set.mutateAsync({
               organizationId,
@@ -602,6 +619,11 @@ function SessionSecretsSection() {
           autoComplete="off"
           autoFocus={editing !== null && shouldAutoFocus()}
         />
+        {errors.missing === undefined ? null : (
+          <p className="field-error" role="alert">
+            {t(errors.missing)}
+          </p>
+        )}
       </FormDialog>
       <ConfirmDialog
         open={deleting !== undefined}

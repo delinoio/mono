@@ -338,6 +338,7 @@
   "secrets.error.namePattern": "Use de 1 a 128 caracteres: letras ASCII (A-Z, a-z), dígitos (0-9) e sublinhados. O primeiro caractere deve ser uma letra ASCII ou um sublinhado.",
   "secrets.error.nameReserved": "Este nome de variável de ambiente é reservado. Escolha outro nome.",
   "secrets.error.nameExists": "Este nome já está em uso. Use Substituir nesse segredo para alterar o valor.",
+  "secrets.error.notListed": "Este segredo não está mais na lista. Feche este diálogo e use Adicionar segredo para criá-lo novamente.",
   "secrets.error.valueTooLarge": "O valor excede 32 KiB.",
   "notifications.unsupported": "Este navegador não oferece suporte a notificações.",
   "notifications.notGranted": "As notificações não foram ativadas porque a permissão não foi concedida. Você pode tentar novamente nesta página.",
