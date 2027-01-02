@@ -6856,6 +6856,82 @@ test("disables memory save and delete while the draft shows an older revision", 
   );
 });
 
+test.each([
+  [3, false],
+  [4, false],
+  [3, true],
+  [4, true],
+] as const)(
+  "keeps memory revision %i open and selected across a page shift (compact %s)",
+  async (revision, compact) => {
+    stubMatchMedia((query) => compact && query.includes("max-width: 760px"));
+    const memories = Array.from({ length: 22 }, (_, i) => ({
+      revision: 22 - i,
+      markdown: `Notes ${22 - i}`,
+    }));
+    mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+      listMemory: ({ pageToken }) => ({
+        memories: pageToken ? memories.slice(20) : memories.slice(0, 20),
+        nextPageToken: pageToken ? "" : "older",
+      }),
+    });
+    const markdown = await screen.findByText(`Notes ${revision}`);
+    const details = markdown.closest("details")!;
+    const summary = details.querySelector("summary")!;
+    summary.focus();
+    fireEvent.click(summary);
+    const selection = window.getSelection()!;
+    selection.selectAllChildren(markdown);
+    function expectReadingPosition() {
+      expect(details.isConnected).toBe(true);
+      expect(details.open).toBe(true);
+      expect(document.activeElement).toBe(summary);
+      expect(selection.toString()).toBe(`Notes ${revision}`);
+    }
+    expectReadingPosition();
+
+    memories.unshift({ revision: 23, markdown: "Notes 23" });
+    await act(async () => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    await screen.findByDisplayValue("Notes 23");
+    expectReadingPosition();
+
+    fireEvent.click(screen.getByRole("button", { name: messages.more }));
+    await screen.findByText("Notes 1");
+    expectReadingPosition();
+    expect(
+      screen.getAllByText(/^Notes \d+$/, { selector: "pre" }),
+    ).toHaveLength(23);
+  },
+);
+
+test("does not restore an open memory revision after its history was replaced", async () => {
+  let memories = [{ revision: 1, markdown: "Old notes" }];
+  const client = mount(<MemoryPanel workflowId="workflow" mode={Mode.GOAL} />, {
+    listMemory: () => ({
+      memories: memories.slice(0, 20),
+      nextPageToken: memories.length > 20 ? "older" : "",
+    }),
+  });
+  const old = await screen.findByText("Old notes", { selector: "pre" });
+  fireEvent.click(old.closest("details")!.querySelector("summary")!);
+  // Another client deletes the history and creates a new document.
+  memories = [{ revision: 3, markdown: "New notes" }];
+  await client.invalidateQueries();
+  await screen.findByDisplayValue("New notes");
+  expect(screen.queryByText("Old notes")).toBeNull();
+
+  memories = Array.from({ length: 21 }, (_, i) => ({
+    revision: 24 - i,
+    markdown: `New notes ${24 - i}`,
+  })).concat(memories);
+  await client.invalidateQueries();
+  await screen.findByDisplayValue("New notes 24");
+  expect(screen.queryByText("Old notes")).toBeNull();
+});
+
 test("follows a newer memory revision after the owner restores the original text", async () => {
   let head = { revision: 1, markdown: "Original notes" };
   const saved: SaveMemoryRequest[] = [];
