@@ -97,6 +97,7 @@ import { StreamStatus } from "../streams.ts";
 import {
   buildTranscript,
   ChatItemKind,
+  type ContentItem,
   isTurnRunning,
   type PermissionItem,
   type Transcript,
@@ -1054,6 +1055,47 @@ function FailedMessageNotice({
   );
 }
 
+function userMessageText(item: ContentItem): string {
+  let text = "";
+  for (const block of item.blocks) {
+    if (block.block.case === "text") text += block.block.value;
+  }
+  return text;
+}
+
+function itemSequence(key: string): bigint | undefined {
+  const match = /^e(\d+)$/.exec(key);
+  return match === null ? undefined : BigInt(match[1]!);
+}
+
+/**
+ * Whether a user message with this exact text that started after the sequence
+ * finished a turn. A turn that was already running at submission does not
+ * confirm the submitted operation.
+ */
+function submittedTurnCompleted(
+  transcript: Transcript,
+  message: string,
+  afterSequence: bigint,
+): boolean {
+  let matching = false;
+  for (const item of transcript.items) {
+    if (item.kind === ChatItemKind.UserMessage) {
+      const sequence = itemSequence(item.key);
+      if (
+        sequence !== undefined &&
+        sequence > afterSequence &&
+        userMessageText(item) === message
+      ) {
+        matching = true;
+      }
+    } else if (item.kind === ChatItemKind.TurnEnded && matching) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function Composer({
   ref,
   session,
@@ -1086,21 +1128,41 @@ function Composer({
   ) => Promise<void>;
 }) {
   const { organizationId } = useOrg();
-  const { t } = useI18n();
+  const { t, plural } = useI18n();
   useComposerHeight(ref);
   const [text, setText] = useState("");
   const [error, setError] = useState<MessageKey>();
   // The composer belongs to one mounted chat. Resolve against the whole
   // transcript because an input can start before its SendMessage reply.
-  const [receiptInputIds, setReceiptInputIds] = useState<readonly string[]>([]);
-  const [legacyReceipt, setLegacyReceipt] = useState<string>();
-  const pending = receiptInputIds.filter(
-    (id) => !transcript.settledInputIds.has(id),
+  const [receipts, setReceipts] = useState<
+    readonly { inputId: string; queued: boolean }[]
+  >([]);
+  const [legacyReceipt, setLegacyReceipt] = useState<{
+    clientMessageId: string;
+    queued: boolean;
+  }>();
+  const pending = receipts.filter(
+    ({ inputId }) => !transcript.settledInputIds.has(inputId),
   );
-  if (pending.length !== receiptInputIds.length) setReceiptInputIds(pending);
+  if (pending.length !== receipts.length) setReceipts(pending);
   const showReceipt =
-    pending.some((id) => !transcript.uncertainReceiptInputIds.has(id)) ||
-    legacyReceipt !== undefined;
+    pending.some(
+      ({ inputId }) => !transcript.uncertainReceiptInputIds.has(inputId),
+    ) || legacyReceipt !== undefined;
+  // Prompts waiting behind the active turn that an accepted cancellation
+  // discards: the current visit's sends submitted during the turn plus any
+  // queue reports from the bridge. A legacy receipt has no inbox ID, so its
+  // own marker counts it until the short confirmation expires.
+  const queuedInputIds = new Set(transcript.queuedInputIds);
+  for (const { inputId, queued } of pending) {
+    if (queued && !transcript.uncertainReceiptInputIds.has(inputId)) {
+      queuedInputIds.add(inputId);
+    }
+  }
+  if (legacyReceipt?.queued) {
+    queuedInputIds.add(`legacy:${legacyReceipt.clientMessageId}`);
+  }
+  const queuedCount = queuedInputIds.size;
   useEffect(() => {
     if (legacyReceipt === undefined) return;
     // Without a server input ID we can only confirm the send briefly.
@@ -1131,15 +1193,22 @@ function Composer({
   // pending after its send fails, even when another message is sent next. A
   // retry of the same text reuses its ID, so the API deduplicates a message
   // whose response was lost; an interleaved send of another text must not
-  // make this retry start a duplicate. The entry also keeps the session
-  // snapshot of the first attempt: the API answers a retry with the stored
-  // first result, which a session update in between has superseded.
+  // make this retry start a duplicate. Once the transcript shows the
+  // submitted input's own turn finishing, an edited draft with the same text
+  // is a new operation, while an unchanged draft retry and a failed-message
+  // retry action still repeat the original ID. The entry also keeps the
+  // session snapshot of the first attempt: the API answers a retry with the
+  // stored first result, which a session update in between has superseded. It
+  // keeps the transcript sequence at submission so an earlier identical turn
+  // that ends later does not confirm this send.
   const unconfirmed = useRef(
     new Map<
       string,
       {
         clientMessageId: string;
         since: SessionSnapshot;
+        submittedSequence: bigint;
+        submittedRevision: number;
       }
     >(),
   );
@@ -1202,18 +1271,45 @@ function Composer({
     clientMessageId: string;
     since: SessionSnapshot;
   }>(undefined);
+  const [stopTurnBoundary, setStopTurnBoundary] = useState<number>();
+  const stopDialogOpen =
+    stopTurnBoundary !== undefined &&
+    stopTurnBoundary === transcript.turnBoundary &&
+    running &&
+    queuedCount > 0;
+  useEffect(() => {
+    if (stopTurnBoundary !== undefined && !stopDialogOpen) {
+      setStopTurnBoundary(undefined);
+    }
+  }, [stopDialogOpen, stopTurnBoundary]);
 
   const deliver = async (message: string, fromDraft: boolean) => {
     if (!historyLoaded || sending) return;
+    const queuedBehindTurn = running;
     setError(undefined);
     failures.clearDraftError();
-    const attempt = unconfirmed.current.get(message) ?? {
-      clientMessageId: uuidV7(),
-      since: snapshotSession(),
-    };
+    const submittedRevision = draftRevision.current;
+    const previous = unconfirmed.current.get(message);
+    const retyped = previous?.submittedRevision !== submittedRevision;
+    const completed =
+      previous !== undefined &&
+      submittedTurnCompleted(transcript, message, previous.submittedSequence);
+    const attempt =
+      previous !== undefined && (!fromDraft || !retyped || !completed)
+        ? previous
+        : {
+            clientMessageId: uuidV7(),
+            since: snapshotSession(),
+            submittedSequence: transcript.lastSequence,
+            submittedRevision,
+          };
+    if (fromDraft && attempt === previous) {
+      // This draft now belongs to the reused operation, so only an edit after
+      // this submission can mark a later completed-turn submission as new.
+      previous.submittedRevision = submittedRevision;
+    }
     const { clientMessageId, since } = attempt;
     unconfirmed.current.set(message, attempt);
-    const submittedRevision = draftRevision.current;
     try {
       const result = runSessionAction(async () => {
         const response = await send.mutateAsync({
@@ -1223,9 +1319,12 @@ function Composer({
           text: message,
         });
         if (response.inputId) {
-          setReceiptInputIds((current) => [...current, response.inputId]);
+          setReceipts((current) => [
+            ...current,
+            { inputId: response.inputId, queued: queuedBehindTurn },
+          ]);
         } else {
-          setLegacyReceipt(clientMessageId);
+          setLegacyReceipt({ clientMessageId, queued: queuedBehindTurn });
         }
         return response;
       }, since);
@@ -1260,7 +1359,7 @@ function Composer({
     }
     await deliver(message, true);
   };
-  const stop = async () => {
+  const cancelTurn = async () => {
     const stoppedTurn = turn;
     setCancellingTurn(stoppedTurn);
     const attempt =
@@ -1288,6 +1387,13 @@ function Composer({
       );
     }
   };
+  const stop = async () => {
+    if (queuedCount > 0) {
+      setStopTurnBoundary(transcript.turnBoundary);
+      return;
+    }
+    await cancelTurn();
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (
       event.key === "Enter" &&
@@ -1303,75 +1409,88 @@ function Composer({
   };
 
   return (
-    <form ref={ref} className="composer" onSubmit={submit} noValidate>
-      <div>
-        <Textarea
-          label={t("chat.composer.label")}
-          description={t("chat.composer.help")}
-          value={text}
-          onValueChange={(v: string) => {
-            draftRevision.current += 1;
-            draftRef.current = v;
-            setText(v);
-            setError(undefined);
-            failures.clearDraftError();
-          }}
-          onKeyDown={onKeyDown}
-          error={error === undefined ? undefined : t(error)}
-          autoFocus={shouldAutoFocus()}
-          disabled={!historyLoaded}
-          autoResize
-          rows={2}
-        />
-        <div className="muted" role="status">
-          {showReceipt ? t("chat.composer.accepted") : null}
+    <>
+      <form ref={ref} className="composer" onSubmit={submit} noValidate>
+        <div>
+          <Textarea
+            label={t("chat.composer.label")}
+            description={t("chat.composer.help")}
+            value={text}
+            onValueChange={(v: string) => {
+              draftRevision.current += 1;
+              draftRef.current = v;
+              setText(v);
+              setError(undefined);
+              failures.clearDraftError();
+            }}
+            onKeyDown={onKeyDown}
+            error={error === undefined ? undefined : t(error)}
+            autoFocus={shouldAutoFocus()}
+            disabled={!historyLoaded}
+            autoResize
+            rows={2}
+          />
+          <div className="muted" role="status">
+            {showReceipt ? t("chat.composer.accepted") : null}
+          </div>
         </div>
-      </div>
-      {failures.messages.map((failed) =>
-        failed.inDraft ? (
-          <ErrorNotice key={failed.text} error={failed.error} />
-        ) : (
-          <FailedMessageNotice key={failed.text} failed={failed}>
-            <Button
-              type="button"
-              variant={ButtonVariant.Secondary}
-              pendingAnnouncement={t("common.loading")}
-              disabled={!historyLoaded || sending}
-              onClick={() => void deliver(failed.text, false)}
-            >
-              {t("chat.composer.retryFailed")}
-            </Button>
-          </FailedMessageNotice>
-        ),
-      )}
-      <div className="composer-actions">
-        {running ? (
-          <Run.CancelButton
-            key={stopButtonEpoch}
-            status={
-              transcript.activity === AgentActivity.WAITING_FOR_PERMISSION
-                ? RunStatus.WaitingForPermission
-                : RunStatus.Running
-            }
-            render={
+        {failures.messages.map((failed) =>
+          failed.inDraft ? (
+            <ErrorNotice key={failed.text} error={failed.error} />
+          ) : (
+            <FailedMessageNotice key={failed.text} failed={failed}>
               <Button
+                type="button"
                 variant={ButtonVariant.Secondary}
                 pendingAnnouncement={t("common.loading")}
-              />
-            }
-            disabled={cancellingTurn === turn}
-            onCancel={stop}
-          >
-            {t("chat.composer.stop")}
-          </Run.CancelButton>
-        ) : null}
-        <Button type="submit" disabled={!historyLoaded || sending}>
-          {session.state === SessionState.PAUSED
-            ? t("chat.composer.sendAndResume")
-            : t("chat.composer.send")}
-        </Button>
-      </div>
-    </form>
+                disabled={!historyLoaded || sending}
+                onClick={() => void deliver(failed.text, false)}
+              >
+                {t("chat.composer.retryFailed")}
+              </Button>
+            </FailedMessageNotice>
+          ),
+        )}
+        <div className="composer-actions">
+          {running ? (
+            <Run.CancelButton
+              key={stopButtonEpoch}
+              status={
+                transcript.activity === AgentActivity.WAITING_FOR_PERMISSION
+                  ? RunStatus.WaitingForPermission
+                  : RunStatus.Running
+              }
+              render={
+                <Button
+                  variant={ButtonVariant.Secondary}
+                  pendingAnnouncement={t("common.loading")}
+                />
+              }
+              disabled={cancellingTurn === turn}
+              onCancel={stop}
+            >
+              {t("chat.composer.stop")}
+            </Run.CancelButton>
+          ) : null}
+          <Button type="submit" disabled={!historyLoaded || sending}>
+            {session.state === SessionState.PAUSED
+              ? t("chat.composer.sendAndResume")
+              : t("chat.composer.send")}
+          </Button>
+        </div>
+      </form>
+      <ConfirmDialog
+        open={stopDialogOpen}
+        onOpenChange={(open) => {
+          if (!open) setStopTurnBoundary(undefined);
+        }}
+        title={t("chat.stopConfirm.title")}
+        description={plural("chat.stopConfirm.description", queuedCount)}
+        confirmLabel={t("chat.stopConfirm.confirm")}
+        pendingKey={`${session.sessionId}:${transcript.turnBoundary}:${turn}`}
+        onConfirm={() => cancelTurn()}
+      />
+    </>
   );
 }
 
