@@ -612,8 +612,9 @@ const ANGLE_AUTOLINK_AT = new RegExp(ANGLE_AUTOLINK.source, "uy");
 // inline link (its destination and title), so a backtick there never opens or
 // closes a span. A run that follows a skipped region still pairs normally; a
 // span that starts before such a region keeps its precedence, as in CommonMark.
-// The bracket depth ignores escaped brackets, and brackets inside spans are
-// never scanned.
+// The bracket stack ignores escaped brackets and deactivates earlier `[`
+// openers when a link forms (an `![` opener stays active, because an image can
+// contain a link), and brackets inside spans are never scanned.
 function scanInlineCode(text, start, end, ranges, prefixes) {
   const paragraph = text.slice(start, end);
   const runs = [...paragraph.matchAll(/`+/gu)];
@@ -634,7 +635,7 @@ function scanInlineCode(text, start, end, ranges, prefixes) {
 
   let index = 0;
   let cursor = 0;
-  let depth = 0;
+  let openers = [];
   while (index < runs.length) {
     const { 0: run, index: offset } = runs[index];
     if (offset < cursor) {
@@ -648,17 +649,28 @@ function scanInlineCode(text, start, end, ranges, prefixes) {
         position += 2;
         continue;
       }
-      if (char === "[") depth++;
-      else if (char === "]" && depth > 0) {
-        depth--;
-        if (paragraph[position + 1] === "(") {
+      if (char === "!" && paragraph[position + 1] === "[") {
+        openers.push({ image: true, active: true });
+        position += 2;
+        continue;
+      }
+      if (char === "[") {
+        openers.push({ image: false, active: true });
+      } else if (char === "]") {
+        const opener = openers.pop();
+        if (opener?.active && paragraph[position + 1] === "(") {
           const link = scanInlineLinkDestination(
             paragraph,
             position + 2,
             prefixes,
             start,
           );
-          if (link) skipEnd = link.close + 1;
+          if (link) {
+            if (!opener.image)
+              for (const pending of openers)
+                if (!pending.image) pending.active = false;
+            skipEnd = link.close + 1;
+          }
         }
       } else if (char === "<") {
         HTML_COMMENT.lastIndex = position;
