@@ -7,6 +7,7 @@ import {
   useTransport,
 } from "@connectrpc/connect-query";
 import {
+  type InfiniteData,
   useIsMutating,
   useQuery as useReactQuery,
   useQueryClient,
@@ -24,10 +25,17 @@ import {
   DeviceService,
   type GetDeviceResponse,
   GetDeviceResponseSchema,
+  type ListDevicesResponse,
 } from "@delino/ownsand-protos/v1/device_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
-import { type CSSProperties, type FormEvent, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type FormEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { cancelUncachedSandboxLists, invalidateServices } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -49,6 +57,7 @@ import {
 import {
   applyConfirmedDeviceRemoval,
   cancelUncachedDeviceList,
+  deviceListOptions,
   useDevices,
   useReconcileRemovedDevice,
 } from "../devices.ts";
@@ -497,6 +506,44 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
   // Another session's removal reaches this page as a GetDevice tombstone.
   // Drop the device from the shared inventory before the next picker mounts.
   useReconcileRemovedDevice(organizationId, query.data?.device);
+  // A cached detail read stays fresh for the console's stale time. When the
+  // shared device inventory already read a newer limits revision or state,
+  // adopt that row before painting and read the current detail, so a reopened
+  // form shows the newer state and carries its limits into the next save. An
+  // older inventory row never replaces a newer detail.
+  useLayoutEffect(() => {
+    const key = createQueryOptions(
+      DeviceService.method.getDevice,
+      { organizationId, deviceId },
+      { transport },
+    ).queryKey;
+    const detail = queryClient.getQueryState<GetDeviceResponse>(key);
+    const cached = detail?.data?.device;
+    if (cached === undefined) return;
+    const inventory = queryClient.getQueryState<
+      InfiniteData<ListDevicesResponse>
+    >(deviceListOptions(transport, organizationId).queryKey);
+    const row = inventory?.data?.pages
+      .flatMap((page) => page.devices)
+      .find((device) => device.deviceId === deviceId);
+    if (row === undefined) return;
+    const newer = keepNewerDevice(row, cached);
+    if (
+      newer === cached ||
+      (newer.state !== DeviceState.REMOVED &&
+        cached.state !== DeviceState.REMOVED &&
+        row.limitsRevision === cached.limitsRevision &&
+        (inventory?.dataUpdatedAt ?? 0) < (detail?.dataUpdatedAt ?? 0))
+    ) {
+      return;
+    }
+    queryClient.setQueryData<GetDeviceResponse>(
+      key,
+      create(GetDeviceResponseSchema, { device: newer }),
+    );
+    // Cancel an older detail read that can still finish with the old state.
+    void queryClient.refetchQueries({ queryKey: key, exact: true });
+  }, [deviceId, organizationId, queryClient, transport]);
   // Identifies a limits save of one device in the shared mutation cache, so
   // the form stays locked when the page unmounts and mounts again during the
   // save and its readback.
