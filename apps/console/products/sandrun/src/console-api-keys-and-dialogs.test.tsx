@@ -20,6 +20,7 @@ import {
   ConnectError,
   createClient,
   createRouterTransport,
+  type ServiceImpl,
   type Transport,
 } from "@connectrpc/connect";
 import {
@@ -31,7 +32,11 @@ import {
   type ListApiKeysRequest,
 } from "@delino/sandrun-protos/v1/api_key_pb";
 import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
-import { InvitationState, Role } from "@delino/sandrun-protos/v1/common_pb";
+import {
+  ApiKeyState,
+  InvitationState,
+  Role,
+} from "@delino/sandrun-protos/v1/common_pb";
 import { toast } from "delino-ui/toast";
 import { ACME_UUID_SPELLINGS } from "../e2e/organization-switcher-fixture.ts";
 import { PAGE_SIZE } from "./api.ts";
@@ -934,6 +939,97 @@ describe("personal API key pages", () => {
       }
     },
   );
+
+  function renderKeyPages(
+    listApiKeys: ServiceImpl<typeof ApiKeyService>["listApiKeys"],
+  ) {
+    const mock = createMockTransport();
+    const fixture = createRouterTransport((router) => {
+      router.service(ApiKeyService, { listApiKeys });
+    });
+    renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`, {
+      transport: {
+        ...mock,
+        unary(method, ...args) {
+          return (method.parent === ApiKeyService ? fixture : mock).unary(
+            method,
+            ...args,
+          );
+        },
+      },
+    });
+  }
+
+  test.each(["A", ""])(
+    "stops key pagination when page B returns %j and offers recovery only for a cycle",
+    async (lastToken) => {
+      const requests: string[] = [];
+      renderKeyPages(({ pageToken }) => {
+        requests.push(pageToken);
+        const name = pageToken || "first";
+        return {
+          apiKeys: [
+            {
+              apiKeyId: name,
+              name,
+              displayPrefix: name,
+              state: ApiKeyState.ACTIVE,
+            },
+          ],
+          nextPageToken:
+            pageToken === "" ? "A" : pageToken === "A" ? "B" : lastToken,
+        };
+      });
+
+      await screen.findByText("first · Active");
+      for (const name of ["A", "B"]) {
+        await click(screen.getByRole("button", { name: "Show more" }));
+        await screen.findByText(`${name} · Active`);
+      }
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+      expect(requests).toEqual(["", "A", "B"]);
+      expect(screen.getAllByRole("button", { name: /^Revoke / })).toHaveLength(
+        3,
+      );
+      if (lastToken === "") {
+        expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+        expect(screen.queryByText(/repeated a page cursor/)).toBeNull();
+        return;
+      }
+
+      expect(screen.getByText(/repeated a page cursor/)).toBeTruthy();
+      await click(screen.getByRole("button", { name: "Start over" }));
+      await screen.findByRole("button", { name: "Show more" });
+      expect(requests).toEqual(["", "A", "B", ""]);
+      expect(screen.queryByText("A · Active")).toBeNull();
+      expect(screen.queryByText("B · Active")).toBeNull();
+      expect(screen.queryByText(/repeated a page cursor/)).toBeNull();
+    },
+  );
+
+  test("shows an overlapping key once and keeps the Active filter partial after a repeated token", async () => {
+    renderKeyPages(({ pageToken }) => ({
+      apiKeys: [
+        {
+          apiKeyId: "shared",
+          name: "deploy",
+          state: pageToken === "" ? ApiKeyState.ACTIVE : ApiKeyState.REVOKED,
+        },
+      ],
+      nextPageToken: "A",
+    }));
+    await screen.findByText("deploy · Active");
+    await click(screen.getByRole("button", { name: "Show more" }));
+    await screen.findByText("deploy · Revoked");
+    expect(screen.queryByText("deploy · Active")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Revoke / })).toBeNull();
+    await click(screen.getByRole("radio", { name: "Active" }));
+    expect(
+      screen.getByText("No active keys among those loaded so far"),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Use Show more|Load the next page/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Start over" })).toBeTruthy();
+  });
 
   test("shows the keys after the first page", async () => {
     const transport = createMockTransport();
