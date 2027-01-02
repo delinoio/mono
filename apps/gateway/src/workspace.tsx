@@ -887,6 +887,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
                 directory={directory}
                 permissions={permissions}
                 data={snapshot.data}
+                dataPending={loading}
                 dataFailed={snapshot.dataFailed}
                 dataError={snapshot.dataError}
                 usage={

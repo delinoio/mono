@@ -225,7 +225,7 @@ test("one refresh checks readiness once and shows pending checks after usage upd
   hold("policy.get");
   refresh();
   await waitFor(() =>
-    expect(screen.getAllByText("Loading status…")).toHaveLength(4),
+    expect(screen.getAllByText("Loading status…")).toHaveLength(5),
   );
   release("usage.get");
   expect(await screen.findByText("42")).toBeTruthy();
@@ -388,6 +388,49 @@ test("a failed usage refresh keeps the known Requests status", async () => {
     await screen.findByText("Metered requests: 42 · not refreshed"),
   ).toBeTruthy();
   expect((await screen.findByText("5 / 6 ready")).className).toBe(
+    "badge badge-warning",
+  );
+  expect(screen.getByRole("alert").textContent).toBe(setupAlert);
+});
+
+test("Overview marks Requests pending while usage loads and warns when a refresh fails", async () => {
+  const failing = new Set<string>();
+  const { hold, release, results } = openOverview(failing, {
+    "provider.list": [{ Name: "openai" }],
+    "usage.get": { Requests: 1 },
+  });
+  expect(await screen.findByText("2 / 6 ready")).toBeTruthy();
+  expect(screen.getByText("Metered requests: 1")).toBeTruthy();
+  expect(screen.getByText("1 configured")).toBeTruthy();
+
+  // The changed alias result identifies the settled checks of the refresh.
+  results["alias.list"] = [{ Name: "m", Routes: [{ Model: "m" }] }];
+  hold("usage.get");
+  refresh();
+  await waitFor(() => {
+    expect(screen.getByText("1 model route")).toBeTruthy();
+    expect(screen.getAllByText("Loading status…")).toHaveLength(2);
+  });
+  expect(
+    screen.getByRole("button", { name: "Requests Loading status…" }),
+  ).toBeTruthy();
+  expect(
+    screen.getByText("Loading status…", { selector: ".badge" }).className,
+  ).toBe("badge");
+  expect(screen.queryByText("2 / 6 ready")).toBeNull();
+  expect(screen.queryByText("3 / 6 ready")).toBeNull();
+  expect(screen.queryByText("Metered requests: 1")).toBeNull();
+
+  release("usage.get");
+  expect(await screen.findByText("3 / 6 ready")).toBeTruthy();
+  expect(screen.getByText("Metered requests: 1")).toBeTruthy();
+
+  failing.add("usage.get");
+  refresh();
+  expect(
+    await screen.findByText("Metered requests: 1 · not refreshed"),
+  ).toBeTruthy();
+  expect((await screen.findByText("3 / 6 ready")).className).toBe(
     "badge badge-warning",
   );
   expect(screen.getByRole("alert").textContent).toBe(setupAlert);
