@@ -188,6 +188,7 @@
   "chat.planEntry": "· {status} · 优先级：{priority}",
   "chat.modeChanged": "模式：{mode} · {permissions}",
   "chat.agentDefaultMode": "智能体默认模式",
+  "chat.agentDefaultModel": "智能体默认模型",
   "chat.inputRejected": "智能体未接受输入：{reason}",
   "chat.agentExitedSignal": "智能体已退出，退出信号为 {signal}。",
   "chat.agentExitedCode": "智能体已退出，退出代码为 {code}。",

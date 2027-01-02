@@ -188,6 +188,7 @@
   "chat.planEntry": "· {status} · 優先度：{priority}",
   "chat.modeChanged": "モード：{mode} · {permissions}",
   "chat.agentDefaultMode": "エージェントのデフォルト",
+  "chat.agentDefaultModel": "エージェントのデフォルトモデル",
   "chat.inputRejected": "エージェントが入力を受け付けませんでした：{reason}",
   "chat.agentExitedSignal": "エージェントがシグナル {signal} で終了しました。",
   "chat.agentExitedCode": "エージェントが終了コード {code} で終了しました。",

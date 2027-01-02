@@ -188,6 +188,7 @@
   "chat.planEntry": "· {status} · Priorität: {priority}",
   "chat.modeChanged": "Modus: {mode} · {permissions}",
   "chat.agentDefaultMode": "Standardmodus des Agenten",
+  "chat.agentDefaultModel": "Standardmodell des Agenten",
   "chat.inputRejected": "Der Agent hat eine Eingabe abgelehnt: {reason}",
   "chat.agentExitedSignal": "Der Agent wurde mit dem Signal {signal} beendet.",
   "chat.agentExitedCode": "Der Agent wurde mit dem Exitcode {code} beendet.",
