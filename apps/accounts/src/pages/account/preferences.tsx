@@ -131,17 +131,29 @@ export function PreferencesSection() {
   const query = useQuery(preferencesQuery);
   const update = useMutation(AccountService.method.updatePreferences, {
     mutationKey: updatePreferencesFilter.mutationKey,
-    onSuccess: async (response) => {
+    onSuccess: async (response, submitted) => {
       // A read from a later visit can still hold the pre-save values. Cancel
       // it before publishing the confirmed values and allowing another save.
       const { queryKey } = preferencesQuery;
       await queryClient.cancelQueries({ queryKey, exact: true });
       queryClient.setQueryData(
         queryKey,
-        (previous: GetPreferencesResponse | undefined) =>
-          previous === undefined || response.preferences === undefined
-            ? previous
-            : { ...previous, preferences: response.preferences },
+        (previous: GetPreferencesResponse | undefined) => {
+          if (!previous?.preferences) return undefined;
+          // An empty success still replaces every submitted preference.
+          return {
+            ...previous,
+            preferences: response.preferences ?? {
+              ...previous.preferences,
+              language: submitted.language ?? "",
+              timeZone: submitted.timeZone ?? "",
+              appearance: submitted.appearance ?? AccountAppearance.UNSPECIFIED,
+              billingAndAccountNoticesEnabled:
+                submitted.billingAndAccountNoticesEnabled ?? false,
+              productUpdatesEnabled: submitted.productUpdatesEnabled ?? false,
+            },
+          };
+        },
       );
     },
   });
@@ -299,6 +311,14 @@ export function PreferencesSection() {
       saved === undefined ||
       queryClient.isMutating(updatePreferencesFilter) > 0
     ) {
+      return;
+    }
+    if (
+      !queryClient.getQueryData<GetPreferencesResponse>(
+        preferencesQuery.queryKey,
+      )?.preferences
+    ) {
+      await query.refetch();
       return;
     }
     // A save that does not edit the account language field leaves the explicit
