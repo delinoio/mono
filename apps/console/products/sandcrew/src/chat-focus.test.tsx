@@ -491,6 +491,68 @@ describe("tool content identity after a streamed update reorders it", () => {
     expect(document.activeElement).toBe(alphaLink);
   });
 
+  test("keeps footnote IDs for a tool text block when an update reorders content", async () => {
+    const textBlock = (name: string): ToolContentInit => ({
+      content: {
+        case: "block",
+        value: {
+          block: {
+            case: "text",
+            value: `${name} reference[^note].\n\n[^note]: ${name} note.`,
+          },
+        },
+      },
+    });
+    const alpha = textBlock("Alpha");
+    const beta = textBlock("Beta");
+    const gamma = textBlock("Gamma");
+    const { transport, sessionId, deliver } = focusTransport([
+      resourceToolCall([alpha, beta]),
+    ]);
+    renderConsole(sessionPath(MOCK_IDS.acme, sessionId), { transport });
+    const tool = await screen.findByRole("article", {
+      name: "Tool call: Fetch resources",
+    });
+    fireEvent.click(
+      within(tool).getByRole("button", { name: "Input and output" }),
+    );
+    const block = (name: string) =>
+      [...tool.querySelectorAll(".markdown")].find((element) =>
+        element.textContent?.includes(`${name} reference`),
+      )!;
+    const alphaBefore = block("Alpha");
+    const alphaTarget = alphaBefore
+      .querySelector("a[data-footnote-ref]")
+      ?.getAttribute("href");
+    expect(alphaTarget).toBeTruthy();
+    expect(alphaBefore.querySelector(".footnotes li")?.id).toBe(
+      alphaTarget!.slice(1),
+    );
+    const betaTarget = block("Beta")
+      .querySelector("a[data-footnote-ref]")
+      ?.getAttribute("href");
+    expect(betaTarget).toBeTruthy();
+    expect(betaTarget).not.toBe(alphaTarget);
+
+    await act(async () => {
+      deliver(resourceToolUpdate([gamma, alpha, beta]));
+    });
+    await waitFor(() => expect(block("Gamma")).toBeTruthy());
+    const alphaAfter = block("Alpha");
+    expect(alphaAfter.querySelector(".footnotes li")?.id).toBe(
+      alphaTarget!.slice(1),
+    );
+    expect(
+      alphaAfter.querySelector("a[data-footnote-ref]")?.getAttribute("href"),
+    ).toBe(alphaTarget);
+    expect(alphaAfter.querySelector(".footnotes li")?.textContent).toContain(
+      "Alpha note.",
+    );
+    expect(block("Beta").querySelector(".footnotes li")?.id).toBe(
+      betaTarget!.slice(1),
+    );
+  });
+
   test("keeps an expanded unsupported-content disclosure with its content", async () => {
     const a = unsupported('{"block":"a"}');
     const b = unsupported('{"block":"b"}');
