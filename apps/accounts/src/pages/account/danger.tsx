@@ -14,7 +14,7 @@ import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { invalidateServices } from "../../api.ts";
 import { useAuth } from "../../auth.tsx";
 import {
@@ -51,6 +51,8 @@ export function DangerSection() {
     keepPendingOnClose: true,
   });
   const deleteHintId = useId();
+  const deleteButtonRef = useRef<HTMLButtonElement>(null);
+  const checklistRef = useRef<HTMLUListElement>(null);
 
   const status = query.data;
   const blockers = status?.blockingBillingAccounts ?? [];
@@ -74,6 +76,17 @@ export function DangerSection() {
         : blockers.length > 1
           ? t("account.danger.resolveBlockersPluralHint")
           : t("account.danger.resolveBlockersHint");
+  const confirmDialogOpen = confirmOpen && canDelete;
+
+  useEffect(() => {
+    if (!confirmOpen || canDelete) return;
+    // A successful refresh added a blocker. Close the confirmation and clear
+    // the typed confirmation word so reopening later starts a fresh decision.
+    setConfirmOpen(false);
+    setConfirmInput("");
+    setConfirmInputError(undefined);
+    deletion.clearError();
+  }, [canDelete, confirmOpen, deletion.clearError]);
 
   const onRequestExport = async () => {
     if (exporting) return;
@@ -91,6 +104,7 @@ export function DangerSection() {
   };
 
   const onConfirmDelete = async () => {
+    if (!canDelete) return;
     if (confirmInput.trim() !== DELETE_CONFIRMATION_WORD) {
       setConfirmInputError(t("account.danger.confirmInputMismatch"));
       return;
@@ -167,6 +181,8 @@ export function DangerSection() {
                 className="list"
                 role="list"
                 aria-label={t("account.danger.checklistLabel")}
+                ref={checklistRef}
+                tabIndex={-1}
               >
                 {blockers.length > 0 ? (
                   blockers.map((blocker, idx) => (
@@ -317,6 +333,7 @@ export function DangerSection() {
 
             <div className="actions">
               <Button
+                ref={deleteButtonRef}
                 variant={ButtonVariant.Danger}
                 disabled={!canDelete}
                 aria-describedby={deleteHint ? deleteHintId : undefined}
@@ -339,16 +356,23 @@ export function DangerSection() {
       )}
 
       <AlertDialog
-        open={confirmOpen}
+        open={confirmDialogOpen}
         onOpenChange={(next) => {
           if (!next) {
             deletion.clearError();
             setConfirmInputError(undefined);
+            setConfirmInput("");
           }
           setConfirmOpen(next);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent
+          finalFocus={() => {
+            const trigger = deleteButtonRef.current;
+            if (trigger?.isConnected && !trigger.disabled) return trigger;
+            return checklistRef.current ?? undefined;
+          }}
+        >
           <AlertDialogTitle>{t("account.danger.dialogTitle")}</AlertDialogTitle>
           <AlertDialogDescription>
             {t("account.danger.dialogDescription")}
