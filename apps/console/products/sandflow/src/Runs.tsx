@@ -246,6 +246,8 @@ export function Runs({
     ...new Set([...items.map((item) => item.runId), ...(runId ? [runId] : [])]),
   ]);
   const label = (id: string) => labels.get(id) ?? id.slice(-8);
+  const selectedListed =
+    runId !== undefined && items.some((item) => item.runId === runId);
   const showPicker = compact && (items.length > 0 || Boolean(runId));
   const loadingMore = compact && list.isFetchingNextPage;
   // Loading a later run page from the compact picker appends options while the
@@ -283,7 +285,7 @@ export function Runs({
                 value={runId ?? ""}
                 onChange={(e) => choose(e.target.value)}
               >
-                {runId && !items.some((item) => item.runId === runId) && (
+                {runId && !selectedListed && (
                   <option value={runId} title={runId}>
                     {label(runId)}
                   </option>
@@ -325,6 +327,17 @@ export function Runs({
       <div className={compact ? "history compact" : "history"}>
         {!compact && (
           <aside className="choices" ref={historyControl}>
+            {runId && !selectedListed && (
+              <button
+                key={runId}
+                type="button"
+                title={runId}
+                aria-current="true"
+                onClick={() => choose(runId)}
+              >
+                <code>{label(runId)}</code>
+              </button>
+            )}
             {items.map((item) => (
               <button
                 key={item.runId}

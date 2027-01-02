@@ -2149,6 +2149,135 @@ test("keeps the selected historical run when switching views", async () => {
   expect(await screen.findByText('"result of older"')).toBeTruthy();
 });
 
+test("keeps the selected run in the run selector after a refresh moves it to the next page", async () => {
+  let compact = false;
+  const listeners = new Set<EventListener>();
+  window.matchMedia = ((query: string) =>
+    ({
+      get matches() {
+        return query === "(max-width: 900px)" ? compact : false;
+      },
+      media: query,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener: (
+        _type: string,
+        listener: EventListenerOrEventListenerObject,
+      ) => {
+        listeners.add(listener as EventListener);
+      },
+      removeEventListener: (
+        _type: string,
+        listener: EventListenerOrEventListenerObject,
+      ) => {
+        listeners.delete(listener as EventListener);
+      },
+      dispatchEvent: () => false,
+    }) as MediaQueryList) as typeof window.matchMedia;
+  const runId = (index: number) =>
+    `0193a000-0000-7000-8000-${String(index).padStart(12, "0")}`;
+  const run = (index: number) => ({
+    runId: runId(index),
+    status: Status.SUCCEEDED,
+    createdAt: timestampFromMs(1_700_000_000_000 - index * 1000),
+  });
+  let runs = Array.from({ length: 20 }, (_, index) => run(100 + index));
+  const newerId = runId(300);
+  const oldestId = runs[19].runId;
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("one", "First")] }),
+    listMemory: () => ({
+      memories: [{ revision: 1, markdown: "Notes" }],
+    }),
+    listRuns: ({ pageToken }) =>
+      pageToken === "older"
+        ? { runs: runs.slice(20) }
+        : {
+            runs: runs.slice(0, 20),
+            ...(runs.length > 20 ? { nextPageToken: "older" } : {}),
+          },
+    getRun: ({ runId: id }) => ({
+      run: {
+        runId: id,
+        status: Status.SUCCEEDED,
+        outputJson: JSON.stringify("result of " + id),
+      },
+    }),
+  });
+  await screen.findByText(`"result of ${runs[0].runId}"`, {
+    selector: "pre",
+  });
+  const choices = () =>
+    document.querySelector<HTMLElement>(".history aside.choices");
+  const rows = () =>
+    Array.from(
+      choices()?.querySelectorAll<HTMLButtonElement>("button[title]") ?? [],
+    );
+  const currentRows = () =>
+    rows().filter((row) => row.getAttribute("aria-current") === "true");
+  const oldest = rows().find((row) => row.title === oldestId);
+  if (!oldest) throw new Error("missing oldest run row");
+  fireEvent.click(oldest);
+  await screen.findByText(`"result of ${oldestId}"`, { selector: "pre" });
+
+  tab(messages.memory);
+  await screen.findByDisplayValue("Notes");
+  runs = [
+    {
+      runId: newerId,
+      status: Status.SUCCEEDED,
+      createdAt: timestampFromMs(1_700_000_001_000),
+    },
+    ...runs,
+  ];
+  tab(messages.runs);
+  await waitFor(() =>
+    expect(rows().some((row) => row.title === newerId)).toBe(true),
+  );
+
+  // The refreshed first page no longer contains the selected oldest run.
+  expect(rows()).toHaveLength(21);
+  expect(currentRows()).toHaveLength(1);
+  expect(currentRows()[0]?.title).toBe(oldestId);
+  expect(
+    await screen.findByText(`"result of ${oldestId}"`, { selector: "pre" }),
+  ).toBeTruthy();
+
+  // The compact selector keeps the same fallback selection.
+  compact = true;
+  act(() => {
+    for (const listener of listeners) listener(new Event("change"));
+  });
+  const picker = () =>
+    screen.getByLabelText(messages.runs) as HTMLSelectElement;
+  await waitFor(() => expect(picker().value).toBe(oldestId));
+  expect(picker().options).toHaveLength(21);
+  expect(
+    Array.from(picker().options).filter((option) => option.value === oldestId),
+  ).toHaveLength(1);
+
+  // Returning to desktop keeps the selected row, and loading the next page
+  // restores it among the loaded runs without a duplicate fallback.
+  compact = false;
+  act(() => {
+    for (const listener of listeners) listener(new Event("change"));
+  });
+  await waitFor(() => expect(choices()).not.toBeNull());
+  expect(rows()).toHaveLength(21);
+  expect(currentRows()).toHaveLength(1);
+  expect(currentRows()[0]?.title).toBe(oldestId);
+  fireEvent.click(screen.getByRole("button", { name: messages.more }));
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: messages.more })).toBeNull(),
+  );
+  expect(rows()).toHaveLength(21);
+  expect(rows().filter((row) => row.title === oldestId)).toHaveLength(1);
+  expect(currentRows()).toHaveLength(1);
+  expect(currentRows()[0]?.title).toBe(oldestId);
+  expect(currentRows()[0]?.textContent).toContain(messages.succeeded);
+});
+
 test("reads the memory again when the owner returns to an unchanged view", async () => {
   let memory = { revision: 1, markdown: "Before the run" };
   mount(<Workflows organizationId="studio" />, {
