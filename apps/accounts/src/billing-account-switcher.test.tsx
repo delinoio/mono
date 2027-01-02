@@ -549,6 +549,62 @@ describe("billing account switcher", () => {
     ).toBeTruthy();
   });
 
+  test("keeps the trigger and heading in step when the switcher refresh learns the current account's new name", async () => {
+    rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    const api = createFakeApi();
+    addBillingAccounts(api, 1);
+    const current = api.accounts.get(ACCOUNT_ID)!;
+    const other = [...api.accounts.values()].at(-1)!;
+    current.name = "Alpha";
+    other.name = "Beta";
+
+    renderApp(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { name: "Alpha", level: 1 });
+    const trigger = () =>
+      screen.getByRole("button", { name: /, Switch billing account$/ });
+    await click(trigger());
+    expect(
+      await screen.findByText("Alpha", { selector: '[role="menuitem"]' }),
+    ).toBeTruthy();
+    await click(trigger());
+
+    current.name = "Alpha Renamed";
+    other.name = "Beta Renamed";
+    rs.setSystemTime(Date.now() + 32_000);
+    await click(trigger());
+
+    expect(
+      await screen.findByText("Alpha Renamed", {
+        selector: '[role="menuitem"]',
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Beta Renamed", { selector: '[role="menuitem"]' }),
+    ).toBeTruthy();
+    expect(trigger().textContent).toContain("Alpha Renamed");
+    expect(
+      screen.getByRole("heading", { name: "Alpha Renamed", level: 1 }),
+    ).toBeTruthy();
+
+    await click(
+      screen.getByText("Alpha Renamed", { selector: '[role="menuitem"]' }),
+    );
+    expect(window.location.pathname).toBe(ACCOUNT_PATH);
+    expect(trigger().textContent).toContain("Alpha Renamed");
+    expect(
+      screen.getByRole("heading", { name: "Alpha Renamed", level: 1 }),
+    ).toBeTruthy();
+
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await settle();
+    expect(trigger().textContent).toContain("Alpha Renamed");
+    expect(
+      screen.getByRole("heading", { name: "Alpha Renamed", level: 1 }),
+    ).toBeTruthy();
+  });
+
   test("offers sign-in when an open switcher refresh fails with Unauthenticated", async () => {
     rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
     const api = createFakeApi();
