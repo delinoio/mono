@@ -80,7 +80,7 @@ jobs:
     needs: [plan, build]
     # The deployment path skips build. Both paths must verify the tag first.
     if: ${{ !cancelled() && !failure() && needs.plan.result == 'success' }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     environment: releases
     env:

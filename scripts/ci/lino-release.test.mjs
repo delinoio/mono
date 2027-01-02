@@ -149,6 +149,7 @@ test("iOS signing requires an iPhoneOS archive with the reviewed encryption sett
   const share = {
     CFBundleIdentifier: "io.delino.lino.share",
     CFBundleExecutable: "LinoShare",
+    DTSDKName: "iphoneos27.0",
     "NSExtension.NSExtensionPointIdentifier": "com.apple.share-services",
   };
   const fields = {
@@ -157,6 +158,7 @@ test("iOS signing requires an iPhoneOS archive with the reviewed encryption sett
     CFBundleShortVersionString: version,
     CFBundleVersion: version,
     "CFBundleSupportedPlatforms.0": "iPhoneOS",
+    DTSDKName: "iphoneos27.0",
     ITSAppUsesNonExemptEncryption: "false",
   };
   const runner = (tool, args) => {
@@ -168,6 +170,14 @@ test("iOS signing requires an iPhoneOS archive with the reviewed encryption sett
     return fields[args[1]];
   };
   checkIosArchive(archive, version, runner);
+  for (const bundle of [fields, share]) {
+    for (const sdk of ["iphoneos26.5", "iphonesimulator27.0", "iphoneos"]) {
+      bundle.DTSDKName = sdk;
+      assert.throws(() => checkIosArchive(archive, version, runner), /iOS SDK/);
+    }
+    bundle.DTSDKName = "iphoneos28.1";
+    checkIosArchive(archive, version, runner);
+  }
   share.CFBundleIdentifier = "io.delino.lino";
   assert.throws(
     () => checkIosArchive(archive, version, runner),
@@ -442,6 +452,7 @@ test("the Lino build matrix checks all hosts and returns one unsigned artifact p
   assert.match(build, /ref: \$\{\{ inputs\.revision \}\}/);
   assert.match(build, /VERSION: \$\{\{ inputs\.version \}\}/);
   assert.match(build, /native-version\.mjs set @apps\/lino/);
+  assert.match(build, /runs-on: .*matrix\.platform == 'ios' && 'xcode-27'/);
   assert.match(build, /tauri ios build --ci --archive-only --no-sign/);
   assert.match(build, /sdkmanager" --install "platforms;android-37\.0"/);
   assert.match(build, /tauri android build --ci --aab/);
@@ -483,6 +494,7 @@ test("TestFlight verifies the tag on both paths and rebuilds only for a reviewed
     /secrets\.|contents: write|environment: releases/,
   );
   assert.match(sign, /needs: \[plan, build\]/);
+  assert.match(sign, /^    runs-on: xcode-27$/m);
   assert.match(
     sign,
     /!cancelled\(\) && !failure\(\) && needs\.plan\.result == 'success'/,
