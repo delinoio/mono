@@ -578,7 +578,10 @@ func (d *Dispatcher) finishGuestExec(op *execOp, event *ownsandv1.ExecEvent) {
 
 // fileOpFor returns the record of a read or write and registers a new one
 // after the admission checks. digest is the digest of the request, or nil
-// for a write continuation without bound fields.
+// for a write continuation without bound fields. An idle record whose
+// retention elapsed is expired instead of reused, even when no sweep has
+// moved it to ended memory yet. The caller updates lastUse when the call
+// ends.
 func (h *handler) fileOpFor(m map[string]*fileOp, id, sandboxID string, digest []byte, mayCreate bool) (*fileOp, error) {
 	d := h.d
 	d.mu.Lock()
@@ -593,8 +596,12 @@ func (h *handler) fileOpFor(m map[string]*fileOp, id, sandboxID string, digest [
 		if err := h.checkGrantDigest(op.digest); err != nil {
 			return nil, err
 		}
+		now := d.now()
+		if op.open == 0 && now.Sub(op.lastUse) >= fileOpRetention {
+			d.forgetFileOpLocked(m, id, now)
+			return nil, fail(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "operation expired, or the caller's clock may be behind")
+		}
 		op.open++
-		op.lastUse = d.now()
 		return op, nil
 	}
 	if !mayCreate {
@@ -656,11 +663,17 @@ func (d *Dispatcher) makeRoomForFileOpLocked(sandboxID string, now time.Time) er
 	return nil
 }
 
-func (d *Dispatcher) releaseFileOp(op *fileOp) {
+// releaseFileOp ends one call of a read or write. A call that the guest
+// answered with not_found is a failed retry of an expired or unknown
+// operation and does not extend the record's lifetime; otherwise the guest
+// counts this call end too, including a call whose stream ended early.
+func (d *Dispatcher) releaseFileOp(op *fileOp, extend bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	op.open--
-	op.lastUse = d.now()
+	if extend {
+		op.lastUse = d.now()
+	}
 }
 
 func (h *handler) read(ctx context.Context, req *ownsandv1.ReadFileRequest) (Outcome, error) {
@@ -691,7 +704,8 @@ func (h *handler) read(ctx context.Context, req *ownsandv1.ReadFileRequest) (Out
 	if err != nil {
 		return Outcome{}, err
 	}
-	defer h.d.releaseFileOp(op)
+	extend := true
+	defer func() { h.d.releaseFileOp(op, extend) }()
 	h.d.sb.TouchFile(req.GetSandboxId())
 	defer h.d.sb.TouchFile(req.GetSandboxId())
 	h.accepted()
@@ -720,6 +734,9 @@ func (h *handler) read(ctx context.Context, req *ownsandv1.ReadFileRequest) (Out
 				return Outcome{Finished: true}, nil
 			}
 		case *ownsandv1.DataFrame_Error:
+			if p.Error.GetCode() == ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+				extend = false
+			}
 			return Outcome{}, h.guestFileError(ctx, req.GetReadId(), p.Error)
 		}
 	}
@@ -759,7 +776,8 @@ func (h *handler) write(ctx context.Context, req *ownsandv1.WriteFileRequest) (O
 	if err != nil {
 		return Outcome{}, err
 	}
-	defer h.d.releaseFileOp(op)
+	extend := true
+	defer func() { h.d.releaseFileOp(op, extend) }()
 	h.d.sb.TouchFile(req.GetSandboxId())
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -795,6 +813,9 @@ func (h *handler) write(ctx context.Context, req *ownsandv1.WriteFileRequest) (O
 			}
 			return Outcome{Finished: finished}, nil
 		case *ownsandv1.DataFrame_Error:
+			if p.Error.GetCode() == ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+				extend = false
+			}
 			return Outcome{}, h.guestFileError(ctx, req.GetWriteId(), p.Error)
 		}
 	}
