@@ -76,6 +76,7 @@ import {
   useActionSignInNotice,
 } from "../components/ui.tsx";
 import { useCreationRequestIds } from "../creation-request.ts";
+import { fragmentIdsFromHash } from "../footnote-fragment.ts";
 import {
   errorCodeLabel,
   errorMessageWithCode,
@@ -742,16 +743,7 @@ const FOLLOW_SLACK_PX = 24;
  * any. Browsers decode percent escapes when they match a fragment to an ID.
  */
 function fragmentTarget(section: HTMLElement): HTMLElement | null {
-  const fragment = window.location.hash.slice(1);
-  if (fragment === "") return null;
-  const candidates = [fragment];
-  try {
-    const decoded = decodeURIComponent(fragment);
-    if (decoded !== fragment) candidates.push(decoded);
-  } catch {
-    // A malformed escape cannot name a generated ID; keep the literal text.
-  }
-  for (const id of candidates) {
+  for (const id of fragmentIdsFromHash(window.location.hash)) {
     const target = document.getElementById(id);
     if (target instanceof HTMLElement && section.contains(target)) {
       return target;
@@ -945,15 +937,29 @@ export function TranscriptView({
   // after a reload or a return from the session list. Restore that target
   // once the transcript renders instead of following the end, so the note
   // stays below the top bar at the reading position of the history entry.
+  // A target inside a disclosure mounts after its owner opens it; keep waiting
+  // for that content instead of treating the fragment as handled.
   const restoredFragment = useRef(false);
   useLayoutEffect(() => {
     if (!loaded || restoredFragment.current) return;
-    restoredFragment.current = true;
     const section = chat.current;
-    const target = section ? fragmentTarget(section) : null;
-    if (!target) return;
-    following.current = false;
-    target.scrollIntoView?.({ block: "start" });
+    if (!section || fragmentIdsFromHash(window.location.hash).length === 0) {
+      return;
+    }
+    const restore = () => {
+      const target = fragmentTarget(section);
+      if (!target) return false;
+      restoredFragment.current = true;
+      following.current = false;
+      target.scrollIntoView?.({ block: "start" });
+      return true;
+    };
+    if (restore() || typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(() => {
+      if (restore()) observer.disconnect();
+    });
+    observer.observe(section, { childList: true, subtree: true });
+    return () => observer.disconnect();
   }, [following, loaded]);
   useLayoutEffect(() => {
     followEnd();
@@ -961,6 +967,7 @@ export function TranscriptView({
   useLayoutEffect(() => {
     followCodePanes();
   }, [followCodePanes, loaded, transcript]);
+  const urlFragmentIds = fragmentIdsFromHash(window.location.hash);
   return (
     // Keep the notice at the same tree position across the loading, error and
     // loaded branches so a recovery action that mounts while the transcript
@@ -1008,6 +1015,7 @@ export function TranscriptView({
                 key={item.key}
                 item={item}
                 actions={{ answer, acceptedOption, pendingOption, ended }}
+                fragmentIds={urlFragmentIds}
               />
             ))
           )}

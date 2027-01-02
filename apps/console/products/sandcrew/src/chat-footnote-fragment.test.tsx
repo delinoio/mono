@@ -1,13 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create } from "@bufbuild/protobuf";
 import type { Transport } from "@connectrpc/connect";
+import { ToolCallStatus, ToolKind } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   ListSessionEventsResponseSchema,
   TranscriptEventSchema,
   WatchSessionResponseSchema,
+  type TranscriptEvent,
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import {
   afterEach as afterEachConsoleTest,
   beforeEach as beforeEachConsoleTest,
@@ -30,9 +39,8 @@ const LONG_REPLY = Array.from(
   (_, index) => `Filler paragraph ${index + 1}.`,
 ).join("\n\n");
 
-function storedTranscriptTransport(): Transport {
-  const base = createMockTransport({ agentStepMs: 5 });
-  const events = [
+function defaultTranscriptEvents(): TranscriptEvent[] {
+  return [
     create(TranscriptEventSchema, {
       sequence: 1n,
       event: {
@@ -52,6 +60,57 @@ function storedTranscriptTransport(): Transport {
       },
     }),
   ];
+}
+
+function collapsedFootnoteEvents(kind: "thought" | "tool"): TranscriptEvent[] {
+  const message = "Collapsed note[^note].\n\n[^note]: Collapsed destination.";
+  return [
+    create(TranscriptEventSchema, {
+      sequence: 1n,
+      event:
+        kind === "thought"
+          ? {
+              case: "agentThoughtChunk",
+              value: {
+                content: { block: { case: "text", value: message } },
+              },
+            }
+          : {
+              case: "toolCall",
+              value: {
+                toolCallId: "tool-note",
+                title: "Note tool",
+                kind: ToolKind.EXECUTE,
+                status: ToolCallStatus.COMPLETED,
+                content: [
+                  {
+                    content: {
+                      case: "block",
+                      value: {
+                        block: { case: "text", value: message },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+    }),
+    create(TranscriptEventSchema, {
+      sequence: 2n,
+      event: {
+        case: "agentMessageChunk",
+        value: {
+          content: { block: { case: "text", value: LONG_REPLY } },
+        },
+      },
+    }),
+  ];
+}
+
+function storedTranscriptTransport(
+  events: TranscriptEvent[] = defaultTranscriptEvents(),
+): Transport {
+  const base = createMockTransport({ agentStepMs: 5 });
   return {
     ...base,
     async unary(method, ...rest) {
@@ -120,9 +179,19 @@ function stubCompactViewport() {
   };
 }
 
-async function openChat(path: string, transport: Transport) {
+async function openTranscript(path: string, transport: Transport) {
   renderConsole(path, { transport });
   const transcript = await screen.findByRole("region", { name: "Transcript" });
+  await waitFor(() =>
+    expect(
+      within(transcript).getByText("Filler paragraph 1.", { exact: true }),
+    ).toBeTruthy(),
+  );
+  return transcript;
+}
+
+async function openChat(path: string, transport: Transport) {
+  const transcript = await openTranscript(path, transport);
   await waitFor(() =>
     expect(transcript.querySelector(".footnotes li")).toBeTruthy(),
   );
@@ -202,4 +271,47 @@ describe("transcript footnote fragments", () => {
       restoreViewport();
     }
   });
+
+  for (const [kind, disclosure] of [
+    ["thought", "Thought"],
+    ["tool", "Input and output"],
+  ] as const) {
+    test(`reveals a collapsed ${kind} disclosure and restores its note on reload`, async () => {
+      const recorded = recordScrolls();
+      try {
+        const events = collapsedFootnoteEvents(kind);
+        const initial = await openTranscript(
+          CHAT_PATH,
+          storedTranscriptTransport(events),
+        );
+        fireEvent.click(
+          within(initial).getByRole("button", { name: disclosure }),
+        );
+        await waitFor(() =>
+          expect(initial.querySelector(".footnotes li")).toBeTruthy(),
+        );
+        const note = initial.querySelector<HTMLElement>(".footnotes li")!;
+        expect(note.id).not.toBe("");
+        const fragment = `#${note.id}`;
+
+        cleanup();
+        recorded.scrolls.length = 0;
+        const transcript = await openTranscript(
+          `${CHAT_PATH}${fragment}`,
+          storedTranscriptTransport(events),
+        );
+        expect(
+          within(transcript)
+            .getByRole("button", { name: disclosure })
+            .getAttribute("aria-expanded"),
+        ).toBe("true");
+        expect(window.location.hash).toBe(fragment);
+        const restored = transcript.querySelector<HTMLElement>(".footnotes li");
+        expect(restored?.id).toBe(note.id);
+        expect(recorded.scrolls.at(-1)).toBe(restored);
+      } finally {
+        recorded.restore();
+      }
+    });
+  }
 });

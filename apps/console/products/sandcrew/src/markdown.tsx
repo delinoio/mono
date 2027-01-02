@@ -17,6 +17,7 @@ import ReactMarkdown, {
   type UrlTransform,
 } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { footnoteIdPrefix } from "./footnote-fragment.ts";
 import { useI18n } from "./i18n.ts";
 
 const SAFE_PROTOCOLS: ReadonlySet<string> = new Set([
@@ -476,7 +477,7 @@ export function Markdown({
   const first = blocks[0];
   const mixed = blocks.length > 1 || typeof first !== "string";
   const fallbackScope = useId();
-  const footnotePrefix = `sandcrew-footnote-${scope ?? fallbackScope}-`;
+  const footnotePrefix = footnoteIdPrefix(scope ?? fallbackScope);
   const { t } = useI18n();
   // `t` changes with the selected language, so rendered messages follow it.
   const remarkRehypeOptions = useMemo(

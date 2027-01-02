@@ -23,6 +23,10 @@ import {
 } from "delino-ui/collapsible";
 import type { ReactNode } from "react";
 import { diffLines, DiffLineKind } from "../diff.ts";
+import {
+  contentScopeToken,
+  ownsFootnoteFragment,
+} from "../footnote-fragment.ts";
 import { labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { Markdown, safeHref } from "../markdown.tsx";
@@ -75,13 +79,15 @@ function RawJson({ label, json }: { label: string; json: string }) {
 /** A section that starts collapsed. */
 function Disclosure({
   label,
+  defaultOpen = false,
   children,
 }: {
   label: string;
+  defaultOpen?: boolean;
   children: ReactNode;
 }) {
   return (
-    <Collapsible className="disclosure">
+    <Collapsible className="disclosure" defaultOpen={defaultOpen}>
       <CollapsibleTrigger size={ButtonSize.Small}>{label}</CollapsibleTrigger>
       <CollapsiblePanel className="disclosure-panel">
         {children}
@@ -300,12 +306,28 @@ function toolStatusTone(status: ToolCallStatus): BadgeVariant {
   return BadgeVariant.Neutral;
 }
 
-function ToolCallView({ item }: { item: ToolCallItem }) {
+function toolContentScope(itemKey: string, contentKey: string): string {
+  return `${itemKey}-tool-${contentScopeToken(contentKey)}`;
+}
+
+function ToolCallView({
+  item,
+  fragmentIds,
+}: {
+  item: ToolCallItem;
+  fragmentIds?: readonly string[];
+}) {
   const { t } = useI18n();
   const title = item.title.trim() !== "" ? item.title : undefined;
   const keyed = keyedContent(item.content);
   const diffs = keyed.filter((entry) => entry.content.content.case === "diff");
   const others = keyed.filter((entry) => entry.content.content.case !== "diff");
+  const detailsOpen = others.some((entry) =>
+    ownsFootnoteFragment(
+      toolContentScope(item.key, entry.key),
+      fragmentIds ?? [],
+    ),
+  );
   const hasDetails =
     others.length > 0 ||
     item.locations.length > 0 ||
@@ -333,7 +355,7 @@ function ToolCallView({ item }: { item: ToolCallItem }) {
         <ToolCallContentView key={entry.key} content={entry.content} />
       ))}
       {hasDetails ? (
-        <Disclosure label={t("chat.tool.details")}>
+        <Disclosure label={t("chat.tool.details")} defaultOpen={detailsOpen}>
           {item.locations.length > 0 ? (
             <ul className="chat-tool-locations">
               {item.locations.map((l, index) => (
@@ -346,11 +368,11 @@ function ToolCallView({ item }: { item: ToolCallItem }) {
               ))}
             </ul>
           ) : null}
-          {others.map((entry, index) => (
+          {others.map((entry) => (
             <ToolCallContentView
               key={entry.key}
               content={entry.content}
-              scope={`${item.key}-tool-${index}`}
+              scope={toolContentScope(item.key, entry.key)}
             />
           ))}
           <RawJson label={t("chat.tool.input")} json={item.rawInput} />
@@ -539,9 +561,11 @@ function PermissionView({
 export function ChatItemView({
   item,
   actions,
+  fragmentIds,
 }: {
   item: ChatItem;
   actions: PermissionActions;
+  fragmentIds?: readonly string[];
 }) {
   const { t } = useI18n();
   switch (item.kind) {
@@ -568,13 +592,16 @@ export function ChatItemView({
     case ChatItemKind.AgentThought:
       return (
         <div {...chatRow} className="chat-thought">
-          <Disclosure label={t("chat.thought")}>
+          <Disclosure
+            label={t("chat.thought")}
+            defaultOpen={ownsFootnoteFragment(item.key, fragmentIds ?? [])}
+          >
             <MessageBlocks blocks={item.blocks} scope={item.key} />
           </Disclosure>
         </div>
       );
     case ChatItemKind.ToolCall:
-      return <ToolCallView item={item} />;
+      return <ToolCallView item={item} fragmentIds={fragmentIds} />;
     case ChatItemKind.Plan:
       return (
         <article className="chat-plan" aria-label={t("chat.plan")}>
