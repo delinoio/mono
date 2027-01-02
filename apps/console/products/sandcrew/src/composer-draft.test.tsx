@@ -1484,4 +1484,35 @@ describe("Stop retry identity", () => {
       text: message,
     });
   });
+
+  test("uses a new cancellation ID for a queued turn that starts after turnEnded", async () => {
+    const cancels: string[] = [];
+    const { transport, publish } = scriptedChat(
+      AgentActivity.WORKING,
+      undefined,
+      (request) => {
+        cancels.push(request.clientMessageId);
+      },
+    );
+    await renderChat(transport);
+    const stop = await screen.findByRole("button", { name: "Stop" });
+    await click(stop);
+    await waitFor(() => expect(cancels).toHaveLength(1));
+    await waitFor(() => expect(stop.hasAttribute("disabled")).toBe(false));
+
+    await act(async () => {
+      publish({
+        case: "turnEnded",
+        value: { stopReason: StopReason.END_TURN },
+      });
+      // The next queued turn starts without an IDLE activity update.
+      publish(userMessage("Queued prompt", "queued-prompt-input"));
+    });
+    await waitFor(() => expect(stop.isConnected).toBe(true));
+    await waitFor(() => expect(stop.hasAttribute("disabled")).toBe(false));
+
+    await click(stop);
+    await waitFor(() => expect(cancels).toHaveLength(2));
+    expect(cancels[1]).not.toBe(cancels[0]);
+  });
 });

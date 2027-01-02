@@ -281,8 +281,8 @@ function OwnerChat({ session }: { session: Session }) {
   // open: show a lasting sign-in notice instead of a toast.
   const { signInError, runAction } = useActionSignInNotice();
   const { runSessionAction } = transcriptState;
-  const runDirectAction = (action: SessionAction) =>
-    runAction(() => runSessionAction(action));
+  const runDirectAction = (action: SessionAction, since?: SessionSnapshot) =>
+    runAction(() => runSessionAction(action, since));
 
   const answer = useMutation(SessionService.method.answerPermission);
   // The retry identity of the answers that no reply confirmed yet, keyed by
@@ -1024,7 +1024,10 @@ function Composer({
     action: SessionAction,
     since?: SessionSnapshot,
   ) => Promise<void>;
-  runDirectAction: (action: SessionAction) => Promise<void>;
+  runDirectAction: (
+    action: SessionAction,
+    since?: SessionSnapshot,
+  ) => Promise<void>;
 }) {
   const { organizationId } = useOrg();
   const { t } = useI18n();
@@ -1103,20 +1106,23 @@ function Composer({
     isTurnRunning(transcript) &&
     (session.state === SessionState.RUNNING ||
       session.state === SessionState.WAITING_FOR_INPUT);
-  // Each run has its own Stop action. A cancellation whose reply is delayed
-  // belongs to the turn that requested it, so it must not disable Stop after
-  // the transcript confirms that turn ended and a new turn starts.
-  const [run, setRun] = useState({ running: false, turn: 0 });
-  const turn = run.running === running ? run.turn : run.turn + 1;
-  if (run.running !== running) setRun({ running, turn });
+  // Each transcript turn has its own Stop action. A cancellation whose reply
+  // is delayed belongs to the turn that requested it, so it must not disable
+  // Stop after the transcript confirms that turn ended and a new turn starts.
+  // The turn count follows `turn_ended` events because a queued turn can
+  // start directly after one while activity stays WORKING.
+  const turn = transcript.turnEndedCount;
   const [cancellingTurn, setCancellingTurn] = useState<number>();
-  // Retry identity of the cancellation for a turn. Stop repeats the ID after
-  // an unconfirmed reply, so the API returns the first result instead of
-  // queuing a second cancellation for the same turn; the next turn gets a
-  // new ID.
-  const cancelAttempt = useRef<{ turn: number; clientMessageId: string }>(
-    undefined,
-  );
+  // Retry identity of the cancellation for a turn. Stop repeats the ID and
+  // first-attempt session snapshot after an unconfirmed reply, so the API
+  // returns the first result instead of queuing a second cancellation and a
+  // replayed reply cannot overwrite a newer session update. A new turn gets a
+  // new ID and snapshot.
+  const cancelAttempt = useRef<{
+    turn: number;
+    clientMessageId: string;
+    since: SessionSnapshot;
+  }>(undefined);
 
   const deliver = async (message: string, fromDraft: boolean) => {
     if (!historyLoaded || send.isPending) return;
@@ -1192,15 +1198,21 @@ function Composer({
     const attempt =
       cancelAttempt.current?.turn === stoppedTurn
         ? cancelAttempt.current
-        : { turn: stoppedTurn, clientMessageId: uuidV7() };
+        : {
+            turn: stoppedTurn,
+            clientMessageId: uuidV7(),
+            since: snapshotSession(),
+          };
     cancelAttempt.current = attempt;
     try {
-      await runDirectAction(() =>
-        cancel.mutateAsync({
-          organizationId,
-          sessionId: session.sessionId,
-          clientMessageId: attempt.clientMessageId,
-        }),
+      await runDirectAction(
+        () =>
+          cancel.mutateAsync({
+            organizationId,
+            sessionId: session.sessionId,
+            clientMessageId: attempt.clientMessageId,
+          }),
+        attempt.since,
       );
     } finally {
       setCancellingTurn((current) =>

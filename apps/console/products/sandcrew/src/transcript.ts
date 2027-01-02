@@ -171,6 +171,12 @@ export interface Transcript {
   agentInstallFailed: boolean;
   /** The greatest sequence of the events. */
   lastSequence: bigint;
+  /**
+   * Number of `turn_ended` events. The next queued turn starts immediately
+   * after `turn_ended` while activity stays `WORKING`, so this count
+   * identifies the current transcript turn independently of activity.
+   */
+  turnEndedCount: number;
 }
 
 const INSTALL_FAILURES: ReadonlySet<BridgeErrorKind> = new Set([
@@ -258,6 +264,7 @@ export function buildTranscript(
     pendingPermissionIds: [],
     agentInstallFailed: false,
     lastSequence: 0n,
+    turnEndedCount: 0,
   };
   // A permission prompt shows the title of its tool call. The agent can send
   // the title with the permission request and change it in a later tool
@@ -460,6 +467,7 @@ export function buildTranscript(
         possibleLegacyStart = undefined;
         activeLegacyStart = undefined;
         activityAtPromptBoundary = result.activity;
+        result.turnEndedCount += 1;
         items.push({
           kind: ChatItemKind.TurnEnded,
           key,
