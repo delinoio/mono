@@ -18,6 +18,12 @@ All products share one GitHub Releases list, and each release is tagged `<name>@
 | DeliDev              | [`delidev`](https://github.com/delinoio/mono/releases?q=delidev&expanded=true)               | [Changelog](apps/delidev/CHANGELOG.md)        |
 | BYOA                 | [`byoa`](https://github.com/delinoio/mono/releases?q=byoa&expanded=true)                     | [Changelog](cmds/byoa/CHANGELOG.md)           |
 
+## Support
+
+To report an issue or ask for help, email [support@delino.io](mailto:support@delino.io). Include the product and version, the steps to reproduce, the expected and actual results, and any error messages or request IDs. Do not include API keys, tokens, credentials or private data. See [Delino Docs](https://docs.delino.io) for guides and troubleshooting.
+
+For a security vulnerability, [send a private report on GitHub](https://github.com/delinoio/mono/security/advisories/new) instead of emailing support.
+
 ## Repository contents
 
 | Path                               | Contents                                                                 |
