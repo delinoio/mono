@@ -96,6 +96,7 @@ import { StreamStatus } from "../streams.ts";
 import {
   buildTranscript,
   ChatItemKind,
+  type ContentItem,
   isTurnRunning,
   type PermissionItem,
   type Transcript,
@@ -1000,6 +1001,29 @@ interface FailedMessage {
   readonly error: unknown;
 }
 
+function userMessageText(item: ContentItem): string {
+  let text = "";
+  for (const block of item.blocks) {
+    if (block.block.case === "text") text += block.block.value;
+  }
+  return text;
+}
+
+/** Counts the turns that ended after a user message with this exact text. */
+function completedTurnCount(transcript: Transcript, message: string): number {
+  let count = 0;
+  let matching = false;
+  for (const item of transcript.items) {
+    if (item.kind === ChatItemKind.UserMessage) {
+      if (userMessageText(item) === message) matching = true;
+    } else if (item.kind === ChatItemKind.TurnEnded && matching) {
+      count += 1;
+      matching = false;
+    }
+  }
+  return count;
+}
+
 function Composer({
   ref,
   session,
@@ -1078,15 +1102,22 @@ function Composer({
   // pending after its send fails, even when another message is sent next. A
   // retry of the same text reuses its ID, so the API deduplicates a message
   // whose response was lost; an interleaved send of another text must not
-  // make this retry start a duplicate. The entry also keeps the session
-  // snapshot of the first attempt: the API answers a retry with the stored
-  // first result, which a session update in between has superseded.
+  // make this retry start a duplicate. Once the transcript shows that text
+  // finishing a turn, an edited draft with the same text is a new operation,
+  // while an unchanged draft retry and a failed-message retry action still
+  // repeat the original ID. The entry also keeps the session snapshot of the
+  // first attempt: the API answers a retry with the stored first result,
+  // which a session update in between has superseded. The matching
+  // completed-turn count at creation keeps an earlier identical turn from
+  // confirming this attempt.
   const unconfirmed = useRef(
     new Map<
       string,
       {
         clientMessageId: string;
         since: SessionSnapshot;
+        completedTurns: number;
+        submittedRevision: number;
       }
     >(),
   );
@@ -1114,13 +1145,27 @@ function Composer({
   const deliver = async (message: string, fromDraft: boolean) => {
     if (!historyLoaded || send.isPending) return;
     setError(undefined);
-    const attempt = unconfirmed.current.get(message) ?? {
-      clientMessageId: uuidV7(),
-      since: snapshotSession(),
-    };
+    const submittedRevision = draftRevision.current;
+    const completedTurns = completedTurnCount(transcript, message);
+    const previous = unconfirmed.current.get(message);
+    const retyped = previous?.submittedRevision !== submittedRevision;
+    const attempt =
+      previous !== undefined &&
+      (!fromDraft || !retyped || completedTurns <= previous.completedTurns)
+        ? previous
+        : {
+            clientMessageId: uuidV7(),
+            since: snapshotSession(),
+            completedTurns,
+            submittedRevision,
+          };
+    if (fromDraft && attempt === previous) {
+      // This draft now belongs to the reused operation, so only an edit after
+      // this submission can mark a later completed-turn submission as new.
+      previous.submittedRevision = submittedRevision;
+    }
     const { clientMessageId, since } = attempt;
     unconfirmed.current.set(message, attempt);
-    const submittedRevision = draftRevision.current;
     try {
       await runSessionAction(async () => {
         const response = await send.mutateAsync({

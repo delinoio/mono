@@ -2794,6 +2794,27 @@ describe("chat view", () => {
         }
         return response;
       },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              const { event } = message as WatchSessionResponse;
+              // Keep both sends unconfirmed by hiding their turn ends, so the
+              // later identical text is still a retry of its first send.
+              if (
+                event.case === "transcriptEvent" &&
+                event.value.event?.case === "turnEnded"
+              ) {
+                continue;
+              }
+              yield message;
+            }
+          })(),
+        } as never;
+      },
     };
     renderConsole(chatPath, { transport });
     const message = await screen.findByRole("textbox", { name: "Message" });
