@@ -120,6 +120,8 @@ export function ModelsPage({
   const providers = Array.from(
     new Set(rows.map((r) => String(r.Provider ?? "")).filter(Boolean)),
   ).sort();
+  const currentProviders = useRef(providers);
+  currentProviders.current = providers;
   const syncBusy = providers.some(
     (provider) => syncStatuses.get(provider)?.kind === SyncStatusKind.Pending,
   );
@@ -265,6 +267,12 @@ export function ModelsPage({
     for (const provider of targets) void loadProvider(provider);
   }
 
+  function refreshProviderStatus(params: Values) {
+    const provider = String(params.Provider ?? "");
+    if (!provider || !currentProviders.current.includes(provider)) return;
+    loadSyncStatus([provider]);
+  }
+
   const { tabs, active: tab } = pageTabs(requestedTab, [
     { id: "catalog", label: t("models.catalog", { count: rows.length }) },
     {
@@ -336,7 +344,12 @@ export function ModelsPage({
           {canOperate("model.sync", permissions) && (
             <button
               type="button"
-              onClick={() => show({ action: "model.sync" })}
+              onClick={() =>
+                show({
+                  action: "model.sync",
+                  onSuccess: refreshProviderStatus,
+                })
+              }
             >
               {t("models.syncModels")}
             </button>
@@ -790,7 +803,12 @@ export function ModelsPage({
                 <button
                   type="button"
                   className="small"
-                  onClick={() => show({ action: "model.status" })}
+                  onClick={() =>
+                    show({
+                      action: "model.status",
+                      onSuccess: refreshProviderStatus,
+                    })
+                  }
                 >
                   {t("models.checkProvider")}
                 </button>
@@ -871,6 +889,7 @@ export function ModelsPage({
                             show({
                               action: "model.sync",
                               initial: { Provider: provider },
+                              onSuccess: refreshProviderStatus,
                             })
                           }
                         >
