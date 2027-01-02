@@ -820,6 +820,18 @@ export class FormInputError extends Error {
   }
 }
 
+// The white space that Go's strings.TrimSpace removes (unicode.IsSpace):
+// U+0009 to U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A,
+// U+2028, U+2029, U+202F, U+205F and U+3000. The gateway validates and
+// deletes stored identifiers with it. String.prototype.trim also removes
+// U+FEFF, which the gateway permits in names and upstream model IDs.
+const goSpaceClass =
+  "\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+const goSpaceEdges = new RegExp(`^[${goSpaceClass}]+|[${goSpaceClass}]+$`, "g");
+function trimGoSpace(value: string) {
+  return value.replace(goSpaceEdges, "");
+}
+
 export function inputFor(
   op: Operation,
   form: FormData,
@@ -831,9 +843,11 @@ export function inputFor(
     if (typeof raw !== "string" && raw !== null)
       throw new FormInputError(t("form.check", { label: t(label) }), field);
     const value =
-      type === "password" || (op === operations.estimate && field === "Text")
+      type === "password" || field === "Text"
         ? raw
-        : raw?.trim();
+        : raw === null
+          ? raw
+          : trimGoSpace(raw);
     if (!value && field.endsWith("?")) continue;
     // A prefilled optional field that keeps its text is not sent, so an
     // unchanged comma-separated list is not parsed even when a stored item
@@ -842,7 +856,7 @@ export function inputFor(
       initial &&
       field.endsWith("?") &&
       typeof value === "string" &&
-      value === initial[field]?.trim()
+      value === trimGoSpace(initial[field] ?? "")
     )
       continue;
     if (!value)
@@ -872,7 +886,7 @@ export function inputFor(
           data[key] = [];
           break;
         }
-        const parts = value.split(",").map((part) => part.trim());
+        const parts = value.split(",").map((part) => trimGoSpace(part));
         if (parts.includes(""))
           throw new FormInputError(
             t("form.removeEmptyEntriesIn", { label: t(label) }),
@@ -926,9 +940,14 @@ export function changedModel(
     const key = field.slice(0, -1);
     const value = form.get(field);
     if (typeof value !== "string") continue;
-    if (value.trim() === before.trim()) delete changed[key];
-    else if (!value.trim()) clear.push(key);
+    if (trimGoSpace(value) === trimGoSpace(before)) delete changed[key];
+    else if (!trimGoSpace(value)) clear.push(key);
   }
+  // The edit form shows the saved identity as read-only. Send that exact
+  // identity even if those controls were changed, so only the edited fields
+  // update the selected model.
+  for (const field of modelIdentity)
+    if (field in initial) changed[field] = initial[field];
   if (clear.length) changed.Clear = clear;
   return changed;
 }

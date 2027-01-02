@@ -140,11 +140,65 @@ test("mock defaults and alias order remain usable", () => {
     },
   );
 });
-test("cost estimates preserve the exact input text", () => {
-  const text = "  first line\n  second line\n\n";
+test("cost estimates and simulations preserve the exact input text", () => {
+  const text = "        return True\n";
+  for (const action of ["estimate", "simulate"] as const)
+    assert.equal(
+      form(action, { Key: "key", Model: "model", Text: text }).Text,
+      text,
+    );
+  const lines = "  first line\n  second line\n\n";
   assert.equal(
-    form("estimate", { Key: "key", Model: "model", Text: text }).Text,
-    text,
+    form("estimate", { Key: "key", Model: "model", Text: lines }).Text,
+    lines,
+  );
+});
+test("stored identifiers keep U+FEFF while surrounding Go whitespace trims", () => {
+  const provider = "\uFEFFnorth";
+  const id = "\uFEFFchat";
+  assert.deepEqual(form("provider.delete", { Name: provider, Confirm: "on" }), {
+    Name: provider,
+  });
+  assert.deepEqual(
+    form("credential.revoke", { Name: provider, Confirm: "on" }),
+    { Name: provider },
+  );
+  assert.deepEqual(
+    form("provider.set", {
+      Name: ` \t${provider}\u0085`,
+      BaseURL: "https://example.org",
+    }),
+    { Name: provider, BaseURL: "https://example.org", CreateOnly: true },
+  );
+  assert.deepEqual(
+    form("model.set", { Provider: provider, ID: id, "Context?": "2048" }),
+    { Provider: provider, ID: id, Context: 2048 },
+  );
+});
+test("model edits send the saved provider and upstream ID", () => {
+  const initial = {
+    Provider: "\uFEFFnorth",
+    ID: "\uFEFFchat",
+    "Context?": "512",
+  };
+  const fields = new FormData();
+  for (const [key, value] of Object.entries({
+    Provider: "north",
+    ID: "chat",
+    "Context?": "2048",
+  }))
+    fields.set(key, value);
+  assert.deepEqual(
+    changedModel(
+      inputFor(operations["model.set"], fields, initial),
+      initial,
+      fields,
+    ),
+    {
+      Provider: initial.Provider,
+      ID: initial.ID,
+      Context: 2048,
+    },
   );
 });
 test("routing previews accept a task and an output token cap", () => {
