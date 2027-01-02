@@ -1266,6 +1266,8 @@
   "field.modelAlias": "Alias de modèle",
   "field.requestCap": "Plafond de requêtes",
   "field.tokenCap": "Plafond de jetons",
+  "field.outputTokenCap": "Plafond de jetons de sortie",
+  "field.task": "Tâche",
   "field.budgetInMicroUsd": "Budget en micro-USD",
   "field.modelsCommaSeparated": "Modèles, séparés par des virgules, ou [] pour n'en accorder aucun",
   "field.providersCommaSeparated": "Fournisseurs, séparés par des virgules, ou [] pour n'en accorder aucun",

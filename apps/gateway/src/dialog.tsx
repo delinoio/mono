@@ -80,6 +80,8 @@ export type DialogView =
       // Called with the submitted input after the request succeeds, for page
       // state that a workspace refresh does not load again.
       onSuccess?: (params: Values) => void;
+      initialNotice?: string | ManagementError;
+      onUnverified?: (params: Values, notice: string | ManagementError) => void;
     }
   | {
       method: Method;
@@ -993,7 +995,7 @@ export function OperationDialog({
   }, []);
 
   useLayoutEffect(() => {
-    setNotice("");
+    setNotice(("action" in view && view.initialNotice) || "");
     setNoticeField("");
     setNoticeReference("");
     const target = dialog.current?.querySelector<HTMLElement>(
@@ -1082,7 +1084,14 @@ export function OperationDialog({
       if (error instanceof ManagementError && error.code === "unauthenticated")
         onReset(friendly(error));
       else {
-        setNotice(error instanceof ManagementError ? error : friendly(error));
+        const failure =
+          error instanceof ManagementError ? error : friendly(error);
+        setNotice(failure);
+        if (
+          "action" in view &&
+          (!(error instanceof ManagementError) || error.resultUnverified)
+        )
+          view.onUnverified?.(params, failure);
         setNoticeField(
           error instanceof ManagementError
             ? (error.field?.replace(/^\//, "") ?? "")

@@ -1270,6 +1270,8 @@
   "field.modelAlias": "Model alias",
   "field.requestCap": "Request cap",
   "field.tokenCap": "Token cap",
+  "field.outputTokenCap": "Output token cap",
+  "field.task": "Task",
   "field.budgetInMicroUsd": "Budget in micro-USD",
   "field.modelsCommaSeparated": "Models, comma-separated, or [] to grant nothing",
   "field.providersCommaSeparated": "Providers, comma-separated, or [] to grant nothing",

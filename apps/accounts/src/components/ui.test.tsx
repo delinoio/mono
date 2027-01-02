@@ -146,10 +146,11 @@ describe("ConfirmDialog", () => {
     fireEvent.click(confirm);
     fireEvent.click(confirm);
     expect(calls).toBe(1);
-    expect(
-      (screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
+    const deleting = screen.getByRole("button", {
+      name: "Delete",
+    }) as HTMLButtonElement;
+    expect(deleting.disabled).toBe(false);
+    expect(deleting.getAttribute("aria-disabled")).toBe("true");
     pending.resolve();
     await settle();
     // A resolved onConfirm closes the dialog.
@@ -200,17 +201,19 @@ describe("ConfirmDialog", () => {
     const confirm = screen.getByRole("button", {
       name: "Delete",
     }) as HTMLButtonElement;
-    expect(confirm.disabled).toBe(true);
+    expect(confirm.disabled).toBe(false);
+    expect(confirm.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(confirm);
     expect(calls).toBe(1);
     // The late failure of the dismissed opening changes nothing.
     pending.reject(failure("old failure"));
     await settle();
     expect(screen.queryByText(/old failure/)).toBeNull();
-    expect(
-      (screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(false);
+    const settled = screen.getByRole("button", {
+      name: "Delete",
+    }) as HTMLButtonElement;
+    expect(settled.disabled).toBe(false);
+    expect(settled.getAttribute("aria-disabled")).toBeNull();
   });
 
   test("a pending submission blocks only its target", async () => {
@@ -239,10 +242,11 @@ describe("ConfirmDialog", () => {
     await settle();
     first.reject(failure("first failure"));
     await settle();
-    expect(
-      (screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
+    const secondConfirm = screen.getByRole("button", {
+      name: "Delete",
+    }) as HTMLButtonElement;
+    expect(secondConfirm.disabled).toBe(false);
+    expect(secondConfirm.getAttribute("aria-disabled")).toBe("true");
     second.resolve();
     await settle();
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
@@ -269,10 +273,12 @@ describe("FormDialog", () => {
     fireEvent.click(submitButton());
     fireEvent.click(submitButton());
     expect(calls).toBe(1);
-    expect(submitButton().disabled).toBe(true);
+    expect(submitButton().disabled).toBe(false);
+    expect(submitButton().getAttribute("aria-disabled")).toBe("true");
     pending.resolve();
     await settle();
     expect(submitButton().disabled).toBe(false);
+    expect(submitButton().getAttribute("aria-disabled")).toBeNull();
   });
 
   test("shows a failure of the current opening and a retry clears it", async () => {
@@ -324,7 +330,8 @@ describe("FormDialog", () => {
     await settle();
     expect(screen.queryByText(/old failure/)).toBeNull();
     // The old request settling does not release the current submission.
-    expect(submitButton().disabled).toBe(true);
+    expect(submitButton().disabled).toBe(false);
+    expect(submitButton().getAttribute("aria-disabled")).toBe("true");
     second.reject(failure("current failure"));
     await settle();
     expect(screen.getByText(/current failure/)).toBeTruthy();
@@ -402,7 +409,8 @@ describe("FormDialog success effects", () => {
     await settle();
     expect(effects).toEqual([]);
     // The dialog is still open and its own submission is still pending.
-    expect(submitButton().disabled).toBe(true);
+    expect(submitButton().disabled).toBe(false);
+    expect(submitButton().getAttribute("aria-disabled")).toBe("true");
     second.resolve(formSubmitted(() => effects.push("second")));
     await settle();
     expect(effects).toEqual(["second"]);
