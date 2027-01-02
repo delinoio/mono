@@ -66,6 +66,9 @@ export function AccessPage({
   const bindings = directory.Bindings ?? [];
   const isOwner = directory.InstallationOwner === true;
   const host = getHost();
+  const sessionsAvailable = canAccess("session.list", directory);
+  const canCreateTeam = canAccess("team.create", directory);
+  const canCreateWorkspace = canAccess("workspace.create", directory);
 
   // The hosted directory names the selected organization with its ID. Use the
   // name that the host shows and repeat the ID only when it is distinct.
@@ -194,7 +197,11 @@ export function AccessPage({
           </h1>
           <p id="description">
             {supports("role.bind")
-              ? t("access.manageOrganizationsTeamsMemberRoles")
+              ? t(
+                  sessionsAvailable
+                    ? "access.manageOrganizationsTeamsMemberRoles"
+                    : "access.manageOrganizationsTeamsMemberRolesWithoutSessions",
+                )
               : t("access.manageYourTeamsAndWorkspaces")}
           </p>
         </div>
@@ -452,7 +459,7 @@ export function AccessPage({
                   {t("access.createOrganization")}
                 </button>
               )}
-              {canAccess("team.create", directory) && (
+              {canCreateTeam && (
                 <button
                   type="button"
                   className="small"
@@ -470,7 +477,7 @@ export function AccessPage({
                   {t("access.createTeam")}
                 </button>
               )}
-              {canAccess("workspace.create", directory) && (
+              {canCreateWorkspace && (
                 <button
                   type="button"
                   className="small"
@@ -517,7 +524,7 @@ export function AccessPage({
                               </Badge>
                             ))}
                           </div>
-                          {canAccess("team.create", directory) &&
+                          {canCreateTeam &&
                             directory.Permissions?.[org.ID]?.includes(
                               "manage",
                             ) && (
@@ -548,7 +555,13 @@ export function AccessPage({
             <article className="surface-card">
               <h2>{t("access.teams", { count: teams.length })}</h2>
               {teams.length === 0 ? (
-                <p className="caption mt-sm">{t("access.noTeamsVisible")}</p>
+                <p className="caption mt-sm">
+                  {t(
+                    canCreateTeam
+                      ? "access.noTeamsYetCreateFirstTeam"
+                      : "access.noTeamsAskManager",
+                  )}
+                </p>
               ) : (
                 <div className="inset-list mt-md">
                   {teams.map((team) => {
@@ -569,7 +582,7 @@ export function AccessPage({
                               </Badge>
                             ))}
                           </div>
-                          {canAccess("workspace.create", directory) &&
+                          {canCreateWorkspace &&
                             directory.Permissions?.[team.ID]?.includes(
                               "manage",
                             ) && (
@@ -604,7 +617,13 @@ export function AccessPage({
               <h2>{t("access.workspaces", { count: workspaces.length })}</h2>
               {workspaces.length === 0 ? (
                 <p className="caption mt-sm">
-                  {t("access.noWorkspacesAssignedYetCreate")}
+                  {t(
+                    canCreateWorkspace
+                      ? "access.noWorkspacesAssignedYetCreate"
+                      : canCreateTeam
+                        ? "access.noWorkspacesCreateFirstTeam"
+                        : "access.noWorkspacesAskManager",
+                  )}
                 </p>
               ) : (
                 <div className="inset-list mt-md">
