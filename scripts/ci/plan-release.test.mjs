@@ -95,8 +95,7 @@ test("only root and direct workspace package turbo.json select fixtures", async 
       assert.equal(result.fixtures, false);
     });
   }
-  // Only app packages select e2e suites, so a stray turbo.json elsewhere does
-  // not.
+  // Turbo ignores task configurations outside the root and workspace packages.
   const f = fixture(t);
   f.write("docs/turbo.json");
   assert.equal(plan(f.cwd, f.base, f.commit()).e2e, false);
