@@ -476,6 +476,7 @@
   "profiles.item.maxQueueWait": "キュー待機時間：最大{duration}",
   "profiles.item.noMaxTtl": "最大有効期間なし",
   "profiles.item.windowsUnsupported": "Windows ランナープロファイルはまだサポートされていないため、このプロファイルでは作業を実行できません。Linux または macOS を使用するよう編集するか、削除してください。",
+  "profiles.item.windowsUnsupportedMember": "Windows ランナープロファイルはまだサポートされていないため、このプロファイルでは作業を実行できません。管理者に Linux または macOS を使用するよう編集を依頼してください。",
   "profiles.item.runsOnLabel": "runs-on ラベル：{name}",
   "profiles.item.workspace": "ワークスペース：{path}",
   "profiles.action.copyId": "{name} の ID をコピー",

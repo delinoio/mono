@@ -437,7 +437,9 @@ export function ProfilesPage() {
                         </span>
                         {p.guestOs === GuestOs.WINDOWS ? (
                           <span className="profile-warning" role="note">
-                            {t("profiles.item.windowsUnsupported")}
+                            {admin
+                              ? t("profiles.item.windowsUnsupported")
+                              : t("profiles.item.windowsUnsupportedMember")}
                           </span>
                         ) : null}
                         {p.workloadKind === WorkloadKind.GITHUB_JOB &&
