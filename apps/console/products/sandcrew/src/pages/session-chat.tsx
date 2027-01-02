@@ -250,6 +250,8 @@ function OwnerChat({ session }: { session: Session }) {
   // ends, and the restart field of the ended panel starts from this text, so
   // the draft stays available to copy or to start the new session with.
   const composerDraft = useRef("");
+  // A send can fail after the ended panel replaces the composer.
+  const failures = useSendFailures();
   // The last message that the composer sent, which can succeed after the
   // session ended and the composer unmounted. The ended panel drops a draft
   // that it took from the composer when that draft turns out to be sent.
@@ -281,8 +283,8 @@ function OwnerChat({ session }: { session: Session }) {
   // open: show a lasting sign-in notice instead of a toast.
   const { signInError, runAction } = useActionSignInNotice();
   const { runSessionAction } = transcriptState;
-  const runDirectAction = (action: SessionAction) =>
-    runAction(() => runSessionAction(action));
+  const runDirectAction = (action: SessionAction, since?: SessionSnapshot) =>
+    runAction(() => runSessionAction(action, since));
 
   const answer = useMutation(SessionService.method.answerPermission);
   // The retry identity of the answers that no reply confirmed yet, keyed by
@@ -572,6 +574,7 @@ function OwnerChat({ session }: { session: Session }) {
           session={session}
           transcript={transcript}
           initialText={composerDraft.current}
+          failedMessages={failures.messages}
           sentDraft={sentDraft}
           autoFocus={restartFocus.current === true}
         />
@@ -583,6 +586,7 @@ function OwnerChat({ session }: { session: Session }) {
           historyLoaded={transcriptState.loaded}
           snapshotSession={transcriptState.snapshotSession}
           draftRef={composerDraft}
+          failures={failures}
           onDraftSent={setSentDraft}
           runSessionAction={runSessionAction}
           runDirectAction={runDirectAction}
@@ -998,6 +1002,55 @@ function useComposerHeight(ref: RefObject<HTMLElement | null>) {
 interface FailedMessage {
   readonly text: string;
   readonly error: unknown;
+  readonly inDraft: boolean;
+}
+
+function useSendFailures() {
+  const [messages, setMessages] = useState<readonly FailedMessage[]>([]);
+  return {
+    messages,
+    clearDraftError() {
+      if (messages.some((failed) => failed.inDraft)) {
+        setMessages((current) => current.filter((failed) => !failed.inDraft));
+      }
+    },
+    remove(text: string) {
+      setMessages((current) =>
+        current.filter((failed) => failed.text !== text),
+      );
+    },
+    record(message: FailedMessage) {
+      setMessages((current) => [
+        ...current.filter((failed) => failed.text !== message.text),
+        message,
+      ]);
+    },
+  };
+}
+
+function FailedMessageNotice({
+  failed,
+  children,
+}: {
+  failed: FailedMessage;
+  children?: ReactNode;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="notice notice-error" role="alert">
+      <div className="chat-failed-message">
+        <p>{errorMessageWithCode(failed.error, t)}</p>
+        <p className="muted">{t("chat.composer.failedMessage")}</p>
+        <p className="chat-failed-message-text">{failed.text}</p>
+      </div>
+      {failed.error instanceof ConnectError &&
+      failed.error.code === Code.Unauthenticated ? (
+        <SignInAction variant={ButtonVariant.Secondary} />
+      ) : (
+        children
+      )}
+    </div>
+  );
 }
 
 function Composer({
@@ -1007,6 +1060,7 @@ function Composer({
   historyLoaded,
   snapshotSession,
   draftRef,
+  failures,
   onDraftSent,
   runSessionAction,
   runDirectAction,
@@ -1018,25 +1072,23 @@ function Composer({
   snapshotSession: () => SessionSnapshot;
   /** Receives the text of the field, for the ended panel to start from. */
   draftRef: RefObject<string>;
+  failures: ReturnType<typeof useSendFailures>;
   /** Receives the text of a sent draft, also after the composer unmounted. */
   onDraftSent: (sent: { text: string }) => void;
   runSessionAction: (
     action: SessionAction,
     since?: SessionSnapshot,
   ) => Promise<void>;
-  runDirectAction: (action: SessionAction) => Promise<void>;
+  runDirectAction: (
+    action: SessionAction,
+    since?: SessionSnapshot,
+  ) => Promise<void>;
 }) {
   const { organizationId } = useOrg();
   const { t, plural } = useI18n();
   useComposerHeight(ref);
   const [text, setText] = useState("");
   const [error, setError] = useState<MessageKey>();
-  // Sends that failed after the draft changed while they were pending. Their
-  // text is no longer in the field, so each keeps its own recovery notice and
-  // retry action; editing the newer draft does not discard them.
-  const [failedMessages, setFailedMessages] = useState<
-    readonly FailedMessage[]
-  >([]);
   // The composer belongs to one mounted chat. Resolve against the whole
   // transcript because an input can start before its SendMessage reply.
   const [receipts, setReceipts] = useState<
@@ -1123,13 +1175,37 @@ function Composer({
     isTurnRunning(transcript) &&
     (session.state === SessionState.RUNNING ||
       session.state === SessionState.WAITING_FOR_INPUT);
-  // Each run has its own Stop action. A cancellation whose reply is delayed
-  // belongs to the turn that requested it, so it must not disable Stop after
-  // the transcript confirms that turn ended and a new turn starts.
-  const [run, setRun] = useState({ running: false, turn: 0 });
-  const turn = run.running === running ? run.turn : run.turn + 1;
-  if (run.running !== running) setRun({ running, turn });
-  const [cancellingTurn, setCancellingTurn] = useState<number>();
+  // Each transcript turn and bridge process has its own Stop action. A
+  // cancellation whose reply is delayed belongs to the turn that requested
+  // it, so it must not disable Stop after the transcript confirms that turn
+  // ended and a new turn starts. The turn count follows `turn_ended` events
+  // because a queued turn can start directly after one while activity stays
+  // WORKING; the bridge generation follows `hello` events because a
+  // replacement bridge can start another turn before `turn_ended` arrives.
+  const turn = `${transcript.bridgeGeneration}:${transcript.turnEndedCount}`;
+  const [cancellingTurn, setCancellingTurn] = useState<string>();
+  // A Button stays pending while its onClick promise runs. Give a new turn a
+  // fresh Stop button when the previous turn's cancellation reply is still
+  // pending, so that reply cannot keep the new turn's Stop disabled. Keep the
+  // same button across ordinary turn changes so a focused Stop keeps focus.
+  const [stopButtonEpoch, setStopButtonEpoch] = useState(0);
+  const stopButtonTurn = useRef(turn);
+  if (stopButtonTurn.current !== turn) {
+    stopButtonTurn.current = turn;
+    if (cancellingTurn !== undefined && cancellingTurn !== turn) {
+      setStopButtonEpoch((epoch) => epoch + 1);
+    }
+  }
+  // Retry identity of the cancellation for a turn. Stop repeats the ID and
+  // first-attempt session snapshot after an unconfirmed reply, so the API
+  // returns the first result instead of queuing a second cancellation and a
+  // replayed reply cannot overwrite a newer session update. A new turn gets a
+  // new ID and snapshot.
+  const cancelAttempt = useRef<{
+    turn: string;
+    clientMessageId: string;
+    since: SessionSnapshot;
+  }>(undefined);
   const [stopTurnBoundary, setStopTurnBoundary] = useState<number>();
   const stopDialogOpen =
     stopTurnBoundary !== undefined &&
@@ -1146,6 +1222,7 @@ function Composer({
     if (!historyLoaded || send.isPending) return;
     const queuedBehindTurn = running;
     setError(undefined);
+    failures.clearDraftError();
     const attempt = unconfirmed.current.get(message) ?? {
       clientMessageId: uuidV7(),
       since: snapshotSession(),
@@ -1172,9 +1249,7 @@ function Composer({
         return response;
       }, since);
       unconfirmed.current.delete(message);
-      setFailedMessages((current) =>
-        current.filter((failed) => failed.text !== message),
-      );
+      failures.remove(message);
       // The textarea stays editable while the message sends; clear only the
       // submitted draft, and keep one the user entered after submitting it.
       if (fromDraft && draftRevision.current === submittedRevision) {
@@ -1183,23 +1258,12 @@ function Composer({
         setText("");
       }
     } catch (error) {
-      // The composer shows the mutation error and keeps the text. A failure
-      // that arrives after the draft changed belongs to the earlier message,
-      // which is no longer in the field: keep it recoverable on its own
-      // instead of showing the error as if it belonged to the newer draft.
-      if (!fromDraft || draftRevision.current !== submittedRevision) {
-        setFailedMessages((current) => [
-          ...current.filter((failed) => failed.text !== message),
-          { text: message, error },
-        ]);
-        // The recovery notice shows this error; keep the mutation error from
-        // also appearing as if it belonged to the newer draft.
-        send.reset();
-      } else {
-        setFailedMessages((current) =>
-          current.filter((failed) => failed.text !== message),
-        );
-      }
+      // An edit detaches the failed submission from the current draft.
+      failures.record({
+        text: message,
+        error,
+        inDraft: fromDraft && draftRevision.current === submittedRevision,
+      });
     }
   };
   const submit = async (event?: FormEvent) => {
@@ -1217,13 +1281,24 @@ function Composer({
   const cancelTurn = async () => {
     const stoppedTurn = turn;
     setCancellingTurn(stoppedTurn);
+    const attempt =
+      cancelAttempt.current?.turn === stoppedTurn
+        ? cancelAttempt.current
+        : {
+            turn: stoppedTurn,
+            clientMessageId: uuidV7(),
+            since: snapshotSession(),
+          };
+    cancelAttempt.current = attempt;
     try {
-      await runDirectAction(() =>
-        cancel.mutateAsync({
-          organizationId,
-          sessionId: session.sessionId,
-          clientMessageId: uuidV7(),
-        }),
+      await runDirectAction(
+        () =>
+          cancel.mutateAsync({
+            organizationId,
+            sessionId: session.sessionId,
+            clientMessageId: attempt.clientMessageId,
+          }),
+        attempt.since,
       );
     } finally {
       setCancellingTurn((current) =>
@@ -1265,10 +1340,7 @@ function Composer({
               draftRef.current = v;
               setText(v);
               setError(undefined);
-              // A send error belongs to the failed draft; replacing it clears
-              // the notice. Do not reset a pending mutation, which would drop
-              // the request the form still waits on.
-              if (!send.isPending) send.reset();
+              failures.clearDraftError();
             }}
             onKeyDown={onKeyDown}
             error={error === undefined ? undefined : t(error)}
@@ -1281,17 +1353,11 @@ function Composer({
             {showReceipt ? t("chat.composer.accepted") : null}
           </div>
         </div>
-        {failedMessages.map((failed) => (
-          <div key={failed.text} className="notice notice-error" role="alert">
-            <div className="chat-failed-message">
-              <p>{errorMessageWithCode(failed.error, t)}</p>
-              <p className="muted">{t("chat.composer.failedMessage")}</p>
-              <p className="chat-failed-message-text">{failed.text}</p>
-            </div>
-            {failed.error instanceof ConnectError &&
-            failed.error.code === Code.Unauthenticated ? (
-              <SignInAction variant={ButtonVariant.Secondary} />
-            ) : (
+        {failures.messages.map((failed) =>
+          failed.inDraft ? (
+            <ErrorNotice key={failed.text} error={failed.error} />
+          ) : (
+            <FailedMessageNotice key={failed.text} failed={failed}>
               <Button
                 type="button"
                 variant={ButtonVariant.Secondary}
@@ -1301,13 +1367,13 @@ function Composer({
               >
                 {t("chat.composer.retryFailed")}
               </Button>
-            )}
-          </div>
-        ))}
-        {send.error ? <ErrorNotice error={send.error} /> : null}
+            </FailedMessageNotice>
+          ),
+        )}
         <div className="composer-actions">
           {running ? (
             <Run.CancelButton
+              key={stopButtonEpoch}
               status={
                 transcript.activity === AgentActivity.WAITING_FOR_PERMISSION
                   ? RunStatus.WaitingForPermission
@@ -1352,6 +1418,7 @@ function EndedPanel({
   session,
   transcript,
   initialText,
+  failedMessages,
   sentDraft,
   autoFocus,
 }: {
@@ -1360,6 +1427,7 @@ function EndedPanel({
   transcript: Transcript;
   /** The first message at mount, for example the draft of the composer. */
   initialText: string;
+  failedMessages: readonly FailedMessage[];
   /**
    * The last draft that the composer sent. The send can finish after this
    * panel mounted with that text, which then is no longer a draft.
@@ -1453,6 +1521,9 @@ function EndedPanel({
         })}
       </p>
       {installFailed ? <p>{t("chat.ended.installFailed")}</p> : null}
+      {failedMessages.map((failed) => (
+        <FailedMessageNotice key={failed.text} failed={failed} />
+      ))}
       <form className="form" onSubmit={submit} noValidate>
         <Textarea
           label={t("chat.ended.firstMessage")}

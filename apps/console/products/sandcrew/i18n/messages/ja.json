@@ -149,6 +149,7 @@
   "credentials.kind": "種類",
   "credentials.authJsonFile": "auth.json ファイル",
   "credentials.selectedFile": "選択済み: {name}",
+  "credentials.readingFile": "{name} を読み込み中…",
   "credentials.value": "値",
   "credentials.showValue": "値を表示",
   "session.endedWithReason": "終了: {reason}",

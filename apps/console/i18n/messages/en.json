@@ -146,6 +146,7 @@
   "inviteConsent": "If you accept, your account becomes a member of the organization. You can leave team organizations at any time from Settings.",
   "inviteVerifyPrimaryEmail": "Verify your primary email address, then try accepting the invitation again.",
   "inviteUnavailable": "This invitation is unavailable. It may have expired or already been used. Return to your organizations or ask for a new invitation.",
+  "inviteAccepting": "Accepting the invitation…",
   "signInTitle": "Sign in to Delino Console",
   "signInSubtitle": "Access your organizations, OwnSand, SandRun, SandCrew, SandFlow, and Gateway Cloud in one place.",
   "gitHubSetupSignInNotice": "Sign in, then start the GitHub installation again from your organization's integrations.",
