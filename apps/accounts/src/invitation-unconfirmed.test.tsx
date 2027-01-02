@@ -5,12 +5,18 @@ import {
   cleanup,
   fireEvent,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
 import { click } from "./testing/billing-harness.ts";
-import { ACCOUNT_ID, createFakeApi, type FakeApi } from "./testing/fake-api.ts";
+import {
+  ACCOUNT_ID,
+  addInvitations,
+  createFakeApi,
+  type FakeApi,
+} from "./testing/fake-api.ts";
 import { createDeferralRegistry } from "./testing/form-submit-deferral.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
@@ -183,3 +189,76 @@ test("shows the pending invitation that rejects a repeated address", async () =>
   await closeDialog();
   expect(within(pendingList()).getByText(EMAIL)).toBeTruthy();
 });
+
+/** Serves one invitation per page so the second page can fail. */
+function oneRowInvitationPages(api: FakeApi) {
+  const unary = api.transport.unary.bind(api.transport);
+  api.transport.unary = (method, signal, timeout, headers, input, context) =>
+    unary(
+      method,
+      signal,
+      timeout,
+      headers,
+      method.name === "ListInvitations" ? { ...input, pageSize: 1 } : input,
+      context,
+    );
+}
+
+/** Opens Members with one row on the first page and a failed next page. */
+async function openFailingInvitationPages(api: FakeApi) {
+  addInvitations(api.accounts.get(ACCOUNT_ID)!, 1);
+  oneRowInvitationPages(api);
+  api.failContinuation.set("ListInvitations", unavailable());
+  renderApp(`/billing/${ACCOUNT_ID}/members`, { api });
+  const list = await screen.findByRole("list", { name: "Pending invitations" });
+  await screen.findByText(/Some items did not load/);
+  expect(within(list).getByText("invitee-0001@example.com")).toBeTruthy();
+  expect(within(list).queryByText("pending@example.com")).toBeNull();
+}
+
+test.each(["leaving", "staying on"] as const)(
+  "refreshes the first invitation page after a failed send while %s Members",
+  async (where) => {
+    const api = createFakeApi();
+    await openFailingInvitationPages(api);
+    const initialNow = api.now();
+    const held = deferrals.deferNextCall(api, "CreateInvitation");
+    api.nextInvitationFault = unavailable();
+    api.now = () => initialNow + 60_000;
+
+    await invite();
+    await waitFor(() =>
+      expect(
+        api.calls.filter(({ method }) => method === "CreateInvitation"),
+      ).toHaveLength(1),
+    );
+    await closeDialog();
+    if (where === "leaving") {
+      await click(screen.getByRole("link", { name: "Organizations" }));
+      await screen.findByRole("heading", {
+        name: "Linked organizations",
+        level: 1,
+      });
+    }
+    held.release();
+    await settle();
+    if (where === "leaving") {
+      await click(screen.getByRole("link", { name: "Members" }));
+      await screen.findByRole("heading", { name: "Members", level: 1 });
+    }
+
+    const list = await screen.findByRole("list", {
+      name: "Pending invitations",
+    });
+    await waitFor(() => {
+      expect(within(list).getByText(EMAIL)).toBeTruthy();
+      expect(
+        within(list).getByRole("button", { name: `Revoke ${EMAIL}` }),
+      ).toBeTruthy();
+      expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    });
+    expect(within(list).getByText("pending@example.com")).toBeTruthy();
+    expect(within(list).getByText("invitee-0001@example.com")).toBeTruthy();
+    expect(screen.queryByText(/Some items did not load/)).toBeNull();
+  },
+);
