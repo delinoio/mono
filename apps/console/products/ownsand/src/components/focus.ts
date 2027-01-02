@@ -112,7 +112,7 @@ interface WatchedOpener {
 }
 
 /** What a page calls to keep the keyboard position after a removed opener. */
-export interface OpenerRemovalFocus {
+interface OpenerRemovalFocus {
   /**
    * Watches `opener` after a confirmed action. Call it while the dialog that
    * the opener opened is still the current opening.
@@ -289,7 +289,7 @@ interface PendingPageLoad {
 }
 
 /** What Show more calls to keep the keyboard position across a page load. */
-export interface ShowMoreFocus {
+interface ShowMoreFocus {
   /** Records the keyboard position before requesting another page. */
   start(): void;
   /**

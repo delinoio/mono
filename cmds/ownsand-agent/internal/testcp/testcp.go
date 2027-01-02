@@ -83,7 +83,6 @@ type Server struct {
 	mu         sync.Mutex
 	devices    map[string]*device
 	nonces     map[string]time.Time // nonce -> advertised expiry; see challengeLifetime.
-	now        func() time.Time     // test clock for challenge expiry; nil means time.Now.
 	sessions   map[string]string
 	channel    *Channel
 	channels   int
@@ -367,7 +366,7 @@ func (s *Server) CreateChallenge(ctx context.Context, req *connect.Request[ownsa
 	}
 	nonce := make([]byte, 32)
 	rand.Read(nonce)
-	expiry := s.clock().Add(challengeLifetime)
+	expiry := time.Now().Add(challengeLifetime)
 	s.nonces[string(nonce)] = expiry
 	return connect.NewResponse(&ownsandv1.CreateChallengeResponse{Nonce: nonce, ExpireTime: timestamppb.New(expiry)}), nil
 }
@@ -375,24 +374,6 @@ func (s *Server) CreateChallenge(ctx context.Context, req *connect.Request[ownsa
 // challengeLifetime is the lifetime of a challenge nonce. It matches the
 // production contract in docs/servers-ownsand-api-foundation.md.
 const challengeLifetime = time.Minute
-
-// SetNow replaces the clock that decides whether a challenge nonce has
-// expired. A test uses it to cross the advertised deadline without waiting.
-// A nil function restores time.Now.
-func (s *Server) SetNow(now func() time.Time) {
-	s.mu.Lock()
-	s.now = now
-	s.mu.Unlock()
-}
-
-// clock returns the current time of the challenge expiry check. The caller
-// holds s.mu.
-func (s *Server) clock() time.Time {
-	if s.now != nil {
-		return s.now()
-	}
-	return time.Now()
-}
 
 func (s *Server) checkSignature(deviceID string, nonce, sig []byte, purpose string) (*device, error) {
 	d, ok := s.devices[deviceID]
@@ -405,7 +386,7 @@ func (s *Server) checkSignature(deviceID string, nonce, sig []byte, purpose stri
 	}
 	// Like production, a nonce at or after its advertised deadline fails with
 	// unauthenticated and stays unconsumed.
-	if !s.clock().Before(expiry) {
+	if !time.Now().Before(expiry) {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid or expired nonce"))
 	}
 	delete(s.nonces, string(nonce))

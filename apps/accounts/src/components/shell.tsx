@@ -659,7 +659,7 @@ export function Page({
   );
 }
 
-export interface BillingAccountContextValue {
+interface BillingAccountContextValue {
   billingAccountId: string;
   name: string;
   /** The role of the signed-in user in the billing account. */

@@ -360,7 +360,7 @@
   "account.profile.displayName": "Display name",
   "account.profile.username": "Username",
   "account.profile.usernameHint": "Must be unique.",
-  "account.profile.usernameInvalid": "Use 3 to 32 lowercase letters, digits, hyphens, or underscores, starting and ending with a letter or digit.",
+  "account.profile.usernameInvalid": "Use 3 to 32 lowercase letters from a through z, digits, hyphens, or underscores, starting and ending with a letter or digit.",
   "account.profile.accountId": "Account ID",
   "account.profile.copyAccountId": "Copy account ID",
   "account.profile.accountIdCopied": "Account ID copied.",

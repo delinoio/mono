@@ -7,7 +7,7 @@ export enum DiffLineKind {
   Added = "added",
 }
 
-export interface DiffLine {
+interface DiffLine {
   kind: DiffLineKind;
   text: string;
 }

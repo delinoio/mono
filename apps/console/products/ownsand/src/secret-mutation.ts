@@ -10,7 +10,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useRef } from "react";
 
 /** How a creation that issues a one-time secret runs and what follows it. */
-export interface SecretMutationOptions<
+interface SecretMutationOptions<
   Input extends DescMessage,
   Output extends DescMessage,
   Secret,

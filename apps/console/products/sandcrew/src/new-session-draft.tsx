@@ -17,7 +17,7 @@ import { useAuth } from "./auth.tsx";
 export const AGENT_DEFAULT = "";
 
 /** Everything that the user chose or typed in the new-session form. */
-export interface NewSessionDraft {
+interface NewSessionDraft {
   vendor: AgentVendor;
   /** `undefined` until the user chooses a runner profile. */
   explicitProfileId: string | undefined;

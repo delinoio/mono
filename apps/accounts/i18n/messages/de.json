@@ -339,7 +339,7 @@
   "account.profile.displayName": "Anzeigename",
   "account.profile.username": "Benutzername",
   "account.profile.usernameHint": "Muss eindeutig sein.",
-  "account.profile.usernameInvalid": "Verwenden Sie 3 bis 32 Zeichen aus Kleinbuchstaben, Ziffern, Bindestrichen oder Unterstrichen. Das erste und letzte Zeichen muss jeweils ein Buchstabe oder eine Ziffer sein.",
+  "account.profile.usernameInvalid": "Verwenden Sie 3 bis 32 Zeichen aus Kleinbuchstaben von a bis z, Ziffern, Bindestrichen oder Unterstrichen. Das erste und letzte Zeichen muss jeweils ein Buchstabe oder eine Ziffer sein.",
   "account.profile.accountId": "Konto-ID",
   "account.profile.copyAccountId": "Konto-ID kopieren",
   "account.profile.accountIdCopied": "Konto-ID kopiert.",

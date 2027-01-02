@@ -44,7 +44,7 @@ export type OrgSectionId =
 
 export type OrgRouteId = RouteId.Overview | OrgSectionId;
 
-export type Route =
+type Route =
   | { id: RouteId.Organizations }
   | { id: RouteId.Invitation }
   | { id: RouteId.Callback }

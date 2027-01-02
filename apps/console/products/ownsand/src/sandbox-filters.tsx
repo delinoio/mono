@@ -12,7 +12,7 @@ import {
 export const ALL = "all";
 
 /** The choices of the sandbox list filters. */
-export interface SandboxFilters {
+interface SandboxFilters {
   readonly search: string;
   /** `ALL` or the number of a `SandboxState`, as the State select holds it. */
   readonly state: string;

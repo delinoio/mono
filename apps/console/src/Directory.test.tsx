@@ -3105,6 +3105,82 @@ test("shows the expiry date and time of a new invitation", async () => {
   );
 });
 
+test("reports an invitation that expires while Members is open", async () => {
+  rs.useFakeTimers({
+    toFake: ["Date", "setTimeout", "clearTimeout"],
+    shouldAdvanceTime: true,
+  });
+  try {
+    const expiresAt = new Date(2027, 0, 3, 14, 30);
+    rs.setSystemTime(expiresAt.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const email = "expiring@example.test";
+    const invitationId = "expiring-invitation";
+    let invitations = [
+      {
+        email,
+        invitationId,
+        expireTime: timestampFromDate(expiresAt),
+      },
+    ];
+    const revoked: string[] = [];
+    using write = rs
+      .spyOn(navigator.clipboard, "writeText")
+      .mockResolvedValue();
+    mount("/orgs/studio/settings/members", {
+      listOrganizationMembers: () => ({ members: [owner] }),
+      listOrganizationInvitations: () => ({ invitations }),
+      revokeOrganizationInvitation: ({ invitationId: id }) => {
+        revoked.push(id);
+        invitations = invitations.filter((item) => item.invitationId !== id);
+        return {};
+      },
+    });
+
+    const region = await screen.findByRole("region", { name: email });
+    const expected = new Intl.DateTimeFormat("en", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(expiresAt);
+    expect(region.textContent).toContain(
+      messages.inviteLinkExpires.replace("{date}", expected),
+    );
+    const row = within(region);
+    const link = row.getByRole<HTMLInputElement>("textbox", {
+      name: messages.inviteLink,
+    });
+    expect(link.value).toBe(`${window.location.origin}/invite/${invitationId}`);
+    fireEvent.click(row.getByRole("button", { name: messages.copyLink }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      await rs.advanceTimersByTimeAsync(
+        7 * 24 * 60 * 60 * 1000 + 60 * 60 * 1000,
+      );
+    });
+
+    expect(region.textContent).toContain(
+      messages.inviteLinkExpired.replace("{date}", expected),
+    );
+    expect(region.textContent).not.toContain(
+      messages.inviteLinkExpires.replace("{date}", expected),
+    );
+    expect(
+      row.queryByRole("textbox", { name: messages.inviteLink }),
+    ).toBeNull();
+    expect(row.queryByRole("button", { name: messages.copyLink })).toBeNull();
+    expect(row.queryByRole("button", { name: messages.copied })).toBeNull();
+    expect(write).toHaveBeenCalledTimes(1);
+    const revoke = row.getByRole<HTMLButtonElement>("button", {
+      name: messages.revoke,
+    });
+    expect(revoke.disabled).toBe(false);
+    fireEvent.click(revoke);
+    await waitFor(() => expect(revoked).toStrictEqual([invitationId]));
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
 function invitationFixture(
   issue: (email: string) => string = () => "first-invitation",
   revoked: string[] = [],

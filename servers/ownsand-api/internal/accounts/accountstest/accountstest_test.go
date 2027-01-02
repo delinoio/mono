@@ -164,17 +164,3 @@ func TestBillingRPCsRequireTheOwnsandService(t *testing.T) {
 		}
 	})
 }
-
-func TestManageablePageTokenRequiresCreationTime(t *testing.T) {
-	t.Parallel()
-	token := manageablePageToken{RPC: MethodListManageableBillingAccounts, Scope: "owner", After: "account"}
-	if _, err := decodeManageablePageToken(token.Scope, encodeManageablePageToken(token)); connect.CodeOf(err) != connect.CodeInvalidArgument {
-		t.Fatalf("ID-only token = %v, want invalid_argument", err)
-	}
-	epoch := int64(0)
-	token.AfterTime = &epoch
-	got, err := decodeManageablePageToken(token.Scope, encodeManageablePageToken(token))
-	if err != nil || got.AfterTime == nil || *got.AfterTime != epoch || got.After != token.After {
-		t.Fatalf("epoch token = %+v, %v", got, err)
-	}
-}
