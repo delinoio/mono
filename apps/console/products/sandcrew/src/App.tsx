@@ -8,6 +8,7 @@ import { ToastRegion } from "delino-ui/toast";
 import { useMemo } from "react";
 import { ApiProviders } from "../../../src/shared/api-providers.tsx";
 import { AnswerRetryProvider } from "./answer-retry.tsx";
+import { ChatSubmissionProvider } from "./chat-submission.tsx";
 import { createQueryClient } from "./api.ts";
 import {
   AuthContextProvider,
@@ -89,12 +90,14 @@ export function Console({
       queryClient={client}
     >
       <AnswerRetryProvider>
-        <NewSessionDraftProvider>
-          <RouterProvider>
-            <Toasts />
-            <Routes config={config} />
-          </RouterProvider>
-        </NewSessionDraftProvider>
+        <ChatSubmissionProvider>
+          <NewSessionDraftProvider>
+            <RouterProvider>
+              <Toasts />
+              <Routes config={config} />
+            </RouterProvider>
+          </NewSessionDraftProvider>
+        </ChatSubmissionProvider>
       </AnswerRetryProvider>
     </ApiProviders>
   );
