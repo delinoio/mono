@@ -2339,6 +2339,13 @@ strong.value {
   color: var(--gw-text);
 }
 
+.tier-rates {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.25rem 0.75rem;
+}
+
 /* Usage Filter Bar & Share Meter */
 .filter-bar {
   display: flex;
