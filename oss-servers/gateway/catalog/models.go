@@ -351,6 +351,9 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		if inv := s.Workspaces[workspace][args.Provider]; inv != nil {
 			return inv.Status, nil
 		}
+		if s.knownProvider(workspace, args.Provider) {
+			return SyncStatus{}, nil
+		}
 		return nil, ErrUnavailable
 	case "model.compare":
 		if len(args.Models) < 2 || len(args.Models) > 32 {
