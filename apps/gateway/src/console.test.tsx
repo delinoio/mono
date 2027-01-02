@@ -616,7 +616,7 @@ test("raw JSON views show token settings and hide token text", async () => {
 
   navigate("Usage");
   fireEvent.click(await screen.findByRole("tab", { name: /records/i }));
-  fireEvent.click(button("Inspect"));
+  fireEvent.click(button("Inspect r1"));
   expect(await raw()).toContain('"BytesPerToken": 4');
 });
 

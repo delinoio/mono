@@ -166,7 +166,7 @@ export function formatPerMillionUSD(perToken: unknown): string {
 
 export function formatDateTime(
   value: unknown,
-  { year }: Pick<Intl.DateTimeFormatOptions, "year"> = {},
+  { year, second }: Pick<Intl.DateTimeFormatOptions, "year" | "second"> = {},
 ): string {
   if (isZeroTime(value)) return "—";
   const date = new Date(String(value));
@@ -177,6 +177,7 @@ export function formatDateTime(
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    second,
   });
 }
 

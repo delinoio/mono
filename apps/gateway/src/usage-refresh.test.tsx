@@ -125,7 +125,9 @@ test("only eligible Usage records open a prefilled settlement form", async () =>
   const table = await screen.findByRole("region", {
     name: "Usage records table",
   });
-  const actions = within(table).getAllByRole("button", { name: "Settle" });
+  const actions = within(table).getAllByRole("button", {
+    name: "Settle req-awaiting-charge",
+  });
   expect(actions).toHaveLength(1);
   fireEvent.click(actions[0]);
   const dialog = within(screen.getByRole("dialog"));
@@ -162,7 +164,7 @@ const rows = () =>
     .slice(1)
     .map((row) => {
       const cells = within(row).getAllByRole("cell");
-      return [cells[1].textContent, cells[4].textContent];
+      return [cells[2].textContent, cells[5].textContent];
     });
 
 const refresh = () =>

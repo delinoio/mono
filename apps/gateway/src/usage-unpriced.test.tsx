@@ -156,7 +156,7 @@ test("the Usage breakdown marks an unpriced model apart from a known free zero",
 
   fireEvent.click(screen.getByRole("tab", { name: /^Usage records/ }));
   await screen.findByRole("region", { name: "Usage records table" });
-  expect(ledgerRows().map((cells) => [cells[3], cells[4], cells[5]])).toEqual([
+  expect(ledgerRows().map((cells) => [cells[4], cells[5], cells[6]])).toEqual([
     ["m-unknown", "unknown", "$0.00"],
     ["m-free", "free", "$0.00"],
     ["m-measured-a", "measured", "$0.50"],
