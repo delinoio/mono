@@ -1290,6 +1290,179 @@ describe("chat view", () => {
     expect(screen.getByText("Answer: Always reject")).toBeTruthy();
   });
 
+  test("distinguishes colliding permission option names by scope in buttons and answers", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const gate = holdResponse();
+    const events: TranscriptEvent[] = [];
+    let sequence = 0n;
+    const push = (
+      event: NonNullable<
+        MessageInitShape<typeof TranscriptEventSchema>["event"]
+      >,
+    ) => {
+      sequence += 1n;
+      events.push(create(TranscriptEventSchema, { sequence, event }));
+    };
+    const request = (
+      permissionRequestId: string,
+      toolCallId: string,
+      title: string,
+      options: {
+        optionId: string;
+        name: string;
+        kind: PermissionOptionKind;
+      }[],
+      selected?: string,
+    ) => {
+      push({
+        case: "toolCall",
+        value: {
+          toolCallId,
+          title,
+          kind: ToolKind.EXECUTE,
+          status: ToolCallStatus.PENDING,
+        },
+      });
+      push({
+        case: "permissionRequest",
+        value: { permissionRequestId, toolCallId, options },
+      });
+      if (selected !== undefined) {
+        push({
+          case: "permissionResponse",
+          value: {
+            permissionRequestId,
+            outcome: PermissionOutcome.SELECTED,
+            optionId: selected,
+          },
+        });
+      }
+    };
+    const colliding = [
+      {
+        optionId: "allow-once",
+        name: "Allow",
+        kind: PermissionOptionKind.ALLOW_ONCE,
+      },
+      {
+        optionId: "allow-always",
+        name: "Allow",
+        kind: PermissionOptionKind.ALLOW_ALWAYS,
+      },
+    ];
+    request(
+      "perm-history-once",
+      "tool-history-once",
+      "Replay once",
+      colliding,
+      "allow-once",
+    );
+    request(
+      "perm-history-always",
+      "tool-history-always",
+      "Replay always",
+      colliding,
+      "allow-always",
+    );
+    request("perm-control", "tool-control", "Control", [
+      {
+        optionId: "control-once",
+        name: "Allow",
+        kind: PermissionOptionKind.ALLOW_ONCE,
+      },
+      {
+        optionId: "control-always",
+        name: "Allow always",
+        kind: PermissionOptionKind.ALLOW_ALWAYS,
+      },
+    ]);
+    request("perm-pending", "tool-pending", "Pending", colliding);
+    sequence += 1n;
+    const streamedResponse = create(TranscriptEventSchema, {
+      sequence,
+      event: {
+        case: "permissionResponse",
+        value: {
+          permissionRequestId: "perm-pending",
+          outcome: PermissionOutcome.SELECTED,
+          optionId: "allow-always",
+        },
+      },
+    });
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        listSessionEvents() {
+          return { events, nextSequence: 0n };
+        },
+        async *watchSession({ afterSequence }) {
+          for (const event of events) {
+            if (event.sequence > afterSequence) {
+              yield {
+                event: { case: "transcriptEvent", value: event },
+              } as const;
+            }
+          }
+          yield { event: { case: "caughtUp", value: {} } } as const;
+          await gate.promise;
+          yield {
+            event: { case: "transcriptEvent", value: streamedResponse },
+          } as const;
+        },
+      }),
+    );
+    const transport: Transport = {
+      ...base,
+      unary(method, ...args) {
+        return (method.name === "ListSessionEvents" ? fixture : base).unary(
+          method,
+          ...args,
+        );
+      },
+      stream(method, ...args) {
+        return (method.name === "WatchSession" ? fixture : base).stream(
+          method,
+          ...args,
+        );
+      },
+    };
+    renderConsole(chatPath, { transport });
+    const historyOnce = await screen.findByRole("article", {
+      name: "Permission request for Replay once",
+    });
+    expect(
+      within(historyOnce).getByText("Answer: Allow (one time)"),
+    ).toBeTruthy();
+    const historyAlways = await screen.findByRole("article", {
+      name: "Permission request for Replay always",
+    });
+    expect(
+      within(historyAlways).getByText("Answer: Allow (always)"),
+    ).toBeTruthy();
+    const control = await screen.findByRole("article", {
+      name: "Permission request for Control",
+    });
+    expect(
+      within(control)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["Allow", "Allow always"]);
+    const pending = await screen.findByRole("article", {
+      name: "Permission request for Pending",
+    });
+    expect(
+      within(pending)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["Allow (one time)", "Allow (always)"]);
+    await act(async () => {
+      gate.resolve();
+    });
+    await waitFor(() =>
+      expect(within(pending).getByText("Answer: Allow (always)")).toBeTruthy(),
+    );
+    expect(within(pending).queryByRole("button")).toBeNull();
+  });
+
   test("answers a permission request with one button per option", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),
