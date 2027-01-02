@@ -50,7 +50,7 @@ export function useRunnerProfiles(organizationId: string) {
 }
 
 /** The confirmed result of a runner profile write for the cached list. */
-export type RunnerProfileCacheChange =
+type RunnerProfileCacheChange =
   { readonly written: RunnerProfile } | { readonly deletedId: string };
 
 /**

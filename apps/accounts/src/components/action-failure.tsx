@@ -10,7 +10,7 @@ import { ErrorNotice } from "./ui.tsx";
  * The failure state of the direct actions of a billing section: a button that
  * runs a request on click and reports its outcome without a form.
  */
-export interface ActionFailure {
+interface ActionFailure {
   /**
    * The notice of an ended session, or `null`. Render it inside the loaded
    * section, in the same position of the tree in every state, so that the

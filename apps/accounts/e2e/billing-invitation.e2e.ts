@@ -50,12 +50,15 @@ async function captureAcceptances(
     holdFirst = false,
     holdFirstList = false,
     firstResponse = { billingAccount: ACCOUNT },
+    firstFailure,
   }: {
     holdFirst?: boolean;
     holdFirstList?: boolean;
     firstResponse?: MessageInitShape<
       typeof AcceptInvitationResponseSchema
     > | null;
+    /** Answers only the first acceptance attempt with this Connect error. */
+    firstFailure?: { status: number; code: string };
   } = {},
 ) {
   let markFirstListStarted!: () => void;
@@ -116,6 +119,14 @@ async function captureAcceptances(
       if (first) {
         markFirstStarted();
         if (holdFirst) await firstGate;
+      }
+      if (first && accepted.length === 1 && firstFailure !== undefined) {
+        await route.fulfill({
+          status: firstFailure.status,
+          headers,
+          json: { code: firstFailure.code, message: "unavailable" },
+        });
+        return;
       }
       if (response === null) {
         await route.fulfill({
@@ -951,7 +962,106 @@ describe("billing invitation acceptance", () => {
   }
 });
 
+// A type alias, not an interface, so the object is a JSON value that
+// `browser.evaluate` can return.
+type InvitationActionView = {
+  buttonFocused: boolean;
+  buttonTop: number;
+  buttonBottom: number;
+  buttonVisible: boolean;
+  alertTop: number | null;
+  alertBottom: number | null;
+  alertVisible: boolean;
+  scrollY: number;
+  viewportHeight: number;
+};
+
+/** Reports where the acceptance action and its failure alert sit. */
+function invitationActionView(): InvitationActionView {
+  const button = Array.from(
+    document.querySelectorAll<HTMLButtonElement>("main button"),
+  ).find((candidate) => candidate.textContent?.trim() === "Accept invitation");
+  const alert = document.querySelector<HTMLElement>('main [role="alert"]');
+  const buttonBox = button?.getBoundingClientRect();
+  const alertBox = alert?.getBoundingClientRect();
+  const inViewport = (box: DOMRect | undefined) =>
+    box !== undefined &&
+    box.top >= -0.5 &&
+    box.bottom <= window.innerHeight + 0.5 &&
+    box.left >= -0.5 &&
+    box.right <= window.innerWidth + 0.5;
+  return {
+    buttonFocused: button !== undefined && document.activeElement === button,
+    buttonTop: buttonBox?.top ?? -1,
+    buttonBottom: buttonBox?.bottom ?? -1,
+    buttonVisible: inViewport(buttonBox),
+    alertTop: alertBox?.top ?? null,
+    alertBottom: alertBox?.bottom ?? null,
+    alertVisible: inViewport(alertBox),
+    scrollY: window.scrollY,
+    viewportHeight: window.innerHeight,
+  };
+}
+
 describe("billing invitation acceptance focus", () => {
+  for (const [width, height] of [
+    [320, 440],
+    [620, 320],
+  ] as const) {
+    test(`keeps the error and focused accept button visible after a retryable failure at ${width}x${height}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height });
+      await seedFixtureSession(browser, app.baseUrl);
+      const fixture = await captureAcceptances(browser, {
+        firstFailure: { status: 503, code: "unavailable" },
+      });
+      await app.open(`${INVITATION_PATH}#token=${FIRST_TOKEN}`);
+
+      const accept = screen.getByRole("button", "Accept invitation");
+      await expect(accept).toBeVisible();
+      await accept.focus();
+      await expect(accept).toBeFocused();
+      const before = await browser.evaluate(invitationActionView);
+      expect(before.buttonFocused, "the accept button starts focused").toBe(
+        true,
+      );
+      expect(
+        before.buttonVisible,
+        "the accept button starts fully visible",
+      ).toBe(true);
+      expect(before.scrollY).toBe(0);
+
+      await browser.keyboard.press("Enter");
+      await expect(screen.getByRole("main").getByRole("alert")).toHaveText(
+        "Delino Accounts is not available right now. Try again in a moment.",
+      );
+      await expect
+        .poll(async () => {
+          const view = await browser.evaluate(invitationActionView);
+          return view.buttonFocused && view.buttonVisible && view.alertVisible;
+        })
+        .toBe(true);
+      const after = await browser.evaluate(invitationActionView);
+      expect(after.buttonFocused, "the retry action keeps focus").toBe(true);
+      expect(after.viewportHeight).toBe(height);
+      expect(after.buttonTop).toBeGreaterThanOrEqual(0);
+      expect(after.buttonBottom).toBeLessThanOrEqual(after.viewportHeight);
+      expect(after.alertTop).toBeGreaterThanOrEqual(0);
+      expect(after.alertBottom).toBeLessThanOrEqual(after.viewportHeight);
+      expect(after.scrollY).toBeGreaterThan(0);
+      expect(fixture.accepted).toEqual([FIRST_TOKEN]);
+
+      await browser.keyboard.press("Enter");
+      await expect(
+        screen.getByRole("heading", ACCOUNT.name, { level: 1 }),
+      ).toBeVisible();
+      expect(fixture.accepted).toEqual([FIRST_TOKEN, FIRST_TOKEN]);
+    });
+  }
+
   for (const width of [1280, 320]) {
     test(`moves focus to the recovery heading after an incomplete success at ${width}px`, async ({
       app,

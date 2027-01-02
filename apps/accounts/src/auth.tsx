@@ -104,7 +104,7 @@ export function isTransientTokenError(error: unknown): boolean {
 export const { useAuth, AuthContextProvider } = createAuthContext<Auth>();
 
 /** Path of the sign-in callback route. */
-export const CALLBACK_PATH = "/callback";
+const CALLBACK_PATH = "/callback";
 
 /** What the stored Logto sign-in session says about the visit of the callback. */
 export enum LogtoSignInRedirect {

@@ -52,7 +52,7 @@ import { useRouter } from "../router.tsx";
  * tabs holds this state and a failure that arrives after a tab change still
  * reaches the section when its tab comes back.
  */
-export type GitHubSectionNotice = ReturnType<typeof useActionSignInNotice>;
+type GitHubSectionNotice = ReturnType<typeof useActionSignInNotice>;
 
 export function GitHubSection({
   admin,

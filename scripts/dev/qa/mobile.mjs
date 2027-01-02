@@ -88,6 +88,7 @@ function buildAndInstall(stage, app, platform, selected) {
       "apps/lino/src-tauri",
       "apps/delidev/src-tauri",
       "crates/native-session",
+      "crates/rustls-provider",
       "crates/tauri-plugin-byoa",
       "servers/sandflow-api/worker",
     ],

@@ -28,7 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: ${{ inputs.platform && fromJSON(format('["{0}"]', inputs.platform)) || fromJSON('["macos","windows","linux","android","ios"]') }}
-    runs-on: ${{ matrix.platform == 'windows' && 'windows-2025' || matrix.platform == 'macos' && 'macos-15' || matrix.platform == 'ios' && 'macos-26' || 'ubuntu-24.04' }}
+    runs-on: ${{ matrix.platform == 'windows' && 'windows-2025' || matrix.platform == 'macos' && 'macos-15' || matrix.platform == 'ios' && 'xcode-27' || 'ubuntu-24.04' }}
     timeout-minutes: 150
     outputs:
       result: ${{ job.status }}

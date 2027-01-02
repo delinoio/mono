@@ -719,7 +719,7 @@ function canonicalTemplateId(value: string): string {
  * OS. A template belongs to one guest OS, so changing the guest OS while
  * keeping the saved template ID produces an incompatible source.
  */
-export function inheritedTemplateError(
+function inheritedTemplateError(
   saved: Pick<ProfileFormValues, "guestOs" | "sourceKind" | "templateId">,
   values: Pick<ProfileFormValues, "guestOs" | "sourceKind" | "templateId">,
 ): ProfileError | undefined {

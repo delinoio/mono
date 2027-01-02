@@ -708,10 +708,11 @@ export function isWorkspaceInput(path) {
   return (
     workspaceTaskInputs.has(path) ||
     // The `servers/sandflow-api` build runs `cargo build --locked -p
-    // sandflow-worker` through `scripts/worker.mjs`, so the Rust workspace
-    // manifests, lockfile and toolchain file are inputs of the workspace jobs.
+    // sandflow-worker` through `scripts/worker.mjs`, so the shared provider and
+    // the Rust workspace manifests, lockfile and toolchain are build inputs.
     /(^|\/)Cargo\.(toml|lock)$/.test(path) ||
     path === "rust-toolchain" ||
+    (path.startsWith("crates/rustls-provider/") && isNativeBuildSource(path)) ||
     // The Gateway workspace test inspects the CLI's transitive Linux imports.
     isGatewaySource(path) ||
     path.startsWith("internal/atomicfile/") ||
@@ -1039,7 +1040,7 @@ export function isDelidevBuildInput(path) {
     (/^(?:go\/byoa|internal|protos\/delino\/byoa\/v1)\/.+\.go$/.test(path) &&
       !path.endsWith("_test.go")) ||
     (isNativeBuildSource(path) &&
-      (/^(?:apps\/delidev|cmds\/byoa|crates\/(?:native-session|tauri-plugin-byoa))\//.test(
+      (/^(?:apps\/delidev|cmds\/byoa|crates\/(?:native-session|rustls-provider|tauri-plugin-byoa))\//.test(
         path,
       ) ||
         isNativeFrontendInput(path, delidevFrontendPackages)))
@@ -1065,7 +1066,7 @@ export function isLinoBuildInput(path) {
     linoBuildInputs.has(path) ||
     isPnpmJobInput(path) ||
     (isNativeBuildSource(path) &&
-      (/^(?:apps\/lino|apps\/delidev\/license-texts|crates\/native-session)\//.test(
+      (/^(?:apps\/lino|apps\/delidev\/license-texts|crates\/(?:native-session|rustls-provider))\//.test(
         path,
       ) ||
         isNativeFrontendInput(path, linoFrontendPackages)))

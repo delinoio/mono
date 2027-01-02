@@ -997,6 +997,12 @@ h2 {
   background: var(--dui-color-surface);
 }
 
+/* Keep unbroken tool output and terminal identifiers inside the disclosure
+   panel, while fenced code keeps scrolling inside its block. */
+.chat-tool {
+  overflow-wrap: anywhere;
+}
+
 .chat-tool-header {
   display: flex;
   flex-wrap: wrap;

@@ -172,6 +172,8 @@
   "morePages.snapshots.loading": "残りのスナップショットを読み込み中",
   "morePages.templates.notShown": "まだ表示されていないテンプレートがあります。",
   "morePages.templates.loading": "残りのテンプレートを読み込み中",
+  "morePages.sandboxes.notShown": "まだ表示されていないサンドボックスがあります。",
+  "morePages.sandboxes.loading": "残りのサンドボックスを読み込み中",
   "secret.copied": "コピーしました",
   "secret.copyFailed": "コピーできませんでした。テキストを選択してコピーしてください。",
   "secret.description": "表示は今回限りです。今すぐコピーして、安全な場所に保管してください。OwnSand で再表示することはできません。",

@@ -12,7 +12,7 @@ export function repeatedLabels(labels: readonly string[]): Set<string> {
 }
 
 /** One row that needs a label no other row shares. */
-export interface LabeledRow {
+interface LabeledRow {
   /** The unique ID of the row, such as a Logto user ID. */
   id: string;
   /** The label that the user reads, such as a display name. */

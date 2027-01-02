@@ -45,7 +45,7 @@ export function recordedPids(pidsFile) {
 // ended. Bound it so that a stalled `ps` fails the test instead of hanging or
 // reading as "nothing is running". Observations that must not block the test
 // thread use `observeExit` below.
-export const PsTimeout = 10_000;
+const PsTimeout = 10_000;
 
 export function runningPids(
   pids,

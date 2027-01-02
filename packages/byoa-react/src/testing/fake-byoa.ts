@@ -63,7 +63,7 @@ export function loggedOutAgent(agent: Agent, more: AgentInit = {}): AgentInit {
   });
 }
 
-export function missingAgent(agent: Agent): AgentInit {
+function missingAgent(agent: Agent): AgentInit {
   return {
     agent,
     installState: InstallState.NOT_INSTALLED,
@@ -73,7 +73,7 @@ export function missingAgent(agent: Agent): AgentInit {
 }
 
 /** One agent in each state. */
-export const exampleAgents: AgentInit[] = [
+const exampleAgents: AgentInit[] = [
   readyAgent(Agent.CODEX, {
     account: {
       kind: AccountKind.SUBSCRIPTION,

@@ -11,7 +11,7 @@ import { captureInitialEntry } from "./entry.ts";
 import { I18nProvider } from "./i18n.ts";
 
 /** The mock API objects that only a mock build creates. */
-export interface MockApi {
+interface MockApi {
   transport: Transport;
   queryClient: QueryClient;
 }

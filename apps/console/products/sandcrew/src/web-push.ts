@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** The service worker at the site root. It handles Web Push only. */
-export const SERVICE_WORKER_URL = "/sw.js";
+const SERVICE_WORKER_URL = "/sw.js";
 
 /** What this browser supports and allows for Web Push. */
 export enum PushSupport {
@@ -134,7 +134,7 @@ export class PushOptInError extends Error {
 }
 
 /** The subscription values that RegisterPushSubscription takes. */
-export interface PushSubscriptionKeys {
+interface PushSubscriptionKeys {
   endpoint: string;
   p256dhKey: string;
   authKey: string;
@@ -162,7 +162,7 @@ export function bytesToBase64Url(bytes: ArrayBuffer | null): string {
 }
 
 /** Waits until the registration has an active service worker. */
-export async function activeWorker(
+async function activeWorker(
   registration: Pick<
     ServiceWorkerRegistration,
     "active" | "installing" | "waiting"

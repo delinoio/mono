@@ -8,7 +8,7 @@ import { pendingInvitation } from "../invitation.ts";
 import { RouteId, routePath, useRouter } from "../router.tsx";
 
 /** Where to go after sign-in: back to a pending invitation, or home. */
-export function afterSignInPath(): string {
+function afterSignInPath(): string {
   return pendingInvitation.read() !== undefined
     ? routePath({ id: RouteId.Invitation })
     : routePath({ id: RouteId.Organizations });

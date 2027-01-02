@@ -8,7 +8,7 @@
  */
 
 /** The query parameters of the callback. */
-export enum GitHubCallbackParam {
+enum GitHubCallbackParam {
   InstallationId = "installation_id",
   Code = "code",
   State = "state",
@@ -30,7 +30,7 @@ const MAX_INT64 = 2n ** 63n - 1n;
  * invalid address instead of sending requests that cannot succeed.
  */
 export const MAX_CALLBACK_CODE_BYTES = 512;
-export const MAX_CALLBACK_STATE_BYTES = 128;
+const MAX_CALLBACK_STATE_BYTES = 128;
 
 const utf8 = new TextEncoder();
 
