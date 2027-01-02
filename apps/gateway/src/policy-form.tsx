@@ -84,7 +84,7 @@ function parsePolicyObject(
 ): Values {
   let value: unknown;
   try {
-    value = JSON.parse(json || "{}");
+    value = JSON.parse(json);
   } catch {
     // Use the same localized guidance for syntax and shape errors.
   }
