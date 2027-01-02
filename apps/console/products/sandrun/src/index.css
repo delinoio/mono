@@ -608,6 +608,11 @@ h2 {
   overflow-wrap: anywhere;
 }
 
+.github-account {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .profile-workspace-path {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

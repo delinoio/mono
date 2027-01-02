@@ -26,7 +26,11 @@ import { ApiKeyService } from "@delino/sandrun-protos/v1/api_key_pb";
 import { ApiKeyState } from "@delino/sandrun-protos/v1/common_pb";
 import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
-import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
+import {
+  GitHubService,
+  type UnlinkGitHubInstallationRequest,
+  type UpdateGitHubInstallationRequest,
+} from "@delino/sandrun-protos/v1/github_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import {
   type ListRunnerProfilesResponse,
@@ -675,6 +679,98 @@ describe("failed query refreshes", () => {
         await click(within(dialog).getByRole("button", { name: "Cancel" }));
         await waitFor(() => expect(dialog.isConnected).toBe(false));
       }
+    });
+
+    test("identifies the GitHub account in each runner group form with the same group names", async () => {
+      const mock = createMockTransport();
+      const updates: UpdateGitHubInstallationRequest[] = [];
+      const unlinks: UnlinkGitHubInstallationRequest[] = [];
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...args) {
+          if (
+            method.name === GitHubService.method.updateGitHubInstallation.name
+          ) {
+            updates.push(args[3] as UpdateGitHubInstallationRequest);
+            throw new ConnectError("Update failed", Code.Internal);
+          }
+          if (
+            method.name === GitHubService.method.unlinkGitHubInstallation.name
+          ) {
+            unlinks.push(args[3] as UnlinkGitHubInstallationRequest);
+          }
+          return mock.unary(method, ...args);
+        },
+      };
+      const { installations } = await createClient(
+        GitHubService,
+        mock,
+      ).listGitHubInstallations({ organizationId: MOCK_IDS.acme });
+      const logins = ["acme-robotics", "acme-robotics-2"] as const;
+      const installationIds = logins.map(
+        (login) =>
+          installations.find(
+            (installation) => installation.githubAccountLogin === login,
+          )!.installationId,
+      );
+      renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, { transport });
+      const list = await screen.findByRole("list", {
+        name: "GitHub installations",
+      });
+      const rowFor = (login: string) =>
+        within(list)
+          .getAllByRole("listitem")
+          .find((item) => item.textContent?.startsWith(`${login} · `))!;
+
+      const formTexts: string[] = [];
+      for (const login of logins) {
+        await click(
+          within(rowFor(login)).getByRole("button", {
+            name: `Change runner group for ${login}`,
+          }),
+        );
+        const dialog = await screen.findByRole("dialog", {
+          name: `Change the runner group for ${login}`,
+        });
+        const group = await within(dialog).findByRole("combobox", {
+          name: "Runner group",
+        });
+        expect(group.textContent).toBe("Default (default) · all");
+        const form = dialog.querySelector("form")!;
+        formTexts.push(form.textContent ?? "");
+        expect(form.textContent).toContain(login);
+        await click(group);
+        await click(
+          await screen.findByRole("option", {
+            name: "sandrun-private · selected",
+          }),
+        );
+        await click(within(dialog).getByRole("button", { name: "Save" }));
+        expect(
+          await within(dialog).findByText("Something went wrong. Try again."),
+        ).toBeTruthy();
+        await click(within(dialog).getByRole("button", { name: "Cancel" }));
+        await waitFor(() => expect(dialog.isConnected).toBe(false));
+      }
+      expect(formTexts[0]).not.toBe(formTexts[1]);
+      expect(updates.map(({ installationId }) => installationId)).toEqual(
+        installationIds,
+      );
+
+      for (const login of logins) {
+        await click(
+          within(rowFor(login)).getByRole("button", { name: "Unlink" }),
+        );
+        const confirm = await screen.findByRole("alertdialog", {
+          name: `Unlink ${login}?`,
+        });
+        expect(confirm.textContent).toContain(login);
+        await act(async () => fireEvent.keyDown(confirm, { key: "Escape" }));
+        await waitFor(() =>
+          expect(screen.queryByRole("alertdialog")).toBeNull(),
+        );
+      }
+      expect(unlinks).toEqual([]);
     });
 
     test("requires a new choice after a successful refresh removes the selected group", async () => {

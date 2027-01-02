@@ -479,6 +479,11 @@ function RunnerGroupDialog({
         if (opening.isCurrent()) onClose();
       }}
     >
+      <p className="muted github-account">
+        {t("integrations.github.groupDialog.account", {
+          name: installation.githubAccountLogin,
+        })}
+      </p>
       <QueryBoundary
         query={groups}
         loading={t("integrations.github.groupDialog.loading")}
