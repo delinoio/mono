@@ -94,12 +94,18 @@ export function teamLabel(directory: Directory, teamID = "") {
     : label;
 }
 
+/** The text that HTML renders for a label: NFC, collapsed spaces and trimmed edges. */
+function renderedLabel(label: string): string {
+  return label.normalize("NFC").replace(/\s+/g, " ").trim();
+}
+
 /**
- * The picker label of each workspace. Workspaces that share a name, such as the
- * `Default` workspace of every team, also name their team, and their ID if the
- * team does not tell them apart. A label that still repeats after its ID is
- * added, such as a workspace or team name that matches it, gets a further
- * disambiguator until each workspace has its own label.
+ * The picker label of each workspace. Workspaces whose names render the same,
+ * such as the `Default` workspace of every team or names that differ only in
+ * whitespace, also name their team, and their ID if the team does not tell
+ * them apart. A label that still repeats after its ID is added, such as a
+ * workspace or team name that matches it, gets a further disambiguator until
+ * each workspace has its own rendered label.
  */
 export function workspaceLabels(directory: Directory) {
   const workspaces = directory.Workspaces ?? [];
@@ -108,11 +114,11 @@ export function workspaceLabels(directory: Directory) {
       (counts, value) => counts.set(value, (counts.get(value) ?? 0) + 1),
       new Map<string, number>(),
     );
-  const names = count(workspaces.map((item) => item.Name));
+  const names = count(workspaces.map((item) => renderedLabel(item.Name)));
   const labeled = workspaces.map((item) => ({
     ID: item.ID,
     label:
-      names.get(item.Name)! > 1
+      names.get(renderedLabel(item.Name))! > 1
         ? `${item.Name} · ${teamLabel(directory, item.Team)}`
         : item.Name,
     // Whether the label already names the ID, so a further collision does not
@@ -120,8 +126,10 @@ export function workspaceLabels(directory: Directory) {
     named: false,
   }));
   for (;;) {
-    const labels = count(labeled.map((item) => item.label));
-    const repeated = labeled.filter((item) => labels.get(item.label)! > 1);
+    const labels = count(labeled.map((item) => renderedLabel(item.label)));
+    const repeated = labeled.filter(
+      (item) => labels.get(renderedLabel(item.label))! > 1,
+    );
     if (repeated.length === 0) break;
     // Add the ID to each repeated label that does not name it yet, so an
     // existing ID suffix stays when a literal name matches it.
