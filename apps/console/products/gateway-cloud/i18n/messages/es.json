@@ -2,6 +2,7 @@
   "cloud.accessDenied": "Acceso denegado. Su cuenta no puede gestionar instalaciones.",
   "cloud.installationNotAvailable": "Esta instalación no está disponible. Puede que esté revocada. Actualice la lista.",
   "cloud.installationChanged": "La instalación ha cambiado. Cierre este cuadro de diálogo, actualice la lista y revise la política actual.",
+  "cloud.installationRevoked": "Esta instalación está revocada. No se pueden publicar políticas. Actualice la lista para reflejar su estado.",
   "cloud.installationNameInUse": "Ya hay una instalación con este nombre. Elija otro nombre o, si perdió sus credenciales, rótelas.",
   "cloud.installationNameTooLong": "El nombre es demasiado largo. Use un nombre de 128 bytes como máximo en UTF-8. Los caracteres como las letras con tilde o los emojis ocupan más de un byte.",
   "cloud.installationLimitReached": "Ha alcanzado el límite de instalaciones. Las instalaciones revocadas también cuentan.",

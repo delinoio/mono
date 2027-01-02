@@ -2,6 +2,7 @@
   "cloud.accessDenied": "Access denied. Your account cannot manage installations.",
   "cloud.installationNotAvailable": "This installation is not available. It may have been revoked. Refresh the list.",
   "cloud.installationChanged": "The installation changed. Close this dialog, refresh the list and review the current policy.",
+  "cloud.installationRevoked": "This installation is revoked. Policies cannot be published. Refresh the list to update its status.",
   "cloud.installationNameInUse": "An installation already uses this name. Choose another name, or rotate its credentials if you lost them.",
   "cloud.installationNameTooLong": "The name is too long. Use a name of at most 128 bytes in UTF-8. Characters such as accented letters or emoji use more than one byte.",
   "cloud.installationLimitReached": "You reached the installation limit. Revoked installations also count.",
