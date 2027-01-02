@@ -51,6 +51,48 @@ describe("billing accounts search", () => {
     }
   });
 
+  test("announces no matches in a status region and clears it when matches return", async () => {
+    const api = createFakeApi();
+    api.accounts.get(ACCOUNT_ID)!.name = "Test one";
+    addBillingAccounts(api, 1);
+    const other = [...api.accounts.entries()].find(
+      ([id]) => id !== ACCOUNT_ID,
+    )![1];
+    other.name = "Another";
+
+    renderApp("/billing", { api });
+    await screen.findByRole("link", { name: /Test one/ });
+    const search = screen.getByRole("searchbox", {
+      name: "Search billing accounts",
+    });
+    search.focus();
+    const statusText = () =>
+      screen
+        .getAllByRole("status")
+        .map((element) => element.textContent)
+        .join("");
+
+    expect(statusText()).toBe("");
+
+    await type(search, "Missing");
+    expect(screen.queryByRole("link", { name: /Test one/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Another/ })).toBeNull();
+    expect(statusText()).toBe("No billing accounts match your search");
+    expect(document.activeElement).toBe(search);
+
+    await type(search, "Test");
+    expect(screen.getByRole("link", { name: /Test one/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Another/ })).toBeNull();
+    expect(statusText()).toBe("");
+    expect(document.activeElement).toBe(search);
+
+    await type(search, "");
+    expect(screen.getByRole("link", { name: /Test one/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Another/ })).toBeTruthy();
+    expect(statusText()).toBe("");
+    expect(document.activeElement).toBe(search);
+  });
+
   test("waits for every page before declaring that a search has no matches", async () => {
     const api = createFakeApi();
     // The seeded account and 200 more make a one-row continuation page.
