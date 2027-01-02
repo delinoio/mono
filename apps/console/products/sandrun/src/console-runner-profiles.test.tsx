@@ -969,6 +969,59 @@ describe("runner profiles", () => {
     expect(saves[0]).toMatchObject({ profile: { warmCount: 0 } });
   });
 
+  test("clears the fractional warm count error when an out-of-range draft replaces the fraction", async () => {
+    const mock = createMockTransport();
+    const saves: CreateRunnerProfileRequest[] = [];
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (
+          method.name === RunnerProfileService.method.createRunnerProfile.name
+        ) {
+          saves.push(args[3] as CreateRunnerProfileRequest);
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, { transport });
+
+    await click(
+      await screen.findByRole("button", { name: "Create runner profile" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Create a runner profile",
+    });
+    const form = within(dialog);
+    await type(form.getByLabelText("Name"), "warm-count-fraction");
+    const warmCount = form.getByLabelText<HTMLInputElement>("Warm count");
+    const submit = form.getByRole("button", { name: "Create profile" });
+
+    await type(warmCount, "1.5");
+    await click(submit);
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(warmCount.getAttribute("aria-invalid")).toBe("true");
+    expect(
+      form.getByText("Enter a whole number for the warm count."),
+    ).toBeTruthy();
+    expect(saves).toHaveLength(0);
+
+    await type(warmCount, "13");
+    expect(warmCount.value).toBe("13");
+    expect(warmCount.getAttribute("aria-invalid")).not.toBe("true");
+    expect(
+      form.queryByText("Enter a whole number for the warm count."),
+    ).toBeNull();
+
+    await click(submit);
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(warmCount.getAttribute("aria-invalid")).toBe("true");
+    const rangeError = form.getByText("Enter a warm count from 0 to 10.");
+    expect(warmCount.getAttribute("aria-describedby")?.split(" ")).toContain(
+      rangeError.id,
+    );
+    expect(saves).toHaveLength(0);
+  });
+
   test("shows a subsecond maximum queue wait in the profile row", async () => {
     const mock = createMockTransport();
     const transport: Transport = {
