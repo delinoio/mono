@@ -1354,6 +1354,7 @@ aside.app-sidebar {
   align-items: flex-start;
   justify-content: space-between;
   gap: 1rem 1.5rem;
+  min-width: 0;
 }
 
 .page-title-group {
@@ -1388,6 +1389,7 @@ aside.app-sidebar {
 
 #view {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.25rem;
   min-width: 0;
 }
@@ -2131,6 +2133,7 @@ strong.value {
    nowrap button text on narrow screens. */
 .filter-pill,
 .seg-btn {
+  min-width: 0;
   min-height: 32px;
   max-width: 100%;
   padding: 0 0.7rem;
@@ -2140,6 +2143,7 @@ strong.value {
   color: var(--gw-text-muted);
   font-size: 0.8125rem;
   font-weight: 600;
+  overflow-wrap: anywhere;
   white-space: normal;
 }
 
@@ -2331,10 +2335,27 @@ strong.value {
   border-radius: var(--gw-radius-card);
   box-shadow: var(--gw-shadow-card);
   min-width: 0;
+  max-width: 100%;
 }
 
 .scope-bar > .row {
   min-width: 0;
+  max-width: 100%;
+}
+
+/* Keep the scope status and actions inside the column when their translated
+   labels or the viewport are narrow. */
+.scope-bar .badge {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.scope-bar button {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .policy-grid {

@@ -27,3 +27,29 @@ test("the Policies workspace scope selector wraps its translated labels", () => 
   expect(button).toContain("max-width: 100%;");
   expect(button).toContain("white-space: normal;");
 });
+
+// The scope bar and its translated controls kept their intrinsic width, so
+// the French and Spanish Policies page could widen the #view grid track and
+// push the page description beyond the available column. Constrain the track
+// and let the scope bar, its rows, badges and actions shrink or wrap inside
+// the column at compact widths.
+test("the Policies view track and scope controls stay inside the column", () => {
+  expect(declarations("#view")).toContain(
+    "grid-template-columns: minmax(0, 1fr);",
+  );
+  expect(declarations(".page-header")).toContain("min-width: 0;");
+  for (const selector of [".scope-bar", ".scope-bar > .row"]) {
+    const rule = declarations(selector);
+    expect(rule).toContain("min-width: 0;");
+    expect(rule).toContain("max-width: 100%;");
+  }
+  const badge = declarations(".scope-bar .badge");
+  expect(badge).toContain("max-width: 100%;");
+  expect(badge).toContain("overflow-wrap: anywhere;");
+  expect(badge).toContain("white-space: normal;");
+  const action = declarations(".scope-bar button");
+  expect(action).toContain("min-width: 0;");
+  expect(action).toContain("max-width: 100%;");
+  expect(action).toContain("overflow-wrap: anywhere;");
+  expect(action).toContain("white-space: normal;");
+});
