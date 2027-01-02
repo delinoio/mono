@@ -581,7 +581,7 @@ main() {
   # result can go stale while waiting for this lock, so check once more while
   # the pre-switch traps and the SandRun fence cancellation are still active.
   local live_deployment=""
-  local pending_signal="" route_result=1 failure="the route of $service was not switched"
+  local pending_signal="" route_result=1 failure="the route of $service was not switched for the replacement $new"
   if acquire_proxy_lock "$root/state/.proxy.lock" "$proxy_lock_timeout" "$service" proxy_lock_fd; then
     local recheck_timeout=$((health_timeout < 5 ? health_timeout : 5))
     if wait_healthy "$new" "$network" "$port" "$recheck_timeout" once; then

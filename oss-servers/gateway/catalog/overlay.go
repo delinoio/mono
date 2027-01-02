@@ -157,6 +157,16 @@ func (s *State) view(workspace, provider, id string) (Model, bool) {
 	return s.Lookup(workspace, provider, id)
 }
 
+// knownProvider reports whether the catalog lists a provider in the workspace.
+// A provider with only models.dev models has no stored inventory.
+func (s *State) knownProvider(workspace, provider string) bool {
+	if s.Workspaces[workspace][provider] != nil {
+		return true
+	}
+	section, _, ok := s.section(workspace, provider)
+	return ok && len(section.Models) > 0
+}
+
 // known lists the models of a workspace by provider. models.dev adds models
 // only for a provider without a successful index of its own.
 func (s *State) known(workspace string) map[string]map[string]bool {
