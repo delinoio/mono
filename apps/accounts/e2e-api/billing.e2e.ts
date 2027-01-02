@@ -148,7 +148,7 @@ describe("low-balance alerts", () => {
     const alert = screen.getByRole("form", "Alerta de saldo bajo");
     const threshold = alert.getByRole("textbox", "Umbral de alerta (créditos)");
     const error = alert.getByText(
-      "Introduzca un importe en créditos, por ejemplo, 25,000.",
+      "Introduzca un importe en créditos, por ejemplo, 10,000,000.",
     );
     await expect(threshold).toHaveValue("-1");
     await expect(error).toBeHidden();
