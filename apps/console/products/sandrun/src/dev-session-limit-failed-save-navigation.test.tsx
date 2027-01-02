@@ -14,7 +14,7 @@ import {
   rs,
   test,
 } from "@rstest/core";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { toast } from "delino-ui/toast";
 import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
 import {
@@ -71,7 +71,7 @@ async function openLimitSettings() {
       return mock.unary(method, ...args);
     },
   };
-  renderConsole(`/orgs/${ORG}/settings`, { transport });
+  const queryClient = renderConsole(`/orgs/${ORG}/settings`, { transport });
   const input = await screen.findByRole<HTMLInputElement>("textbox", {
     name: "Limit per user",
   });
@@ -83,6 +83,7 @@ async function openLimitSettings() {
     input,
     save,
     calls,
+    queryClient,
     async startSave(limit: string) {
       await type(input, limit);
       await click(save);
@@ -94,6 +95,10 @@ async function openLimitSettings() {
     },
     async settleSave(error?: ConnectError) {
       await act(async () => calls.at(-1)!.settle(error));
+      await settle();
+    },
+    async settleCall(index: number, error?: ConnectError) {
+      await act(async () => calls[index]!.settle(error));
       await settle();
     },
   };
@@ -171,6 +176,45 @@ describe("a dev session limit save that fails after navigation", () => {
         .disabled,
     ).toBe(false);
     expect(errorToast).not.toHaveBeenCalled();
+  });
+
+  test("discards an older rejection after a newer save on the reopened page succeeds", async () => {
+    const page = await openLimitSettings();
+    await page.startSave("8");
+    await openProfiles();
+    const input = await openSettings();
+    await type(input, "9");
+    // Bypass the overlapping-save guard to reproduce a stale response that
+    // arrives after a newer submission succeeded. The generation check must
+    // still discard the obsolete rejection.
+    const allowOverlap = rs
+      .spyOn(page.queryClient, "isMutating")
+      .mockReturnValue(0);
+    try {
+      await act(async () => {
+        fireEvent.submit(input.form!);
+      });
+      await waitFor(() => expect(page.calls).toHaveLength(2));
+      expect(page.calls[1]!.input).toMatchObject({
+        organizationId: ORG,
+        settings: { maxDevSessionsPerUser: 9 },
+        updateMask: { paths: ["max_dev_sessions_per_user"] },
+      });
+      await page.settleCall(1);
+      await waitFor(() => expect(input.value).toBe("9"));
+      expect(screen.queryByText(SAVE_ERROR)).toBeNull();
+
+      await page.settleCall(0, failure());
+      expect(input.value).toBe("9");
+      expect(screen.queryByText(SAVE_ERROR)).toBeNull();
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Save limit" })
+          .disabled,
+      ).toBe(true);
+      expect(errorToast).not.toHaveBeenCalled();
+    } finally {
+      allowOverlap.mockRestore();
+    }
   });
 
   test("keeps the edit and inline error when the save fails without navigation", async () => {

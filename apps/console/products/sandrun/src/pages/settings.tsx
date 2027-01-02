@@ -72,6 +72,7 @@ export function SettingsPage() {
  * on another page is not lost.
  */
 interface FailedDevSessionLimitSave {
+  generation: number;
   value: number | null;
   error: unknown;
 }
@@ -79,6 +80,8 @@ interface FailedDevSessionLimitSave {
 interface FailedDevSessionLimitStore {
   failures: Map<string, FailedDevSessionLimitSave>;
   listeners: Map<string, Set<() => void>>;
+  generations: Map<string, number>;
+  succeeded: Map<string, number>;
 }
 
 const failedDevSessionLimitStores = new WeakMap<
@@ -91,7 +94,12 @@ function failedDevSessionLimitStore(
 ): FailedDevSessionLimitStore {
   let store = failedDevSessionLimitStores.get(queryClient);
   if (store === undefined) {
-    store = { failures: new Map(), listeners: new Map() };
+    store = {
+      failures: new Map(),
+      listeners: new Map(),
+      generations: new Map(),
+      succeeded: new Map(),
+    };
     failedDevSessionLimitStores.set(queryClient, store);
   }
   return store;
@@ -262,8 +270,11 @@ function DevSessionLimit() {
       return;
     }
     if (submitted === stored) return;
+    const store = failedDevSessionLimitStore(queryClient);
     setFailure(undefined);
-    failedDevSessionLimitStore(queryClient).failures.delete(organizationId);
+    store.failures.delete(organizationId);
+    const generation = (store.generations.get(organizationId) ?? 0) + 1;
+    store.generations.set(organizationId, generation);
     try {
       await update.mutateAsync({
         organizationId,
@@ -273,6 +284,14 @@ function DevSessionLimit() {
           paths: ["max_dev_sessions_per_user"],
         }),
       });
+      const succeeded = store.succeeded.get(organizationId) ?? 0;
+      if (generation > succeeded) {
+        store.succeeded.set(organizationId, generation);
+      }
+      const failed = store.failures.get(organizationId);
+      if (failed !== undefined && failed.generation < generation) {
+        store.failures.delete(organizationId);
+      }
       // Each edit creates a new draft, even if it returns to the submitted value.
       setDraft((current) => (current === draft ? undefined : current));
       setError(undefined);
@@ -285,12 +304,13 @@ function DevSessionLimit() {
         ),
       );
     } catch (saveError) {
+      if ((store.succeeded.get(organizationId) ?? 0) > generation) return;
       if (mounted.current) {
         setFailure(saveError);
         return;
       }
-      const store = failedDevSessionLimitStore(queryClient);
       store.failures.set(organizationId, {
+        generation,
         value: submitted,
         error: saveError,
       });
