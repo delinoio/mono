@@ -763,6 +763,58 @@ describe("Select", () => {
     },
   );
 
+  test("searches current option labels with the keyboard after a closed option is renamed", async () => {
+    const onValueChange = rs.fn();
+    function picker(secondName: string) {
+      return (
+        <Select
+          label="Runner profile"
+          defaultValue="alpha"
+          onValueChange={onValueChange}
+        >
+          <SelectOption value="alpha">Alpha</SelectOption>
+          <SelectOption value="beta">{secondName}</SelectOption>
+        </Select>
+      );
+    }
+
+    const { rerender } = render(picker("Beta"));
+    const trigger = screen.getByRole("combobox", { name: "Runner profile" });
+    expect(trigger.textContent).toBe("Alpha");
+
+    await act(async () => {
+      fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    });
+    expect(
+      screen
+        .getByRole("option", { name: "Beta" })
+        .getAttribute("aria-selected"),
+    ).toBe("false");
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole("option", { name: "Beta" }), {
+        key: "Escape",
+      });
+    });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+    rerender(picker("Zulu"));
+    expect(trigger.textContent).toBe("Alpha");
+
+    await act(async () => {
+      fireEvent.keyDown(trigger, { key: "z" });
+    });
+    expect(onValueChange).toHaveBeenCalledTimes(1);
+    expect(onValueChange.mock.calls[0]?.[0]).toBe("beta");
+    expect(trigger.textContent).toBe("Zulu");
+
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await act(async () => {
+      fireEvent.keyDown(trigger, { key: "b" });
+    });
+    expect(onValueChange).toHaveBeenCalledTimes(1);
+    expect(trigger.textContent).toBe("Zulu");
+  });
+
   test("refreshes a changed explicit label while the list stays closed", () => {
     const onValueChange = rs.fn();
     function picker(label: string) {

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ChangeDetails } from "@ui-sdk/core";
+import {
+  createTypeahead,
+  isTypeaheadKey,
+  type ChangeDetails,
+} from "@ui-sdk/core";
 import {
   Field,
   FieldDescription,
@@ -7,6 +11,7 @@ import {
   FieldLabel,
 } from "@ui-sdk/react/field";
 import {
+  createSelectController,
   Select as SelectRoot,
   SelectContent,
   SelectItem,
@@ -87,10 +92,53 @@ export function Select({
   const labelId = React.useId();
   // The labels that the options in the list report once they mount.
   const [listedOptions] = React.useState(createOptionReports);
+  const [typeahead] = React.useState(() => createTypeahead());
+  const [fallbackController] = React.useState(() => createSelectController());
+  const controller = rootProps.controller ?? fallbackController;
   const matchesSelectValue = createSelectValueMatcher(
     rootProps.isItemEqualToValue,
     rootProps.itemToValue,
   );
+  const declaredOptions = declaredSelectOptions(options);
+  // The UI SDK remembers an option's label from when its item mounted. A
+  // closed trigger searches those labels with typeahead, so a renamed option
+  // with the same value keeps matching its old name. Search the current JSX
+  // labels instead while the list is closed. Workaround scope: closed single
+  // selects whose options are all declared `SelectOption` elements. Remove it
+  // when the UI SDK refreshes remembered labels from its children on render.
+  const onTriggerKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (
+      !isTypeaheadKey(event.nativeEvent) ||
+      event.key === " " ||
+      disabled ||
+      rootProps.readOnly ||
+      rootProps.items != null ||
+      declaredOptions.opaque ||
+      rootProps.open === true ||
+      event.currentTarget.getAttribute("aria-expanded") === "true"
+    ) {
+      return;
+    }
+    event.preventDefault();
+    const labels = declaredOptions.options.map((option) =>
+      option.disabled ? "" : typeaheadOptionLabel(option),
+    );
+    const currentValue = controller.getValue();
+    const current =
+      typeof currentValue === "string"
+        ? declaredOptions.options.findIndex((option) =>
+            matchesSelectValue(option.value, currentValue),
+          )
+        : -1;
+    const found = typeahead(event.key, labels, current);
+    const option = found === -1 ? undefined : declaredOptions.options[found];
+    if (option) {
+      controller.setValue(option.value, {
+        reason: "list-navigation",
+        event: event.nativeEvent,
+      });
+    }
+  };
 
   return (
     <Field
@@ -110,9 +158,10 @@ export function Select({
         <span id={labelId}>{label}</span>
       </FieldLabel>
       <ListedOptionContext.Provider value={listedOptions.report}>
-        <SelectRoot disabled={disabled} {...rootProps}>
+        <SelectRoot disabled={disabled} {...rootProps} controller={controller}>
           <SelectTrigger
             className={className ? `dui-select ${className}` : "dui-select"}
+            onKeyDown={onTriggerKeyDown}
           >
             {(trigger) => (
               <>
@@ -437,6 +486,49 @@ function findSelectOption(
     matches,
     search,
     insideComponent || isComponent,
+  );
+}
+
+/**
+ * Collects every declared `SelectOption` in order, and whether a custom
+ * component can contribute options that the scan cannot see.
+ */
+function declaredSelectOptions(
+  node: React.ReactNode,
+  result: { options: SelectOptionProps[]; opaque: boolean } = {
+    options: [],
+    opaque: false,
+  },
+): { options: SelectOptionProps[]; opaque: boolean } {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      declaredSelectOptions(child, result);
+    }
+    return result;
+  }
+
+  if (!React.isValidElement<SelectOptionProps>(node)) {
+    const iterable = iterableChildren(node);
+    return iterable ? declaredSelectOptions(iterable, result) : result;
+  }
+  if (node.type === SelectOption) {
+    result.options.push(node.props);
+    return result;
+  }
+  const isComponent =
+    typeof node.type !== "string" && node.type !== React.Fragment;
+  if (isComponent) {
+    result.opaque = true;
+  }
+  return declaredSelectOptions(node.props.children, result);
+}
+
+function typeaheadOptionLabel(
+  option: Pick<SelectOptionProps, "children" | "label" | "value">,
+): string {
+  const { label, fallback } = getOptionText(option);
+  return (
+    label ?? fallback ?? nodeText(option.children).replace(/\s+/g, " ").trim()
   );
 }
 

@@ -858,6 +858,125 @@ describe("new-session form", () => {
     expect(message.value).toBe("Keep this message");
   });
 
+  test("searches current runner profile names after a closed picker option is renamed", async () => {
+    const mock = createMockTransport({ agentStepMs: 5 });
+    let renamed = false;
+    const profile = (runnerProfileId: string, name: string) =>
+      create(RunnerProfileSchema, {
+        runnerProfileId,
+        name,
+        guestOs: GuestOs.LINUX,
+        vcpuCount: 4,
+        memoryMib: 8192n,
+        diskGib: 64n,
+        allowed: true,
+        selectable: true,
+      });
+    const { transport, calls } = recording({
+      ...mock,
+      async unary(method, ...rest) {
+        const response = await mock.unary(method, ...rest);
+        if (isMessage(response.message, ListRunnerProfilesResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListRunnerProfilesResponseSchema, {
+              profiles: [
+                profile(MOCK_IDS.linuxProfile, "alpha"),
+                profile(MOCK_IDS.macosProfile, renamed ? "zulu" : "beta"),
+              ],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, ListVendorCredentialsResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListVendorCredentialsResponseSchema, {
+              credentials: [
+                create(VendorCredentialSchema, {
+                  vendorCredentialId: "credential-1",
+                  scope: CredentialScope.ORGANIZATION,
+                  vendor: AgentVendor.CLAUDE_CODE,
+                  kind: VendorCredentialKind.API_KEY,
+                }),
+              ],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, ListSessionSecretsResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListSessionSecretsResponseSchema, {
+              secrets: [],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, GetAgentOptionsResponseSchema)) {
+          return {
+            ...response,
+            message: create(GetAgentOptionsResponseSchema, {
+              availableModes: [
+                create(SessionModeSchema, { modeId: "edit", name: "Edit" }),
+              ],
+              configOptions: [],
+            }),
+          } as never;
+        }
+        return response;
+      },
+    });
+    const queryClient = testQueryClient();
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport, queryClient });
+    const picker = await screen.findByRole("combobox", {
+      name: "Runner profile",
+    });
+    expect(picker.textContent).toContain("alpha");
+
+    picker.focus();
+    await act(async () => {
+      // A native button opens on Enter by dispatching a click, which
+      // happy-dom does not synthesize from keyDown.
+      fireEvent.keyDown(picker, { key: "Enter" });
+      fireEvent.click(picker);
+    });
+    expect(picker.getAttribute("aria-expanded")).toBe("true");
+    expect(await screen.findByRole("option", { name: "beta" })).toBeTruthy();
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole("option", { name: "beta" }), {
+        key: "Escape",
+      });
+    });
+    expect(picker.getAttribute("aria-expanded")).toBe("false");
+
+    renamed = true;
+    await act(() => invalidateServices(queryClient, OrganizationService));
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.method === "ListRunnerProfiles").length,
+      ).toBeGreaterThanOrEqual(2),
+    );
+    await settle();
+    picker.focus();
+
+    await act(async () => {
+      fireEvent.keyDown(picker, { key: "z" });
+    });
+    expect(picker.textContent).toContain("zulu");
+
+    await settle(600);
+    await act(async () => {
+      fireEvent.keyDown(picker, { key: "b" });
+    });
+    expect(picker.textContent).toContain("zulu");
+
+    await click(picker);
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["alpha", "zulu"]);
+  });
+
   test("shows the owner guidance when a refresh leaves no eligible profiles", async () => {
     const transport = createMockTransport();
     const organization = createClient(OrganizationService, transport);
