@@ -99,6 +99,7 @@
   "emailRequired": "请输入电子邮箱地址。",
   "emailInvalid": "请输入有效的电子邮箱地址，例如 name@example.com。",
   "inviteLinkExpires": "有效期至 {date}",
+  "inviteLinkExpired": "已过期 {date}",
   "copyLink": "复制链接",
   "copied": "已复制",
   "inviteLinkCopied": "已将邀请链接复制到剪贴板。",

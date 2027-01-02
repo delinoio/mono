@@ -99,6 +99,7 @@
   "emailRequired": "メールアドレスを入力してください。",
   "emailInvalid": "name@example.com のようなメールアドレスを入力してください。",
   "inviteLinkExpires": "有効期限: {date}",
+  "inviteLinkExpired": "期限切れ: {date}",
   "copyLink": "リンクをコピー",
   "copied": "コピーしました",
   "inviteLinkCopied": "招待リンクをクリップボードにコピーしました。",

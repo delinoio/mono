@@ -99,6 +99,7 @@
   "emailRequired": "Geben Sie eine E-Mail-Adresse ein.",
   "emailInvalid": "Geben Sie eine E-Mail-Adresse wie name@example.com ein.",
   "inviteLinkExpires": "Läuft ab am {date}",
+  "inviteLinkExpired": "Abgelaufen am {date}",
   "copyLink": "Link kopieren",
   "copied": "Kopiert",
   "inviteLinkCopied": "Einladungslink wurde in die Zwischenablage kopiert.",

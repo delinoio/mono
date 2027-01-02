@@ -99,6 +99,7 @@
   "emailRequired": "Enter an email address.",
   "emailInvalid": "Enter an email address like name@example.com.",
   "inviteLinkExpires": "Expires {date}",
+  "inviteLinkExpired": "Expired {date}",
   "copyLink": "Copy link",
   "copied": "Copied",
   "inviteLinkCopied": "Invitation link copied to clipboard.",
