@@ -103,6 +103,7 @@
   "copyLink": "Link kopieren",
   "copied": "Kopiert",
   "inviteLinkCopied": "Einladungslink wurde in die Zwischenablage kopiert.",
+  "inviteLinkReady": "Der Einladungslink für {email} ist bereit.",
   "copyLinkFailed": "Der Browser konnte den Link nicht kopieren. Markieren Sie ihn im Feld „Einladungslink“ und kopieren Sie ihn selbst.",
   "inviteRevoked": "Einladung widerrufen.",
   "organizationMembers": "Organisationsmitglieder ({count})",

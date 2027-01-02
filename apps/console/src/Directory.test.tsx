@@ -3147,6 +3147,63 @@ test("queues an offline invitation and discards it when cancelled before reconne
   await waitFor(() => expect(invited).toStrictEqual(["online@example.test"]));
 });
 
+test("announces and focuses a new invitation link after an offline invitation succeeds", async () => {
+  let finishInvite!: () => void;
+  const invited: string[] = [];
+  let invitations: { email: string; invitationId: string }[] = [];
+  mount("/orgs/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    listOrganizationInvitations: () => ({ invitations }),
+    inviteOrganizationMember: ({ email }) => {
+      invited.push(email);
+      return new Promise((resolve) => {
+        finishInvite = () => {
+          invitations = [
+            { email, invitationId: "reconnected-invitation" },
+            ...invitations,
+          ];
+          resolve({ invitationId: "reconnected-invitation" });
+        };
+      });
+    },
+  });
+
+  const email = (await screen.findByLabelText(
+    messages.email,
+  )) as HTMLInputElement;
+  await act(async () => onlineManager.setOnline(false));
+  email.focus();
+  fireEvent.change(email, { target: { value: "offline@example.test" } });
+  fireEvent.submit(email.form as HTMLFormElement);
+  expect(await screen.findByText(messages.changeQueuedOffline)).toBeTruthy();
+  expect(invited).toStrictEqual([]);
+  expect(email.disabled).toBe(true);
+
+  await act(async () => onlineManager.setOnline(true));
+  await waitFor(() => expect(invited).toStrictEqual(["offline@example.test"]));
+  expect(finishInvite).toBeTypeOf("function");
+
+  await act(async () => finishInvite());
+  const region = await screen.findByRole("region", {
+    name: "offline@example.test",
+  });
+  const link = within(region).getByRole<HTMLInputElement>("textbox", {
+    name: messages.inviteLink,
+  });
+  expect(link.value).toBe(
+    `${window.location.origin}/invite/reconnected-invitation`,
+  );
+  await waitFor(() => expect(document.activeElement).toBe(link));
+  expect(
+    screen
+      .getAllByRole("status")
+      .some((element) => element.textContent?.includes("offline@example.test")),
+  ).toBe(true);
+  expect(
+    within(region).getByRole("button", { name: messages.copyLink }).tabIndex,
+  ).toBeGreaterThanOrEqual(0);
+});
+
 test("cancels a queued member removal from its confirmation dialog", async () => {
   const removed: unknown[] = [];
   mount("/orgs/studio/settings/members", {
