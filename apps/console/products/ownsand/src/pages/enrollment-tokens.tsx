@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { timestampMs } from "@bufbuild/protobuf/wkt";
+import { Code } from "@connectrpc/connect";
 import {
   createInfiniteQueryOptions,
   useMutation,
@@ -236,6 +237,12 @@ export function EnrollmentTokensPage() {
   const revoke = useMutation(DeviceService.method.revokeEnrollmentToken, {
     mutationKey: revokeKey,
     onSuccess: refresh,
+    // A failed_precondition response reports that the token is already used.
+    // Read the list before the failed request settles, so the stale
+    // confirmation closes and the Active count follows the refreshed row.
+    onError: (error) => {
+      if (error.code === Code.FailedPrecondition) return refresh();
+    },
   });
   const { mutateAsync: runRevoke, reset: resetRevoke } = revoke;
   const revokeWaiters = useRef(new Set<() => void>());
