@@ -14,11 +14,18 @@ import {
   type InfiniteData,
   type Query,
   type QueryCache,
+  type QueryClient,
+  type QueryFilters,
   useInfiniteQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { LIST_PAGE_SIZE } from "./api.ts";
+
+/**
+ * Page size of the lists that the pages read in one request. The server
+ * lowers larger values to 200.
+ */
+export const LIST_PAGE_SIZE = 200;
 
 /** The page of a list RPC that this app reads completely. */
 interface ListPage<Item> {
@@ -178,6 +185,13 @@ export function hasRepeatedToken(
   );
 }
 
+function isFailedContinuation(query: ListQuery): boolean {
+  return (
+    query.state.status === "error" &&
+    query.state.fetchMeta?.fetchMore?.direction === "forward"
+  );
+}
+
 /**
  * An automatic refetch starts at page one and can clear a continuation error.
  * Keep waiting for the user's retry while the cached query has a failed later
@@ -194,17 +208,63 @@ function canRefetchListOnLifecycle(
   query: ListQuery,
   endsRepeated: (data: unknown) => boolean,
 ): boolean {
-  return !(
-    (query.state.status === "error" &&
-      query.state.fetchMeta?.fetchMore?.direction === "forward") ||
-    endsRepeated(query.state.data)
-  );
+  return !(isFailedContinuation(query) || endsRepeated(query.state.data));
 }
 
 // Home, Billing and remounted lists can observe the same query. Key the
 // recovery snapshot by the cache entry so it follows the request scope and
 // cannot outlive that entry or appear in a different list.
 const recoveryPages = new WeakMap<ListQuery, InfiniteData<unknown>>();
+
+// Queries whose failed continuation the user will retry while a mutation has
+// already invalidated the list. A failed later page is itself invalidated, so
+// a later invalidation leaves no state change; once the continuation retry
+// succeeds, the successful fetch clears that flag. Keep the pending refresh
+// here until the retry finishes and then read the list from the first page.
+const pendingContinuationRefreshes = new WeakMap<ListQuery, () => void>();
+
+function keepPendingContinuationRefresh(cache: QueryCache, query: ListQuery) {
+  if (pendingContinuationRefreshes.has(query)) return;
+  const unsubscribe = cache.subscribe((event) => {
+    if (event.query !== query) return;
+    if (
+      event.type === "removed" ||
+      (event.type === "updated" && query.state.status === "success")
+    ) {
+      pendingContinuationRefreshes.get(query)?.();
+      pendingContinuationRefreshes.delete(query);
+    }
+  });
+  pendingContinuationRefreshes.set(query, unsubscribe);
+}
+
+function takePendingContinuationRefresh(query: ListQuery): boolean {
+  const unsubscribe = pendingContinuationRefreshes.get(query);
+  if (unsubscribe === undefined) return false;
+  unsubscribe();
+  pendingContinuationRefreshes.delete(query);
+  return true;
+}
+
+/**
+ * Marks matching cached lists whose later page failed so that their next
+ * successful continuation retry reads the list again from the first page.
+ * Call this before invalidating a list after a mutation: an invalidated list
+ * with a failed later page waits for the user's retry, and a mutation that
+ * runs meanwhile would otherwise be lost when that retry completes the old
+ * pages.
+ */
+export function markFailedContinuationRefresh(
+  queryClient: QueryClient,
+  filters: QueryFilters,
+): void {
+  const cache = queryClient.getQueryCache();
+  for (const query of cache.findAll(filters)) {
+    if (isFailedContinuation(query) && !query.isActive()) {
+      keepPendingContinuationRefresh(cache, query);
+    }
+  }
+}
 
 function keepRecoveryPages<Page>(
   cache: QueryCache,
@@ -411,7 +471,30 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     // the whole new chain has loaded. A retry of a later page that failed
     // resumes at that page.
     retryContinuation: () => {
-      if (!repeatedToken) return fetchNextPage({ cancelRefetch: false });
+      if (!repeatedToken) {
+        const refreshAfterRetry =
+          cached !== undefined && takePendingContinuationRefresh(cached);
+        const retry = fetchNextPage({ cancelRefetch: false });
+        if (!refreshAfterRetry) return retry;
+        const restorePendingRefresh = () => {
+          if (cached !== undefined && isFailedContinuation(cached)) {
+            keepPendingContinuationRefresh(cache, cached);
+          }
+        };
+        return retry.then(
+          (result) => {
+            if (result.isError) {
+              restorePendingRefresh();
+              return result;
+            }
+            return refetch({ cancelRefetch: false });
+          },
+          (error: unknown) => {
+            restorePendingRefresh();
+            throw error;
+          },
+        );
+      }
       if (cached !== undefined && data !== undefined) {
         keepRecoveryPages(cache, cached, data, (page) => {
           const listPage = read(page);

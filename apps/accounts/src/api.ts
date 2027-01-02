@@ -20,13 +20,10 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import { createAccessTokenInterceptor } from "delino-auth/connect";
+import { markFailedContinuationRefresh } from "./paging.ts";
 import { sameBillingAccountId } from "./uuid.ts";
 
-/**
- * Page size of the lists that the pages read in one request. The server
- * lowers larger values to 200.
- */
-export const LIST_PAGE_SIZE = 200;
+export { LIST_PAGE_SIZE } from "./paging.ts";
 
 /**
  * A call's last check before it leaves the browser. The transport reads it
@@ -142,11 +139,14 @@ export function invalidateServices(
   ...services: DescService[]
 ): Promise<void> {
   return Promise.all(
-    services.map((schema) =>
-      queryClient.invalidateQueries({
-        queryKey: createConnectQueryKey({ schema, cardinality: undefined }),
-      }),
-    ),
+    services.map((schema) => {
+      const queryKey = createConnectQueryKey({
+        schema,
+        cardinality: undefined,
+      });
+      markFailedContinuationRefresh(queryClient, { queryKey });
+      return queryClient.invalidateQueries({ queryKey });
+    }),
   ).then(() => undefined);
 }
 
@@ -209,7 +209,9 @@ export async function refreshBillingAccounts(
   });
   if (cancellation) await cancellation;
 
-  return "method" in scope
-    ? invalidateServices(queryClient, scope)
-    : queryClient.invalidateQueries({ queryKey: listKey });
+  if ("method" in scope) {
+    return invalidateServices(queryClient, scope);
+  }
+  markFailedContinuationRefresh(queryClient, { queryKey: listKey });
+  return queryClient.invalidateQueries({ queryKey: listKey });
 }
