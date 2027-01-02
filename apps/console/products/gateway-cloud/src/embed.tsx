@@ -30,7 +30,7 @@ function Pages({ lang, onSignOut, onReset }: Props) {
     (item) => item.lang === lang,
   )?.label;
   return (
-    <>
+    <div lang={language.lang}>
       {host.failed && (
         <HostLanguageBanner
           message={language.t("common.languageLoadFailed", {
@@ -42,7 +42,7 @@ function Pages({ lang, onSignOut, onReset }: Props) {
         />
       )}
       <Workspace session={session} onReset={onReset} onSignOut={onSignOut} />
-    </>
+    </div>
   );
 }
 
