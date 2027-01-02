@@ -282,7 +282,7 @@ describe("new-session form", () => {
       scenario: "model value",
       removed: "model value",
       mode: "Plan",
-      model: "Agent default",
+      model: "Agent default model",
       modeId: "plan",
       modelId: "",
     },
@@ -378,9 +378,12 @@ describe("new-session form", () => {
       if (restore) {
         changed = false;
         await act(() => invalidateServices(queryClient, SessionService));
-        for (const name of ["Mode", "Model"]) {
+        for (const [name, expected] of [
+          ["Mode", "Agent default"],
+          ["Model", "Agent default model"],
+        ] as const) {
           const picker = await screen.findByRole("combobox", { name });
-          expect(picker.textContent).toBe("Agent default");
+          expect(picker.textContent).toBe(expected);
         }
       }
 
@@ -1104,7 +1107,7 @@ describe("new-session form", () => {
     await click(start);
     expect(calls.some((call) => call.method === "CreateSession")).toBe(false);
 
-    await choose(model, "Agent default");
+    await choose(model, "Agent default model");
     await click(start);
     await waitFor(() =>
       expect(
@@ -2269,7 +2272,7 @@ describe("new-session draft", () => {
       "Agent default",
     );
     expect(screen.getByRole("combobox", { name: "Model" }).textContent).toBe(
-      "Agent default",
+      "Agent default model",
     );
 
     interceptCreation = false;
