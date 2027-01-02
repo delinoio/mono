@@ -168,7 +168,7 @@ export function statusOfOutcome(outcome: RunOutcome): RunStatus {
   }
 }
 
-export function isOpen(status: ToolCallStatus): boolean {
+function isOpen(status: ToolCallStatus): boolean {
   return (
     status === ToolCallStatus.PENDING || status === ToolCallStatus.IN_PROGRESS
   );
