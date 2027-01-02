@@ -235,7 +235,7 @@ function NavIcon({ id }: { id: OrgRouteId }) {
 }
 
 /** Sections of the navigation that a role may see. */
-export function visibleSections(role: Role | undefined) {
+function visibleSections(role: Role | undefined) {
   return SECTIONS.filter((s) => can(role, s.permission));
 }
 
@@ -244,7 +244,7 @@ export function visibleSections(role: Role | undefined) {
  * current section and a bookmark can name any section, so the shell checks
  * the role of the destination organization, not only the navigation.
  */
-export function canOpenSection(role: Role | undefined, id: RouteId): boolean {
+function canOpenSection(role: Role | undefined, id: RouteId): boolean {
   const section = SECTIONS.find((s) => s.id === id);
   return section === undefined || can(role, section.permission);
 }
@@ -392,11 +392,7 @@ export function SignedOutTopBar() {
  * The banner of every organization route while the OwnSand link is
  * `INVALID`: OwnSand rejected the stored API key and dispatch has stopped.
  */
-export function InvalidLinkBanner({
-  organizationId,
-}: {
-  organizationId: string;
-}) {
+function InvalidLinkBanner({ organizationId }: { organizationId: string }) {
   const { t } = useI18n();
   const link = useQuery(OwnSandLinkService.method.getOwnSandLink, {
     organizationId,

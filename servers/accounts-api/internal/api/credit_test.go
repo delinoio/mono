@@ -1552,15 +1552,36 @@ func TestRefundAndSettings(t *testing.T) {
 	if s := updated.Msg.GetSettings(); !s.GetEnabled() || s.GetMonthlyCapUsdMicros() != 100*usd || s.GetConsecutiveFailures() != 0 || s.GetMonthToDateUsdMicros() != 0 {
 		t.Fatalf("updated settings = %v", s)
 	}
-	// Exactly 10,000 USD is accepted when enabled; a larger whole-cent
-	// amount is kept while the setting is disabled.
+	// Before 14 days of paid history, enabling an automatic top-up above the
+	// new-account limits fails with failed_precondition, while a larger
+	// whole-cent amount is still accepted when disabled.
 	for name, in := range map[string]*accountsv1.AutoTopUpSettings{
-		"maximum amount":        {Enabled: true, ThresholdUsdMicros: 10 * usd, AmountUsdMicros: 10_000 * usd, MonthlyCapUsdMicros: 20_000 * usd},
-		"disabled large amount": {Enabled: false, ThresholdUsdMicros: 10 * usd, AmountUsdMicros: 15_000 * usd, MonthlyCapUsdMicros: 20_000 * usd},
+		"new account amount above limit": {Enabled: true, ThresholdUsdMicros: 10 * usd, AmountUsdMicros: 10_000 * usd, MonthlyCapUsdMicros: 20_000 * usd},
+		"new account cap above limit":    {Enabled: true, ThresholdUsdMicros: 10 * usd, AmountUsdMicros: 100 * usd, MonthlyCapUsdMicros: 250 * usd},
 	} {
-		res, err := owner.UpdateAutoTopUpSettings(ctx(), connect.NewRequest(&accountsv1.UpdateAutoTopUpSettingsRequest{BillingAccountId: f.AccountID, Settings: in}))
-		if err != nil || res.Msg.GetSettings().GetEnabled() != in.GetEnabled() || res.Msg.GetSettings().GetAmountUsdMicros() != in.GetAmountUsdMicros() {
-			t.Errorf("%s: %v, %v", name, res, err)
+		_, err := owner.UpdateAutoTopUpSettings(ctx(), connect.NewRequest(&accountsv1.UpdateAutoTopUpSettingsRequest{BillingAccountId: f.AccountID, Settings: in}))
+		if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+			t.Errorf("%s: %v, want failed_precondition", name, err)
+		}
+	}
+	disabledLarge := &accountsv1.AutoTopUpSettings{Enabled: false, ThresholdUsdMicros: 10 * usd, AmountUsdMicros: 15_000 * usd, MonthlyCapUsdMicros: 20_000 * usd}
+	if res, err := owner.UpdateAutoTopUpSettings(ctx(), connect.NewRequest(&accountsv1.UpdateAutoTopUpSettingsRequest{BillingAccountId: f.AccountID, Settings: disabledLarge})); err != nil || res.Msg.GetSettings().GetEnabled() || res.Msg.GetSettings().GetAmountUsdMicros() != disabledLarge.GetAmountUsdMicros() {
+		t.Errorf("disabled large amount before maturity: %v, %v", res, err)
+	}
+	// After 14 days from the first recorded paid grant, exactly 10,000 USD is
+	// accepted when enabled; a larger whole-cent amount is kept while the
+	// setting is disabled.
+	env.Clock.Advance(billing.NewAccountMaturityAge)
+	for _, tc := range []struct {
+		name string
+		in   *accountsv1.AutoTopUpSettings
+	}{
+		{"maximum amount", &accountsv1.AutoTopUpSettings{Enabled: true, ThresholdUsdMicros: 10 * usd, AmountUsdMicros: 10_000 * usd, MonthlyCapUsdMicros: 20_000 * usd}},
+		{"disabled large amount", disabledLarge},
+	} {
+		res, err := owner.UpdateAutoTopUpSettings(ctx(), connect.NewRequest(&accountsv1.UpdateAutoTopUpSettingsRequest{BillingAccountId: f.AccountID, Settings: tc.in}))
+		if err != nil || res.Msg.GetSettings().GetEnabled() != tc.in.GetEnabled() || res.Msg.GetSettings().GetAmountUsdMicros() != tc.in.GetAmountUsdMicros() {
+			t.Errorf("%s: %v, %v", tc.name, res, err)
 		}
 	}
 

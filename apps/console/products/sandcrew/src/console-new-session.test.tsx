@@ -49,6 +49,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { createQueryClient, invalidateServices } from "./api.ts";
 import { QUERY_STALE_TIME_MS } from "../../../src/shared/query-client.ts";
@@ -658,6 +659,65 @@ describe("new-session form", () => {
     },
   );
 
+  test("announces a removed chosen runner while focus stays in the draft", async () => {
+    const mock = createMockTransport({ agentStepMs: 5 });
+    let hideChosen = false;
+    const { transport } = recording({
+      ...mock,
+      async unary(method, ...rest) {
+        const response = await mock.unary(method, ...rest);
+        if (
+          hideChosen &&
+          isMessage(response.message, ListRunnerProfilesResponseSchema)
+        ) {
+          response.message.profiles = response.message.profiles.filter(
+            (profile) => profile.runnerProfileId !== MOCK_IDS.macosProfile,
+          );
+        }
+        return response;
+      },
+    });
+    const queryClient = testQueryClient();
+    const refresh = () =>
+      act(() => invalidateServices(queryClient, OrganizationService));
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport, queryClient });
+    const message = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "First message",
+    });
+    const picker = screen.getByRole("combobox", { name: "Runner profile" });
+    const start = screen.getByRole("button", { name: "Start session" });
+    await type(message, "Keep this message");
+    await choose(picker, "macOS 4 vCPU");
+    const liveRegion = document.querySelector<HTMLElement>(
+      '.new-session-form [role="alert"][aria-live="assertive"]',
+    );
+    expect(liveRegion).not.toBeNull();
+    expect(liveRegion?.textContent).toBe("");
+    message.focus();
+    expect(document.activeElement).toBe(message);
+
+    hideChosen = true;
+    await refresh();
+    await waitFor(() =>
+      expect(liveRegion?.textContent).toBe(
+        "The chosen runner profile is no longer available. Start session is disabled until you choose another profile.",
+      ),
+    );
+    expect(picker.getAttribute("aria-invalid")).toBe("true");
+    expect(start).toHaveProperty("disabled", true);
+    expect(document.activeElement).toBe(message);
+    expect(message.value).toBe("Keep this message");
+
+    hideChosen = false;
+    await refresh();
+    await waitFor(() => expect(start).toHaveProperty("disabled", false));
+    expect(picker.textContent).toContain("macOS 4 vCPU");
+    expect(picker.getAttribute("aria-invalid")).toBeNull();
+    expect(liveRegion?.textContent).toBe("");
+    expect(document.activeElement).toBe(message);
+    expect(message.value).toBe("Keep this message");
+  });
+
   test("shows the owner guidance when a refresh leaves no eligible profiles", async () => {
     const transport = createMockTransport();
     const organization = createClient(OrganizationService, transport);
@@ -1056,6 +1116,144 @@ describe("new-session form", () => {
     ).toEqual(expect.objectContaining({ modeId: "", configOptions: [] }));
   });
 
+  test("disables advertised mode and model choices with empty IDs", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (isMessage(response.message, ListRunnerProfilesResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListRunnerProfilesResponseSchema, {
+              profiles: [
+                create(RunnerProfileSchema, {
+                  runnerProfileId: MOCK_IDS.linuxProfile,
+                  name: "Linux 4 vCPU",
+                  guestOs: GuestOs.LINUX,
+                  vcpuCount: 4,
+                  memoryMib: 8192n,
+                  diskGib: 64n,
+                  allowed: true,
+                  selectable: true,
+                }),
+              ],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, ListVendorCredentialsResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListVendorCredentialsResponseSchema, {
+              credentials: [
+                create(VendorCredentialSchema, {
+                  vendorCredentialId: "credential-1",
+                  scope: CredentialScope.ORGANIZATION,
+                  vendor: AgentVendor.CLAUDE_CODE,
+                  kind: VendorCredentialKind.API_KEY,
+                }),
+              ],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, ListSessionSecretsResponseSchema)) {
+          return {
+            ...response,
+            message: create(ListSessionSecretsResponseSchema, {
+              secrets: [],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        if (isMessage(response.message, GetAgentOptionsResponseSchema)) {
+          return {
+            ...response,
+            message: create(GetAgentOptionsResponseSchema, {
+              availableModes: [
+                create(SessionModeSchema, {
+                  modeId: "plan",
+                  name: "Plan",
+                }),
+                create(SessionModeSchema, {
+                  modeId: "",
+                  name: "Empty mode",
+                }),
+              ],
+              configOptions: [
+                create(ConfigOptionSchema, {
+                  configOptionId: "model",
+                  name: "Model",
+                  category: ConfigOptionCategory.MODEL,
+                  values: [
+                    create(ConfigOptionValueSchema, {
+                      valueId: "opus",
+                      name: "Opus",
+                    }),
+                    create(ConfigOptionValueSchema, {
+                      valueId: "",
+                      name: "Empty model",
+                    }),
+                  ],
+                }),
+              ],
+            }),
+          } as never;
+        }
+        return response;
+      },
+    });
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Run the plan",
+    );
+    const start = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Start session",
+    });
+    await waitFor(() => expect(start.disabled).toBe(false));
+
+    const mode = await screen.findByRole("combobox", { name: "Mode" });
+    const model = screen.getByRole("combobox", { name: "Model" });
+    await choose(mode, "Plan");
+    await choose(model, "Opus");
+
+    await click(mode);
+    const emptyMode = screen.getByRole("option", { name: "Empty mode" });
+    expect(emptyMode.getAttribute("aria-disabled")).toBe("true");
+    await click(emptyMode);
+    expect(mode.textContent).toBe("Plan");
+    if (screen.queryAllByRole("option").length > 0) await click(mode);
+
+    await click(model);
+    const emptyModel = screen.getByRole("option", { name: "Empty model" });
+    expect(emptyModel.getAttribute("aria-disabled")).toBe("true");
+    await click(emptyModel);
+    expect(model.textContent).toBe("Opus");
+    if (screen.queryAllByRole("option").length > 0) await click(model);
+
+    await click(start);
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.method === "CreateSession"),
+      ).toHaveLength(1),
+    );
+    expect(
+      calls.find((call) => call.method === "CreateSession")!.input,
+    ).toEqual(
+      expect.objectContaining({
+        modeId: "plan",
+        configOptions: [
+          expect.objectContaining({
+            configOptionId: "model",
+            valueId: "opus",
+          }),
+        ],
+      }),
+    );
+  });
+
   test("names model pickers when the agent sends empty field names", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const { transport, calls } = recording({
@@ -1313,6 +1511,71 @@ describe("new-session form", () => {
     await screen.findByRole("textbox", { name: "First message" });
     await click(screen.getByRole("button", { name: "Start session" }));
     expect(await screen.findByText("Enter the first message.")).toBeTruthy();
+  });
+
+  test("announces a pending start and keeps focus on Start session after a rejected request", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const held = holdResponse();
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "CreateSession") {
+          await held.promise;
+          throw new ConnectError(
+            "first_message is empty",
+            Code.InvalidArgument,
+          );
+        }
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Fix the build",
+    );
+    const start = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Start session",
+    });
+    const form = start.closest("form")!;
+    await act(async () => {
+      start.focus();
+      fireEvent.keyDown(start, { key: "Enter" });
+      fireEvent.click(start);
+    });
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.method === "CreateSession"),
+      ).toHaveLength(1),
+    );
+
+    await settle(750);
+    expect(start.disabled).toBe(false);
+    expect(start.getAttribute("aria-disabled")).toBe("true");
+    expect(start.getAttribute("aria-busy")).toBe("true");
+    expect(start.hasAttribute("data-pending")).toBe(true);
+    expect(screen.getByRole("button", { name: "Starting session…" })).toBe(
+      start,
+    );
+    expect(within(form).getByRole("status").textContent).toBe(
+      "Starting session…",
+    );
+    expect(document.activeElement).toBe(start);
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions/new`);
+
+    await act(async () => held.resolve());
+    const alert = await within(form).findByText(/\(invalid_argument\)/);
+    expect(alert.closest('[role="alert"]')).not.toBeNull();
+    await waitFor(() => {
+      expect(start.disabled).toBe(false);
+      expect(start.getAttribute("aria-disabled")).toBeNull();
+      expect(start.getAttribute("aria-busy")).toBeNull();
+      expect(start.hasAttribute("data-pending")).toBe(false);
+      expect(screen.getByRole("button", { name: "Start session" })).toBe(start);
+      expect(within(form).getByRole("status").textContent).toBe("");
+      expect(document.activeElement).toBe(start);
+    });
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions/new`);
   });
 
   test("rejects a pasted tab in the label before creating a session", async () => {
@@ -1645,7 +1908,11 @@ describe("new-session draft", () => {
     });
     expect(profile.textContent).toContain("Linux 4 vCPU");
     await click(startButton());
-    expect(startButton().disabled).toBe(true);
+    const pendingStart = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Starting session…",
+    });
+    expect(pendingStart.disabled).toBe(false);
+    expect(pendingStart.getAttribute("aria-disabled")).toBe("true");
 
     await choose(profile, "Linux 4 vCPU");
     await click(
@@ -2013,6 +2280,139 @@ describe("new-session draft", () => {
     expect(
       calls.find((call) => call.method === "CreateSession")!.input,
     ).toEqual(expect.objectContaining({ modeId: "", configOptions: [] }));
+  });
+
+  test("applies agent defaults after a restored draft fails its options check", async () => {
+    const optionsResponse = () =>
+      create(GetAgentOptionsResponseSchema, {
+        availableModes: [
+          create(SessionModeSchema, {
+            modeId: "plan",
+            name: "Plan",
+            description: "Plan the work",
+          }),
+        ],
+        configOptions: [
+          create(ConfigOptionSchema, {
+            configOptionId: "model",
+            name: "Model",
+            category: ConfigOptionCategory.MODEL,
+            values: [
+              create(ConfigOptionValueSchema, {
+                valueId: "large",
+                name: "Large",
+              }),
+            ],
+          }),
+        ],
+      });
+    const makeTransport = () => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      let failOptions = false;
+      const { transport, calls } = recording({
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name === "ListSessionSecrets") {
+            return {
+              ...(await base.unary(method, ...rest)),
+              message: create(ListSessionSecretsResponseSchema, {
+                secrets: [],
+              }),
+            } as never;
+          }
+          if (method.name === "GetAgentOptions") {
+            if (failOptions) {
+              throw new ConnectError(
+                "agent options unavailable",
+                Code.Internal,
+              );
+            }
+            return {
+              ...(await base.unary(method, ...rest)),
+              message: optionsResponse(),
+            } as never;
+          }
+          return base.unary(method, ...rest);
+        },
+      });
+      return {
+        transport,
+        calls,
+        fail: () => {
+          failOptions = true;
+        },
+      };
+    };
+    const creationInput = (calls: { method: string; input: unknown }[]) => {
+      const call = calls.find((call) => call.method === "CreateSession");
+      expect(call).toBeDefined();
+      return call!.input as {
+        firstMessage: string;
+        modeId: string;
+        configOptions: unknown[];
+      };
+    };
+
+    let now = 1_700_000_000_000;
+    using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
+    const restored = makeTransport();
+    renderConsole(newSessionPath, {
+      transport: restored.transport,
+      queryClient: createQueryClient(),
+    });
+    await type(await messageField(), "Build");
+    await choose(await screen.findByRole("combobox", { name: "Mode" }), "Plan");
+    await choose(screen.getByRole("combobox", { name: "Model" }), "Large");
+    await click(
+      await screen.findByRole("link", { name: "Add one in your settings" }),
+    );
+    now += QUERY_STALE_TIME_MS + 1;
+    restored.fail();
+    await back();
+    await screen.findByText(/Could not load agent options/);
+    await screen.findByRole("button", { name: "Try again" });
+    await waitFor(() => expect(startButton().disabled).toBe(false));
+    await click(startButton());
+    await waitFor(() =>
+      expect(
+        restored.calls.filter((call) => call.method === "CreateSession"),
+      ).toHaveLength(1),
+    );
+    const restoredInput = creationInput(restored.calls);
+
+    cleanup();
+    const fresh = makeTransport();
+    fresh.fail();
+    renderConsole(newSessionPath, {
+      transport: fresh.transport,
+      queryClient: createQueryClient(),
+    });
+    await type(await messageField(), "Build");
+    await screen.findByText(/Could not load agent options/);
+    await screen.findByRole("button", { name: "Try again" });
+    await waitFor(() => expect(startButton().disabled).toBe(false));
+    await click(startButton());
+    await waitFor(() =>
+      expect(
+        fresh.calls.filter((call) => call.method === "CreateSession"),
+      ).toHaveLength(1),
+    );
+    const freshInput = creationInput(fresh.calls);
+
+    expect(restoredInput).toEqual(
+      expect.objectContaining({
+        firstMessage: freshInput.firstMessage,
+        modeId: freshInput.modeId,
+        configOptions: freshInput.configOptions,
+      }),
+    );
+    expect(restoredInput).toEqual(
+      expect.objectContaining({
+        firstMessage: "Build",
+        modeId: "",
+        configOptions: [],
+      }),
+    );
   });
 });
 

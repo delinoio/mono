@@ -3,8 +3,6 @@ import {
   type Duration,
   durationMs,
   type Timestamp,
-  timestampDate,
-  timestampMs,
 } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
@@ -305,9 +303,19 @@ export const WARM_RUNNER_STATES: ReadonlySet<RunnerState> = new Set([
   RunnerState.WAITING_FOR_WORK,
 ]);
 
+/**
+ * The Date at the start of the millisecond that contains `ts`. Unlike
+ * `timestampDate` from `@bufbuild/protobuf/wkt`, which rounds sub-millisecond
+ * nanoseconds to the nearest millisecond, this truncates them so an instant in
+ * the final half millisecond of a minute stays on its own date and minute.
+ */
+export function timestampToDate(ts: Timestamp): Date {
+  return new Date(Number(ts.seconds) * 1000 + Math.floor(ts.nanos / 1e6));
+}
+
 export function formatTime(ts: Timestamp | undefined, lang: string): string {
   if (ts === undefined) return "—";
-  return timestampDate(ts).toLocaleString(lang, {
+  return timestampToDate(ts).toLocaleString(lang, {
     dateStyle: "medium",
     timeStyle: "short",
   });
@@ -323,7 +331,7 @@ export function formatPreciseTime(
   lang: string,
 ): string {
   if (ts === undefined) return "—";
-  return timestampDate(ts).toLocaleString(lang, {
+  return timestampToDate(ts).toLocaleString(lang, {
     year: "numeric",
     month: "short",
     day: "numeric",
@@ -397,9 +405,15 @@ export function formatDuration(
   );
 }
 
+function timestampNanos(timestamp: Timestamp): bigint {
+  return timestamp.seconds * 1_000_000_000n + BigInt(timestamp.nanos);
+}
+
 /**
  * The queue wait of a request: from `queued_at` to `started_at`, to
  * `ended_at` for a request that never started, or to `now` while it waits.
+ * The wait keeps the full timestamp precision so equal intervals round to the
+ * same displayed value.
  */
 export function queueWaitMs(
   request: {
@@ -412,8 +426,15 @@ export function queueWaitMs(
   const { queuedAt, startedAt, endedAt } = request;
   if (queuedAt === undefined) return undefined;
   const end = startedAt ?? endedAt;
-  const until = end === undefined ? now : timestampMs(end);
-  return Math.max(0, until - timestampMs(queuedAt));
+  const wholeMs = Math.trunc(now);
+  const endNanos =
+    end === undefined
+      ? BigInt(wholeMs) * 1_000_000n +
+        BigInt(Math.round((now - wholeMs) * 1_000_000))
+      : timestampNanos(end);
+  const waitNanos = endNanos - timestampNanos(queuedAt);
+  if (waitNanos <= 0n) return 0;
+  return Number(waitNanos) / 1_000_000;
 }
 
 /** Formats a queue wait, or "—" when the request has no queue timestamp. */

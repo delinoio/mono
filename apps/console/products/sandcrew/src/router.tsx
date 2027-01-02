@@ -225,11 +225,23 @@ export function RouterProvider({
       const path = target.pathname + target.search + target.hash;
       // The worker sends the organization form of the chat path, but a mounted
       // console shows the mounted form, so compare what `navigate` would push.
-      const showsPath = () =>
-        mountedPath(path, mount) ===
-        window.location.pathname +
+      const targetRoute = parseRoute(target.pathname);
+      const showsPath = () => {
+        const currentUrl =
+          window.location.pathname +
           window.location.search +
           window.location.hash;
+        if (mountedPath(path, mount) === currentUrl) return true;
+        // A trailing slash, query or fragment does not change which chat the
+        // tab shows, so a click on that chat adds no history entry.
+        if (targetRoute.id !== RouteId.SessionChat) return false;
+        const shown = mountedRoute(window.location.pathname, mount);
+        return (
+          shown.id === RouteId.SessionChat &&
+          shown.organizationId === targetRoute.organizationId &&
+          shown.sessionId === targetRoute.sessionId
+        );
+      };
       if (port === undefined) return;
       // A tab that completes the sign-in callback holds a pending destination
       // in its recovery flow. Navigating it away would drop that destination,

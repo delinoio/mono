@@ -31,6 +31,7 @@
   "profileHint": "Allow the profile in SandCrew for agent work. TypeScript requires SJE in the sandbox.",
   "triggers": "Triggers",
   "interval": "Repeat every (seconds, minimum 60)",
+  "intervalInvalid": "Enter a whole number of seconds from 60 to 31,536,000, or leave the field empty.",
   "eventName": "Start on event",
   "off": "Off",
   "triggerHint": "Leave both fields empty for manual runs only.",
@@ -38,6 +39,9 @@
   "manual": "Manual",
   "select": "Select…",
   "more": "Load more",
+  "loadingMoreRuns": "Loading more runs…",
+  "runsAvailable.one": "{count} run available",
+  "runsAvailable.other": "{count} runs available",
   "save": "Save",
   "retry": "Retry",
   "runs": "Runs",
@@ -73,6 +77,7 @@
   "parallel": "Parallel group",
   "children": "Substeps",
   "attempt": "Attempt",
+  "suppliedResult": "Owner-supplied result",
   "device": "Device",
   "conversation": "Open conversation",
   "result": "Result",
@@ -103,5 +108,7 @@
   "resolveAgentShape": "An agent result must contain only sessionId and text.",
   "resolveAgentSessionId": "An agent result requires an empty sessionId.",
   "resolveAgentText": "An agent result requires nonempty text.",
+  "resolveNewAttempt": "A newer attempt is available. Review Attempt {attempt} before submitting this result for it.",
+  "resolveReviewAttempt": "I reviewed Attempt {attempt}",
   "close": "Close"
 }

@@ -51,7 +51,7 @@ async function openForm(open: (dialog: HTMLElement) => void) {
 }
 
 const editFirst = () =>
-  fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Edit testroute" }));
 const bindNew = () =>
   fireEvent.click(screen.getByRole("button", { name: "Bind alias" }));
 

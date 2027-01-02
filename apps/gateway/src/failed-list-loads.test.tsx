@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { Console } from "./console";
 import { source } from "./i18n";
@@ -219,22 +220,88 @@ test("a preset search error follows the selected language through Refresh and re
 
   const fetched = rs.mocked(globalThis.fetch);
   const beforeRefresh = fetched.mock.calls.length;
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "새로고침" }));
-  });
+  fireEvent.click(screen.getByRole("button", { name: "새로고침" }));
+  await screen.findByText(`${reason} 요청 ID preset-retry-id`);
   expect(
     fetched.mock.calls
       .slice(beforeRefresh)
       .map(([, options]) => JSON.parse(String(options?.body)).action),
-  ).toEqual(["identity.list", "provider.list"]);
-  expect(screen.getByRole("alert").textContent).toBe(
-    `${reason} 요청 ID preset-request-id`,
-  );
-  expect(requests).toEqual([{}]);
+  ).toEqual(["identity.list", "provider.list", "catalog.search"]);
+  expect(requests).toEqual([{}, {}]);
 
   fireEvent.click(screen.getByRole("button", { name: "프리셋 찾기" }));
-  await screen.findByText(`${reason} 요청 ID preset-retry-id`);
-  expect(requests).toEqual([{}, {}]);
+  await waitFor(() => expect(requests).toEqual([{}, {}, {}]));
+  expect(screen.getByRole("alert").textContent).toBe(
+    `${reason} 요청 ID preset-retry-id`,
+  );
+});
+
+test("Refresh and reopening the Preset catalog reload the visible presets after an offline search", async () => {
+  const preset = {
+    BaseURL: "https://bravo.invalid/v1",
+    RequiresKey: true,
+    Operations: ["/chat/completions"],
+  };
+  const bravo = { ...preset, ID: "bravo", Name: "Bravo" };
+  let offline = false;
+  const requests = openConsole(
+    "providers/presets",
+    "catalog.search",
+    (request: Values) => {
+      if (offline) return new Error("offline");
+      return request.Query === "bravo" ? [bravo] : [];
+    },
+  );
+  await screen.findByText(noPresets);
+  const input = screen.getByRole("searchbox", {
+    name: "Search provider presets",
+  }) as HTMLInputElement;
+
+  fireEvent.change(input, { target: { value: "bravo" } });
+  searchPresets();
+  expect(await screen.findByText("Bravo")).toBeTruthy();
+  await waitFor(() => expect(requests).toEqual([{}, { Query: "bravo" }]));
+
+  offline = true;
+  searchPresets();
+  await screen.findByRole("alert");
+  expect(screen.queryByText("Bravo")).toBeNull();
+  expect(input.value).toBe("bravo");
+  expect(requests).toEqual([{}, { Query: "bravo" }, { Query: "bravo" }]);
+
+  offline = false;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() =>
+    expect(requests).toEqual([
+      {},
+      { Query: "bravo" },
+      { Query: "bravo" },
+      { Query: "bravo" },
+    ]),
+  );
+  expect(await screen.findByText("Bravo")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(input.value).toBe("bravo");
+
+  selectTab("Configured (0)");
+  selectTab("Preset catalog");
+  await waitFor(() =>
+    expect(requests).toEqual([
+      {},
+      { Query: "bravo" },
+      { Query: "bravo" },
+      { Query: "bravo" },
+      { Query: "bravo" },
+    ]),
+  );
+  expect(await screen.findByText("Bravo")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  searchPresets();
+  await waitFor(() => expect(requests).toHaveLength(6));
+  expect(requests[5]).toEqual({ Query: "bravo" });
+  expect(await screen.findByText("Bravo")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("a failed preset search clears previous matches and allows a retry", async () => {
@@ -308,7 +375,17 @@ test("a pending preset search hides earlier matches until the new search settles
   }) as HTMLInputElement;
   fireEvent.change(input, { target: { value: "beta" } });
   searchPresets();
-  expect(screen.getByRole("button", { name: "Searching…" })).toBeTruthy();
+  expect(
+    screen
+      .getByRole("button", { name: "Find presets" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  const presetPanel = screen
+    .getByRole("heading", { name: "Provider presets" })
+    .closest("article")!;
+  expect(within(presetPanel).getByRole("status").textContent).toBe(
+    "Searching…",
+  );
   expect(screen.queryByText("Alpha")).toBeNull();
   expect(screen.queryByText("Manual")).toBeNull();
   expect(screen.queryByRole("button", { name: /^Use preset/ })).toBeNull();

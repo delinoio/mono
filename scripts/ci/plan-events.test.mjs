@@ -837,6 +837,7 @@ test("DeliDev bundle inputs select the app builds except on a main push", (t) =>
     "apps/delidev/src/index.tsx",
     "cmds/byoa/main.go",
     "crates/native-session/src/lib.rs",
+    "crates/rustls-provider/src/lib.rs",
     "crates/tauri-plugin-byoa/src/lib.rs",
     "crates/tauri-plugin-byoa/permissions/default.toml",
     "go/byoa/agent/find.go",
@@ -849,6 +850,9 @@ test("DeliDev bundle inputs select the app builds except on a main push", (t) =>
     "rust-toolchain",
     ".github/workflows/ci-delidev.yml",
     ".nvmrc",
+    "pnpm-lock.yaml",
+    "packages/byoa-react/src/index.ts",
+    "packages/byoa-tauri/src/index.ts",
     "scripts/ci/delidev-release.mjs",
     "scripts/ci/workspace-node.mjs",
   ]) {
@@ -872,9 +876,6 @@ test("DeliDev bundle inputs select the app builds except on a main push", (t) =>
     "apps/delidev/src-tauri/src/sand/tests.rs",
     "apps/delidev/src/app.test.tsx",
     "apps/delidev/src/logo.test.ts",
-    "packages/byoa-react/src/index.ts",
-    "packages/byoa-tauri/src/index.ts",
-    "pnpm-lock.yaml",
   ]) {
     assert.equal(isDelidevBuildInput(path), false, path);
   }

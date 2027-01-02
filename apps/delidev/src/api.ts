@@ -63,7 +63,7 @@ export async function pages<T>(
   return items;
 }
 
-export function uuidV7(now = Date.now()): string {
+function uuidV7(now = Date.now()): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
   let ms = now;

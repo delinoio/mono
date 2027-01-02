@@ -31,6 +31,7 @@
   "profileHint": "如需使用智能体，请在 SandCrew 中允许使用该配置。TypeScript 需要沙箱中安装 SJE。",
   "triggers": "触发器",
   "interval": "重复间隔（秒，至少 60）",
+  "intervalInvalid": "请输入 60 到 31,536,000 之间的整数秒数，或将此项留空。",
   "eventName": "启动事件",
   "off": "关闭",
   "triggerHint": "如需仅手动运行，请将这两项留空。",
@@ -38,6 +39,9 @@
   "manual": "手动",
   "select": "请选择",
   "more": "加载更多",
+  "loadingMoreRuns": "正在加载更多运行记录…",
+  "runsAvailable.one": "有 {count} 条运行记录可用",
+  "runsAvailable.other": "有 {count} 条运行记录可用",
   "save": "保存",
   "retry": "重试",
   "runs": "运行记录",
@@ -73,6 +77,7 @@
   "parallel": "并行组",
   "children": "子步骤",
   "attempt": "尝试",
+  "suppliedResult": "所有者提供的结果",
   "device": "设备",
   "conversation": "打开对话",
   "result": "结果",
@@ -103,5 +108,7 @@
   "resolveAgentShape": "智能体结果只能包含 sessionId 和 text。",
   "resolveAgentSessionId": "智能体结果要求 sessionId 为空。",
   "resolveAgentText": "智能体结果要求 text 非空。",
+  "resolveNewAttempt": "有新的尝试。提交此结果前，请查看尝试 {attempt}。",
+  "resolveReviewAttempt": "我已查看尝试 {attempt}",
   "close": "关闭"
 }

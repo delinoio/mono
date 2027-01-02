@@ -15,9 +15,9 @@ import {
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useReducer, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { watchQueue } from "sandrun-sdk";
-import { resetWorkLists } from "../api.ts";
+import { invalidateOrganizationCapacity, resetWorkLists } from "../api.ts";
 import { SetupGuide } from "../components/setup.tsx";
 import {
   RunnerProfileNotice,
@@ -143,6 +143,28 @@ function liveDeviceRunnerCounts(
       runnerCountList(counts),
     ]),
   );
+}
+
+/**
+ * Identifies the direct runners assigned to devices. The capacity snapshot
+ * carries their allocation, so a change to this set requires a new read.
+ */
+function liveDeviceRunnerSignature(
+  runners: Iterable<{
+    runnerId: string;
+    ownsandDeviceId: string;
+    state: RunnerState;
+  }>,
+): string {
+  const entries: string[] = [];
+  for (const runner of runners) {
+    if (runner.ownsandDeviceId === "") continue;
+    entries.push(
+      `${runner.runnerId}\u0000${runner.state}\u0000${runner.ownsandDeviceId}`,
+    );
+  }
+  entries.sort();
+  return entries.join("\n");
 }
 
 function combinedDeviceRunnerCounts(
@@ -296,6 +318,26 @@ export function OverviewPage() {
   const liveRunnerCounts = view.hasSnapshot
     ? liveDeviceRunnerCounts(view.runners.values())
     : undefined;
+  const liveRunnerSignature = useMemo(
+    () =>
+      view.hasSnapshot
+        ? liveDeviceRunnerSignature(view.runners.values())
+        : undefined,
+    [view.hasSnapshot, view.runners],
+  );
+  const lastRunnerSignature = useRef<string | undefined>(undefined);
+  // `GetCapacity` reads device allocation and delegated runner counts from a
+  // snapshot. Read it again after the live direct runner set changes so the
+  // device usage and counts converge with the queue summary. The first
+  // completed snapshot only records the baseline because the initial capacity
+  // read already covers it.
+  useEffect(() => {
+    if (liveRunnerSignature === undefined) return;
+    const previous = lastRunnerSignature.current;
+    lastRunnerSignature.current = liveRunnerSignature;
+    if (previous === undefined || previous === liveRunnerSignature) return;
+    void invalidateOrganizationCapacity(queryClient, transport, organizationId);
+  }, [liveRunnerSignature, queryClient, transport, organizationId]);
 
   return (
     <>
@@ -568,6 +610,53 @@ export function OverviewPage() {
   );
 }
 
+function renderedDeviceName(name: string): string {
+  return name.normalize("NFC").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Device names another device in the pool shares after the browser's rendered
+ * whitespace collapse and Unicode NFC normalization. Devices with a shared
+ * rendered name show their short ID too, so the capacity report can be matched
+ * to the right OwnSand device.
+ */
+function duplicateDeviceNames(
+  devices: readonly DeviceCapacity[],
+): ReadonlySet<string> {
+  const counts = new Map<string, number>();
+  for (const device of devices) {
+    const name = renderedDeviceName(device.name);
+    if (name === "") continue;
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return new Set(
+    [...counts].filter(([, count]) => count > 1).map(([name]) => name),
+  );
+}
+
+function DeviceIdentity({
+  device: d,
+  showId,
+}: {
+  device: DeviceCapacity;
+  showId: boolean;
+}) {
+  if (renderedDeviceName(d.name) === "") {
+    return <ShortId id={d.ownsandDeviceId} />;
+  }
+  return (
+    <span className="device-identity">
+      <span>{d.name}</span>
+      {showId ? (
+        <>
+          {" "}
+          <ShortId id={d.ownsandDeviceId} />
+        </>
+      ) : null}
+    </span>
+  );
+}
+
 function DeviceCapacityTable({
   organizationId,
   formatNumber,
@@ -599,8 +688,11 @@ function DeviceCapacityTable({
         action: t("common.tryAgain"),
       })}
     >
-      {(data) =>
-        data.devices.length === 0 ? (
+      {(data) => {
+        const duplicateNames = duplicateDeviceNames(data.devices);
+        const showsId = (d: DeviceCapacity) =>
+          duplicateNames.has(renderedDeviceName(d.name));
+        return data.devices.length === 0 ? (
           <Empty title={t("overview.devices.empty.title")}>
             {t("overview.devices.empty.description")}
           </Empty>
@@ -613,6 +705,7 @@ function DeviceCapacityTable({
               <DeviceCard
                 key={d.ownsandDeviceId}
                 device={d}
+                showId={showsId(d)}
                 runners={
                   runnerCounts === undefined
                     ? d.runners
@@ -646,6 +739,7 @@ function DeviceCapacityTable({
                   <DeviceRow
                     key={d.ownsandDeviceId}
                     device={d}
+                    showId={showsId(d)}
                     runners={
                       runnerCounts === undefined
                         ? d.runners
@@ -657,8 +751,8 @@ function DeviceCapacityTable({
               </tbody>
             </table>
           </div>
-        )
-      }
+        );
+      }}
     </QueryBoundary>
   );
 }
@@ -677,10 +771,12 @@ function ResourceMeter({ percent }: { percent: number }) {
 
 function DeviceRow({
   device: d,
+  showId,
   runners: deviceRunners,
   formatNumber,
 }: {
   device: DeviceCapacity;
+  showId: boolean;
   runners: readonly DeviceRunnerCount[];
   formatNumber: Intl.NumberFormat["format"];
 }) {
@@ -694,7 +790,9 @@ function DeviceRow({
   const diskLimit = d.limits?.diskGib ?? 0n;
   return (
     <tr>
-      <td>{d.name || <ShortId id={d.ownsandDeviceId} />}</td>
+      <td>
+        <DeviceIdentity device={d} showId={showId} />
+      </td>
       <td>
         <StateBadge
           text={t(enumLabel(labels.deviceState, d.state))}
@@ -780,10 +878,12 @@ function DeviceRow({
 
 function DeviceCard({
   device: d,
+  showId,
   runners: deviceRunners,
   formatNumber,
 }: {
   device: DeviceCapacity;
+  showId: boolean;
   runners: readonly DeviceRunnerCount[];
   formatNumber: Intl.NumberFormat["format"];
 }) {
@@ -799,7 +899,7 @@ function DeviceCard({
     <li className="data-card">
       <div className="data-card-head">
         <span className="data-card-title">
-          {d.name || <ShortId id={d.ownsandDeviceId} />}
+          <DeviceIdentity device={d} showId={showId} />
         </span>
         <span className="data-card-status">
           <StateBadge

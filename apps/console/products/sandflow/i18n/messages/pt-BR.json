@@ -31,6 +31,7 @@
   "profileHint": "Permita o perfil no SandCrew para usar agentes. O TypeScript requer SJE no sandbox.",
   "triggers": "Gatilhos",
   "interval": "Intervalo em segundos (mínimo de 60)",
+  "intervalInvalid": "Insira um número inteiro de segundos entre 60 e 31.536.000 ou deixe o campo vazio.",
   "eventName": "Evento de início",
   "off": "Desativado",
   "triggerHint": "Deixe os dois campos em branco para executar apenas manualmente.",
@@ -38,6 +39,9 @@
   "manual": "Manual",
   "select": "Selecione…",
   "more": "Carregar mais",
+  "loadingMoreRuns": "Carregando mais execuções…",
+  "runsAvailable.one": "{count} execução disponível",
+  "runsAvailable.other": "{count} execuções disponíveis",
   "save": "Salvar",
   "retry": "Tentar novamente",
   "runs": "Execuções",
@@ -73,6 +77,7 @@
   "parallel": "Grupo paralelo",
   "children": "Subetapas",
   "attempt": "Tentativa",
+  "suppliedResult": "Resultado fornecido pelo proprietário",
   "device": "Dispositivo",
   "conversation": "Abrir conversa",
   "result": "Resultado",
@@ -103,5 +108,7 @@
   "resolveAgentShape": "Um resultado de agente deve conter apenas sessionId e text.",
   "resolveAgentSessionId": "Um resultado de agente exige um sessionId vazio.",
   "resolveAgentText": "Um resultado de agente exige um text não vazio.",
+  "resolveNewAttempt": "Há uma tentativa mais recente. Revise a tentativa {attempt} antes de enviar este resultado para ela.",
+  "resolveReviewAttempt": "Revisei a tentativa {attempt}",
   "close": "Fechar"
 }

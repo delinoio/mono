@@ -155,6 +155,11 @@ export interface FakeApi {
    */
   teamOwnerIds: Set<string>;
   /**
+   * Whether the signed-in user still has a linked personal organization for
+   * billing. Account deletion is refused while it is linked.
+   */
+  personalBillingLinked: boolean;
+  /**
    * The primary email address of each fixture user. `AcceptInvitation`
    * compares the signed-in user's address with the invitation address; a user
    * without an entry has no address and never matches.
@@ -383,7 +388,7 @@ function seedAccount(): FakeAccount {
  * opened the transaction of the selected account or of another account. The
  * transaction suffix has the same length as a Paddle ID.
  */
-export function checkoutTransactionId(accountId: string): string {
+function checkoutTransactionId(accountId: string): string {
   return `txn_${accountId.replaceAll("-", "").slice(-26)}`;
 }
 
@@ -822,6 +827,7 @@ export function createFakeApi({
   const api = {
     userId: OWNER,
     teamOwnerIds: new Set<string>(),
+    personalBillingLinked: false,
     userEmails: new Map([
       [OWNER, "owner@example.com"],
       [ADMIN, "admin@example.com"],
@@ -1018,8 +1024,12 @@ export function createFakeApi({
             name: account.name,
           }));
         return {
-          canDelete: blockers.length === 0 && !api.teamOwnerIds.has(api.userId),
+          canDelete:
+            blockers.length === 0 &&
+            !api.teamOwnerIds.has(api.userId) &&
+            !api.personalBillingLinked,
           blockingBillingAccounts: blockers,
+          personalBillingLinked: api.personalBillingLinked,
           latestExport: api.accountLatestExport,
         };
       },
@@ -1052,6 +1062,12 @@ export function createFakeApi({
         if (api.teamOwnerIds.has(api.userId)) {
           throw new ConnectError(
             "transfer or delete owned teams before deleting the account",
+            Code.FailedPrecondition,
+          );
+        }
+        if (api.personalBillingLinked) {
+          throw new ConnectError(
+            "unlink product billing first",
             Code.FailedPrecondition,
           );
         }

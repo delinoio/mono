@@ -25,7 +25,7 @@ function readStoredTheme(): ThemePreference {
   return ThemePreference.System;
 }
 
-export function applyTheme(theme: ThemePreference) {
+function applyTheme(theme: ThemePreference) {
   const root = document.documentElement;
   if (theme === ThemePreference.System) {
     root.removeAttribute("data-theme");

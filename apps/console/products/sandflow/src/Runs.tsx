@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
+import { Code } from "@connectrpc/connect";
 import {
   createConnectQueryKey,
   useInfiniteQuery,
@@ -32,7 +33,16 @@ import {
   useIsMutating,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import {
   DateTime,
@@ -118,13 +128,23 @@ function runLabels(runIds: string[]): Map<string, string> {
   return labels;
 }
 
+// Native option text collapses consecutive spaces. Show repeated internal
+// spaces in the event identifier as non-breaking spaces so the selected and
+// listed option text keeps the stored spacing; the start request still sends
+// the stored event name unchanged.
+function displayedEventName(name: string) {
+  return name.replace(/ {2,}/g, (spaces) => "\u00a0".repeat(spaces.length));
+}
+
 function formatRunOption(
   item: { status: Status; createdAt?: Timestamp },
   label: string,
   lang: string,
   t: (key: MessageKey) => string,
 ): string {
-  const parts = [t(statuses[item.status] ?? "unknown")];
+  // The closed narrow picker cuts the end of the option text, so show the
+  // distinguishing run suffix before the localized status and creation time.
+  const parts = [`…${label}`, t(statuses[item.status] ?? "unknown")];
   if (item.createdAt) {
     parts.push(
       timestampDate(item.createdAt).toLocaleString(lang, {
@@ -133,7 +153,6 @@ function formatRunOption(
       }),
     );
   }
-  parts.push(label);
   return parts.join(" · ");
 }
 
@@ -144,8 +163,43 @@ export function Runs({
   workflow: Workflow;
   visible?: boolean;
 }) {
-  const { t, lang } = useI18n();
-  const compact = useCompactViewport();
+  const { t, plural, lang } = useI18n();
+  const pickerControl = useRef<HTMLSelectElement>(null);
+  const historyControl = useRef<HTMLElement>(null);
+  const selectorFocus = useRef<"picker" | "history" | null>(null);
+  // The breakpoint replaces the history list and compact picker, so read the
+  // active control before React removes it and restore the equivalent control
+  // after the layout switch. Focus in any other control stays untouched.
+  const compact = useCompactViewport(() => {
+    const active = document.activeElement;
+    if (active === pickerControl.current) {
+      selectorFocus.current = "history";
+    } else if (
+      active instanceof HTMLButtonElement &&
+      active.hasAttribute("title") &&
+      active.parentElement === historyControl.current
+    ) {
+      selectorFocus.current = "picker";
+    } else {
+      selectorFocus.current = null;
+    }
+  });
+  const previousCompact = useRef(compact);
+  useLayoutEffect(() => {
+    if (previousCompact.current === compact) return;
+    previousCompact.current = compact;
+    const target = selectorFocus.current;
+    selectorFocus.current = null;
+    const control =
+      target === "picker"
+        ? pickerControl.current
+        : target === "history"
+          ? (historyControl.current?.querySelector<HTMLButtonElement>(
+              'button[aria-current="true"]',
+            ) ?? null)
+          : null;
+    control?.focus({ preventScroll: true });
+  }, [compact]);
   const { workflowId, eventName } = workflow;
   const [selected, select] = useState<string>();
   // A delayed start keeps a run that the owner selected after it began.
@@ -154,6 +208,9 @@ export function Runs({
     selectionVersion.current += 1;
     select(runId);
   };
+  const pickerStatusId = useId();
+  const [availableRuns, setAvailableRuns] = useState<number | null>(null);
+  const moreStart = useRef<number | null>(null);
   const client = useQueryClient();
   const transport = useTransport();
   const list = useInfiniteQuery(
@@ -178,6 +235,9 @@ export function Runs({
   useResume(visible, list.refetch, cancelList);
   const items = list.data?.pages.flatMap((page) => page.runs) ?? [];
   const runId = selected ?? items[0]?.runId;
+  const summaryStatus = runId
+    ? items.find((item) => item.runId === runId)?.status
+    : undefined;
   // A scheduled start must not replace a run while the owner reviews it.
   useEffect(() => {
     if (runId && !selected) select(runId);
@@ -187,6 +247,22 @@ export function Runs({
   ]);
   const label = (id: string) => labels.get(id) ?? id.slice(-8);
   const showPicker = compact && (items.length > 0 || Boolean(runId));
+  const loadingMore = compact && list.isFetchingNextPage;
+  // Loading a later run page from the compact picker appends options while the
+  // picker stays closed. Announce the result, and after the last page removes
+  // Load more, return focus to the picker if the removed button took it.
+  useEffect(() => {
+    const before = moreStart.current;
+    if (!compact || before === null || list.isFetchingNextPage) return;
+    moreStart.current = null;
+    if (items.length <= before && list.hasNextPage) return;
+    setAvailableRuns(items.length);
+    if (!list.hasNextPage) {
+      const active = document.activeElement;
+      if (!active || active === document.body || !active.isConnected)
+        focusIfAvailable(pickerControl.current);
+    }
+  }, [compact, items.length, list.hasNextPage, list.isFetchingNextPage]);
   return (
     <div className="stack">
       <div className={showPicker ? "runs-controls" : undefined}>
@@ -201,6 +277,9 @@ export function Runs({
             <label className="grow">
               {t("runs")}
               <select
+                ref={pickerControl}
+                aria-busy={loadingMore || undefined}
+                aria-describedby={pickerStatusId}
                 value={runId ?? ""}
                 onChange={(e) => choose(e.target.value)}
               >
@@ -220,14 +299,32 @@ export function Runs({
                 ))}
               </select>
             </label>
-            <More list={list} />
+            <More
+              list={list}
+              onMore={() => {
+                moreStart.current = items.length;
+              }}
+            />
+            <p
+              id={pickerStatusId}
+              className="dui-sr-only"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              {loadingMore
+                ? t("loadingMoreRuns")
+                : availableRuns !== null
+                  ? plural("runsAvailable", availableRuns)
+                  : null}
+            </p>
           </div>
         )}
       </div>
       <Problem error={list.error} />
       <div className={compact ? "history compact" : "history"}>
         {!compact && (
-          <aside className="choices">
+          <aside className="choices" ref={historyControl}>
             {items.map((item) => (
               <button
                 key={item.runId}
@@ -247,7 +344,12 @@ export function Runs({
           </aside>
         )}
         {runId ? (
-          <Timeline key={runId} runId={runId} visible={visible} />
+          <Timeline
+            key={runId}
+            runId={runId}
+            visible={visible}
+            summaryStatus={summaryStatus}
+          />
         ) : list.isPending ? (
           <p role="status">{t("loading")}</p>
         ) : (
@@ -408,7 +510,9 @@ function Start({
               <option value="manual">{t("manual")}</option>
               {eventName && (
                 <option value="event">
-                  {t("eventOption", { name: eventName })}
+                  {t("eventOption", {
+                    name: displayedEventName(eventName),
+                  })}
                 </option>
               )}
             </select>
@@ -442,19 +546,193 @@ function Start({
   );
 }
 
+interface StaleRun {
+  data: GetRunResponse | undefined;
+  count: number;
+}
+
+interface StaleRuns {
+  markers: Map<string, StaleRun>;
+  listeners: Set<() => void>;
+}
+
+// A rejected step decision leaves the cached run stale. Keep the read marker
+// per query client and run so returning to the run keeps its action controls
+// locked until a newer read arrives. Markers are a small external store so a
+// successful read can clear the lock even when the cached data object stays
+// the same.
+const staleRuns = new WeakMap<QueryClient, StaleRuns>();
+
+function staleRunsOf(client: QueryClient) {
+  let runs = staleRuns.get(client);
+  if (!runs) {
+    runs = { markers: new Map(), listeners: new Set() };
+    staleRuns.set(client, runs);
+  }
+  return runs;
+}
+
+function publishStaleRuns(runs: StaleRuns) {
+  for (const listener of [...runs.listeners]) listener();
+}
+
+function markStaleRun(client: QueryClient, runId: string, marker: StaleRun) {
+  const runs = staleRunsOf(client);
+  runs.markers.set(runId, marker);
+  publishStaleRuns(runs);
+}
+
+function clearStaleRun(client: QueryClient, runId: string, marker: StaleRun) {
+  const runs = staleRuns.get(client);
+  if (!runs || runs.markers.get(runId) !== marker) return;
+  runs.markers.delete(runId);
+  publishStaleRuns(runs);
+}
+
+function runReadIsFresh(
+  state:
+    { data: GetRunResponse | undefined; dataUpdateCount: number } | undefined,
+  marker: StaleRun,
+) {
+  return (
+    state !== undefined &&
+    (state.data !== marker.data || state.dataUpdateCount > marker.count)
+  );
+}
+
+function useStaleRun(client: QueryClient, runId: string) {
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const runs = staleRunsOf(client);
+      runs.listeners.add(listener);
+      return () => {
+        runs.listeners.delete(listener);
+      };
+    },
+    [client],
+  );
+  const snapshot = useCallback(
+    () => staleRuns.get(client)?.markers.get(runId),
+    [client, runId],
+  );
+  return useSyncExternalStore(subscribe, snapshot);
+}
+
 function requestId() {
   const ms = Date.now().toString(16).padStart(12, "0");
   const random = crypto.randomUUID();
   return ms.slice(0, 8) + "-" + ms.slice(8) + "-7" + random.slice(15);
 }
 
-type Send = (action: Action, stepId?: string, valueJson?: string) => void;
+type Send = (
+  action: Action,
+  stepId?: string,
+  valueJson?: string,
+  trigger?: HTMLElement | null,
+) => void;
+
+function visibleInDisclosures(element: HTMLElement) {
+  let node: HTMLElement = element;
+  while (node.parentElement) {
+    const parent = node.parentElement;
+    if (
+      parent instanceof HTMLDetailsElement &&
+      !parent.open &&
+      node.tagName !== "SUMMARY"
+    )
+      return false;
+    node = parent;
+  }
+  return true;
+}
+
+function focusIfAvailable(element: HTMLElement | null) {
+  if (!element) return false;
+  element.focus({ preventScroll: true });
+  if (document.activeElement !== element) return false;
+  element.scrollIntoView({ block: "nearest" });
+  return true;
+}
+
+function holdsFocus(element: Element | null) {
+  return (
+    element !== null &&
+    element !== document.body &&
+    element !== document.documentElement &&
+    element.isConnected
+  );
+}
+
+interface FocusedStepControl {
+  control: HTMLElement;
+  stepId: string;
+}
+
+// A background poll can remove a focused step control, for example the event
+// input when another client delivers the event and the step closes. The
+// browser then leaves focus on the page body. When no other element takes
+// focus in that commit, focus the surviving step summary.
+function useRemovedStepControlFocus(
+  timeline: { current: HTMLElement | null },
+  summaries: { current: Map<string, HTMLElement> },
+) {
+  const focused = useRef<FocusedStepControl | null>(null);
+  useLayoutEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      const section = timeline.current;
+      if (!(target instanceof HTMLElement) || !section?.contains(target)) {
+        focused.current = null;
+        return;
+      }
+      const article = target.closest<HTMLElement>("article.step[data-step-id]");
+      const stepId = article?.dataset.stepId;
+      focused.current = article && stepId ? { control: target, stepId } : null;
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      focused.current = null;
+    };
+  }, [timeline]);
+  useLayoutEffect(() => {
+    const current = focused.current;
+    if (current === null) return;
+    const active = document.activeElement;
+    if (current.control.isConnected) {
+      if (active === current.control) return;
+      if (holdsFocus(active)) {
+        focused.current = null;
+        return;
+      }
+      // A pending action disables its control and drops focus to the page
+      // body before the action effect restores it. Release the record after
+      // that effect had its turn when focus really left the control.
+      queueMicrotask(() => {
+        if (
+          focused.current === current &&
+          document.activeElement !== current.control
+        )
+          focused.current = null;
+      });
+      return;
+    }
+    focused.current = null;
+    if (holdsFocus(active)) return;
+    const summary = summaries.current.get(current.stepId) ?? null;
+    if (summary?.isConnected && visibleInDisclosures(summary))
+      focusIfAvailable(summary);
+  });
+}
+
 interface Controls {
   organizationId: string;
   send: Send;
   pending: boolean;
+  stale: boolean;
   status: Status;
   live: boolean;
+  registerSummary(stepId: string, summary: HTMLElement | null): void;
 }
 
 function stepAlertKey(step: Step) {
@@ -499,9 +777,11 @@ function Failure({ error, announce }: { error?: string; announce: boolean }) {
 export function Timeline({
   runId,
   visible = true,
+  summaryStatus,
 }: {
   runId: string;
   visible?: boolean;
+  summaryStatus?: Status;
 }) {
   const { t } = useI18n();
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -518,20 +798,51 @@ export function Timeline({
         !visible || terminal(query.state.data?.run?.status) ? false : 2500,
     },
   );
-  const cancelRun = useCallback(
+  const runKey = useMemo(
     () =>
-      client.cancelQueries({
-        queryKey: createConnectQueryKey({
-          schema: methods.getRun,
-          input: { runId },
-          cardinality: "finite",
-          transport,
-        }),
-        exact: true,
+      createConnectQueryKey({
+        schema: methods.getRun,
+        input: { runId },
+        cardinality: "finite",
+        transport,
       }),
-    [client, transport, runId],
+    [runId, transport],
+  );
+  const cancelRun = useCallback(
+    () => client.cancelQueries({ queryKey: runKey, exact: true }),
+    [client, runKey],
   );
   useResume(visible, query.refetch, cancelRun);
+  // The selected list entry can report that the run ended before its detail
+  // read returns. Mark the cached timeline stale and request a fresh read;
+  // intervention controls stay disabled while that cached status is active.
+  const summaryEnded = terminal(summaryStatus);
+  const cachedStatus = query.data?.run?.status;
+  const markedStale = useRef(false);
+  useEffect(() => {
+    if (!summaryEnded || !cachedStatus || terminal(cachedStatus)) return;
+    if (markedStale.current) return;
+    markedStale.current = true;
+    void client.invalidateQueries({
+      queryKey: createConnectQueryKey({
+        schema: methods.getRun,
+        input: { runId },
+        cardinality: "finite",
+        transport,
+      }),
+      exact: true,
+      refetchType:
+        visible && query.fetchStatus !== "fetching" ? "active" : "none",
+    });
+  }, [
+    summaryEnded,
+    cachedStatus,
+    visible,
+    query.fetchStatus,
+    client,
+    transport,
+    runId,
+  ]);
   // Keep a pending action locked when the run unmounts during another
   // selection and mounts again before the request settles.
   const pendingKey = ["intervene", runId] as const;
@@ -545,35 +856,109 @@ export function Timeline({
       await client.cancelQueries();
       if (run)
         client.setQueryData<GetRunResponse>(
-          createConnectQueryKey({
-            schema: methods.getRun,
-            input: { runId },
-            cardinality: "finite",
-            transport,
-          }),
+          runKey,
           (data) => data && { ...data, run },
         );
       await client.invalidateQueries();
     },
+    onError: (error) => {
+      if (error.code !== Code.FailedPrecondition) return;
+      // A step-state conflict means the cached run is stale. Read the run
+      // again, and keep the action controls locked until that read succeeds.
+      const state = client.getQueryState(runKey);
+      markStaleRun(client, runId, {
+        data: state?.data,
+        count: state?.dataUpdateCount ?? 0,
+      });
+      void (async () => {
+        await client.cancelQueries({ queryKey: runKey, exact: true });
+        await client.invalidateQueries({
+          queryKey: runKey,
+          exact: true,
+          refetchType: "all",
+        });
+      })();
+    },
   });
+  const staleMarker = useStaleRun(client, runId);
+  const decisionStale =
+    staleMarker !== undefined &&
+    !runReadIsFresh(client.getQueryState(runKey), staleMarker);
+  useEffect(() => {
+    if (staleMarker === undefined) return;
+    if (!decisionStale) {
+      clearStaleRun(client, runId, staleMarker);
+      return;
+    }
+    // The query observer keeps unchanged data references, so watch the query
+    // cache for a successful read that releases the stale lock.
+    const check = () => {
+      if (runReadIsFresh(client.getQueryState(runKey), staleMarker))
+        clearStaleRun(client, runId, staleMarker);
+    };
+    check();
+    return client.getQueryCache().subscribe(check);
+  }, [client, runId, runKey, decisionStale, staleMarker]);
+  const stepSummaries = useRef(new Map<string, HTMLElement>());
+  const registerSummary = useCallback(
+    (stepId: string, summary: HTMLElement | null) => {
+      if (summary) stepSummaries.current.set(stepId, summary);
+      else stepSummaries.current.delete(stepId);
+    },
+    [],
+  );
+  useRemovedStepControlFocus(timelineSection, stepSummaries);
+  const actionFocus = useRef<{
+    stepId: string;
+    trigger: HTMLElement | null;
+  } | null>(null);
   const actionErrorArea = useRef<HTMLDivElement>(null);
   const revealedActionError = useRef<Error>(null);
-  // An action control disables while its request is pending, so the browser
-  // drops focus to the body. On failure, focus the error and scroll only as
-  // far as needed, so a long timeline cannot hide the result off-screen.
+  const mutationPending = action.isPending || sharedPending;
+  const pending = mutationPending || decisionStale;
+  // A pending action disables its control, so the browser drops focus to the
+  // body. On failure, return focus to that control; when a successful action
+  // removes its controls, move focus to the completed step summary. A failed
+  // cancellation without a step keeps focusing the error and scrolling it
+  // into view. The stale decision lock keeps the controls disabled, but a
+  // settled action still recovers focus to an enabled fallback.
   useEffect(() => {
+    if (!visible || mutationPending) return;
+    const target = actionFocus.current;
+    if (target && (action.error || action.status === "success")) {
+      const trigger = target.trigger;
+      const control =
+        trigger?.isConnected &&
+        !(trigger instanceof HTMLButtonElement && trigger.disabled) &&
+        visibleInDisclosures(trigger)
+          ? trigger
+          : null;
+      const summary = stepSummaries.current.get(target.stepId) ?? null;
+      const focused =
+        focusIfAvailable(control) ||
+        focusIfAvailable(
+          summary?.isConnected && visibleInDisclosures(summary)
+            ? summary
+            : null,
+        ) ||
+        (!action.error && focusIfAvailable(timelineSection.current));
+      if (focused) {
+        actionFocus.current = null;
+        if (action.error) revealedActionError.current = action.error;
+        return;
+      }
+    }
     if (
-      !visible ||
       !action.error ||
       revealedActionError.current === action.error ||
       !actionErrorArea.current
     )
       return;
+    actionFocus.current = null;
     revealedActionError.current = action.error;
     actionErrorArea.current.focus({ preventScroll: true });
     actionErrorArea.current.scrollIntoView({ block: "nearest" });
-  }, [visible, action.error]);
-  const pending = action.isPending || sharedPending;
+  }, [visible, mutationPending, action.error, action.status]);
   const run = query.data?.run;
   if (!run)
     return query.isPending ? (
@@ -581,16 +966,27 @@ export function Timeline({
     ) : (
       <Problem error={query.error} />
     );
-  const send: Send = (actionType, stepId, valueJson) => {
-    if (client.isMutating({ mutationKey: pendingKey, exact: true }) === 0)
+  const stale = summaryEnded && !terminal(run.status);
+  const send: Send = (actionType, stepId, valueJson, trigger) => {
+    if (
+      !pending &&
+      !stale &&
+      client.isMutating({ mutationKey: pendingKey, exact: true }) === 0
+    ) {
+      actionFocus.current = stepId
+        ? { stepId, trigger: trigger ?? null }
+        : null;
       action.mutate({ runId, action: actionType, stepId, valueJson });
+    }
   };
   const controls = {
     organizationId: run.organizationId,
     send,
     pending,
+    stale,
     status: run.status,
-    live: visible && !terminal(run.status),
+    live: visible && !terminal(run.status) && !stale,
+    registerSummary,
   };
   const alerts = alertOwners(run);
   return (
@@ -607,7 +1003,7 @@ export function Timeline({
           <Button
             ref={cancelButton}
             variant={ButtonVariant.Secondary}
-            disabled={pending}
+            disabled={pending || stale}
             onClick={() => setConfirmCancel(true)}
           >
             {t("cancel")}
@@ -615,7 +1011,7 @@ export function Timeline({
         )}
       </div>
       <AlertDialog
-        open={confirmCancel && !terminal(run.status)}
+        open={confirmCancel && !terminal(run.status) && !stale}
         onOpenChange={(next) => {
           if (!next) setConfirmCancel(false);
         }}
@@ -638,7 +1034,7 @@ export function Timeline({
             <AlertDialogClose
               value="confirm"
               variant={ButtonVariant.Danger}
-              disabled={pending}
+              disabled={pending || stale}
               action={() => {
                 send(Action.CANCEL);
                 setConfirmCancel(false);
@@ -676,7 +1072,7 @@ interface Branch {
   index: number;
 }
 
-export function stepTree(steps: Step[]) {
+function stepTree(steps: Step[]) {
   const roots: Branch[] = [];
   const parents = new Map<string, Branch>();
   steps.forEach((step, i) => {
@@ -772,7 +1168,13 @@ function StepItem({
   const { t, lang } = useI18n();
   const { step, index, children } = node;
   const kind = kinds[step.kind] ?? "unknown";
-  const { send, pending, status } = controls;
+  const { send, pending, stale, status, registerSummary } = controls;
+  const registerStepSummary = useCallback(
+    (element: HTMLElement | null) => {
+      registerSummary(step.stepId, element);
+    },
+    [registerSummary, step.stepId],
+  );
   const [input, setInput] = useState("");
   const summaryId = useId();
   const payloadId = useId();
@@ -786,9 +1188,13 @@ function StepItem({
   const valid = !tooLarge && isJson(input);
   const invalidInput = Boolean(input) && !valid;
   return (
-    <article className="step" aria-labelledby={summaryId}>
+    <article
+      className="step"
+      aria-labelledby={summaryId}
+      data-step-id={step.stepId}
+    >
       <details open={waiting || step.status === Status.PAUSED}>
-        <summary id={summaryId}>
+        <summary id={summaryId} ref={registerStepSummary}>
           <span className="number">{index.toLocaleString(lang)}</span>
           <strong>{step.name}</strong>{" "}
           <small>{typeof kind === "string" ? t(kind) : kind.sdk}</small>{" "}
@@ -824,8 +1230,10 @@ function StepItem({
               <Button
                 aria-labelledby={`${approveLabelId} ${summaryId}`}
                 aria-describedby={step.payloadJson ? payloadId : undefined}
-                disabled={pending}
-                onClick={() => send(Action.APPROVE, step.stepId)}
+                disabled={pending || stale}
+                onClick={(e) =>
+                  send(Action.APPROVE, step.stepId, undefined, e.currentTarget)
+                }
               >
                 <span id={approveLabelId}>{t("approve")}</span>
               </Button>
@@ -833,8 +1241,10 @@ function StepItem({
                 aria-labelledby={`${rejectLabelId} ${summaryId}`}
                 aria-describedby={step.payloadJson ? payloadId : undefined}
                 variant={ButtonVariant.Secondary}
-                disabled={pending}
-                onClick={() => send(Action.REJECT, step.stepId)}
+                disabled={pending || stale}
+                onClick={(e) =>
+                  send(Action.REJECT, step.stepId, undefined, e.currentTarget)
+                }
               >
                 <span id={rejectLabelId}>{t("reject")}</span>
               </Button>
@@ -861,8 +1271,10 @@ function StepItem({
                   />
                 </label>
                 <Button
-                  disabled={pending || !valid}
-                  onClick={() => send(Action.EVENT, step.stepId, input)}
+                  disabled={pending || stale || !valid}
+                  onClick={(e) =>
+                    send(Action.EVENT, step.stepId, input, e.currentTarget)
+                  }
                 >
                   {t("send")}
                 </Button>
@@ -880,8 +1292,10 @@ function StepItem({
                 <Button
                   aria-labelledby={`${retryLabelId} ${summaryId}`}
                   aria-describedby={step.payloadJson ? payloadId : undefined}
-                  disabled={pending}
-                  onClick={() => send(Action.RETRY, step.stepId)}
+                  disabled={pending || stale}
+                  onClick={(e) =>
+                    send(Action.RETRY, step.stepId, undefined, e.currentTarget)
+                  }
                 >
                   <span id={retryLabelId}>{t("retry")}</span>
                 </Button>
@@ -958,7 +1372,8 @@ function AttemptRow({
     <div className="attempt">
       <small>
         {t("attempt")} {index.toLocaleString(lang)}{" "}
-        {attempt.manual && t("manual")} · <DateTime value={attempt.startedAt} />
+        {attempt.manual && t("suppliedResult")} ·{" "}
+        <DateTime value={attempt.startedAt} />
         {duration !== undefined && (
           <>
             {" "}
@@ -1228,9 +1643,22 @@ function resolveProblem(value: string, agent: boolean): ResolveProblem | null {
 }
 
 function Resolve({ step, controls }: { step: Step; controls: Controls }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const errorId = useId();
   const agent = step.kind === Kind.AGENT;
+  // A poll can add a failed attempt while the owner holds a draft. Keep the
+  // draft for copying, but submit it only after the owner reviews the latest
+  // attempt that the result will replace.
+  const attempts = JSON.stringify(
+    step.attempts.map((attempt) => attempt.attemptId),
+  );
+  const [openedAttempts] = useState(attempts);
+  const [reviewedAttempts, setReviewedAttempts] = useState<string | null>(
+    attempts,
+  );
+  const stale = attempts !== reviewedAttempts;
+  const changed = attempts !== openedAttempts;
+  const attemptNumber = step.attempts.length.toLocaleString(lang);
   const [value, setValue] = useState(() =>
     JSON.stringify(
       agent
@@ -1252,7 +1680,7 @@ function Resolve({ step, controls }: { step: Step; controls: Controls }) {
             className="code"
             rows={5}
             spellCheck={false}
-            disabled={controls.pending}
+            disabled={controls.pending || controls.stale}
             aria-invalid={problem ? true : undefined}
             aria-describedby={problem ? errorId : undefined}
             value={value}
@@ -1264,15 +1692,34 @@ function Resolve({ step, controls }: { step: Step; controls: Controls }) {
             {t(problem.key, problem.values)}
           </small>
         )}
+        {stale && (
+          <p role="alert">
+            {t("resolveNewAttempt", { attempt: attemptNumber })}
+          </p>
+        )}
+        {changed && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!stale}
+              disabled={controls.pending || controls.stale}
+              onChange={(e) =>
+                setReviewedAttempts(e.target.checked ? attempts : null)
+              }
+            />
+            {t("resolveReviewAttempt", { attempt: attemptNumber })}
+          </label>
+        )}
         <div>
           <Button
             variant={ButtonVariant.Secondary}
-            disabled={controls.pending || !!problem}
-            onClick={() =>
+            disabled={controls.pending || controls.stale || !!problem || stale}
+            onClick={(e) =>
               controls.send(
                 Action.RESOLVE,
                 step.stepId,
                 JSON.stringify(JSON.parse(value)),
+                e.currentTarget,
               )
             }
           >

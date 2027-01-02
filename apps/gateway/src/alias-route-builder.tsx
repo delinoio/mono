@@ -6,7 +6,7 @@ import {
   useState,
   type SubmitEvent,
 } from "react";
-import { asArray, asRecord, BadgeTone } from "./format";
+import { asArray, asRecord, BadgeTone, sameValue } from "./format";
 import { attemptOrder, candidateWeight } from "./alias-route-order";
 import { type Values } from "./operations";
 import { t } from "./i18n";
@@ -182,35 +182,6 @@ function wholeNumber(value: string): number | null | undefined {
   return Number.isSafeInteger(number) ? number : undefined;
 }
 
-function sameStoredValue(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
-  if (
-    left === null ||
-    right === null ||
-    typeof left !== "object" ||
-    typeof right !== "object"
-  )
-    return false;
-  if (Array.isArray(left) || Array.isArray(right))
-    return (
-      Array.isArray(left) &&
-      Array.isArray(right) &&
-      left.length === right.length &&
-      left.every((value, index) => sameStoredValue(value, right[index]))
-    );
-  const leftRecord = left as Record<string, unknown>;
-  const rightRecord = right as Record<string, unknown>;
-  const keys = Object.keys(leftRecord);
-  return (
-    keys.length === Object.keys(rightRecord).length &&
-    keys.every(
-      (key) =>
-        Object.hasOwn(rightRecord, key) &&
-        sameStoredValue(leftRecord[key], rightRecord[key]),
-    )
-  );
-}
-
 /**
  * The position of each draft in the order the gateway tries the routes. The
  * route chain labels and the list on Aliases use the same order.
@@ -265,6 +236,7 @@ export function AliasRouteBuilder({
   initial,
   aliases,
   pending,
+  blocked,
   statusFeedback,
   validationField,
   onCancel,
@@ -274,6 +246,7 @@ export function AliasRouteBuilder({
   // The aliases the page lists. Unknown when the page does not list them.
   aliases?: readonly Values[];
   pending: boolean;
+  blocked?: boolean;
   statusFeedback: React.ReactNode;
   validationField?: string;
   onCancel: () => void;
@@ -305,7 +278,7 @@ export function AliasRouteBuilder({
   const aliasChanged = Boolean(
     initial?.Alias &&
     aliases &&
-    (!refreshedAlias || !sameStoredValue(stored, refreshedAlias)),
+    (!refreshedAlias || !sameValue(stored, refreshedAlias)),
   );
   const localOnly = Boolean(stored.LocalOnly);
   const localOnlyHelpId = useId();
@@ -431,7 +404,7 @@ export function AliasRouteBuilder({
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || aliasChanged) return;
+    if (pending || blocked || aliasChanged) return;
     setLocalError(null);
     const trimmedName = name.trim();
     if (!trimmedName) {
@@ -939,7 +912,10 @@ export function AliasRouteBuilder({
         >
           {t("common.cancel")}
         </button>
-        <button className="primary" disabled={pending || aliasChanged}>
+        <button
+          className="primary"
+          disabled={pending || blocked || aliasChanged}
+        >
           {confirmsReplacement
             ? t("aliasForm.replaceAlias")
             : t("common.bindAlias")}

@@ -1,5 +1,16 @@
 # delino-cli
 
+## 0.4.2
+
+### Patch Changes
+
+- 68c3b59: Use the standard library to sort subcommand names.
+- 04f2186: Serialize client setup commits and undo so a failed setup cannot remove the key, undo record or backup from a concurrent setup.
+- 827e6b3: Reject environment proxies for cleartext HTTP/2 OwnSand API and relay requests. Report how to configure a direct connection or use HTTPS.
+- a76a9dc: Copy the input of a `delino sandrun` output write before it runs in the background, so an abandoned write does not retain or read a caller buffer that the caller reuses after Write returns.
+- 330fc9f: Exit with status `130` and print a resume command when an interrupt ends a blocked final JSON status line or a blocked replacement record for pending decoder bytes in `delino sandrun session exec` or `delino sandrun session attach`.
+- 11d5674: Exit with status 130 when an interrupt cancels the initial stored sign-in lookup for `delino sandrun session exec`. Report that the command did not start and include the cancellation cause in text and JSON modes.
+
 ## 0.4.1
 
 ### Patch Changes

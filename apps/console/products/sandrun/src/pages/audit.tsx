@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { type Timestamp, timestampDate } from "@bufbuild/protobuf/wkt";
+import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import {
   createConnectQueryKey,
   useInfiniteQuery,
@@ -22,7 +22,13 @@ import {
   QueryBoundary,
   ShortId,
 } from "../components/ui.tsx";
-import { enumLabel, formatPreciseTime, labels, memberName } from "../format.ts";
+import {
+  enumLabel,
+  formatPreciseTime,
+  labels,
+  memberName,
+  timestampToDate,
+} from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { useMembers } from "../members.ts";
 import {
@@ -39,7 +45,7 @@ function EventTime({ ts, lang }: { ts: Timestamp | undefined; lang: string }) {
   return ts === undefined ? (
     <>—</>
   ) : (
-    <time dateTime={timestampDate(ts).toISOString()}>
+    <time dateTime={timestampToDate(ts).toISOString()}>
       {formatPreciseTime(ts, lang)}
     </time>
   );

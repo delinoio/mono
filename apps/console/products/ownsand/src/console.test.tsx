@@ -2867,7 +2867,7 @@ describe("sandbox create form resources", () => {
       await create(dialog);
       expect(created).toHaveLength(0);
       expect(dialog.textContent, value).toContain(
-        "Enter a whole number of MiB from 1 to 9007199254740991.",
+        "Enter a whole number of MiB from 1 to 9,007,199,254,740,991.",
       );
       expect(memory.value).toBe(value);
       expect(memory.getAttribute("aria-invalid")).toBe("true");
@@ -2911,7 +2911,7 @@ describe("sandbox create form resources", () => {
       await create(dialog);
       expect(vcpu.getAttribute("aria-invalid")).toBe("true");
       expect(dialog.textContent).toContain(
-        "Enter a whole number of vCPUs from 1 to 2147483647.",
+        "Enter a whole number of vCPUs from 1 to 2,147,483,647.",
       );
       expect(dialog.querySelector(".notice-error")).toBeNull();
       expect(created).toHaveLength(0);
@@ -2934,7 +2934,9 @@ describe("sandbox create form resources", () => {
       await create(dialog);
       expect(memory.value).toBe(draft);
       expect(memory.getAttribute("aria-invalid")).toBe("true");
-      expect(dialog.textContent).toContain("MiB from 1 to 9007199254740991");
+      expect(dialog.textContent).toContain(
+        "MiB from 1 to 9,007,199,254,740,991",
+      );
       expect(dialog.querySelector(".notice-error")).toBeNull();
       expect(created).toHaveLength(0);
       expect(screen.getByRole("dialog", { name: "Create a sandbox" })).toBe(
@@ -2956,7 +2958,7 @@ describe("sandbox create form resources", () => {
     await create(dialog);
     expect(disk.getAttribute("aria-invalid")).toBe("true");
     expect(dialog.textContent).toContain(
-      "Enter a whole number of GiB from 1 to 8589934591.",
+      "Enter a whole number of GiB from 1 to 8,589,934,591.",
     );
     expect(dialog.querySelector(".notice-error")).toBeNull();
     expect(created).toHaveLength(0);

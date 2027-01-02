@@ -39,8 +39,10 @@ let lastSavedAppearance = AccountAppearance.SYSTEM;
 /** True while storage can hold an older value than `lastSavedAppearance`. */
 let storageIsStale = false;
 
-/** Shows an appearance on the document root without saving it. */
-export function previewAppearance(appearance: AccountAppearance): void {
+/** True while an unsaved appearance preview is shown on the open page. */
+let previewIsActive = false;
+
+function showAppearance(appearance: AccountAppearance): void {
   if (typeof document === "undefined") return;
   const mode = appearanceToValue(appearance);
   if (mode === "system") {
@@ -48,6 +50,17 @@ export function previewAppearance(appearance: AccountAppearance): void {
   } else {
     document.documentElement.dataset.theme = mode;
   }
+}
+
+/** Shows an appearance on the document root without saving it. */
+export function previewAppearance(appearance: AccountAppearance): void {
+  previewIsActive = true;
+  showAppearance(appearance);
+}
+
+/** Reports whether an unsaved appearance preview is currently shown. */
+export function hasActiveAppearancePreview(): boolean {
+  return previewIsActive;
 }
 
 /** Stores a saved appearance for the next load without showing it. */
@@ -70,7 +83,8 @@ export function storeSavedAppearance(appearance: AccountAppearance): void {
 
 /** Applies a saved appearance to the document root and local storage. */
 export function applyAppearance(appearance: AccountAppearance): void {
-  previewAppearance(appearance);
+  previewIsActive = false;
+  showAppearance(appearance);
   storeSavedAppearance(appearance);
 }
 
@@ -79,6 +93,7 @@ export function applyAppearance(appearance: AccountAppearance): void {
  * unsaved preview is discarded.
  */
 export function restoreSavedAppearance(): AccountAppearance {
+  previewIsActive = false;
   let saved = lastSavedAppearance;
   if (!storageIsStale) {
     try {
@@ -88,6 +103,6 @@ export function restoreSavedAppearance(): AccountAppearance {
       // Ignore blocked storage.
     }
   }
-  previewAppearance(saved);
+  showAppearance(saved);
   return saved;
 }

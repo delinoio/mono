@@ -129,13 +129,17 @@ const (
 	// the monthly cap leaves no room). Nothing was charged, so it does not
 	// count as a failed automatic top-up.
 	FailureSettingsChanged FailureReason = "settings_changed"
+	// FailureNewAccountLimit: the pending automatic top-up exceeds the
+	// single-charge or monthly limit of a new billing account. Nothing was
+	// charged, so it does not count as a failed automatic top-up.
+	FailureNewAccountLimit FailureReason = "new_account_limit"
 )
 
 // CountsAsFailure reports whether the reason counts toward the 2-failure
 // shutoff of automatic top-up. A reason that left the payment provider
 // uncalled does not count.
 func (r FailureReason) CountsAsFailure() bool {
-	return r != FailureOpenDispute && r != FailureNotApplied && r != FailureSettingsChanged
+	return r != FailureOpenDispute && r != FailureNotApplied && r != FailureSettingsChanged && r != FailureNewAccountLimit
 }
 
 // NotificationKind is the kind of a billing notification email.

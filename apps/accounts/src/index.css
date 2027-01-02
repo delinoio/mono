@@ -39,16 +39,21 @@ body {
   line-height: 1.5;
 }
 
-a:where(:not(.dui-button)) {
+/* Skip anchors that render a `delino-ui` Button and links inside `AppSidebar`,
+   whose colors, underlines and forced-colors Highlight/HighlightText are owned
+   by the layered `delino-ui` stylesheet. The exclusions sit in `:where()` so
+   these rules keep the specificity of the plain `a` rules and one-class link
+   rules such as `.list-link` and `.button-link` still win. */
+a:where(:not(.dui-button, .dui-sidebar a)) {
   color: var(--dui-color-accent-graphic);
   text-decoration: none;
 }
 
-a:where(:not(.dui-button)):hover {
+a:where(:not(.dui-button, .dui-sidebar a)):hover {
   text-decoration: underline;
 }
 
-a:where(:not(.dui-button)):focus-visible {
+a:where(:not(.dui-button, .dui-sidebar a)):focus-visible {
   outline: 2px solid var(--dui-color-focus-ring);
   outline-offset: 2px;
   border-radius: 4px;
@@ -135,6 +140,20 @@ h2 {
 
 .account-id {
   overflow-wrap: anywhere;
+}
+
+/* The top-up dialog names the account it charges, with the ID on its own
+   line when a namesake could make the name ambiguous. */
+.top-up-account {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.top-up-account .account-id {
+  font-size: 0.875rem;
 }
 
 .topbar-links {
@@ -426,6 +445,20 @@ h2 {
   background: var(--dui-color-accent-graphic);
 }
 
+/* Forced colors replace both bar backgrounds with system colors, so the bar
+   disappears into the list surface. Outline the track and draw the remaining
+   fill with Highlight, matching the shared delino-ui Progress bar. */
+@media (forced-colors: active) {
+  .grant-bar-track {
+    box-sizing: border-box;
+    border: 1px solid CanvasText;
+  }
+
+  .grant-bar-fill {
+    background: Highlight;
+  }
+}
+
 /* Lists */
 .list {
   list-style: none;
@@ -495,6 +528,15 @@ h2 {
   min-width: 0;
 }
 
+/* Let long metadata, such as a service organization ID, a session address,
+   an application scope or a connected identity, wrap inside the clipped list
+   row. */
+.list-main > .muted {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .list-title {
   min-width: 0;
   font-weight: 600;
@@ -562,11 +604,6 @@ h2 {
   flex-direction: column;
   align-items: flex-end;
   gap: 2px;
-}
-
-/* Let a long service organization ID wrap inside the clipped ledger row. */
-.ledger-row .list-main > .muted {
-  overflow-wrap: anywhere;
 }
 
 @media (max-width: 480px) {
@@ -935,5 +972,14 @@ h2 {
   .list-amount,
   .grant-progress {
     align-items: flex-start;
+  }
+}
+
+/* The current-account dot is drawn with a background only, which forced
+   colors replace with the menu surface. Use the Highlight system color so
+   the current account stays visible while another row is highlighted. */
+@media (forced-colors: active) {
+  .account-switcher-current-dot {
+    background: Highlight;
   }
 }

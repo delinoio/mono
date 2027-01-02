@@ -43,7 +43,22 @@ import { Link, orgPath, RouteId, sessionPath, useRouter } from "../router.tsx";
 import { shouldAutoFocus } from "../viewport.ts";
 
 /** The longest session label. */
-export const LABEL_LIMIT = 100;
+const LABEL_LIMIT = 100;
+
+/**
+ * An option value for an advertised choice whose ID is empty. The pickers
+ * reserve AGENT_DEFAULT for the agent default, so an empty-ID choice gets an
+ * internal value and stays disabled instead of acting as the default.
+ */
+function unavailableChoiceValue(
+  kind: "mode" | "model",
+  index: number,
+  usedIds: ReadonlySet<string>,
+): string {
+  let value = `__sandcrew_unavailable_${kind}_${index}__`;
+  while (usedIds.has(value)) value = `_${value}`;
+  return value;
+}
 
 /**
  * Whether the first-message field takes focus after the form opens. This runs
@@ -132,6 +147,7 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
     create.error !== undefined && create.variables?.vendor === vendor
       ? create.error
       : undefined;
+  const pending = create.isPending;
 
   const selectable = (profiles.data ?? []).filter(
     (p) => p.allowed && p.selectable,
@@ -141,6 +157,13 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
       ? selectable[0]
       : selectable.find((p) => p.runnerProfileId === explicitProfileId);
   const formOpen = selectable.length > 0;
+  // The picker error can be offscreen when a refresh removes the chosen
+  // profile while the user types. Announce the blocking change in a live
+  // region that is present before it happens, without moving focus.
+  const chosenProfileUnavailable =
+    formOpen &&
+    explicitProfileId !== undefined &&
+    selectedProfile === undefined;
   // Focus after the shell's layout effect moves focus to the page heading for
   // an in-console navigation. With cached profiles the form mounts in that
   // same commit, so focusing during commit would still see the activated
@@ -164,10 +187,13 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
     userId,
   );
   const hasCredential = personal !== undefined || organization !== undefined;
-  const modelOptions = (options.data?.configOptions ?? []).filter(
+  // React Query keeps the last successful response during a failed refresh.
+  // A failed read confirms no choices, so the form uses the agent defaults.
+  const confirmedOptions = options.isError ? undefined : options.data;
+  const modelOptions = (confirmedOptions?.configOptions ?? []).filter(
     (o) => o.category === ConfigOptionCategory.MODEL,
   );
-  const modes = options.data?.availableModes ?? [];
+  const modes = confirmedOptions?.availableModes ?? [];
   const modeLabels = agentChoiceLabels(
     modes.map((m) => ({
       id: m.modeId,
@@ -176,6 +202,15 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
     })),
     [t("chat.agentDefaultMode")],
   );
+  const modeIds = new Set(modes.map((mode) => mode.modeId));
+  const modeChoices = modes.map((mode, index) => ({
+    mode,
+    value:
+      mode.modeId === ""
+        ? unavailableChoiceValue("mode", index, modeIds)
+        : mode.modeId,
+    disabled: mode.modeId === "",
+  }));
   const selectedModeId = modes.some((mode) => mode.modeId === modeId)
     ? modeId
     : AGENT_DEFAULT;
@@ -215,6 +250,15 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
         name: option.name,
         description: option.description,
       }) || t("chat.options.category.model");
+    const valueIds = new Set(option.values.map((value) => value.valueId));
+    const valueChoices = option.values.map((value, index) => ({
+      value,
+      optionValue:
+        value.valueId === ""
+          ? unavailableChoiceValue("model", index, valueIds)
+          : value.valueId,
+      disabled: value.valueId === "",
+    }));
     const selectedValueId = selectedOptionValues.get(option.configOptionId);
     let error: string | undefined;
     if (selectedValueId !== undefined) {
@@ -235,14 +279,15 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
         });
       }
     }
-    return { option, labels, label, error };
+    return { option, labels, label, error, valueChoices };
   });
   const invalidChoice =
     modeError !== undefined ||
     modelFields.some((field) => field.error !== undefined);
-  // React Query keeps the last successful response during a failed refresh.
-  // Clear removed choices so they stay cleared if the agent offers them again.
-  if (options.data !== undefined) {
+  // Clear choices that the agent no longer advertises, and the unconfirmed
+  // choices of a failed read, so they stay cleared if the agent offers them
+  // again.
+  if (options.data !== undefined || options.isError) {
     if (selectedModeId !== modeId) {
       setDraft((d) => ({ ...d, modeId: selectedModeId }));
     }
@@ -366,6 +411,16 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
               onSubmit={submit}
               noValidate
             >
+              <div
+                className="dui-sr-only"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              >
+                {chosenProfileUnavailable ? (
+                  <span>{t("newSession.announce.runnerProfile")}</span>
+                ) : null}
+              </div>
               <section className="section form-card">
                 <Textarea
                   ref={firstMessageRef}
@@ -508,57 +563,80 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
                         label={t("newSession.mode")}
                         value={selectedModeId}
                         error={modeError}
-                        onValueChange={(v) =>
+                        onValueChange={(v) => {
+                          if (
+                            v !== null &&
+                            v !== AGENT_DEFAULT &&
+                            !modes.some((mode) => mode.modeId === v)
+                          ) {
+                            return;
+                          }
                           setDraft((d) => ({
                             ...d,
                             modeId: v ?? AGENT_DEFAULT,
-                          }))
-                        }
+                          }));
+                        }}
                       >
                         <SelectOption value={AGENT_DEFAULT}>
                           {t("chat.agentDefaultMode")}
                         </SelectOption>
-                        {modes.map((m) => (
-                          <SelectOption key={m.modeId} value={m.modeId}>
-                            {modeLabels.get(m.modeId) ?? m.name}
+                        {modeChoices.map(({ mode, value, disabled }, index) => (
+                          <SelectOption
+                            key={`${index}:${value}`}
+                            value={value}
+                            disabled={disabled}
+                          >
+                            {modeLabels.get(mode.modeId) ?? mode.name}
                           </SelectOption>
                         ))}
                       </Select>
                     ) : null}
-                    {modelFields.map(({ option: o, labels, label, error }) => (
-                      <Select
-                        key={o.configOptionId}
-                        label={label}
-                        value={
-                          selectedOptionValues.get(o.configOptionId) ??
-                          AGENT_DEFAULT
-                        }
-                        error={error}
-                        onValueChange={(v) =>
-                          setDraft((d) => {
-                            const next = new Map(d.optionValues);
-                            if (v === null || v === AGENT_DEFAULT) {
-                              next.delete(o.configOptionId);
-                            } else {
-                              next.set(o.configOptionId, v);
+                    {modelFields.map(
+                      ({ option: o, labels, label, error, valueChoices }) => (
+                        <Select
+                          key={o.configOptionId}
+                          label={label}
+                          value={
+                            selectedOptionValues.get(o.configOptionId) ??
+                            AGENT_DEFAULT
+                          }
+                          error={error}
+                          onValueChange={(v) => {
+                            if (
+                              v !== null &&
+                              v !== AGENT_DEFAULT &&
+                              !o.values.some((value) => value.valueId === v)
+                            ) {
+                              return;
                             }
-                            return { ...d, optionValues: next };
-                          })
-                        }
-                      >
-                        <SelectOption value={AGENT_DEFAULT}>
-                          {t("chat.agentDefaultMode")}
-                        </SelectOption>
-                        {o.values.map((value) => (
-                          <SelectOption
-                            key={value.valueId}
-                            value={value.valueId}
-                          >
-                            {labels.get(value.valueId) ?? value.name}
+                            setDraft((d) => {
+                              const next = new Map(d.optionValues);
+                              if (v === null || v === AGENT_DEFAULT) {
+                                next.delete(o.configOptionId);
+                              } else {
+                                next.set(o.configOptionId, v);
+                              }
+                              return { ...d, optionValues: next };
+                            });
+                          }}
+                        >
+                          <SelectOption value={AGENT_DEFAULT}>
+                            {t("chat.agentDefaultMode")}
                           </SelectOption>
-                        ))}
-                      </Select>
-                    ))}
+                          {valueChoices.map(
+                            ({ value, optionValue, disabled }, index) => (
+                              <SelectOption
+                                key={`${index}:${optionValue}`}
+                                value={optionValue}
+                                disabled={disabled}
+                              >
+                                {labels.get(value.valueId) ?? value.name}
+                              </SelectOption>
+                            ),
+                          )}
+                        </Select>
+                      ),
+                    )}
                   </div>
                 ) : null}
                 <fieldset className="fieldset secrets-fieldset">
@@ -610,17 +688,28 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
               {incompleteReplyVendor === vendor ? (
                 <IncompleteSessionReplyNotice />
               ) : null}
+              <div
+                className="dui-sr-only"
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+              >
+                {pending ? t("newSession.starting") : null}
+              </div>
               <div className="form-actions">
                 <Button
                   type="submit"
                   disabled={
-                    create.isPending ||
+                    pending ||
                     restoring ||
                     !hasCredential ||
                     selectedProfile === undefined
                   }
+                  focusableWhenDisabled={pending}
+                  aria-busy={pending ? "true" : undefined}
+                  data-pending={pending ? "" : undefined}
                 >
-                  {t("newSession.start")}
+                  {pending ? t("newSession.starting") : t("newSession.start")}
                 </Button>
               </div>
             </form>

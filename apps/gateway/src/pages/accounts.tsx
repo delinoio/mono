@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type Account,
   AccountStatus,
@@ -9,7 +9,7 @@ import {
   type Overview,
   percentLeft,
   type Pool,
-  type PoolStrategy,
+  PoolStrategy,
   type Preset,
   servicePreset,
   strategyLabels,
@@ -29,6 +29,7 @@ import {
 import { type MessageKey, plural, t } from "../i18n";
 import { Badge, EmptyState, KpiCard } from "../ui";
 import type { DialogView } from "../dialog";
+import { deadline, useRefreshAt } from "../refresh-at";
 import type { PageContext } from "./types";
 
 function normalizedBaseURL(value: string) {
@@ -78,13 +79,14 @@ function windowName(kind: WindowKind) {
   return t("accounts.windowName", { window: windowLabel(kind) });
 }
 
-/** The soonest recovery of an account or reset of a window with allowance. */
-function nextReset(accounts: Account[]) {
+/** The soonest future recovery of an account or reset of a window with allowance. */
+function nextReset(accounts: Account[], now: number) {
   const resets: { at: string; label: string }[] = [];
   for (const account of accounts) {
     const windows = account.Details?.Windows ?? [];
     if (account.Status === AccountStatus.Waiting && account.Until) {
       const at = account.Until;
+      if (!(Date.parse(at) > now)) continue;
       const window = windows.find(
         ({ ResetsAt }) => ResetsAt && Date.parse(ResetsAt) === Date.parse(at),
       );
@@ -94,7 +96,13 @@ function nextReset(accounts: Account[]) {
       resets.push({ at, label: `${account.Key} · ${label}` });
     } else if (serves(account)) {
       for (const { Kind, PercentUsed, ResetsAt } of windows) {
-        if (ResetsAt && (PercentUsed ?? 0) < 100)
+        // An unknown balance is not a confirmed allowance, unlike zero used.
+        if (
+          ResetsAt &&
+          Date.parse(ResetsAt) > now &&
+          PercentUsed != null &&
+          PercentUsed < 100
+        )
           resets.push({
             at: ResetsAt,
             label: `${account.Key} · ${windowName(Kind)}`,
@@ -157,6 +165,7 @@ function PlanWindow({
 }) {
   const { PercentUsed: used, ResetsAt } = window;
   const estimated = used != null && window.Source === UsageSource.Estimated;
+  const expired = Boolean(ResetsAt && Date.parse(ResetsAt) <= now);
   const label = windowLabel(window.Kind);
   const left =
     used == null
@@ -171,6 +180,9 @@ function PlanWindow({
         <span className="row">
           {label}
           {estimated && <Badge>{t("accounts.estimated")}</Badge>}
+          {expired && (
+            <Badge tone={BadgeTone.Warning}>{t("common.stale")}</Badge>
+          )}
         </span>
         <span className="tabular">
           {left}
@@ -363,20 +375,38 @@ export function AccountsPage({
   const accounts = overview.Accounts ?? [];
   const pools = overview.Pools ?? [];
   // Names of services, and the order and state of pool members. The page stays
-  // useful without them.
-  const [extras, setExtras] = useState<{
-    pools: Pool[];
+  // useful without them. Each reply applies on its own, so the pool order does
+  // not wait for the service catalog.
+  const [poolList, setPoolList] = useState<{
+    rows: Pool[];
+    failed: boolean;
+  }>();
+  const [services, setServices] = useState<{
     providers: Values[];
     presets: Preset[];
     failed: boolean;
   }>();
-  const [editing, setEditing] = useState(false);
-  const [editError, setEditError] = useState("");
+  const [editing, setEditing] = useState<string>();
+  // `pool` is set only for the missing-pool notice, which a refresh can clear.
+  const [editError, setEditError] = useState<{
+    message: string;
+    pool?: string;
+  }>();
   // The dialog always submits to the workspace on the screen. A late answer
   // must not open the pool of a workspace that the person has left, or replace
   // a form that opened in the meantime.
   const pendingEdit = useRef<AbortController>(undefined);
+  const editAlert = useRef<HTMLParagraphElement>(null);
   useEffect(() => () => pendingEdit.current?.abort(), []);
+  // The accounts can push the notice far above the activated Edit pool button.
+  // Focus and reveal it so the person sees why no editor opened.
+  useLayoutEffect(() => {
+    if (!editError) return;
+    const target = editAlert.current;
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView?.({ block: "nearest" });
+  }, [editError]);
   function show(view: DialogView) {
     pendingEdit.current?.abort();
     open(view);
@@ -386,36 +416,69 @@ export function AccountsPage({
     const controller = new AbortController();
     const { signal } = controller;
     void Promise.allSettled(
-      ["pool.list", "provider.list", "catalog.search"].map((action) =>
+      ["provider.list", "catalog.search"].map((action) =>
         execute(session, action, {}, signal),
       ),
     ).then((results) => {
       if (signal.aborted) return;
-      const [poolRows, providers, presets] = results.map((result) =>
+      const [providers, presets] = results.map((result) =>
         result.status === "fulfilled" ? result.value.data : [],
       );
-      setExtras({
-        pools: asArray<Pool>(poolRows),
+      setServices({
         providers: asArray<Values>(providers),
         presets: asArray<Preset>(presets),
         failed: results.some((result) => result.status === "rejected"),
       });
     });
+    void execute(session, "pool.list", {}, signal).then(
+      (result) => {
+        if (signal.aborted) return;
+        const rows = asArray<Pool>(result.data);
+        setPoolList({ rows, failed: false });
+        // A refresh that lists the pool again makes the missing-pool notice
+        // stale, because Edit pool can open the pool now.
+        setEditError((current) => {
+          if (!current?.pool) return current;
+          const { pool } = current;
+          return rows.some(
+            (item) => item.Name === pool && item.Owner === directory.Actor,
+          )
+            ? undefined
+            : current;
+        });
+      },
+      () => {
+        if (signal.aborted) return;
+        setPoolList({ rows: [], failed: true });
+      },
+    );
     return () => controller.abort();
   }, [data]);
 
-  const now = Date.now();
   // The response has details only for the accounts of the signed-in person.
   const own = accounts.filter((account) => account.Details);
+  // Render again when a displayed deadline passes, so the next reset advances
+  // and expired windows stay marked stale until the next refresh.
+  const now = useRefreshAt(
+    own.flatMap((account) => [
+      deadline(account.Until),
+      deadline(account.Details?.ExpiresAt),
+      ...(account.Details?.Windows ?? []).map(({ ResetsAt }) =>
+        deadline(ResetsAt),
+      ),
+    ]),
+  );
   const canConnect = canOperate("account.connect", permissions);
   const outside = accounts.filter((account) => !account.Pools?.length);
-  const reset = nextReset(own);
+  const reset = nextReset(own, now);
   const paid = usedVersusPaid(own);
 
   function presetOf(account: Account) {
     const name = account.Providers?.[0];
-    const base = extras?.providers.find((item) => item.Name === name)?.BaseURL;
-    const presets = extras?.presets.filter((item) => item.Kind) ?? [];
+    const base = services?.providers.find(
+      (item) => item.Name === name,
+    )?.BaseURL;
+    const presets = services?.presets.filter((item) => item.Kind) ?? [];
     const preset =
       presets.find(
         (item) =>
@@ -466,9 +529,12 @@ export function AccountsPage({
 
   // `pool.set` replaces the complete pool, so start from its current settings.
   async function edit(name: string) {
-    const { signal } = (pendingEdit.current = new AbortController());
-    setEditing(true);
-    setEditError("");
+    if (pendingEdit.current) return;
+    const controller = new AbortController();
+    pendingEdit.current = controller;
+    const { signal } = controller;
+    setEditing(name);
+    setEditError(undefined);
     try {
       const result = await execute(session, "pool.list", {}, signal);
       if (signal.aborted) return;
@@ -484,11 +550,18 @@ export function AccountsPage({
             Names: JSON.stringify(own.map((account) => account.Key)),
           },
         });
-      else setEditError(t("accounts.thisPoolNoLongerExists"));
+      else
+        setEditError({
+          message: t("accounts.thisPoolNoLongerExists"),
+          pool: name,
+        });
     } catch (error) {
-      if (!signal.aborted) setEditError(friendly(error));
+      if (!signal.aborted) setEditError({ message: friendly(error) });
     } finally {
-      setEditing(false);
+      if (pendingEdit.current === controller) {
+        pendingEdit.current = undefined;
+        setEditing(undefined);
+      }
     }
   }
 
@@ -505,14 +578,14 @@ export function AccountsPage({
         reason={
           (
             pool ??
-            extras?.pools.find((item) =>
+            poolList?.rows.find((item) =>
               item.Accounts?.some(({ Key }) => Key === account.Key),
             )
           )?.Accounts?.find(({ Key }) => Key === account.Key)?.Reason
         }
         now={now}
         onReconnect={
-          canConnect && extras && account.Details
+          canConnect && services && account.Details
             ? () => reconnect(account)
             : undefined
         }
@@ -539,11 +612,11 @@ export function AccountsPage({
       </div>
 
       {editError && (
-        <p className="notice" role="alert">
-          {editError}
+        <p ref={editAlert} className="notice" role="alert" tabIndex={-1}>
+          {editError.message}
         </p>
       )}
-      {extras?.failed && (
+      {(poolList?.failed || services?.failed) && (
         <p className="notice notice-warning" role="status">
           {t("accounts.someDetailsCouldNotBe")}
         </p>
@@ -582,19 +655,27 @@ export function AccountsPage({
           </div>
 
           {pools.map(({ Name, Owner, Strategy }) => {
-            const pool = extras?.pools.find((item) => item.Name === Name);
-            const order = pool?.Members?.map((member) => member.Key) ?? [];
+            const pool = poolList?.rows.find((item) => item.Name === Name);
+            const order = pool?.Members?.map((member) => member.Key);
             const members = accounts
               .filter((account) => account.Pools?.includes(Name))
-              .sort((a, b) => order.indexOf(a.Key) - order.indexOf(b.Key));
+              .sort((a, b) =>
+                order ? order.indexOf(a.Key) - order.indexOf(b.Key) : 0,
+              );
+            // Only `pool.list` supplies the listed order. Until then, do not
+            // label the pool with an order the page cannot confirm.
+            const listed =
+              Strategy !== PoolStrategy.Ordered || order !== undefined;
             return (
               <article className="entity-card account-card" key={Name}>
                 <div className="entity-card-head">
                   <div className="row">
                     <h2 className="entity-name">{Name}</h2>
-                    <Badge tone={BadgeTone.Accent}>
-                      {strategyLabel(Strategy)}
-                    </Badge>
+                    {listed && (
+                      <Badge tone={BadgeTone.Accent}>
+                        {strategyLabel(Strategy)}
+                      </Badge>
+                    )}
                     <Badge>{t("accounts.ownerOnly")}</Badge>
                   </div>
                   {Owner === directory.Actor &&
@@ -602,7 +683,8 @@ export function AccountsPage({
                       <button
                         type="button"
                         aria-label={t("accounts.editPool", { name: Name })}
-                        disabled={editing}
+                        aria-disabled={editing === Name}
+                        disabled={editing !== undefined && editing !== Name}
                         onClick={() => void edit(Name)}
                       >
                         {t("accounts.editPoolValue")}

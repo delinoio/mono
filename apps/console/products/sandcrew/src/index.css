@@ -7,6 +7,7 @@
 
 :root {
   --app-background: #f2f4f6;
+  --checkbox-inset-border: var(--dui-color-text-muted);
   --app-gap: 24px;
   color-scheme: light dark;
   font-family: var(
@@ -23,6 +24,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --app-background: #101013;
+    --checkbox-inset-border: var(--dui-color-border);
   }
 }
 
@@ -265,6 +267,19 @@ h2 {
   justify-content: space-between;
   gap: 16px;
   margin-bottom: var(--app-gap);
+}
+
+/* Keep the desktop chat header lines on whole pixels. When an open chat ends,
+   the options button leaves the header and the title or description can wrap
+   or unwrap. A fractional line box makes the browser scroll anchor round the
+   scroll offset, which shifts a scrolled-back transcript by 0.5 px. The two
+   values keep the title and description block at its earlier 61 px height. */
+.chat-page > .page-header .dui-page-title {
+  line-height: 33px;
+}
+
+.chat-page > .page-header .dui-page-description {
+  line-height: 22px;
 }
 
 /* The session metadata header carries the localized end reason in its action
@@ -765,6 +780,15 @@ h2 {
   background: var(--app-background);
 }
 
+/* --dui-color-border (#8b95a1) is only 2.76:1 on the light inset background
+   (#f2f4f6), below the 3:1 control contrast target. Use --dui-color-text-muted
+   (#4e5968, 6.45:1) in light mode and keep --dui-color-border in dark mode
+   (#6b7684 on #101013, 4.12:1). The rule matches only unchecked boxes, so the
+   checked box keeps its accent fill and border. */
+.checkbox-inset .dui-checkbox[data-unchecked] {
+  border-color: var(--checkbox-inset-border);
+}
+
 .file-field {
   display: flex;
   flex-direction: column;
@@ -1199,6 +1223,26 @@ h2 {
 
 .composer .dui-textarea {
   max-height: 40vh;
+}
+
+.chat-failed-message {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.chat-failed-message-text {
+  white-space: pre-wrap;
+}
+
+/* A failed send adds an error notice that can make the composer taller than
+   the space below the sticky top bar on a short or zoomed viewport. A pinned
+   composer then covers transcript actions such as Resume again at every
+   scroll position, so let the composer scroll with the transcript while the
+   notice is shown. */
+.composer:has(> .notice) {
+  position: static;
 }
 
 .composer-actions {

@@ -739,7 +739,7 @@ for (const relative of [true, false]) {
 
   test(`planner CLI publishes the same outputs from a subdirectory ${mode} diff.relative`, (t) => {
     const f = subdirectoryFixture(t, relative);
-    f.write(".nvmrc", "22\n");
+    f.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
     f.write("servers/x/main.go", "package main\n// change\n");
     const head = f.commit();
     const run = (directory, name) => {
@@ -768,7 +768,7 @@ for (const relative of [true, false]) {
     const fromRoot = run(f.cwd, "root");
     assert.equal(
       fromRoot.output,
-      "format=false\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=false\ne2e=true\ne2eApi=true\nworkspace=true\nworkflows=false\ndelidev=true\nlino=true\nlicenses=true\ngoPlatforms=true\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+      "format=true\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=false\ne2e=true\ne2eApi=true\nworkspace=true\nworkflows=false\ndelidev=true\nlino=true\nlicenses=true\ngoPlatforms=true\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
     );
     for (const directory of startDirectories) {
       assert.deepEqual(
@@ -803,7 +803,7 @@ test("planner main() publishes the same outputs from a subdirectory with diff.re
   );
 });
 
-test("Lino builds follow the app, shared packaging and native session inputs", () => {
+test("Lino builds follow the app, shared packaging and shared Rust crates", () => {
   for (const path of [
     "apps/lino/src/App.tsx",
     "apps/lino/src-tauri/gen/android/app/build.gradle.kts",
@@ -813,6 +813,7 @@ test("Lino builds follow the app, shared packaging and native session inputs", (
     "apps/delidev/appimage-licenses.mjs",
     "apps/delidev/tauri-arguments.mjs",
     "crates/native-session/src/lib.rs",
+    "crates/rustls-provider/src/lib.rs",
     "Cargo.lock",
     ".github/workflows/ci-lino.yml",
   ])

@@ -31,6 +31,7 @@
   "profileHint": "Autorisez le profil dans SandCrew pour utiliser des agents. TypeScript nécessite SJE dans le bac à sable.",
   "triggers": "Déclencheurs",
   "interval": "Intervalle en secondes (minimum 60)",
+  "intervalInvalid": "Saisissez un nombre entier de secondes compris entre 60 et 31 536 000, ou laissez le champ vide.",
   "eventName": "Événement de départ",
   "off": "Désactivé",
   "triggerHint": "Laissez les deux champs vides pour une exécution manuelle uniquement.",
@@ -38,6 +39,9 @@
   "manual": "Manuel",
   "select": "Sélectionnez…",
   "more": "Charger plus",
+  "loadingMoreRuns": "Chargement d’autres exécutions…",
+  "runsAvailable.one": "{count} exécution disponible",
+  "runsAvailable.other": "{count} exécutions disponibles",
   "save": "Enregistrer",
   "retry": "Réessayer",
   "runs": "Exécutions",
@@ -73,6 +77,7 @@
   "parallel": "Groupe parallèle",
   "children": "Sous-étapes",
   "attempt": "Tentative",
+  "suppliedResult": "Résultat fourni par le propriétaire",
   "device": "Appareil",
   "conversation": "Ouvrir la conversation",
   "result": "Résultat",
@@ -103,5 +108,7 @@
   "resolveAgentShape": "Un résultat d’agent doit contenir uniquement sessionId et text.",
   "resolveAgentSessionId": "Un résultat d’agent exige un sessionId vide.",
   "resolveAgentText": "Un résultat d’agent exige un text non vide.",
+  "resolveNewAttempt": "Une tentative plus récente est disponible. Vérifiez la tentative {attempt} avant de soumettre ce résultat pour celle-ci.",
+  "resolveReviewAttempt": "J’ai vérifié la tentative {attempt}",
   "close": "Fermer"
 }

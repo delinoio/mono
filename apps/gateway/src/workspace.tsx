@@ -16,6 +16,7 @@ import {
   friendly,
   getHost,
   ManagementError,
+  rememberLostWorkspace,
   rememberWorkspace,
   restoreWorkspace,
   type Directory,
@@ -227,8 +228,10 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
   const focusDesktopNavOnCloseRef = useRef(false);
   // The workspace that the person last saw. Only the person moves the page to
   // another workspace after that, also when the workspace is no longer listed.
+  // `null` means the listed selection disappeared and the next workspace must
+  // be an explicit choice, also after a reload or history navigation.
   const [restored] = useState(() => restoreWorkspace(window));
-  const selection = useRef(restored);
+  const selection = useRef<string | null>(restored.lost ? null : restored.ID);
   const reset = useEffectEvent(onReset);
   const hasOpenOperationDialog = useEffectEvent(() => Boolean(dialog));
   // `offeredRoute` admits only offered pages, and every host offers Overview.
@@ -284,6 +287,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
   const restoreRoute = useEffectEvent(() => {
     // An entry of history can hold an earlier selection, or none.
     if (selection.current) rememberWorkspace(window, selection.current);
+    else if (selection.current === null) rememberLostWorkspace(window);
     const next = readRoute();
     if (next.page !== page || next.tab !== tab) closeMobileNav();
     if (next.page !== page) {
@@ -328,20 +332,33 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
       let loadingUsageReport = false;
       let loaded: { directory: Directory; session: Session } | undefined;
       try {
+        const requestedWorkspace =
+          selection.current === null
+            ? ""
+            : selection.current || session.Workspace;
         const { data: directory } = await execute<Directory>(
-          { ...session, Workspace: selection.current || session.Workspace },
+          { ...session, Workspace: requestedWorkspace },
           "identity.list",
           {},
           signal,
         );
         if (signal.aborted) return;
         const options = directory.Workspaces ?? [];
-        const workspace = selection.current
-          ? options.find((w) => w.ID === selection.current)
-          : (options.find((w) => w.ID === session.Workspace) ?? options[0]);
+        const workspace =
+          selection.current === null
+            ? undefined
+            : selection.current
+              ? options.find((w) => w.ID === selection.current)
+              : (options.find((w) => w.ID === session.Workspace) ?? options[0]);
         if (workspace) {
           selection.current = workspace.ID;
           rememberWorkspace(window, workspace.ID);
+        } else if (selection.current) {
+          // The selected workspace left the directory. Persist the lost state
+          // so a reload or history navigation also waits for an explicit
+          // choice, even if a later directory lists the old selection again.
+          selection.current = null;
+          rememberLostWorkspace(window);
         }
         const current = { ...session, Workspace: workspace?.ID ?? "" };
         if (!workspace && method !== "identity.list") {
@@ -536,6 +553,10 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
 
   const directory = snapshot?.directory;
   const workspace = snapshot?.session.Workspace ?? "";
+  // Access and host installations stay available without a workspace. Any
+  // other page needs the selected workspace, so its dialogs must not submit
+  // while the directory has no workspace for them.
+  const workspaceUnavailable = method !== "identity.list" && !workspace;
   const permissions = directory?.Permissions?.[workspace] ?? [];
   const labels = directory && workspaceLabels(directory);
   const noWorkspace =
@@ -583,7 +604,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
         value={workspace}
         onChange={(event) => {
           selection.current = event.target.value;
-          rememberWorkspace(window, selection.current);
+          rememberWorkspace(window, event.target.value);
           loadPage({ page, tab });
         }}
       >
@@ -801,7 +822,9 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
               </>
             ) : hasSnapshot && directory ? (
               <PageContent
-                key={`${page}-${workspace}`}
+                // Access covers every workspace, so a selected workspace change
+                // keeps the controls on the page mounted.
+                key={page === "Access" ? page : `${page}-${workspace}`}
                 page={page}
                 session={snapshot.session}
                 directory={directory}
@@ -892,6 +915,7 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
           directoryFresh={
             Boolean(snapshot.updated) && !loading && !stale && !problem
           }
+          workspaceUnavailable={workspaceUnavailable}
           virtualKeys={
             page === "Virtual keys" ? asArray(snapshot.data) : undefined
           }
@@ -902,6 +926,12 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
             page === "Provider keys"
               ? asArray<Values>(snapshot.data)
               : undefined
+          }
+          models={
+            page === "Models" ? asArray<Values>(snapshot.data) : undefined
+          }
+          providers={
+            page === "Providers" ? asArray<Values>(snapshot.data) : undefined
           }
           permissions={permissions}
           onOpen={setDialog}

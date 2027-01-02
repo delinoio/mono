@@ -1,5 +1,23 @@
 # @servers/gateway-api
 
+## 0.9.3
+
+### Patch Changes
+
+- e0fde02: Read and measure inference request bodies outside the installation write lock so a large body does not delay other workspaces' state updates.
+- 42d3794: Use the canonical lowercase organization ID so both header spellings select the same Gateway organization.
+- 68981c9: Treat inline WAV audio with a zero-length data chunk as having an unknown duration.
+- eafdb0c: Inspect requests outside the installation write lock so other requests and management changes can proceed during inspection. Apply the current guard policies before dispatch.
+- cf3e52c: Reject a usage summary whose five-minute cache lifetime count is invalid instead of treating its cache writes as five-minute writes.
+- 952c9c9: Check public status labels of a configuration in linear time so `monitor.configure` does not scan every stored label for each publication.
+- 64cea1d: Report state-store failures during service-token verification as `unavailable` with `state_unavailable` instead of `unauthenticated`.
+- cd851b8: Skip installation state writes for streamed response events that only need authorization and resource checks.
+- 6689f7b: Apply response guard rules to assembled Gemini stream text in both JSON arrays and server-sent events. Keep the original response format when masking and return unchanged bytes when no rule matches.
+
+  Remove token log probabilities, grounding metadata, and citations for candidates whose text is masked.
+
+- d0fba4e: Meter Gemini `:streamGenerateContent` responses that arrive as one JSON array from their final cumulative usage summary, keep the reservation of a priced Gemini stream without readable usage until `usage.reconcile`, and refuse Gemini `alt` and `$alt` values other than `json`, `json;enum-encoding=int` and `sse`.
+
 ## 0.9.2
 
 ### Patch Changes

@@ -489,7 +489,7 @@ test("balance providers across hosts and refills while honoring shared start lim
   assert.equal((await plan(hosts, [complex("g")])).launch[0].profile, "terra");
 });
 
-test("standard work shares the OMP limit across hosts", async (t) => {
+test("standard work shares the OpenCode limit across hosts", async (t) => {
   const { plan } = await setup(t);
   const hosts = [machine("a", 1), machine("b", 1)];
   const { launch, deferred } = await plan(
@@ -497,24 +497,24 @@ test("standard work shares the OMP limit across hosts", async (t) => {
     [{ kind: "ci", cause: "build", ...cost }, issue("a")],
     2,
     2,
-    { omp: 1, codex: 0 },
+    { opencode: 1, codex: 0 },
   );
   assert.deepEqual(launch.map((job) => job.profile), ["deepseek"]);
   assert.deepEqual(deferred, ["issue:a"]);
 });
 
-test("high risk prefers Sol even under load and never uses a weaker worker", async (t) => {
+test("high risk prefers Astra even under load and never uses a weaker worker", async (t) => {
   const { plan } = await setup(t);
   const hosts = [
     machine("a", 4, { profiles: ["deepseek", "opus"] }),
-    machine("b", 2, { profiles: ["sol"] }),
+    machine("b", 2, { profiles: ["astra"] }),
   ];
   const ci = { kind: "ci", cause: "protection", ...cost, tier: "high-risk" };
   const risky = (id) => issue(id, 1, { tier: "high-risk" });
   const { launch } = await plan(hosts, [risky("a"), risky("b"), ci]);
   assert.deepEqual(
     launch.map((j) => j.profile),
-    ["sol", "sol", "opus"],
+    ["astra", "astra", "opus"],
   );
   const ordinary = [machine("c", 2, { profiles: ["terra", "deepseek"] })];
   const result = await plan(ordinary, [
@@ -529,7 +529,7 @@ test("a continuation stays pinned and a transfer uses the destination's eligible
   const { plan, record } = await setup(t);
   const host = (id, profile) => machine(id, 1, { profiles: [profile] });
   const [job] = (
-    await plan([host("a", "sol")], [issue("a", 4, { tier: "high-risk" })])
+    await plan([host("a", "astra")], [issue("a", 4, { tier: "high-risk" })])
   ).launch;
   const running = await record(job, "running", {
     taskId: "task",
@@ -573,7 +573,7 @@ test("reject invalid routing inputs before reserving work", async (t) => {
 
 test("a worker's higher risk assessment survives release and stale shortlist data", async (t) => {
   const { plan, record } = await setup(t);
-  const hosts = [machine("a", 2, { profiles: ["deepseek", "sol"] })];
+  const hosts = [machine("a", 2, { profiles: ["deepseek", "astra"] })];
   const candidates = [issue("a", 1, { tier: "simple" })];
   const [first] = (await plan(hosts, candidates)).launch;
   const running = await record(first, "running", {
@@ -587,13 +587,13 @@ test("a worker's higher risk assessment survives release and stale shortlist dat
   await record(released, "retry", { note: "Qualified worker available" });
   const [next] = (await plan(hosts, candidates)).launch;
   assert.equal(next.tier, "high-risk");
-  assert.equal(next.profile, "sol");
+  assert.equal(next.profile, "astra");
   assert.equal(next.threadId, undefined);
 });
 
 test("leave a limited provider start for a repair that requires it", async (t) => {
   const { plan } = await setup(t);
-  const hosts = [machine("a", 2, { profiles: ["terra", "sonnet", "sol"] })];
+  const hosts = [machine("a", 2, { profiles: ["terra", "sonnet", "astra"] })];
   const { launch } = await plan(
     hosts,
     [
@@ -606,7 +606,7 @@ test("leave a limited provider start for a repair that requires it", async (t) =
   );
   assert.deepEqual(
     launch.map((j) => j.profile),
-    ["sonnet", "sol"],
+    ["sonnet", "astra"],
   );
 });
 
@@ -616,12 +616,13 @@ test("only use the selected tier's models even when other providers are idle", a
     simple: ["deepseek"],
     standard: ["deepseek"],
     advanced: ["deepseek", "sonnet"],
-    complex: ["sonnet", "sol", "terra", "carbon"],
+    complex: ["sonnet", "astra", "terra", "carbon"],
     exceptional: ["astra", "opus", "neon"],
-    "high-risk": ["sol", "opus", "neon"],
+    "high-risk": ["astra", "opus", "neon"],
   };
   const profiles = new Set([
     ...Object.values(tiers).flat(),
+    "sol",
     "astra-xhigh",
     "opus-xhigh",
   ]);
@@ -687,28 +688,30 @@ test("reject disabled profiles and never resume unverified models", async (t) =>
   assert.deepEqual(deferred.sort(), Object.keys(jobs).sort());
 });
 
-test("an existing XHigh thread can resume without offering XHigh for new work", async (t) => {
-  const { dir, plan } = await setup(t);
-  const job = {
-    ...cost,
-    key: "issue:old",
-    owner: "a",
-    state: "ready",
-    version: 4,
-    tier: "high-risk",
-    profile: "astra-xhigh",
-    threadId: "original",
-    taskId: "previous",
-  };
-  writeFileSync(join(dir, "jobs.json"), JSON.stringify({ [job.key]: job }));
-  const { launch, deferred } = await plan(
-    [machine("a", 2, { profiles: ["astra-xhigh"] })],
-    [issue("new", 1, { tier: "high-risk" })],
-  );
-  assert.equal(launch.length, 1);
-  assert.equal(launch[0].threadId, "original");
-  assert.equal(launch[0].profile, job.profile);
-  assert.deepEqual(deferred, ["issue:new"]);
+test("existing legacy Sol and XHigh threads can resume without offering them for new work", async (t) => {
+  for (const profile of ["sol", "astra-xhigh"]) {
+    const { dir, plan } = await setup(t);
+    const job = {
+      ...cost,
+      key: "issue:old",
+      owner: "a",
+      state: "ready",
+      version: 4,
+      tier: "high-risk",
+      profile,
+      threadId: "original",
+      taskId: "previous",
+    };
+    writeFileSync(join(dir, "jobs.json"), JSON.stringify({ [job.key]: job }));
+    const { launch, deferred } = await plan(
+      [machine("a", 2, { profiles: [profile] })],
+      [issue("new", 1, { tier: "high-risk" })],
+    );
+    assert.equal(launch.length, 1);
+    assert.equal(launch[0].threadId, "original");
+    assert.equal(launch[0].profile, job.profile);
+    assert.deepEqual(deferred, ["issue:new"]);
+  }
 });
 
 const receipt = {
@@ -1349,11 +1352,11 @@ test("refill respects remaining intake, provider starts and usable resources", a
     [issue("native", 1, { tags: ["other"] })],
     8,
     8,
-    { omp: 2 },
+    { opencode: 2 },
   );
   assert.equal(deferred.remaining, 1);
   assert.deepEqual(deferred.refill, { newIssues: 2, limit: 4 });
-  const capped = await plan(hosts, [issue("two")], 8, 8, { omp: 1 });
+  const capped = await plan(hosts, [issue("two")], 8, 8, { opencode: 1 });
   assert.equal(capped.refill, null);
   assert.equal((await plan([machine("c", 4, { cpu: 0 })], [])).refill, null);
   await send("limits", { maxActiveIssues: 2 });
@@ -1366,22 +1369,116 @@ test("stale probes expose zero slots and request a fresh sample", async (t) => {
   const file = join(dir, "snapshot.json");
   const reading = join(dir, "reading.json");
   const host = machine("a", 2, { samples: [sample(1), sample(2)] });
-  const snapshot = { machines: [host], maxStarts: 2, candidates: [issue("one")] };
+  const unknownCpu = machine("b", 2, {
+    samples: [sample(999000, { idleFraction: null })],
+  });
+  const offline = machine("c", 2, {
+    idleReason: "offline",
+    samples: [sample(1)],
+  });
+  const snapshot = {
+    machines: [host, unknownCpu, offline],
+    maxStarts: 4,
+    candidates: [issue("one")],
+  };
   writeFileSync(file, JSON.stringify(snapshot));
   const stale = await send("next", snapshot);
   assert.equal(stale.launch.length, 0);
   assert.equal(stale.freeSlots, 0);
   assert.equal(stale.refill, null);
-  assert.deepEqual(stale.needsSample, ["a"]);
+  assert.deepEqual(stale.needsSample, ["a", "b"]);
   const blocked = await send("intake", snapshot);
   assert.equal(blocked.free, 0);
   assert.equal(blocked.newIssues, 0);
+  assert.deepEqual(blocked.needsSample, ["a", "b"]);
   writeFileSync(reading, JSON.stringify([sample(999500), sample(999900)]));
-  await main(["sample", dir, file, "a", reading]);
-  const refreshed = await send("next", JSON.parse(readFileSync(file, "utf8")));
-  assert.equal(refreshed.launch.length, 1);
-  assert.equal(refreshed.freeSlots, 1);
-  assert.deepEqual(refreshed.needsSample, []);
+  const sampledA = await main(["sample", dir, file, "a", reading]);
+  assert.deepEqual(sampledA.intake.needsSample, ["b"]);
+  const refreshedA = await send("next", JSON.parse(readFileSync(file, "utf8")));
+  assert.equal(refreshedA.launch.length, 1);
+  assert.equal(refreshedA.freeSlots, 1);
+  assert.deepEqual(refreshedA.needsSample, ["b"]);
+  await main(["sample", dir, file, "b", reading]);
+  const refreshedAll = await send(
+    "next",
+    JSON.parse(readFileSync(file, "utf8")),
+  );
+  assert.deepEqual(refreshedAll.needsSample, []);
+});
+
+test("stale probe notices appear on stderr even when freeSlots is zero and refill is null", async (t) => {
+  const { dir } = await setup(t);
+  function cli(command, input) {
+    const result = spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, "dispatch.mjs"), command, dir, "-"],
+      { input: JSON.stringify(input), encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return { data: JSON.parse(result.stdout), notice: result.stderr };
+  }
+  const now = Date.now();
+  const fresh = [sample(now - 2000), sample(now - 1000)];
+  const stale = [sample(1), sample(2)];
+  const local = machine("local", 1, { samples: fresh });
+  const remote = machine("m1-16", 2, { samples: stale });
+  const offline = machine("win", 2, { idleReason: "offline", samples: stale });
+
+  // Local takes the one issue, leaving freeSlots = 0 and refill = null,
+  // while m1-16 is stale and win is explicitly offline.
+  const fullWithStale = cli("next", {
+    machines: [local, remote, offline],
+    maxStarts: 3,
+    candidates: [issue("one")],
+  });
+  assert.equal(fullWithStale.data.launch.length, 1);
+  assert.equal(fullWithStale.data.freeSlots, 0);
+  assert.equal(fullWithStale.data.refill, null);
+  assert.deepEqual(fullWithStale.data.needsSample, ["m1-16"]);
+  assert.match(fullWithStale.notice, /Refresh stale machine probes \(m1-16\)/);
+  assert.doesNotMatch(fullWithStale.notice, /win/);
+
+  // When both stale probes and refill capacity exist, stderr reminds of both.
+  const withRefill = cli("next", {
+    machines: [machine("local", 3, { samples: fresh }), remote],
+    maxStarts: 3,
+    candidates: [],
+  });
+  assert.ok(withRefill.data.refill);
+  assert.match(
+    withRefill.notice,
+    /Refresh stale machine probes \(m1-16\) and refill/,
+  );
+
+  // Once the stale machine is refreshed, stderr clears.
+  const cleared = cli("next", {
+    machines: [
+      machine("local", 1, { samples: fresh }),
+      machine("m1-16", 2, { samples: fresh }),
+    ],
+    maxStarts: 2,
+    candidates: [issue("two"), issue("three")],
+  });
+  assert.deepEqual(cleared.data.needsSample, []);
+  assert.equal(cleared.notice, "");
+
+  // Stopping the run fences next rather than emitting stale-probe reminders.
+  await main(["stop", dir]);
+  const stopped = spawnSync(
+    process.execPath,
+    [join(import.meta.dirname, "dispatch.mjs"), "next", dir, "-"],
+    {
+      input: JSON.stringify({
+        machines: [remote],
+        maxStarts: 1,
+        candidates: [],
+      }),
+      encoding: "utf8",
+    },
+  );
+  assert.equal(stopped.status, 1);
+  assert.match(stopped.stderr, /Run stopped/);
+  assert.doesNotMatch(stopped.stderr, /Refresh stale machine probes/);
 });
 
 test("sample measures the local machine twice when no reading is supplied", async (t) => {
@@ -1959,7 +2056,7 @@ test("a transferred repair is sent and counted on its destination", async (t) =>
 
 test("same-host transfer escalates a parked deepseek worker to an eligible stronger model", async (t) => {
   const { send, dir, record, plan } = await setup(t);
-  const host = machine("a", 2, { profiles: ["deepseek", "sonnet", "sol"] });
+  const host = machine("a", 2, { profiles: ["deepseek", "sonnet", "astra"] });
   const [job] = (await plan([host], [issue("A", 1, { tier: "standard" })]))
     .launch;
   assert.equal(job.profile, "deepseek");

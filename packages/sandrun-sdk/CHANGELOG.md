@@ -1,5 +1,12 @@
 # sandrun-sdk
 
+## 0.3.2
+
+### Patch Changes
+
+- Updated dependencies [40a5f81]
+  - @delino/sandrun-protos@0.4.2
+
 ## 0.3.1
 
 ### Patch Changes

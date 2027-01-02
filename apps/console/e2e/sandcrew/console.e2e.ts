@@ -17,6 +17,7 @@ const MACOS_PROFILE = "0194c100-0000-7000-8000-000000000002";
 const UNKNOWN_ORG = "0194c000-0000-7000-8000-0000000000ff";
 const ACTIVE_SESSION = "0194c200-0000-7000-8000-000000000001";
 const PAUSED_SESSION = "0194c200-0000-7000-8000-000000000002";
+const PAUSED_EMPTY_SESSION = "0194c200-0000-7000-8000-00000000000f";
 const ENDED_SESSION = "0194c200-0000-7000-8000-000000000003";
 const OTHER_SESSION = "0194c200-0000-7000-8000-000000000005";
 const OTHER_LONG_LABEL_SESSION = "0194c200-0000-7000-8000-000000000007";
@@ -1467,6 +1468,90 @@ describe("new-session form", () => {
     await expect(screen.getByText("I read your message: Build")).toBeVisible();
   });
 
+  test("keeps the unchecked secret box border above 3:1 on the inset in light and dark modes", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/settings");
+    await screen.getByRole("button", "Add secret").tap();
+    await expect(screen.getByLabel("Name")).toBeFocused();
+    await browser.keyboard.type("BUILD_TOKEN");
+    await screen.getByLabel("Value").tap();
+    await browser.keyboard.type("test-value");
+    await screen.getByRole("button", "Save secret").tap();
+    await expect(screen.getByRole("list", "Session secrets")).toContainText(
+      "BUILD_TOKEN",
+    );
+    await expect(
+      screen.getByRole("dialog", "Add a session secret"),
+    ).toBeHidden();
+    await waitForDialogExit(browser);
+
+    await screen.getByRole("link", "New session").tap();
+    const checked = screen.getByRole("checkbox", "GITHUB_TOKEN");
+    const unchecked = screen.getByRole("checkbox", "BUILD_TOKEN");
+    await expect(checked).toBeVisible();
+    await expect(unchecked).toBeVisible();
+    await checked.tap();
+    await expect(checked).toBeChecked();
+    await expect(unchecked).not.toBeChecked();
+    await browser.mouse.move(0, 0);
+
+    for (const colorScheme of ["light", "dark"] as const) {
+      await browser.emulateMedia({ colorScheme });
+      await settleTransitions(browser);
+      const measured = await browser.evaluate(() => {
+        const inset = document.querySelector<HTMLElement>(".checkbox-inset");
+        const box = inset?.querySelector<HTMLElement>(
+          ".dui-checkbox[data-unchecked]",
+        );
+        if (!inset || !box) {
+          throw new Error("Unchecked session secret checkbox not found");
+        }
+        const parseColor = (value: string): [number, number, number] => {
+          const match = /^rgba?\(([^)]+)\)$/.exec(value.trim());
+          if (!match) throw new Error(`Unexpected color ${value}`);
+          const channels = match[1]!
+            .split(/[,\s/]+/)
+            .filter(Boolean)
+            .map(Number);
+          if (
+            channels.length < 3 ||
+            channels.slice(0, 3).some((channel) => !Number.isFinite(channel))
+          ) {
+            throw new Error(`Unexpected color ${value}`);
+          }
+          return [channels[0]!, channels[1]!, channels[2]!];
+        };
+        const luminance = ([red, green, blue]: [number, number, number]) => {
+          const [r, g, b] = [red, green, blue].map((channel) => {
+            const value = channel / 255;
+            return value <= 0.03928
+              ? value / 12.92
+              : ((value + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+        };
+        const boxStyle = getComputedStyle(box);
+        const border = parseColor(boxStyle.borderTopColor);
+        const background = parseColor(getComputedStyle(inset).backgroundColor);
+        const [high, low] = [luminance(border), luminance(background)].sort(
+          (a, b) => b - a,
+        );
+        return {
+          border: boxStyle.borderTopColor,
+          background: getComputedStyle(inset).backgroundColor,
+          contrast: (high! + 0.05) / (low! + 0.05),
+        };
+      });
+      expect(
+        measured.contrast,
+        `${colorScheme}: border ${measured.border} on inset ${measured.background}`,
+      ).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   test("retries agent options and preserves the draft and selections", async ({
     app,
     browser,
@@ -2063,6 +2148,125 @@ describe("chat view", () => {
         expect(focused.hit).toBe(true);
       }
     });
+  }
+
+  for (const width of [1150, 800, 320]) {
+    for (const blurred of [false, true]) {
+      test(`preserves the visible paragraph when a scrolled-back live session ends at ${width} px${blurred ? " with the field blurred" : ""}`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        await browser.setViewport({ width, height: 710 });
+        await openConsole({ app, screen }, "/");
+        await browser.evaluate(() => {
+          window.sessionStorage.setItem(
+            "sandcrew.mock-long-transcript",
+            "true",
+          );
+          return null;
+        });
+        await openConsole(
+          { app, screen },
+          `/orgs/acme/sandcrew/sessions/${RUNNING_SESSION}`,
+        );
+        const transcript = screen.getByRole("region", "Transcript");
+        await expect(
+          transcript.getByText("Paragraph 88", { exact: true }),
+        ).toBeVisible();
+        const composer = screen.getByRole("textbox", "Message", {
+          exact: true,
+        });
+        await composer.focus();
+        await expect(composer).toBeFocused();
+        if (blurred) {
+          await browser.evaluate(() => {
+            (document.activeElement as HTMLElement | null)?.blur();
+            return null;
+          });
+          await expect(composer).not.toBeFocused();
+        }
+        const pointer = await browser.evaluate(() => {
+          const transcript = document.querySelector(
+            'section[aria-label="Transcript"]',
+          );
+          if (!transcript) throw new Error("The transcript is missing");
+          const bounds = transcript.getBoundingClientRect();
+          return {
+            x: bounds.left + bounds.width / 2,
+            y: Math.min(window.innerHeight - 120, bounds.top + 200),
+            scrollY: window.scrollY,
+          };
+        });
+        await browser.mouse.move(pointer.x, pointer.y);
+        await browser.mouse.wheel(0, -1230);
+        await expect
+          .poll(() => browser.evaluate(() => window.scrollY))
+          .toBeLessThan(pointer.scrollY);
+        await browser.evaluate(async () => {
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
+          return null;
+        });
+
+        const visibleParagraph = () =>
+          browser.evaluate(() => {
+            const transcript = document.querySelector(
+              'section[aria-label="Transcript"]',
+            );
+            if (!transcript) throw new Error("The transcript is missing");
+            const header = document.querySelector(".dui-topbar");
+            const composer = document.querySelector(".composer");
+            const top = header?.getBoundingClientRect().bottom ?? 0;
+            const bottom =
+              composer?.getBoundingClientRect().top ?? window.innerHeight;
+            const paragraph = Array.from(transcript.querySelectorAll("p")).find(
+              (candidate) => {
+                const bounds = candidate.getBoundingClientRect();
+                return bounds.top >= top && bounds.bottom <= bottom;
+              },
+            );
+            if (!paragraph) {
+              throw new Error("No paragraph is visible in the reading area");
+            }
+            const bounds = paragraph.getBoundingClientRect();
+            return { text: paragraph.textContent, top: bounds.top };
+          });
+
+        const reading = await visibleParagraph();
+        await browser.evaluate(async () => {
+          window.dispatchEvent(
+            new Event("sandcrew:append-long-transcript-paragraph"),
+          );
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
+          return null;
+        });
+        await expect(
+          transcript.getByText("Paragraph 89", { exact: true }),
+        ).toBeVisible();
+        expect(await visibleParagraph()).toEqual(reading);
+
+        await browser.evaluate(async () => {
+          window.dispatchEvent(new Event("sandcrew:end-long-transcript"));
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
+          return null;
+        });
+        const ended = screen.getByRole("region", "Session ended");
+        await expect(ended).toBeVisible();
+        expect(await visibleParagraph()).toEqual(reading);
+        await expect(
+          ended.getByLabel("First message of the new session"),
+        ).not.toBeFocused();
+        if (!blurred) {
+          await expect(transcript).toBeFocused();
+        }
+      });
+    }
   }
 
   test("wraps long resource link labels inside the tool details at 320 px", async ({
@@ -3056,6 +3260,89 @@ describe("chat view", () => {
       screen.getByText("I read your message: Queued prompt", { exact: true }),
     ).toHaveCount(0);
   });
+
+  for (const [width, height] of [
+    [320, 256],
+    [375, 280],
+    [740, 320],
+    [800, 340],
+  ] as const) {
+    test(`keeps Resume again reachable after a failed send at ${width}x${height}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height });
+      await openConsole({ app, screen }, "/");
+      await browser.evaluate(() => {
+        sessionStorage.setItem("sandcrew.mock-paused-empty-session", "true");
+        sessionStorage.setItem(
+          "sandcrew.mock-send-message-error",
+          "failed_precondition",
+        );
+        return null;
+      });
+      await openConsole(
+        { app, screen },
+        `/orgs/acme/sandcrew/sessions/${PAUSED_EMPTY_SESSION}`,
+      );
+      const resumeAgain = screen.getByRole("button", { name: "Resume again" });
+      await expect(resumeAgain).toBeVisible();
+      const composer = screen.getByRole("textbox", "Message", { exact: true });
+      await composer.fill("Retry the resume");
+      await composer.press("Control+Enter");
+      await expect(browser.locator(".composer .notice")).toContainText(
+        "The session cannot be resumed right now. Try again in a moment. (failed_precondition)",
+      );
+
+      const hitTest = (disableSticky: boolean) =>
+        browser.evaluate((disable) => {
+          const button = Array.from(
+            document.querySelectorAll<HTMLButtonElement>("button"),
+          ).find(
+            (candidate) => candidate.textContent?.trim() === "Resume again",
+          );
+          const form = document.querySelector<HTMLElement>(".composer");
+          if (!button || !form) return { offsets: 0, full: 0 };
+          const previous = form.style.position;
+          if (disable) form.style.position = "static";
+          const restore = window.scrollY;
+          const max = Math.max(
+            0,
+            document.documentElement.scrollHeight -
+              document.documentElement.clientHeight,
+          );
+          let offsets = 0;
+          let full = 0;
+          for (let y = 0; y <= max; y += 1) {
+            window.scrollTo(0, y);
+            const rect = button.getBoundingClientRect();
+            const x = rect.left + rect.width / 2;
+            const points = [
+              [x, rect.top + 1],
+              [x, rect.top + rect.height / 2],
+              [x, rect.bottom - 1],
+            ] as const;
+            const hits = points.filter(([px, py]) => {
+              const element = document.elementFromPoint(px, py);
+              return element !== null && button.contains(element);
+            });
+            if (hits.length > 0) offsets += 1;
+            if (hits.length === points.length) full += 1;
+          }
+          window.scrollTo(0, restore);
+          if (disable) form.style.position = previous;
+          return { offsets, full };
+        }, disableSticky);
+
+      const fixed = await hitTest(false);
+      expect(fixed.full).toBeGreaterThan(0);
+      // With sticky positioning disabled locally, the same page can expose
+      // the button by scrolling.
+      const control = await hitTest(true);
+      expect(control.full).toBeGreaterThan(0);
+    });
+  }
 
   test("resumes a paused session whose resume waited too long", async ({
     app,
@@ -4449,6 +4736,27 @@ describe("settings", () => {
       "NPM_TOKEN",
     );
     await app.screenshot("paginated-session-secrets");
+  });
+
+  test("keeps line breaks in a session secret value", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await openConsole({ app, screen }, "/orgs/acme/sandcrew/settings");
+    await screen.getByRole("button", "Add secret").tap();
+    await screen.getByLabel("Name").fill("MULTILINE_TOKEN");
+    await screen.getByLabel("Value").tap();
+    await browser.keyboard.type("first-fixture-line\nsecond-fixture-line");
+    await expect(screen.getByLabel("Value")).toHaveValue(
+      "first-fixture-line\nsecond-fixture-line",
+    );
+    await screen.getByRole("button", "Save secret").tap();
+    await waitForDialogExit(browser);
+    await expect(screen.getByRole("list", "Session secrets")).toContainText(
+      "MULTILINE_TOKEN",
+    );
+    await app.screenshot("multiline-session-secret-value");
   });
 
   test("wraps a maximum-length secret name beside usable actions", async ({

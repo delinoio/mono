@@ -1,5 +1,11 @@
 # @delino/sandcrew-protos
 
+## 0.1.2
+
+### Patch Changes
+
+- d3ce673: Add the Lino assistant runner profile atomically so setup preserves concurrent organization settings changes.
+
 ## 0.1.1
 
 ### Patch Changes

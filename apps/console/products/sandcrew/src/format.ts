@@ -24,8 +24,6 @@ import {
 import { errorMessage } from "../../../src/shared/errors.ts";
 import type { Localizer, MessageKey, Translate } from "./i18n.ts";
 
-export { errorMessage };
-
 const UNKNOWN = "enum.unknown";
 
 /**
@@ -275,7 +273,7 @@ export function errorMessageWithCode(
   return message === "" ? `(${code})` : `${message} (${code})`;
 }
 
-/** The display name of a session. */
+/** The display name of a session. A label with only whitespace shows no visible text, so it uses the untitled placeholder. */
 export function sessionTitle(session: { label: string }, t: Translate): string {
-  return session.label === "" ? t("session.untitled") : session.label;
+  return session.label.trim() === "" ? t("session.untitled") : session.label;
 }

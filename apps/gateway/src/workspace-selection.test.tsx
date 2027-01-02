@@ -94,7 +94,7 @@ test("Back keeps the last selection in an earlier entry", async () => {
   );
   fireEvent(window, new PopStateEvent("popstate"));
   await screen.findByRole("heading", { name: "Aliases" });
-  expect(restoreWorkspace(window)).toBe("w2");
+  expect(restoreWorkspace(window)).toEqual({ ID: "w2", lost: false });
   expect(picker().value).toBe("w2");
 });
 
@@ -121,7 +121,7 @@ test("a workspace that is gone asks for a new selection", async () => {
 
   fireEvent.change(picker(), { target: { value: "w2" } });
   await waitFor(() => expect(listed()).toBe("w2"));
-  expect(restoreWorkspace(window)).toBe("w2");
+  expect(restoreWorkspace(window)).toEqual({ ID: "w2", lost: false });
   expect(
     screen.queryByRole("option", { name: "Select a workspace" }),
   ).toBeNull();
@@ -160,4 +160,136 @@ test("a refresh after a lost selection keeps the picker unselected", async () =>
   expect(picker().options[picker().selectedIndex]?.textContent).toBe(
     "Select a workspace",
   );
+});
+
+test("a workspace that returns to the directory waits for an explicit choice", async () => {
+  window.history.replaceState(null, "", "#!/providers");
+  open();
+  await waitFor(() => expect(listed()).toBe("w"));
+  fireEvent.change(picker(), { target: { value: "w2" } });
+  await waitFor(() => expect(listed()).toBe("w2"));
+
+  // The directory stops listing the selected workspace.
+  workspaces = [{ ID: "w", Name: "Default" }];
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText(
+    "The workspace that you selected is no longer available. Select another workspace to continue.",
+  );
+  expect(picker().value).toBe("");
+
+  // A second refresh with only the other workspace keeps the picker empty.
+  const firstLostIdentity = calls.filter(
+    (call) => call.action === "identity.list",
+  ).length;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() =>
+    expect(
+      calls.filter((call) => call.action === "identity.list"),
+    ).toHaveLength(firstLostIdentity + 1),
+  );
+  await waitFor(() =>
+    expect(screen.queryByText("Loading Providers…")).toBeNull(),
+  );
+  expect(picker().value).toBe("");
+
+  // A later directory that lists both workspaces must not restore w2 alone.
+  workspaces = [
+    { ID: "w", Name: "Default" },
+    { ID: "w2", Name: "Alpha" },
+  ];
+  let release!: () => void;
+  delayIdentity = () =>
+    new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  const providerCalls = calls.filter(
+    (call) => call.action === "provider.list",
+  ).length;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText("Loading Providers…");
+  release();
+  await waitFor(() =>
+    expect(screen.queryByText("Loading Providers…")).toBeNull(),
+  );
+  delayIdentity = undefined;
+  expect(picker().value).toBe("");
+  expect(picker().options[picker().selectedIndex]?.textContent).toBe(
+    "Select a workspace",
+  );
+  expect(calls.filter((call) => call.action === "provider.list")).toHaveLength(
+    providerCalls,
+  );
+
+  // An explicit choice resumes workspace requests for the chosen workspace.
+  fireEvent.change(picker(), { target: { value: "w" } });
+  await waitFor(() => expect(listed()).toBe("w"));
+});
+
+test("choosing a workspace before the lost one returns keeps that choice", async () => {
+  window.history.replaceState(null, "", "#!/providers");
+  open();
+  await waitFor(() => expect(listed()).toBe("w"));
+  fireEvent.change(picker(), { target: { value: "w2" } });
+  await waitFor(() => expect(listed()).toBe("w2"));
+
+  workspaces = [{ ID: "w", Name: "Default" }];
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText(
+    "The workspace that you selected is no longer available. Select another workspace to continue.",
+  );
+  fireEvent.change(picker(), { target: { value: "w" } });
+  await waitFor(() => expect(listed()).toBe("w"));
+
+  workspaces = [
+    { ID: "w", Name: "Default" },
+    { ID: "w2", Name: "Alpha" },
+  ];
+  const providerCalls = calls.filter(
+    (call) => call.action === "provider.list",
+  ).length;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() =>
+    expect(
+      calls.filter((call) => call.action === "provider.list"),
+    ).toHaveLength(providerCalls + 1),
+  );
+  expect(picker().value).toBe("w");
+  expect(listed()).toBe("w");
+});
+
+test("a reload after a lost selection waits for an explicit choice", async () => {
+  window.history.replaceState(null, "", "#!/providers");
+  open();
+  await waitFor(() => expect(listed()).toBe("w"));
+  fireEvent.change(picker(), { target: { value: "w2" } });
+  await waitFor(() => expect(listed()).toBe("w2"));
+
+  workspaces = [{ ID: "w", Name: "Default" }];
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText(
+    "The workspace that you selected is no longer available. Select another workspace to continue.",
+  );
+  expect(restoreWorkspace(window)).toEqual({ ID: "", lost: true });
+
+  // A reload again lists both workspaces, including the sign-in workspace.
+  workspaces = [
+    { ID: "w", Name: "Default" },
+    { ID: "w2", Name: "Alpha" },
+  ];
+  cleanup();
+  calls = [];
+  open();
+  await screen.findByText(
+    "The workspace that you selected is no longer available. Select another workspace to continue.",
+  );
+  expect(picker().value).toBe("");
+  expect(picker().options[picker().selectedIndex]?.textContent).toBe(
+    "Select a workspace",
+  );
+  expect(calls.map((call) => call.action)).toEqual(["identity.list"]);
+  expect(calls[0].workspace).toBe("");
+
+  fireEvent.change(picker(), { target: { value: "w" } });
+  await waitFor(() => expect(listed()).toBe("w"));
+  expect(restoreWorkspace(window)).toEqual({ ID: "w", lost: false });
 });

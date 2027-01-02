@@ -1,5 +1,22 @@
 # @apps/delino-docs
 
+## 0.5.18
+
+### Patch Changes
+
+- 70dad84: Require host opt-in for permanent Codex command prefix approvals. Show the full prefix and explain that the rule allows extra arguments across all Codex sessions and projects.
+- 847b52b: Update the BYOA guides for `byoa` 0.3.1.
+- e05e293: Skip scheduled SandFlow starts while an earlier run of the same workflow is unfinished. Existing paused or waiting runs block their workflow's schedule until they finish or are cancelled. Workflow responses include the last skip time and total skip count. The SandFlow guide explains how skips affect scheduled, manual, and event starts.
+- Updated dependencies [e61e86e]
+- Updated dependencies [cdc13e8]
+- Updated dependencies [7e24c2d]
+- Updated dependencies [26f0930]
+- Updated dependencies [86e8c4c]
+- Updated dependencies [98dae2e]
+- Updated dependencies [94e8349]
+- Updated dependencies [8771090]
+  - delino-ui@0.0.14
+
 ## 0.5.17
 
 ### Patch Changes

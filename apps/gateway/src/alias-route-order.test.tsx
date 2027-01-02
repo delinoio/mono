@@ -124,7 +124,7 @@ test("routes in a weighted priority tier show their effective weights", async ()
 /** The label of each route in the edit form, in the listed order. */
 async function editLabels(Routes: Values[]) {
   const { saved } = await openAliases(Routes);
-  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit coding" }));
   const dialog = within(screen.getByRole("dialog"));
   const labels = () =>
     dialog

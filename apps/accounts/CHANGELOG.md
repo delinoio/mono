@@ -1,5 +1,98 @@
 # @apps/accounts
 
+## 0.3.6
+
+### Patch Changes
+
+- da72ded: Announce subscription activation and the late balance update on the billing Overview without moving focus.
+- 13508c9: Keep the focused page heading visible after browser Back or Forward to another page.
+- f7952c8: Keep the billing account name read-only during creation and restore editing if creation fails.
+- 0df9308: Tell billing viewers to ask an owner or admin to continue a pending checkout instead of instructing them to continue it themselves.
+- 525f64a: Keep the billing account retry button pending until the refresh settles. Repeated presses reuse the active request.
+- f71296b: Block product billing changes while offline and explain that services can be linked or unlinked after reconnecting.
+- 7094cf5: Clear a settled checkout failure from the subscription card once a successful subscription read removes the action that can retry it, except an `AlreadyExists` failure that explains the stored subscription.
+- 1ba7858: Clear the visible photo upload error when the profile photo is removed.
+- 677f871: Move focus to the provider label and announce the new state when a background refresh reverses a connected account action.
+- 46537f6: Show the Account ID copy confirmation and failure notice in the language that is active when the copy completes.
+- 792102a: Keep the credit grant progress bar track and remaining fill distinguishable in forced-colors mode.
+- 3db2850: Describe the current deletion blocker on the disabled Delete account action, so assistive technology identifies why account deletion is unavailable.
+- c420a25: Disable new top-ups after a scheduled subscription cancellation reaches its paid period end.
+- 4a8bea3: Show the local date and short time for session activity and application authorization rows so rows with the same labels and metadata stay distinct.
+- 70d48da: Explain that an offline top-up is queued and that closing the dialog keeps it queued.
+- 5ed89d9: Announce the restored Security, Sessions and Connected accounts views in a live region that stays mounted during the fallback notice, and move focus to the section heading when the account API fallback notice clears.
+- 9b73605: Follow empty linked organization pages with a continuation token on the billing Overview preview before hiding the section, show the retry when that continuation read fails, and keep the loaded preview visible during a refresh until it returns organizations or an empty list.
+- 5174e26: Format the billing account ownership blocker count in the selected language.
+- 7cfe6a6: Label desktop Opera sessions as Opera on the Sessions page instead of Chrome.
+- a5721d9: Keep a single browser history entry when an invitation link opens on the billing invitation page, so browser Back from the joined account returns to the previous page.
+- 0790746: Keep a pending automatic top-up save tracked for its billing account across section navigation so **Save** stays disabled until that save settles.
+- 90f8d4e: Keep the confirmed automatic top-up settings and read-only counters after a save when the follow-up settings read fails.
+- 6887ebf: Keep the confirmed low-balance alert threshold in the account's cached settings after switching accounts when a later settings read fails.
+- c9dd95b: Keep invoice dates and ledger times on the same calendar day and minute just before midnight.
+- 380cccc: Keep another billing account's active invoice continuation when an accepted top-up refreshes the paying account.
+- 48880dd: Keep a language selected while the Preferences page is loading when the earlier preferences response arrives.
+- b231a76: Keep the language load notice visible across in-app navigation until the next language selection starts.
+- eb83bb2: Keep the language menu open and preserve keyboard focus when billing account details finish loading.
+- 5e50857: Keep the missing billing account recovery view and its billing accounts link when a retry fails, until a successful read returns the account.
+- 903c475: Keep a pending profile save tracked across section navigation so **Save changes** stays disabled until that save settles.
+- 2a5f070: Keep the saved time zone selectable on account preferences while another option is previewed.
+- 99e1937: Keep the current section visible when the sidebar collapses into a horizontal navigation strip or the strip narrows.
+- 94b301b: Keep the loaded automatic top-up and alert settings, including unsaved edits, when a settings refresh omits the settings record and show a retryable notice instead of replacing the forms with defaults.
+- 91794c5: Keep an unset account language and time zone empty when Preferences saves other fields.
+- ecb8eac: Show the browser time zone on billing ledger times so repeated local times during a daylight saving change stay distinct.
+- 3e09033: Show available identity details for linked accounts instead of repeating the connected status.
+- 7611e9c: Show session device labels in the selected language on the sessions page and in the sign-out confirmation.
+- 1d9ad8b: Disable the email and role fields while a billing invitation is sending so the dialog keeps showing the submitted recipient and role.
+- f542795: Explain in the low-balance alert description on billing Settings that owners and admins get the email only while their Billing and account notices switch is on in Preferences.
+- 41c5195: Match the billing ownership deletion hint to the number of blocking accounts.
+- 96f390c: Include each linked organization's ID in its OwnSand settings link name so organizations with identical names remain distinguishable.
+- 15444ed: Name the affected device, application or provider in each Sessions and Connected accounts list action.
+- 9be6fe3: Name the billing account in the delayed result of a name save, and report a failed name save after leaving its settings.
+- dc524ee: Name the affected automatic top-up or low-balance alert settings in settings refresh failure notices and name the read that each retry repeats.
+- c7409d1: Clarify that leaving the pending invitation page does not cancel acceptance, relabel the navigation link as returning to billing accounts, and explain that the request continues.
+- 37cdf9b: State the 383 KiB profile photo file limit in the upload guidance, leaving room for the data URI prefix and base64 encoding under the 512 KiB encoded data URI limit.
+- c6cb581: Trim the Profile username with the same white space as the API server (the set of Go's `strings.TrimSpace`), so surrounding U+0085 is accepted and U+FEFF is rejected before sending the update.
+- a174f3f: Use the billing account ID as the visible label when an account name contains only invisible characters.
+- d55c025: Label mobile Opera Mini sessions as Opera Mini on the sessions page instead of the generic mobile browser label.
+- 1d6dd20: Show an inline Email error when a pasted billing invitation address is wrapped in double guillemets, curly double quotes or fullwidth angle brackets.
+- f7db543: Remove the always-on Security alerts setting from the Preferences page because no part of the product sends security alert emails, keeping the Billing and account notices and Product updates switches and their saved values.
+- 8ca76b6: Report a saved language whose catalog cannot load when Preferences opens, and keep the working language.
+- 4b5d67c: Disable Resume subscription after the paid period ends and explain that linked organizations can no longer use paid features.
+- 8489124: Reveal the full label of a keyboard-focused sidebar link in the horizontal navigation strip before the user activates it.
+- 22ebd02: Keep unresolved top-ups available for review while entering a new top-up amount.
+- 861b66b: Say that session and application grant revocation stops new access while existing access can continue until the current access token expires.
+- 7b7c20c: Keep keyboard focus in the Sessions device list when a refresh removes the focused row, and announce the update.
+- b10f9d5: Keep sidebar link colors readable in hovered and selected states, including forced-colors mode.
+- 6b1cc3d: Stop offering acceptance for an invitation that is no longer valid, explain how to request a new invitation, and offer the billing account list. Keep retry for transient failures and restore acceptance for a fresh link.
+- 739efe1: Identify the billing account that the top-up dialog charges, including the account ID when loaded account names match.
+- 4a95dc5: Preserve the exact spaces of organization IDs in the usage summary table and ledger so IDs that differ only by repeated spaces stay distinguishable.
+- 58ec2c3: Resolve linked organization names in the Usage table by service and exact organization ID, so services that share an organization ID and organization IDs that differ only by letter case each show their own organization name.
+- 71ab2c7: Explain the directory slug syntax before product billing changes and reject malformed slugs before sending a link or unlink request.
+- a201eb4: Wrap a long service organization ID in Usage ledger details so the full identifier stays visible inside the list on compact and desktop screens.
+- 10199c6: Wrap session addresses, authorized application scopes and connected account identities inside their list rows so the full values stay readable on compact screens.
+- 7e86195: Keep keyboard focus inside the Usage month picker when the user activates Current month.
+- 81edada: Ignore Unicode NEXT LINE characters at the edges of billing account searches.
+- a27908d: Keep fractional percentages in the credit grant progress bars.
+- 1c93b87: Replace a pending billing invitation list read after a member change so invitations revoked by a demotion or removal disappear when the update finishes.
+- 9af4551: Keep the current billing account marker visible in forced-colors mode.
+- 8580812: Keep a deleted billing account's settings unavailable when the user goes Back and the account read fails.
+- 334216c: Keep wide Usage ledger amounts on one line with horizontal scrolling at phone widths.
+- 98d0439: Keep the latest monthly usage total and the previously loaded rows when a later page fails during a refresh.
+- 23c0a8b: Refresh linked organizations after linking or unlinking services even when the first list request is still pending.
+- c379bf9: Keep a cached billing account list with a failed later page when the account switcher opens for the first time. Retrying or reopening reads only the failed page.
+- 84917b2: Keep the previous billing account rows when moving between Home and Billing during recovery from a repeated page token. Show the replacement rows together when the new page chain completes.
+- 7485070: Show billing account IDs in the Home preview when account names look the same.
+- Updated dependencies [e61e86e]
+- Updated dependencies [cdc13e8]
+- Updated dependencies [7e24c2d]
+- Updated dependencies [26f0930]
+- Updated dependencies [86e8c4c]
+- Updated dependencies [98dae2e]
+- Updated dependencies [94e8349]
+- Updated dependencies [8771090]
+- Updated dependencies [3c3e621]
+  - delino-ui@0.0.14
+  - delino-i18n@0.2.1
+
 ## 0.3.5
 
 ### Patch Changes

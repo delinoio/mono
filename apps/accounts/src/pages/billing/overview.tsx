@@ -62,7 +62,7 @@ import { TopUpActions } from "./top-up.tsx";
  * How often the overview reads the stored status of a `PENDING` subscription.
  * A verified subscription creation or checkout payment can activate it.
  */
-export const PENDING_SUBSCRIPTION_POLL_MS = 2000;
+const PENDING_SUBSCRIPTION_POLL_MS = 2000;
 
 /**
  * The React Query `refetchInterval` of the subscription read: poll only while
@@ -85,8 +85,8 @@ function pendingSubscriptionInterval(query: {
  * response tells that the credit is complete. The wait therefore has a fixed
  * end.
  */
-export const ACTIVATION_CREDIT_POLL_MS = 2000;
-export const ACTIVATION_CREDIT_WAIT_MS = 2 * 60 * 1000;
+const ACTIVATION_CREDIT_POLL_MS = 2000;
+const ACTIVATION_CREDIT_WAIT_MS = 2 * 60 * 1000;
 
 /**
  * How often the overview reads the balance of the paying account after a
@@ -424,6 +424,17 @@ function SubscriptionCard() {
   const canPay = can(role, Permission.ManagePayments);
   const sub = subscription.data?.subscription;
   const status = sub?.status ?? SubscriptionStatus.NONE;
+  const startable =
+    status === SubscriptionStatus.NONE ||
+    status === SubscriptionStatus.CANCELED ||
+    status === SubscriptionStatus.PENDING ||
+    status === SubscriptionStatus.UNSPECIFIED;
+  // Polling can remove and restore the action during one request. Check the
+  // committed view at launch without resetting the in-flight attempt.
+  const stillStartable = useRef(startable);
+  useLayoutEffect(() => {
+    stillStartable.current = startable;
+  }, [startable]);
   const current =
     status === SubscriptionStatus.ACTIVE ||
     status === SubscriptionStatus.PAST_DUE;
@@ -476,7 +487,7 @@ function SubscriptionCard() {
       // of its own account. A slow read must not delay the checkout, and a
       // failed read only leaves stale data.
       void refresh().catch(() => undefined);
-      if (signal.aborted) return;
+      if (signal.aborted || !stillStartable.current) return;
       checkout.open(res.checkoutUrl, currentI18n.current.lang);
       rememberOpenedCheckout(billingAccountId);
     } catch (error) {
@@ -516,11 +527,6 @@ function SubscriptionCard() {
     sub !== undefined && sub.priceUsdMicros > 0n
       ? sub.priceUsdMicros
       : DEFAULT_SUBSCRIPTION_PRICE_USD_MICROS;
-  const startable =
-    status === SubscriptionStatus.NONE ||
-    status === SubscriptionStatus.CANCELED ||
-    status === SubscriptionStatus.PENDING ||
-    status === SubscriptionStatus.UNSPECIFIED;
   // A failed checkout attempt stays while the action can be retried. Once a
   // successful read removes that action, its retry instruction is stale. An
   // `AlreadyExists` failure instead explains the stored subscription, so it

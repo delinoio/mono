@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
-import {
-  createConnectQueryKey,
-  useMutation,
-  useTransport,
-} from "@connectrpc/connect-query";
+import { useMutation, useTransport } from "@connectrpc/connect-query";
 import {
   Code,
   ConnectError,
@@ -32,6 +28,7 @@ import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  cancelUncachedSandboxLists,
   type DispatchDeadline,
   dispatchDeadlineKey,
   dispatchDeadlineRemainingMs,
@@ -42,6 +39,7 @@ import { useOrg } from "./shell.tsx";
 import {
   ErrorNotice,
   FormDialog,
+  isTerminalError,
   ListNoun,
   Loading,
   MorePagesNotice,
@@ -73,7 +71,6 @@ import {
   ttlErrors,
 } from "../forms.ts";
 import { useI18n } from "../i18n.ts";
-import { cancelUncachedList } from "../pagination.ts";
 import { RouteId, routePath, useRouter } from "../router.tsx";
 import {
   CREATE_RESERVATION_MS,
@@ -170,7 +167,7 @@ interface Validation {
 /** Field errors of the checked values, in the language passed in. */
 function fieldErrors(
   values: CheckedValues,
-  text: Pick<Text, "t">,
+  text: Pick<Text, "lang" | "t">,
 ): FieldErrors {
   const labels = parseLabels(values.labelText, text);
   return {
@@ -331,7 +328,11 @@ export function CreateSandboxDialog({
   // view offers the way back to the draft.
   const [reviewedKey, setReviewedKey] = useState<string>();
   const sending = useRef(false);
-  const [source, setSource] = useState(`base:${BaseImage.LINUX}`);
+  const [draftSource, setDraftSource] = useState<{
+    value: string;
+    label?: string;
+  } | null>({ value: `base:${BaseImage.LINUX}` });
+  const source = draftSource?.value ?? "";
   const vcpuDraft = useRef<NumberInputDraft>(null);
   const memoryDraft = useRef<NumberInputDraft>(null);
   const diskDraft = useRef<NumberInputDraft>(null);
@@ -448,7 +449,6 @@ export function CreateSandboxDialog({
     device,
     labelText,
   };
-  const sourceRequest = sourceOf(source);
   const shownMinDisk = minDiskOf(shown.source);
   const templateIdLabels = sourcePickerTemplateIdLabels(templates.rows);
   const sourceOptions = [
@@ -477,8 +477,53 @@ export function CreateSandboxDialog({
     ...snapshotOptions,
   ];
   const selectedSource = sourceOptions.find(
-    (option) => option.value === shown.source,
+    (option) => option.value === source,
   );
+  const sourceInventory = source.startsWith("template:")
+    ? templates
+    : source.startsWith("snapshot:")
+      ? snapshots
+      : undefined;
+  const sourceRemoved = !selectedSource && sourceInventory?.isComplete;
+  if (open && !attempt && sourceInventory) {
+    if (sourceRemoved) {
+      setDraftSource(null);
+    } else if (selectedSource && selectedSource.label !== draftSource?.label) {
+      // Keep the current label, including any disambiguation from later pages.
+      setDraftSource(selectedSource);
+    }
+  }
+  const retainedSourceLabel =
+    !attempt &&
+    !selectedSource &&
+    !sourceRemoved &&
+    !isTerminalError(sourceInventory?.boundary.error)
+      ? draftSource?.label
+      : undefined;
+  const shownSource = attempt
+    ? sourceOptions.find((option) => option.value === shown.source)
+    : selectedSource;
+  const fallbackSourceLabel = attempt?.sourceLabel ?? retainedSourceLabel;
+  // A later template page inserts options above the snapshots while the picker
+  // is open. The listbox keeps the highlighted option focused, but inserting
+  // options above it moves its element down out of view. Reveal the focused
+  // option again so Enter chooses the option that the user can see.
+  const sourcePickerOpen = useRef(false);
+  const shownSourceValues = useRef("");
+  const sourceValues = sourceOptions.map((option) => option.value).join("\n");
+  useLayoutEffect(() => {
+    const previous = shownSourceValues.current;
+    shownSourceValues.current = sourceValues;
+    if (!sourcePickerOpen.current || previous === sourceValues) return;
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      active.matches('[role="option"]') &&
+      active.closest('[role="listbox"]')
+    ) {
+      active.scrollIntoView({ block: "nearest" });
+    }
+  }, [sourceValues]);
   // What a memory snapshot needs, and whether the shown settings meet it. An
   // unspecified network mode of a snapshot reads as outbound, like the console
   // shows it elsewhere.
@@ -601,11 +646,13 @@ export function CreateSandboxDialog({
   const replayAuthError = retryAttempt?.replayAuthError;
   const replayError = attempt?.replayError;
   const fieldsLocked = attempt !== undefined;
-  // The source picker waits for its lists. Until it shows, the person cannot
-  // see or change the source, so the form must not send the default one.
+  // Do not send a draft while either list is still on its first load. Keep an
+  // explicit selection or its removal error visible if a list becomes pending.
   const sourcesPending =
     !fieldsLocked &&
     (templates.boundary.isPending || snapshots.boundary.isPending);
+  const sourcePickerPending =
+    sourcesPending && draftSource !== null && draftSource.label === undefined;
   // Requests of earlier openings that the draft offers to recover.
   const earlier = fieldsLocked
     ? []
@@ -767,6 +814,7 @@ export function CreateSandboxDialog({
             return;
           }
           const memoryValue = values.resources.memory;
+          const sourceRequest = sourceOf(source);
 
           // Start the retry window before dispatch. A lost response can
           // hide a reservation made with this key.
@@ -879,14 +927,11 @@ export function CreateSandboxDialog({
           // Refresh allocation and sandbox data in the background so
           // navigation can use the reply immediately.
           void invalidateServices(queryClient, DeviceService);
-          const listKey = createConnectQueryKey({
-            schema: SandboxService.method.listSandboxes,
-            cardinality: "infinite",
-            input: { organizationId: attemptOrg },
-          });
-          void cancelUncachedList(queryClient, listKey, { exact: false }).then(
-            () => invalidateServices(queryClient, SandboxService),
-          );
+          void cancelUncachedSandboxLists(
+            queryClient,
+            transport,
+            attemptOrg,
+          ).then(() => invalidateServices(queryClient, SandboxService));
         }
         const sandboxId = res?.sandbox?.sandboxId;
         const confirmed = sandboxId !== undefined && SANDBOX_ID.test(sandboxId);
@@ -976,29 +1021,46 @@ export function CreateSandboxDialog({
         </div>
       )}
       {sourcesPending ? (
-        // Render the source picker once its options are known, so the
-        // trigger shows the selected option's name from the start.
         <Loading label={t("sandboxes.createDialog.loadingSources")} />
-      ) : (
+      ) : null}
+      {!sourcePickerPending ? (
         <Select
           label={t("sandboxes.createDialog.source")}
-          value={selectedSource || fieldsLocked ? shown.source : null}
+          value={shownSource || fallbackSourceLabel ? shown.source : null}
           placeholder={t("sandboxes.createDialog.chooseSource")}
+          description={
+            retainedSourceLabel ? (
+              <span role="status">
+                {t("sandboxes.createDialog.sourceWaiting")}
+              </span>
+            ) : undefined
+          }
+          error={
+            !fieldsLocked && !draftSource
+              ? t("sandboxes.createDialog.sourceUnavailable")
+              : undefined
+          }
           disabled={fieldsLocked}
-          onValueChange={(v) => v && setSource(v)}
+          onValueChange={(value) => {
+            const option = sourceOptions.find((item) => item.value === value);
+            if (option) setDraftSource(option);
+          }}
+          onOpenChange={(open) => {
+            sourcePickerOpen.current = open;
+          }}
         >
           {sourceOptions.map(({ value, label }) => (
             <SelectOption key={value} value={value}>
               {label}
             </SelectOption>
           ))}
-          {!selectedSource && attempt ? (
-            <SelectOption value={shown.source}>
-              {attempt.sourceLabel}
+          {!shownSource && fallbackSourceLabel ? (
+            <SelectOption value={shown.source} disabled>
+              {fallbackSourceLabel}
             </SelectOption>
           ) : null}
         </Select>
-      )}
+      ) : null}
       {memoryRestore ? (
         <div className="field-helper" role="status">
           <p>
@@ -1020,11 +1082,15 @@ export function CreateSandboxDialog({
         <QueryBoundary
           query={templates.boundary}
           loading={t("templates.loading")}
+          subject={t("templates.title")}
+          retryLabel={t("sandboxes.createDialog.retryTemplates")}
         >
           {() => (
             <MorePagesNotice
               noun={ListNoun.Templates}
               pages={templates.pages}
+              subject={t("templates.title")}
+              retryLabel={t("sandboxes.createDialog.retryTemplates")}
             />
           )}
         </QueryBoundary>
@@ -1033,11 +1099,15 @@ export function CreateSandboxDialog({
         <QueryBoundary
           query={snapshots.boundary}
           loading={t("snapshots.loading")}
+          subject={t("snapshots.title")}
+          retryLabel={t("sandboxes.createDialog.retrySnapshots")}
         >
           {() => (
             <MorePagesNotice
               noun={ListNoun.Snapshots}
               pages={snapshots.pages}
+              subject={t("snapshots.title")}
+              retryLabel={t("sandboxes.createDialog.retrySnapshots")}
             />
           )}
         </QueryBoundary>
@@ -1047,6 +1117,7 @@ export function CreateSandboxDialog({
           label={t("sandboxes.createDialog.vcpus")}
           decrementLabel={t("sandboxes.createDialog.vcpusDecrease")}
           incrementLabel={t("sandboxes.createDialog.vcpusIncrease")}
+          locale={i18n.lang}
           value={shown.vcpu}
           disabled={fieldsLocked}
           onValueChange={setVcpu}
@@ -1061,6 +1132,7 @@ export function CreateSandboxDialog({
           label={t("sandboxes.createDialog.memory")}
           decrementLabel={t("sandboxes.createDialog.memoryDecrease")}
           incrementLabel={t("sandboxes.createDialog.memoryIncrease")}
+          locale={i18n.lang}
           value={shown.memory}
           disabled={fieldsLocked}
           onValueChange={setMemory}
@@ -1082,6 +1154,7 @@ export function CreateSandboxDialog({
               ? undefined
               : t("sandboxes.createDialog.diskMinimum", { min: shownMinDisk })
           }
+          locale={i18n.lang}
           value={shown.disk}
           disabled={fieldsLocked}
           onValueChange={setDisk}
@@ -1099,6 +1172,7 @@ export function CreateSandboxDialog({
           description={t("sandboxes.createDialog.idleTtlDescription")}
           decrementLabel={t("sandboxes.createDialog.idleTtlDecrease")}
           incrementLabel={t("sandboxes.createDialog.idleTtlIncrease")}
+          locale={i18n.lang}
           value={shown.idleMinutes}
           disabled={fieldsLocked}
           onValueChange={setIdleMinutes}
@@ -1113,6 +1187,7 @@ export function CreateSandboxDialog({
           description={t("sandboxes.createDialog.maxTtlDescription")}
           decrementLabel={t("sandboxes.createDialog.maxTtlDecrease")}
           incrementLabel={t("sandboxes.createDialog.maxTtlIncrease")}
+          locale={i18n.lang}
           value={shown.maxHours}
           disabled={fieldsLocked || shown.noMaxTtl}
           onValueChange={setMaxHours}

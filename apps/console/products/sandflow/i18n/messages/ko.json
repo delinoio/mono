@@ -31,6 +31,7 @@
   "profileHint": "에이전트 작업을 하려면 SandCrew에서 프로필을 허용하세요. TypeScript를 실행하려면 샌드박스에 SJE가 필요합니다.",
   "triggers": "트리거",
   "interval": "반복 주기(초, 최소 60초)",
+  "intervalInvalid": "60초에서 31,536,000초 사이의 정수를 입력하거나 필드를 비워 두세요.",
   "eventName": "시작 이벤트",
   "off": "사용 안 함",
   "triggerHint": "수동으로만 실행하려면 두 필드를 모두 비워 두세요.",
@@ -38,6 +39,9 @@
   "manual": "수동 실행",
   "select": "선택하세요",
   "more": "더 보기",
+  "loadingMoreRuns": "실행 기록을 더 불러오는 중…",
+  "runsAvailable.one": "{count}개의 실행 기록 사용 가능",
+  "runsAvailable.other": "{count}개의 실행 기록 사용 가능",
   "save": "저장",
   "retry": "다시 시도",
   "runs": "실행 기록",
@@ -73,6 +77,7 @@
   "parallel": "병렬 그룹",
   "children": "하위 단계",
   "attempt": "시도",
+  "suppliedResult": "소유자 제공 결과",
   "device": "기기",
   "conversation": "대화 열기",
   "result": "결과",
@@ -103,5 +108,7 @@
   "resolveAgentShape": "에이전트 결과에는 sessionId와 text만 포함되어야 합니다.",
   "resolveAgentSessionId": "에이전트 결과에는 빈 sessionId가 필요합니다.",
   "resolveAgentText": "에이전트 결과에는 비어 있지 않은 text가 필요합니다.",
+  "resolveNewAttempt": "새로운 시도가 있습니다. 이 결과를 제출하기 전에 시도 {attempt} 항목을 검토하십시오.",
+  "resolveReviewAttempt": "시도 {attempt} 항목을 검토했습니다",
   "close": "닫기"
 }

@@ -1933,6 +1933,24 @@
     outline: none;
   }
 
+  .dui-password-input-multiline {
+    align-items: flex-start;
+    padding-block: 4px;
+  }
+
+  .dui-password-input-multiline .dui-password-input-control {
+    height: auto;
+    min-height: 88px;
+    padding-block: 8px;
+    line-height: 1.5;
+    resize: vertical;
+  }
+
+  .dui-password-input-multiline:not([data-visible])
+    .dui-password-input-control {
+    -webkit-text-security: disc;
+  }
+
   .dui-password-input-toggle {
     display: inline-flex;
     flex: none;
@@ -2734,6 +2752,10 @@
     display: flex;
     flex-direction: column;
     gap: 20px;
+    /* A sidebar link focus outline draws 2px outside a 2px offset. Keep
+       4px of room on every side so the sidebar scroll containers do not
+       clip the outline. */
+    padding: 4px;
   }
 
   .dui-sidebar-group-label {
@@ -3398,7 +3420,6 @@
       flex-direction: row;
       gap: 8px;
       overflow-x: auto;
-      padding-bottom: 2px;
     }
 
     .dui-sidebar:not(.dui-sidebar-in-drawer) .dui-sidebar-group {
@@ -3554,6 +3575,16 @@
      so every cue pairs a fill or a border with the idle state instead of
      relying on one fixed color. */
   @media (forced-colors: active) {
+    /* Button: forced colors replace the accent, neutral and danger fills with
+       Canvas, so a borderless button looks like plain text. Draw an inside
+       CanvasText outline so the control edge stays visible. An outline does
+       not change the width of an auto-sized button, and the focus-visible
+       rule (higher specificity) replaces it with the 2px focus ring. */
+    .dui-button {
+      outline: 1px solid CanvasText;
+      outline-offset: -1px;
+    }
+
     .dui-collapsible-panel[data-open] .dui-button:focus-visible {
       outline-color: ButtonText;
     }

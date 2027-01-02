@@ -264,7 +264,8 @@ body:has(
   background: var(--gw-neutral-hover);
 }
 
-:where(#shell.gw-app-shell, .entry-shell, .signing-out-screen) button:disabled {
+:where(#shell.gw-app-shell, .entry-shell, .signing-out-screen)
+  button:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.5;
   cursor: progress;
 }
@@ -597,6 +598,15 @@ body:has(
 .caption {
   font-size: 0.8125rem;
   color: var(--gw-text-muted);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* ==========================================================================
@@ -1893,6 +1903,9 @@ strong.value {
 .compare-card h3 {
   font-size: 0.92rem;
   color: var(--gw-text);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 /* Run Tree & Timeline */
@@ -2711,12 +2724,21 @@ strong.value {
   border: 1px solid var(--gw-border);
 }
 
+/* Comparison cards show provider names and model IDs that can exceed the
+   card width. Wrap them inside the card at compact and desktop widths. */
 .compare-card-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  min-width: 0;
+}
+
+.compare-card .badge {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .compare-output {
@@ -2938,7 +2960,32 @@ strong.value {
   .sidebar-nav button[aria-current="page"]:focus-visible {
     outline-color: CanvasText;
   }
-  .subtab-active {
+  .filter-pill-active,
+  .filter-pill-active:hover:not(:disabled),
+  .seg-btn-active,
+  .seg-btn-active:hover:not(:disabled) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    box-shadow: none;
+  }
+  .filter-pill-active:focus-visible,
+  .seg-btn-active:focus-visible {
+    outline-color: CanvasText;
+  }
+  /* Forced colors repaint the transparent idle underline with CanvasText, so
+     every tab shows the same underline. Hide the idle underline with Canvas
+     and draw the selected one with Highlight. The base button rule
+     transitions color and border-color; when forced colors become active,
+     that transition briefly paints every tab CanvasText, so stop it here so
+     the selected cue appears at once. */
+  .subtab,
+  .subtab:hover:not(:disabled) {
+    border-bottom-color: Canvas;
+    transition: none;
+  }
+  .subtab-active,
+  .subtab-active:hover:not(:disabled) {
     border-bottom-color: Highlight;
     color: Highlight;
   }

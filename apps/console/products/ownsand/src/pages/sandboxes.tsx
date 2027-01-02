@@ -36,8 +36,11 @@ import {
 import { useShowMoreFocus } from "../components/focus.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
+  DeadlineValue,
   Empty,
   ErrorNotice,
+  ListNoun,
+  MorePagesNotice,
   PageHeader,
   QueryBoundary,
   SandboxStateBadge,
@@ -46,13 +49,12 @@ import {
   isTerminalError,
   shortIdText,
 } from "../components/ui.tsx";
-import { useDevices } from "../devices.ts";
+import { cancelUncachedDeviceList, useDevices } from "../devices.ts";
 import {
+  deadlineTexts,
   deviceSelectLabels,
   formatMib,
   formatPlainNumber,
-  formatTime,
-  maxDeadlineText,
   labels,
 } from "../format.ts";
 import { useI18n } from "../i18n.ts";
@@ -215,8 +217,21 @@ export function SandboxesPage() {
       }
     }
     previousDeleting.current.ids = deleting;
-    if (settled) void invalidateServices(queryClient, DeviceService);
-  }, [listData, listKey, listSucceeded, queryClient]);
+    if (settled) {
+      void cancelUncachedDeviceList(
+        queryClient,
+        transport,
+        organizationId,
+      ).then(() => invalidateServices(queryClient, DeviceService));
+    }
+  }, [
+    listData,
+    listKey,
+    listSucceeded,
+    organizationId,
+    queryClient,
+    transport,
+  ]);
 
   const pendingNextPages = useRef(new Set<string>());
   // A continuation response can repeat rows from an earlier page, for example
@@ -299,7 +314,20 @@ export function SandboxesPage() {
   // requested yet, failed or rejected) or a repeated token ended paging, a
   // missing match says nothing about the rest of the list.
   const searchPartial =
-    normalizedSearch !== "" && (list.hasNextPage || repeatedContinuation);
+    normalizedSearch !== "" &&
+    (list.hasNextPage || rejection !== null || repeatedContinuation);
+  // A rejected or repeated token leaves the loaded list incomplete after
+  // hiding **Show more**, until a restart from the first page succeeds.
+  const incompletePages = {
+    isIncomplete: rejectionShown || repeatedShown,
+    isLoadingMore: false,
+    loadMoreError: rejectionShown
+      ? rejectedContinuationError
+      : repeatedShown
+        ? repeatedContinuationError
+        : null,
+    retryLoadMore: restartRejectedList,
+  };
   const listRef = useRef<HTMLTableElement>(null);
   const paginationRef = useRef<HTMLDivElement>(null);
   const moreFocus = useShowMoreFocus({
@@ -542,15 +570,10 @@ export function SandboxesPage() {
               </TableRegion>
             )}
             <div ref={paginationRef}>
-              {rejectionShown ? (
-                <ErrorNotice
-                  error={rejectedContinuationError}
-                  onRetry={restartRejectedList}
-                />
-              ) : repeatedShown ? (
-                <ErrorNotice
-                  error={repeatedContinuationError}
-                  onRetry={restartRejectedList}
+              {rejectionShown || repeatedShown ? (
+                <MorePagesNotice
+                  noun={ListNoun.Sandboxes}
+                  pages={incompletePages}
                 />
               ) : nextPageFailed && !list.isFetchingNextPage ? (
                 <ErrorNotice error={list.error} onRetry={requestNextPage} />
@@ -639,7 +662,7 @@ function SandboxRow({
 }) {
   const i18n = useI18n();
   const { t } = i18n;
-  const ended = sandboxEnded(s);
+  const deadlines = deadlineTexts(s, i18n);
   return (
     <tr>
       <td data-card-slot="title">
@@ -668,10 +691,10 @@ function SandboxRow({
         {resourcesText(s.resources, i18n)}
       </td>
       <td data-card-slot="meta" data-label={t("sandboxes.table.idleDeadline")}>
-        {ended ? "—" : formatTime(s.idleDeadline, i18n.lang)}
+        <DeadlineValue value={deadlines.idle} />
       </td>
       <td data-card-slot="meta" data-label={t("sandboxes.table.maxDeadline")}>
-        {maxDeadlineText(s, i18n)}
+        <DeadlineValue value={deadlines.max} />
       </td>
       <td
         className="wrap"

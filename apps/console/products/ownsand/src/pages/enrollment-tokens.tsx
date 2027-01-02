@@ -25,7 +25,7 @@ import {
   type ListEnrollmentTokensResponse,
   DeviceService,
 } from "@delino/ownsand-protos/v1/device_pb";
-import { useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { useOpenerRemovalFocus } from "../components/focus.ts";
 import { useOrg } from "../components/shell.tsx";
@@ -152,6 +152,14 @@ function isTokenInactive(
   );
 }
 
+/** Rejects a queued revocation when its confirmation closes before it runs. */
+class QueuedRevokeCancelled extends Error {
+  constructor() {
+    super("Queued revocation cancelled");
+    this.name = "QueuedRevokeCancelled";
+  }
+}
+
 /** Route `enrollment-tokens`: create, list and revoke enrollment tokens. */
 export function EnrollmentTokensPage() {
   const { organizationId } = useOrg();
@@ -221,9 +229,47 @@ export function EnrollmentTokensPage() {
       ).then(refresh);
     },
   });
+  const revokeKey = useMemo(
+    () => ["ownsand", "revoke-enrollment-token", organizationId],
+    [organizationId],
+  );
   const revoke = useMutation(DeviceService.method.revokeEnrollmentToken, {
+    mutationKey: revokeKey,
     onSuccess: refresh,
   });
+  const { mutateAsync: runRevoke, reset: resetRevoke } = revoke;
+  const revokeWaiters = useRef(new Set<() => void>());
+  const revokeToken = useCallback(
+    async (variables: Parameters<typeof runRevoke>[0]) => {
+      // The Console tsconfig lib is ES2023, which lacks Promise.withResolvers;
+      // use an executor until the lib target moves to ES2024.
+      let rejectQueued!: () => void;
+      const cancelled = new Promise<never>((_, reject) => {
+        rejectQueued = () => reject(new QueuedRevokeCancelled());
+      });
+      revokeWaiters.current.add(rejectQueued);
+      try {
+        return await Promise.race([runRevoke(variables), cancelled]);
+      } finally {
+        revokeWaiters.current.delete(rejectQueued);
+      }
+    },
+    [runRevoke],
+  );
+  const discardQueuedRevoke = useCallback(() => {
+    const mutationCache = queryClient.getMutationCache();
+    let removed = false;
+    for (const pending of mutationCache.findAll({ mutationKey: revokeKey })) {
+      if (pending.state.isPaused) {
+        mutationCache.remove(pending);
+        removed = true;
+      }
+    }
+    if (!removed) return;
+    for (const reject of revokeWaiters.current) reject();
+    revokeWaiters.current.clear();
+    resetRevoke();
+  }, [queryClient, revokeKey, resetRevoke]);
   // The Revoke button that opened the confirmation. When the list refresh of a
   // revoke fails, a later refresh removes that button after the focus already
   // returned to it, so the page heading takes the focus then.
@@ -237,6 +283,14 @@ export function EnrollmentTokensPage() {
     revoking && collisions.has(revoking.tokenPrefix)
       ? ` (${revoking.enrollmentTokenId})`
       : "";
+
+  // A revocation paused while offline must not run after its confirmation
+  // closed or the page unmounted, for example when a list refresh showed the
+  // target as used, expired, revoked or omitted.
+  useLayoutEffect(() => {
+    if (revoking === undefined) return;
+    return discardQueuedRevoke;
+  }, [revoking, discardQueuedRevoke]);
 
   if (
     revoking !== undefined &&
@@ -440,7 +494,7 @@ export function EnrollmentTokensPage() {
             setRevoking(undefined);
             return false;
           }
-          await revoke.mutateAsync({
+          await revokeToken({
             organizationId,
             enrollmentTokenId: revoking.enrollmentTokenId,
           });

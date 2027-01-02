@@ -1,5 +1,31 @@
 # @apps/lino
 
+## 0.2.6
+
+### Patch Changes
+
+- dd9b71e: Remove abandoned share staging directories that are at least 15 minutes old when Lino reads the share inbox.
+- 94b897c: Allow Lino to remove OwnSand on Windows when Hyper-V is disabled.
+- d3ce673: Add the Lino assistant runner profile atomically so setup preserves concurrent organization settings changes.
+- 45d3a3e: Reopen the running Lino window instead of starting a second process when Lino is launched again on Windows.
+- Updated dependencies [e61e86e]
+- Updated dependencies [cdc13e8]
+- Updated dependencies [7e24c2d]
+- Updated dependencies [1bc50ae]
+- Updated dependencies [26f0930]
+- Updated dependencies [d3ce673]
+- Updated dependencies [86e8c4c]
+- Updated dependencies [98dae2e]
+- Updated dependencies [40a5f81]
+- Updated dependencies [94e8349]
+- Updated dependencies [8771090]
+- Updated dependencies [3c3e621]
+  - delino-ui@0.0.14
+  - @delino/ownsand-protos@0.5.3
+  - @delino/sandcrew-protos@0.1.2
+  - @delino/sandrun-protos@0.4.2
+  - delino-i18n@0.2.1
+
 ## 0.2.5
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useEffectEvent, useState, type SubmitEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type SubmitEvent,
+} from "react";
 import {
   asArray,
   asRecord,
@@ -80,6 +86,11 @@ export function ProvidersPage({
   const hosted = Boolean(getHost()?.organizationId);
   const presets =
     presetResult && "presets" in presetResult ? presetResult.presets : null;
+  const presetStatus = presetBusy
+    ? t("providers.searching")
+    : presets?.length === 0
+      ? t("providers.noMatchingProviderPresetsFound")
+      : "";
 
   async function searchPresets(query: string) {
     // A new search must not expose the earlier query's matches or setup actions.
@@ -107,17 +118,32 @@ export function ProvidersPage({
     { id: "presets", label: t("providers.presetCatalog") },
   ]);
 
-  // Open the catalog lazily and retry a failed search on return with the
-  // query visible in the search field.
-  const searchOnOpen = useEffectEvent(() => {
-    if (tab !== "presets" || presetBusy) return;
-    if (presetResult !== null && "presets" in presetResult) return;
+  // Open the catalog lazily, reload it on each visit and when Refresh reloads
+  // the page data while it is visible, and keep the query visible in the
+  // search field. A reload requested during a search runs after it settles.
+  const lastView = useRef<{ tab: string; data: unknown } | null>(null);
+  const reloadPending = useRef(false);
+  const searchVisiblePresets = useEffectEvent(() => {
+    if (tab !== "presets") return;
+    if (presetBusy) {
+      reloadPending.current = true;
+      return;
+    }
+    reloadPending.current = false;
     void searchPresets(presetQuery);
   });
 
   useEffect(() => {
-    searchOnOpen();
-  }, [tab]);
+    const previous = lastView.current;
+    lastView.current = { tab, data };
+    if (previous?.tab === tab && previous.data === data) return;
+    searchVisiblePresets();
+  }, [tab, data]);
+
+  useEffect(() => {
+    if (presetBusy || !reloadPending.current) return;
+    searchVisiblePresets();
+  }, [presetBusy]);
 
   const realCount = rows.filter((p) => !p.Mock && !p.Local).length;
   const localCount = rows.filter((p) => Boolean(p.Local) && !p.Mock).length;
@@ -322,6 +348,7 @@ export function ProvidersPage({
                                   open({
                                     action: "provider.delete",
                                     initial: { Name: name },
+                                    provider: row,
                                   })
                                 }
                               >
@@ -408,6 +435,7 @@ export function ProvidersPage({
               className="inline-form"
               onSubmit={(event: SubmitEvent<HTMLFormElement>) => {
                 event.preventDefault();
+                if (presetBusy) return;
                 void searchPresets(presetQuery);
               }}
             >
@@ -418,12 +446,17 @@ export function ProvidersPage({
                 value={presetQuery}
                 onChange={setPresetQuery}
               />
-              <button type="submit" className="small" disabled={presetBusy}>
-                {presetBusy
-                  ? t("providers.searching")
-                  : t("providers.findPresets")}
+              <button
+                type="submit"
+                className="small"
+                aria-disabled={presetBusy}
+              >
+                {t("providers.findPresets")}
               </button>
             </form>
+            <p className="caption" role="status">
+              {presetStatus}
+            </p>
             {!presetBusy && presetResult && "error" in presetResult && (
               <p className="notice" role="alert">
                 {friendly(presetResult.error)}
@@ -489,15 +522,7 @@ export function ProvidersPage({
                   );
                 })}
               </div>
-            ) : (
-              // Only a successful search can report that no presets match.
-              presets &&
-              !presetBusy && (
-                <p className="caption">
-                  {t("providers.noMatchingProviderPresetsFound")}
-                </p>
-              )
-            )}
+            ) : null}
           </article>
         )}
       </SubTabs>

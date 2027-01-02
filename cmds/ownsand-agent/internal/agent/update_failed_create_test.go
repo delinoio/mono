@@ -6,31 +6,88 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/testcp"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
 type cleanupUpdateLog struct {
 	slog.Handler
-	failed, complete chan struct{}
+	outcomes chan<- slog.Record
+	done     <-chan struct{}
 }
 
 func (h cleanupUpdateLog) Handle(ctx context.Context, record slog.Record) error {
 	switch record.Message {
-	case "sandbox cleanup incomplete":
-		close(h.failed)
-	case "sandbox cleanup complete":
-		close(h.complete)
+	case "sandbox cleanup incomplete", "sandbox cleanup complete":
+		// Each completed attempt has an outcome, including repeated failures.
+		select {
+		case h.outcomes <- record:
+		case <-h.done:
+		}
 	}
 	return h.Handler.Handle(ctx, record)
+}
+
+// updateCleanupRuntime models a retained VM so the update test controls when
+// runtime cleanup succeeds without depending on host process teardown.
+type updateCleanupRuntime struct {
+	vmruntime.Runtime
+	mu          sync.Mutex
+	runningID   string
+	deleteCalls int
+	firstDelete func()
+}
+
+func (r *updateCleanupRuntime) Create(_ context.Context, spec vmruntime.Spec) (vmruntime.VM, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.runningID = spec.SandboxID
+	return nil, errors.New("injected create failure with retained VM")
+}
+
+func (r *updateCleanupRuntime) Delete(_ context.Context, id string) error {
+	r.mu.Lock()
+	r.deleteCalls++
+	attempt := r.deleteCalls
+	r.mu.Unlock()
+	if attempt == 1 {
+		r.firstDelete()
+	}
+	if attempt <= 2 {
+		return errors.New("injected stop failure")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.runningID == id {
+		r.runningID = ""
+	}
+	return nil
+}
+
+func (r *updateCleanupRuntime) Running(context.Context) ([]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.runningID == "" {
+		return nil, nil
+	}
+	return []string{r.runningID}, nil
+}
+
+func (r *updateCleanupRuntime) calls() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.deleteCalls
 }
 
 func TestUpdateWaitsForRetainedFailedCreate(t *testing.T) {
@@ -58,17 +115,25 @@ func TestUpdateWaitsForRetainedFailedCreate(t *testing.T) {
 				}
 				return nil
 			}
-			log := cleanupUpdateLog{
-				Handler: quietLogger().Handler(),
-				failed:  make(chan struct{}), complete: make(chan struct{}),
+			outcomes := make(chan slog.Record)
+			waitOutcome := func(want string) {
+				t.Helper()
+				select {
+				case got := <-outcomes:
+					if got.Message != want {
+						t.Fatalf("cleanup outcome = %q %v, want %q", got.Message, slices.Collect(got.Attrs), want)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatalf("timed out waiting for %q", want)
+				}
 			}
 			stopStarted, stopResume := make(chan struct{}), make(chan struct{})
-			var rt *retainedCreateRuntime
+			var rt *updateCleanupRuntime
 			a := newAgent(t, cp, st, id, func(o *Options) {
 				env.tweak(o)
-				o.Logger = slog.New(log)
-				rt = &retainedCreateRuntime{
-					Runtime: o.Runtime, failDeletes: 1,
+				o.Logger = slog.New(cleanupUpdateLog{Handler: quietLogger().Handler(), outcomes: outcomes, done: ctx.Done()})
+				rt = &updateCleanupRuntime{
+					Runtime: o.Runtime,
 					firstDelete: func() {
 						close(stopStarted)
 						<-stopResume
@@ -125,13 +190,17 @@ func TestUpdateWaitsForRetainedFailedCreate(t *testing.T) {
 			}
 			assertPending("terminal record acknowledged")
 			resumeStop()
-			waitClosed(t, log.failed, "failed retry to finish")
+			waitOutcome("sandbox cleanup incomplete")
 			assertPending("stop retry failed")
 
 			a.Sandboxes.Tick(ctx, false)
-			waitClosed(t, log.complete, "successful retry to finish")
-			if running, err := rt.Running(ctx); err != nil || len(running) != 0 || rt.calls() != 2 {
-				t.Fatalf("after cleanup: runtime inventory = (%v, %v), Delete calls = %d, want none running after two attempts", running, err, rt.calls())
+			waitOutcome("sandbox cleanup incomplete")
+			assertPending("stop retry failed again")
+
+			a.Sandboxes.Tick(ctx, false)
+			waitOutcome("sandbox cleanup complete")
+			if running, err := rt.Running(ctx); err != nil || len(running) != 0 || rt.calls() != 3 {
+				t.Fatalf("after cleanup: runtime inventory = (%v, %v), Delete calls = %d, want none running after three attempts", running, err, rt.calls())
 			}
 			if installed, err := a.updater.TryInstall(); !installed || err != nil {
 				t.Fatalf("install after cleanup = (%t, %v), want (true, nil)", installed, err)

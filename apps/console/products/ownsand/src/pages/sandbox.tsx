@@ -37,6 +37,7 @@ import {
   useState,
 } from "react";
 import {
+  cancelUncachedSandboxLists,
   invalidateServices,
   POLL_INTERVAL_MS,
   sandboxEnded,
@@ -49,6 +50,7 @@ import {
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
+  DeadlineValue,
   ErrorNotice,
   isTerminalError,
   Loading,
@@ -60,18 +62,29 @@ import {
   useActionSignInNotice,
 } from "../components/ui.tsx";
 import {
+  deadlineTexts,
   formatDuration,
   formatTime,
   labels,
-  maxDeadlineText,
   maxTtlText,
 } from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
-import { useReconcileRemovedDevice } from "../devices.ts";
-import { cancelUncachedList } from "../pagination.ts";
-import { Link, RouteId, routePath } from "../router.tsx";
-import { LIST_SURFACES, snapshotListOptions } from "../snapshot-lists.ts";
-import { enumText } from "../text.ts";
+import {
+  cancelUncachedDeviceList,
+  useReconcileRemovedDevice,
+} from "../devices.ts";
+import {
+  Link,
+  mountedPath,
+  RouteId,
+  routePath,
+  useRouter,
+} from "../router.tsx";
+import {
+  ALL_SNAPSHOT_LISTS,
+  cancelUncachedSnapshotLists,
+} from "../snapshot-lists.ts";
+import { enumText, type MessageKey } from "../text.ts";
 import { LabelList, resourcesText } from "./sandboxes.tsx";
 
 /**
@@ -169,6 +182,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const transport = useTransport();
+  const { isCurrentVisit, mount } = useRouter();
   const ids = { organizationId, sandboxId };
   const actionKey = (method: string) =>
     ["sandbox-action", method, organizationId, sandboxId] as const;
@@ -207,21 +221,49 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   );
   const refresh = () =>
     invalidateServices(queryClient, SandboxService, SnapshotService);
+  const cancelSandboxLists = (submittedOrganizationId: string) =>
+    cancelUncachedSandboxLists(queryClient, transport, submittedOrganizationId);
+  const invalidateSandboxLists = () =>
+    queryClient.invalidateQueries({
+      queryKey: createConnectQueryKey({
+        schema: SandboxService.method.listSandboxes,
+        cardinality: undefined,
+      }),
+    });
   const pause = useMutation(SandboxService.method.pauseSandbox, {
     mutationKey: pauseKey,
-    onSuccess: refresh,
+    onSuccess: (_, { organizationId: submittedOrganizationId }) =>
+      submittedOrganizationId === undefined
+        ? refresh()
+        : cancelSandboxLists(submittedOrganizationId).then(refresh),
   });
   const resume = useMutation(SandboxService.method.resumeSandbox, {
     mutationKey: resumeKey,
-    onSuccess: refresh,
+    onSuccess: (_, { organizationId: submittedOrganizationId }) =>
+      submittedOrganizationId === undefined
+        ? refresh()
+        : cancelSandboxLists(submittedOrganizationId).then(refresh),
   });
   // Deleting a sandbox frees its allocation on the device. DeleteSandbox
   // can return while the sandbox is still `DELETING`, so the effect below
   // invalidates the device queries again once the polled state settles.
   const remove = useMutation(SandboxService.method.deleteSandbox, {
-    onSuccess: () => {
-      void invalidateServices(queryClient, DeviceService);
-      return refresh();
+    onSuccess: (_, { organizationId: submittedOrganizationId }) => {
+      const cancel =
+        submittedOrganizationId === undefined
+          ? Promise.resolve()
+          : Promise.all([
+              cancelSandboxLists(submittedOrganizationId),
+              cancelUncachedDeviceList(
+                queryClient,
+                transport,
+                submittedOrganizationId,
+              ),
+            ]);
+      return cancel.then(() => {
+        void invalidateServices(queryClient, DeviceService);
+        return refresh();
+      });
     },
   });
   const snapshot = useMutation(SnapshotService.method.createSnapshot, {
@@ -233,14 +275,11 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     // Cached lists keep their pages.
     onSuccess: (_, { organizationId: submittedOrganizationId }) => {
       if (submittedOrganizationId === undefined) return refresh();
-      return Promise.all(
-        LIST_SURFACES.map((surface) =>
-          cancelUncachedList(
-            queryClient,
-            snapshotListOptions(transport, submittedOrganizationId, surface)
-              .queryKey,
-          ),
-        ),
+      return cancelUncachedSnapshotLists(
+        queryClient,
+        transport,
+        submittedOrganizationId,
+        ALL_SNAPSHOT_LISTS,
       ).then(refresh);
     },
   });
@@ -268,9 +307,13 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
       sandboxSettling(before) &&
       !sandboxSettling(polledSandbox)
     ) {
-      void invalidateServices(queryClient, DeviceService);
+      void cancelUncachedDeviceList(
+        queryClient,
+        transport,
+        organizationId,
+      ).then(() => invalidateServices(queryClient, DeviceService));
     }
-  }, [polledSandbox, queryClient]);
+  }, [organizationId, polledSandbox, queryClient, transport]);
 
   // A cached detail read stays fresh for the console's stale time. When a
   // newer sandbox list read already reports a pending deletion, adopt that
@@ -327,6 +370,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     ? undefined
     : device.data?.device?.name;
   const ended = sandboxEnded(s);
+  const deadlines = deadlineTexts(s, i18n);
   // A sandbox that ended elsewhere has no Delete action, so an open
   // confirmation closes with it.
   if (ended && confirmDelete) {
@@ -357,12 +401,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     const current = await readSandboxFresh();
     if (current !== undefined && current.state !== s.state) {
       // The sandbox lists show the stale state until they are read again.
-      void queryClient.invalidateQueries({
-        queryKey: createConnectQueryKey({
-          schema: SandboxService.method.listSandboxes,
-          cardinality: undefined,
-        }),
-      });
+      void cancelSandboxLists(organizationId).then(invalidateSandboxLists);
     }
   }
   const act = async <T,>(
@@ -390,6 +429,33 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
         await onUnavailable();
       }
     }
+  };
+  // A page action can finish after the user leaves this sandbox page. The
+  // notification then links the originating sandbox, so it cannot be mistaken
+  // for a change to the sandbox currently shown.
+  const notifySandboxAction = (type: "success" | "info", key: MessageKey) => {
+    const message = latestT(key);
+    if (isCurrentVisit()) {
+      if (type === "success") toast.success(message);
+      else toast.info(message);
+      return;
+    }
+    // The toast can outlive this product mount and render in another
+    // product's ToastRegion, so its content must not use this router's
+    // context. The mounted path is captured now for the plain link.
+    const href = mountedPath(
+      routePath({ id: RouteId.Sandbox, organizationId, sandboxId }),
+      mount,
+    );
+    const options = {
+      description: (
+        <a href={href}>
+          {latestT("sandbox.title")} <ShortId id={sandboxId} />
+        </a>
+      ),
+    };
+    if (type === "success") toast.success(message, options);
+    else toast.info(message, options);
   };
   async function confirmDeleteSandbox() {
     // A refresh can reach the cache before React renders it and closes the
@@ -421,16 +487,19 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
         // the user returns to within it, showing the sandbox as running. The
         // detail of this sandbox was just read above, so it stays cached
         // instead of being read a second time.
-        void invalidateServices(queryClient, SnapshotService);
-        void queryClient.invalidateQueries({
-          queryKey: createConnectQueryKey({
-            schema: SandboxService.method.listSandboxes,
-            cardinality: undefined,
-          }),
+        void Promise.all([
+          cancelSandboxLists(organizationId),
+          ...(ended
+            ? [cancelUncachedDeviceList(queryClient, transport, organizationId)]
+            : []),
+        ]).then(() => {
+          void invalidateServices(queryClient, SnapshotService);
+          void invalidateSandboxLists();
+          // A pending delete has not freed the device allocation yet; the
+          // effect above refreshes the device queries once the polled state
+          // settles.
+          if (ended) void invalidateServices(queryClient, DeviceService);
         });
-        // A pending delete has not freed the device allocation yet; the effect
-        // above refreshes the device queries once the polled state settles.
-        if (ended) void invalidateServices(queryClient, DeviceService);
         return;
       }
       throw error;
@@ -499,11 +568,11 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                     pauseKey,
                     () => pause.mutateAsync(ids),
                     ({ sandbox }) => {
-                      if (sandbox?.state === SandboxState.PAUSED) {
-                        toast.success(latestT("sandbox.paused"));
-                      } else {
-                        toast.info(latestT("sandbox.pauseRequested"));
-                      }
+                      const paused = sandbox?.state === SandboxState.PAUSED;
+                      notifySandboxAction(
+                        paused ? "success" : "info",
+                        paused ? "sandbox.paused" : "sandbox.pauseRequested",
+                      );
                     },
                     reconcileUnconfirmed,
                   )
@@ -524,11 +593,11 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                     resumeKey,
                     () => resume.mutateAsync(ids),
                     ({ sandbox }) => {
-                      if (sandbox?.state === SandboxState.RUNNING) {
-                        toast.success(latestT("sandbox.running"));
-                      } else {
-                        toast.info(latestT("sandbox.resumeRequested"));
-                      }
+                      const running = sandbox?.state === SandboxState.RUNNING;
+                      notifySandboxAction(
+                        running ? "success" : "info",
+                        running ? "sandbox.running" : "sandbox.resumeRequested",
+                      );
                     },
                     reconcileUnconfirmed,
                   )
@@ -553,7 +622,8 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                   act(
                     snapshotKey,
                     () => snapshot.mutateAsync(ids),
-                    () => toast.success(latestT("sandbox.snapshotStarted")),
+                    () =>
+                      notifySandboxAction("success", "sandbox.snapshotStarted"),
                   )
                 }
               >
@@ -673,11 +743,15 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
             </div>
             <div className="detail-kv-row">
               <dt>{t("sandbox.details.idleDeadline")}</dt>
-              <dd>{ended ? "—" : formatTime(s.idleDeadline, lang)}</dd>
+              <dd>
+                <DeadlineValue value={deadlines.idle} />
+              </dd>
             </div>
             <div className="detail-kv-row">
               <dt>{t("sandbox.details.maxDeadline")}</dt>
-              <dd>{maxDeadlineText(s, i18n)}</dd>
+              <dd>
+                <DeadlineValue value={deadlines.max} />
+              </dd>
             </div>
           </dl>
         </section>

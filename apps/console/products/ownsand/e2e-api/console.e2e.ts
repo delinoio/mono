@@ -163,23 +163,30 @@ describe("API keys", () => {
 
     const dialog = screen.getByRole("dialog", "Your new API key");
     await expect(dialog).toContainText("shown only once");
-    const apiKeyValue = await browser.evaluate(
-      () =>
-        (
-          document.querySelector(
-            '[role="dialog"] textarea',
-          ) as HTMLTextAreaElement
-        )?.value ?? "",
-    );
-    expect(apiKeyValue).toMatch(/^osk_/);
+    // Headless Chromium can deny clipboard writes, which moves focus to the
+    // manual copy field. Simulate a successful write for this keyboard flow.
+    const showsIssuedKey = await browser.evaluate(() => {
+      const secret = document.querySelector<HTMLTextAreaElement>(
+        '[role="dialog"] textarea',
+      )?.value;
+      Object.defineProperty(navigator.clipboard, "writeText", {
+        configurable: true,
+        value: async (text: string) => {
+          if (text !== secret) throw new Error("Unexpected clipboard text");
+        },
+      });
+      return secret?.startsWith("osk_") ?? false;
+    });
+    expect(showsIssuedKey).toBe(true);
 
     // The focus starts on Copy, so Enter copies and keeps the dialog open;
     // one Tab reaches Done.
-    await expect(screen.getByRole("button", "Copy")).toBeFocused();
+    await expect(dialog.getByRole("button", "Copy")).toBeFocused();
     await browser.keyboard.press("Enter");
+    await expect(screen.getByText("Copied", { exact: true })).toBeVisible();
     await expect(dialog).toBeVisible();
     await browser.keyboard.press("Tab");
-    await expect(screen.getByRole("button", "Done")).toBeFocused();
+    await expect(dialog.getByRole("button", "Done")).toBeFocused();
 
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();

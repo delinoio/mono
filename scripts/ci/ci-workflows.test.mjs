@@ -939,6 +939,45 @@ test("CI workflow runs each Rust check in its own job", () => {
   assert.match(flakyJob, /^ {10}save-if: false$/m);
 });
 
+test("nightly Rust restores the platform CI caches before testing and never saves", () => {
+  const nightly = readFileSync(
+    join(root, ".github/workflows/nightly-tests.yml"),
+    "utf8",
+  );
+  const rustJob = workflowJobs(nightly).get("rust");
+  const steps = rustJob.split(/^ {6}- /m);
+  const cacheStep = steps.findIndex((step) =>
+    step.includes("uses: Swatinem/rust-cache@"),
+  );
+  const testStep = steps.findIndex((step) =>
+    step.includes(
+      "run: bash scripts/ci/repeat-tests.sh cargo test --workspace --locked --no-fail-fast",
+    ),
+  );
+  assert.ok(cacheStep > 0, "Nightly Rust must restore the CI cache");
+  assert.ok(
+    testStep > cacheStep,
+    "Restore the cache before the repeated tests",
+  );
+
+  const cache = steps[cacheStep];
+  const pin = cache.match(/Swatinem\/rust-cache@[0-9a-f]{40} # v\S+/u);
+  assert.ok(pin, "Pin the Rust cache action");
+  const jobs = validationJobs();
+  for (const name of ["rust-test", "rust-platforms"]) {
+    assert.ok(
+      jobs.get(name).includes(pin[0]),
+      `Use the ${name} cache action pin`,
+    );
+  }
+  assert.match(
+    cache,
+    /^ {10}shared-key: \$\{\{ runner\.os == 'Linux' && 'rust-test' \|\| format\('\{0\}-rust-platforms', matrix\.runner\) \}\}$/mu,
+  );
+  assert.match(cache, /^ {10}cache-directories: ~\/\.cache\/cef$/mu);
+  assert.match(cache, /^ {10}save-if: false$/mu);
+});
+
 // Read-only text check: each Go check runs in its own job. Only the test job
 // starts Postgres and installs the workspace dependencies that the OwnSand
 // end-to-end suite needs, and only it uses the Linux `go.sum` Go cache.
@@ -1431,13 +1470,22 @@ test("formatting, tooling and pending changesets run in separate jobs", () => {
 
 // Pull requests compare the merge commit with its merge parent, so a depth-2
 // fetch has every commit that the planner, formatter, protos and repeat jobs
-// read. Other events keep the full history.
-test("pull request checkouts fetch the merge commit and its parents", () => {
+// read. The scheduled planner only compares HEAD with itself.
+test("CI checkouts fetch the commits needed for each comparison", () => {
   const jobs = validationJobs();
-  const conditional =
-    "fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}";
-  for (const name of ["changes", "format", "protos"]) {
-    assert.ok(jobs.get(name).includes(conditional), name);
+  const pullRequestDepth = "github.event_name == 'pull_request' && 2 || 0";
+  assert.ok(
+    jobs
+      .get("changes")
+      .includes(
+        `fetch-depth: \${{ github.event_name == 'schedule' && 1 || ${pullRequestDepth} }}`,
+      ),
+  );
+  for (const name of ["format", "protos"]) {
+    assert.ok(
+      jobs.get(name).includes(`fetch-depth: \${{ ${pullRequestDepth} }}`),
+      name,
+    );
   }
   assert.match(jobs.get("flaky-test"), /^ {10}fetch-depth: 2$/m);
   assert.match(jobs.get("changesets"), /^ {10}fetch-depth: 0$/m);

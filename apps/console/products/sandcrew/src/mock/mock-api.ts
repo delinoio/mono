@@ -105,7 +105,7 @@ const CODEX_AUTH_JSON_MAX_BYTES = 64 * 1024;
  * Session secret limits of the control plane contract
  * (`servers-sandcrew-api-foundation.md#credentials-and-secrets`).
  */
-export const SESSION_SECRET_LIMITS = {
+const SESSION_SECRET_LIMITS = {
   /** Secrets per organization and user. */
   maxCount: 100,
   /** Bytes of one secret value. */
@@ -137,6 +137,8 @@ export const MOCK_IDS = {
   activeSession: "0194c200-0000-7000-8000-000000000001",
   /** Paused after a resume waited too long; limited retention. */
   pausedSession: "0194c200-0000-7000-8000-000000000002",
+  /** Paused with an expired resume wait and no transcript; added by a fixture. */
+  pausedEmptySession: "0194c200-0000-7000-8000-00000000000f",
   /** Ended because the agent exited. */
   endedSession: "0194c200-0000-7000-8000-000000000003",
   /** Ended because the agent could not be installed. */
@@ -164,7 +166,7 @@ export const MOCK_IDS = {
 };
 
 /** The VAPID public key of the mock (an uncompressed P-256 point). */
-export const MOCK_VAPID_PUBLIC_KEY =
+const MOCK_VAPID_PUBLIC_KEY =
   "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
 
 // A 120-character ASCII filename without a break opportunity, used to check
@@ -249,6 +251,12 @@ export interface MockTransportOptions {
   sessionRefreshFixture?: () => string | null;
   /** Adds another member's ended session whose end reason is the expired paused-session retention. */
   pausedRetentionExpiredSession?: () => boolean;
+  /** Adds the owner's paused session with an expired resume wait and no transcript. */
+  pausedEmptySession?: () => boolean;
+  /** Fails SendMessage with the fixture's Connect code. */
+  failSendMessage?: () => Code | undefined;
+  /** Hides the caller's own sessions so the My sessions filter starts empty in browser tests. */
+  emptyMineSessions?: () => boolean;
   /** Supplies the current VAPID key for notification tests. */
   vapidPublicKey?: () => string | null;
   /**
@@ -333,6 +341,11 @@ export interface MockTransportOptions {
   watchRotationMs?: number;
   /** Seeds the caller's running session with 18 tool calls for focus tests. */
   manyToolCalls?: () => boolean;
+  /**
+   * Seeds the caller's running session with 88 paragraphs and lets browser
+   * tests append message chunks and end the session with window events.
+   */
+  longTranscript?: () => boolean;
   /** Seeds numbered Markdown lists in an agent message and a tool result. */
   numberedLists?: () => boolean;
   /**
@@ -382,6 +395,9 @@ enum HeldSnapshot {
 
 /** Fired on the window each time the console cancels a held snapshot. */
 const SNAPSHOT_CANCELED_EVENT = "sandcrew:session-snapshot-canceled";
+const LONG_TRANSCRIPT_APPEND_EVENT =
+  "sandcrew:append-long-transcript-paragraph";
+const LONG_TRANSCRIPT_END_EVENT = "sandcrew:end-long-transcript";
 
 /** Counts canceled held snapshot requests so a browser test can wait for one. */
 function recordCanceledSnapshot(kind: HeldSnapshot) {
@@ -442,7 +458,7 @@ const DAY_MS = 24 * 3600_000;
  * control plane checks the limit before it accepts a prompt, so no accepted
  * prompt can end in that rejection.
  */
-export const MAX_BRIDGE_INPUT_BYTES = 1 << 20;
+const MAX_BRIDGE_INPUT_BYTES = 1 << 20;
 
 /** The guest path of the previous transcript of a restarted session. */
 const PREVIOUS_TRANSCRIPT_PATH = ".sandcrew/previous-session.md";
@@ -453,7 +469,7 @@ const PREVIOUS_TRANSCRIPT_PATH = ".sandcrew/previous-session.md";
  * the control plane contract; the mock uses it to measure the envelope of the
  * restart prompt.
  */
-export const restartPromptText = (message: string) =>
+const restartPromptText = (message: string) =>
   `The file ${PREVIOUS_TRANSCRIPT_PATH} holds the transcript of the previous session. The workspace is otherwise empty.\n\n${message}`;
 
 /**
@@ -464,7 +480,7 @@ export const restartPromptText = (message: string) =>
  * UTF-8 length of multi-byte text. Binary
  * protobuf under-counts JSON escaping.
  */
-export const promptInputBytes = (
+const promptInputBytes = (
   text: string,
   createTimeMs: number,
   attachmentPath?: string,
@@ -537,6 +553,7 @@ export function createMockTransport(
   options: MockTransportOptions = {},
 ): Transport {
   const stepMs = options.agentStepMs ?? 400;
+  const longTranscript = options.longTranscript?.() === true;
   let failSessionList = options.failFirstSessionList ?? false;
   let usedSessionRefreshFixture = false;
   let addedPausedRetentionExpiredSession = false;
@@ -1428,6 +1445,21 @@ export function createMockTransport(
     seededTurn,
   );
 
+  if (options.pausedEmptySession?.()) {
+    addSession({
+      sessionId: MOCK_IDS.pausedEmptySession,
+      organizationId: MOCK_IDS.acme,
+      ownerUserId: MOCK_USER,
+      label: "Resume the build tools",
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      state: SessionState.PAUSED,
+      pausedAt: timestampFromMs(now() - 2 * 3600_000),
+      scheduledDeletionTime: timestampFromMs(now() + 29 * DAY_MS),
+      resumeWaitExpired: true,
+    });
+  }
+
   addSession(
     {
       sessionId: MOCK_IDS.pausedSession,
@@ -1687,6 +1719,12 @@ export function createMockTransport(
         case: "agentMessageChunk",
         value: text("I am profiling the index build first."),
       },
+      ...(longTranscript
+        ? Array.from({ length: 88 }, (_, index) => ({
+            case: "agentMessageChunk" as const,
+            value: text(`\n\nParagraph ${index + 1}`),
+          }))
+        : []),
       ...(options.manyToolCalls?.()
         ? Array.from({ length: 18 }, (_, index) => ({
             case: "toolCall" as const,
@@ -3163,11 +3201,12 @@ export function createMockTransport(
             ],
           );
         }
+        const emptyMine = options.emptyMineSessions?.() === true;
         const list = [...sessions.values()]
           .filter((r) => r.session.organizationId === req.organizationId)
           .filter(({ session: s }) =>
             req.owner.case === "ownedByCaller"
-              ? s.ownerUserId === MOCK_USER
+              ? !emptyMine && s.ownerUserId === MOCK_USER
               : req.owner.case === "ownerUserId"
                 ? s.ownerUserId === req.owner.value
                 : true,
@@ -3270,6 +3309,13 @@ export function createMockTransport(
       },
       async sendMessage(req) {
         await respond();
+        const failure = options.failSendMessage?.();
+        if (failure !== undefined) {
+          throw new ConnectError(
+            "The session cannot be resumed right now. Try again in a moment.",
+            failure,
+          );
+        }
         const response = acceptInput(req, (record, inputId) => {
           requireText(req.text, "text");
           requireNotEnded(record);
@@ -3652,6 +3698,31 @@ export function createMockTransport(
         };
         listeners.add(push);
         closers.add(queue.close);
+        const longTranscriptWatch =
+          longTranscript && req.sessionId === MOCK_IDS.runningSession;
+        const appendLongParagraph = (event: Event) => {
+          append(record, {
+            case: "agentMessageChunk",
+            value: text(
+              event instanceof CustomEvent && typeof event.detail === "string"
+                ? event.detail
+                : "\n\nParagraph 89",
+            ),
+          });
+        };
+        const endLongTranscript = () => {
+          setState(record, SessionState.ENDED, {
+            endReason: SessionEndReason.AGENT_EXITED,
+            endedAt: timestampFromMs(now()),
+          });
+        };
+        if (longTranscriptWatch) {
+          window.addEventListener(
+            LONG_TRANSCRIPT_APPEND_EVENT,
+            appendLongParagraph,
+          );
+          window.addEventListener(LONG_TRANSCRIPT_END_EVENT, endLongTranscript);
+        }
         try {
           // Capture replay before the first yield. The queue receives later
           // updates while the client reads the stored events.
@@ -3678,6 +3749,16 @@ export function createMockTransport(
           }
           yield* queue.drain();
         } finally {
+          if (longTranscriptWatch) {
+            window.removeEventListener(
+              LONG_TRANSCRIPT_APPEND_EVENT,
+              appendLongParagraph,
+            );
+            window.removeEventListener(
+              LONG_TRANSCRIPT_END_EVENT,
+              endLongTranscript,
+            );
+          }
           queue.release();
           listeners.delete(push);
           if (listeners.size === 0) transcriptListeners.delete(req.sessionId);

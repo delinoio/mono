@@ -37,6 +37,7 @@ async function openCatalog(
       Workspaces: [{ ID: "w", Name: "Workspace one" }],
       Permissions: { w: permissions },
     },
+    "model.review": [],
     "model.list": catalog,
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
@@ -192,6 +193,33 @@ test("Clear removes hidden selections and a row changes only itself", async () =
   expect(box("Select m2 from b for comparison").checked).toBe(false);
 });
 
+test("Clear moves focus from the removed button to the catalog filter", async () => {
+  await openCatalog();
+  const selectAll = header();
+  selectAll.focus();
+  fireEvent.click(selectAll);
+  selected(2);
+  const compare = screen.getByRole("button", { name: "Compare selected (2)" });
+  compare.focus();
+  fireEvent.click(compare);
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Compare models" }),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.activeElement).toBe(compare);
+
+  const clear = screen.getByRole("button", { name: "Clear" });
+  clear.focus();
+  expect(document.activeElement).toBe(clear);
+  fireEvent.click(clear);
+
+  expect(screen.queryByText("2 selected")).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("searchbox", { name: "Filter models" }),
+  );
+});
+
 test("Clear removes the comparison failure and its request ID", async () => {
   await openCatalog(
     ["a", "b"],
@@ -319,6 +347,92 @@ test("a comparison that settles after opening a model edit keeps the edit", asyn
     "888",
   );
   expect(screen.queryByText("Compare models")).toBeNull();
+});
+
+test("a filtered catalog row shows the capability responsible for its match", async () => {
+  await openCatalog(
+    ["provider"],
+    ["m"],
+    [
+      {
+        Provider: "provider",
+        ID: "m",
+        Features: ["a", "b", "c", "d", "needle"],
+      },
+    ],
+  );
+  const row = () =>
+    screen
+      .getByRole("checkbox", {
+        name: "Select m from provider for comparison",
+      })
+      .closest("tr")!;
+
+  expect(within(row()).queryByText("needle")).toBeNull();
+  expect(within(row()).getByText("+1")).toBeTruthy();
+
+  fireEvent.change(screen.getByRole("searchbox", { name: "Filter models" }), {
+    target: { value: "needle" },
+  });
+  expect(within(row()).getByText("needle")).toBeTruthy();
+  expect(within(row()).getByText("+1")).toBeTruthy();
+});
+
+test("closing a comparison result returns focus to Compare selected", async () => {
+  let reply!: () => void;
+  const compared = await openCatalog(
+    ["a", "b"],
+    ["m1", "m2"],
+    undefined,
+    new Promise<void>((resolve) => {
+      reply = resolve;
+    }),
+    ["view", "manage"],
+  );
+  fireEvent.click(box("Select m1 from a for comparison"));
+  fireEvent.click(box("Select m2 from b for comparison"));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(document.getElementById("title")),
+  );
+  const compare = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Compare selected (2)",
+  });
+  compare.focus();
+  expect(document.activeElement).toBe(compare);
+
+  fireEvent.click(compare);
+  await waitFor(() => expect(compared).toHaveLength(1));
+  expect(compare.disabled).toBe(false);
+  expect(compare.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(compare);
+
+  reply();
+  const dialog = await screen.findByRole<HTMLDialogElement>("dialog", {
+    name: "Compare models",
+  });
+  const close = within(dialog).getByRole("button", { name: "Close" });
+  await waitFor(() => expect(document.activeElement).toBe(close));
+  // The browser closes a dialog on Escape after an unprevented cancel event.
+  expect(fireEvent(dialog, new Event("cancel", { cancelable: true }))).toBe(
+    true,
+  );
+  dialog.close();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(compare.getAttribute("aria-disabled")).toBe("false");
+  expect(document.activeElement).toBe(compare);
+
+  const edit = screen.getByRole("button", { name: "Edit m1 from a" });
+  edit.focus();
+  fireEvent.click(edit);
+  const editDialog = await screen.findByRole<HTMLDialogElement>("dialog", {
+    name: "Update model",
+  });
+  await waitFor(() =>
+    expect(editDialog.contains(document.activeElement)).toBe(true),
+  );
+  fireEvent.click(within(editDialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.activeElement).toBe(edit);
 });
 
 test("a catalog refresh drops a selected model that the catalog removed", async () => {

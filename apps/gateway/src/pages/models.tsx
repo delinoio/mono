@@ -120,6 +120,8 @@ export function ModelsPage({
   const providers = Array.from(
     new Set(rows.map((r) => String(r.Provider ?? "")).filter(Boolean)),
   ).sort();
+  const currentProviders = useRef(providers);
+  currentProviders.current = providers;
   const syncBusy = providers.some(
     (provider) => syncStatuses.get(provider)?.kind === SyncStatusKind.Pending,
   );
@@ -168,6 +170,14 @@ export function ModelsPage({
     );
   }
 
+  function clearSelection(button: HTMLButtonElement) {
+    // Clearing removes the focused Clear button and the toolbar around it.
+    // Keep focus on the catalog's first filter control instead of the body.
+    const restoreFocus = document.activeElement === button;
+    updateSelection([]);
+    if (restoreFocus) document.getElementById("filter-models")?.focus();
+  }
+
   // A pending comparison must not replace a dialog that opened after it began.
   function show(view: DialogView) {
     const controller = compareAbort.current;
@@ -180,7 +190,12 @@ export function ModelsPage({
   }
 
   async function runCompare() {
-    if (selected.length < 2 || selected.length > MODEL_COMPARISON_LIMIT) return;
+    if (
+      compareAbort.current ||
+      selected.length < 2 ||
+      selected.length > MODEL_COMPARISON_LIMIT
+    )
+      return;
     const controller = new AbortController();
     compareAbort.current = controller;
     setComparing(true);
@@ -257,6 +272,12 @@ export function ModelsPage({
     for (const provider of targets) void loadProvider(provider);
   }
 
+  function refreshProviderStatus(params: Values) {
+    const provider = String(params.Provider ?? "");
+    if (!provider || !currentProviders.current.includes(provider)) return;
+    loadSyncStatus([provider]);
+  }
+
   const { tabs, active: tab } = pageTabs(requestedTab, [
     { id: "catalog", label: t("models.catalog", { count: rows.length }) },
     {
@@ -328,7 +349,12 @@ export function ModelsPage({
           {canOperate("model.sync", permissions) && (
             <button
               type="button"
-              onClick={() => show({ action: "model.sync" })}
+              onClick={() =>
+                show({
+                  action: "model.sync",
+                  onSuccess: refreshProviderStatus,
+                })
+              }
             >
               {t("models.syncModels")}
             </button>
@@ -426,14 +452,17 @@ export function ModelsPage({
                         <Badge tone={BadgeTone.Accent}>
                           {t("models.selected", { count: selected.length })}
                         </Badge>
+                        {/* Keep keyboard focus on the control that opened the
+                            comparison while the request runs, so closing the
+                            result can return focus to it. */}
                         <button
                           type="button"
                           className="primary small"
                           disabled={
                             selected.length < 2 ||
-                            selected.length > MODEL_COMPARISON_LIMIT ||
-                            comparing
+                            selected.length > MODEL_COMPARISON_LIMIT
                           }
+                          aria-disabled={comparing}
                           onClick={() => void runCompare()}
                         >
                           {comparing
@@ -445,7 +474,9 @@ export function ModelsPage({
                         <button
                           type="button"
                           className="ghost small"
-                          onClick={() => updateSelection([])}
+                          onClick={(event) =>
+                            clearSelection(event.currentTarget)
+                          }
                         >
                           {t("models.clear")}
                         </button>
@@ -496,6 +527,19 @@ export function ModelsPage({
                         const id = String(row.ID ?? "");
                         const provider = String(row.Provider ?? "");
                         const features = asArray<string>(row.Features);
+                        const orderedFeatures = query
+                          ? [
+                              ...features.filter((f) =>
+                                f.toLowerCase().includes(query),
+                              ),
+                              ...features.filter(
+                                (f) => !f.toLowerCase().includes(query),
+                              ),
+                            ]
+                          : features;
+                        const visibleFeatures = orderedFeatures.slice(0, 4);
+                        const hiddenFeatureCount =
+                          features.length - visibleFeatures.length;
                         const stale = Boolean(row.Stale);
                         const retires = !isZeroTime(row.RetiresAt);
                         const context = Number(row.Context);
@@ -525,9 +569,12 @@ export function ModelsPage({
                                 </span>
                                 {(features.length > 0 || retires) && (
                                   <div className="pill-list">
-                                    {features.slice(0, 4).map((f) => (
+                                    {visibleFeatures.map((f) => (
                                       <Badge key={f}>{f}</Badge>
                                     ))}
+                                    {hiddenFeatureCount > 0 && (
+                                      <Badge>+{hiddenFeatureCount}</Badge>
+                                    )}
                                     {retires && (
                                       <Badge tone={BadgeTone.Warning}>
                                         {t("models.retires", {
@@ -688,6 +735,8 @@ export function ModelsPage({
               <div className="inset-list">
                 {upcomingRetirements.map((model, idx) => {
                   const aliases = asArray<string>(model.Aliases);
+                  const recentKeys = asArray<string>(model.RecentKeys);
+                  const potentialKeys = asArray<string>(model.PotentialKeys);
                   return (
                     <div className="inset-row" key={idx}>
                       <div className="cell-stack">
@@ -714,6 +763,14 @@ export function ModelsPage({
                             aliases.length > 0 &&
                               t("routing.affectedAliases", {
                                 aliases: aliases.join(", "),
+                              }),
+                            recentKeys.length > 0 &&
+                              t("routing.recentKeys", {
+                                keys: recentKeys.join(", "),
+                              }),
+                            potentialKeys.length > 0 &&
+                              t("routing.potentialKeys", {
+                                keys: potentialKeys.join(", "),
                               }),
                           ]
                             .filter(Boolean)
@@ -754,7 +811,12 @@ export function ModelsPage({
                 <button
                   type="button"
                   className="small"
-                  onClick={() => show({ action: "model.status" })}
+                  onClick={() =>
+                    show({
+                      action: "model.status",
+                      onSuccess: refreshProviderStatus,
+                    })
+                  }
                 >
                   {t("models.checkProvider")}
                 </button>
@@ -775,7 +837,11 @@ export function ModelsPage({
             {providers.length === 0 ? (
               <EmptyState
                 title={t("models.noSyncedProvidersYet")}
-                description={t("models.useCheckProviderOrSync")}
+                description={
+                  canOperate("model.sync", permissions)
+                    ? t("models.useCheckProviderOrSync")
+                    : t("models.useCheckProviderWhenCannotSync")
+                }
               />
             ) : (
               <div className="inset-list">
@@ -831,6 +897,7 @@ export function ModelsPage({
                             show({
                               action: "model.sync",
                               initial: { Provider: provider },
+                              onSuccess: refreshProviderStatus,
                             })
                           }
                         >

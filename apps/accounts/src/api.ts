@@ -6,7 +6,10 @@ import {
   createContextKey,
   type Transport,
 } from "@connectrpc/connect";
-import { createConnectQueryKey } from "@connectrpc/connect-query";
+import {
+  type ConnectQueryKey,
+  createConnectQueryKey,
+} from "@connectrpc/connect-query";
 import { createConnectTransport } from "@connectrpc/connect-web";
 import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
@@ -15,6 +18,7 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import { createAccessTokenInterceptor } from "delino-auth/connect";
+import { sameBillingAccountId } from "./uuid.ts";
 
 /**
  * Page size of the lists that the pages read in one request. The server
@@ -93,6 +97,29 @@ export function invalidateServices(
       }),
     ),
   ).then(() => undefined);
+}
+
+/** Invalidates the cached queries of `service` for one billing account. */
+export function invalidateBillingAccountService(
+  queryClient: QueryClient,
+  service: DescService,
+  billingAccountId: string,
+): Promise<void> {
+  return queryClient.invalidateQueries({
+    queryKey: createConnectQueryKey({
+      schema: service,
+      cardinality: undefined,
+    }),
+    predicate: ({ queryKey }) => {
+      const { input } = (queryKey as ConnectQueryKey)[1];
+      const cachedId =
+        input === "skipped" ? undefined : input?.billingAccountId;
+      return (
+        typeof cachedId === "string" &&
+        sameBillingAccountId(cachedId, billingAccountId)
+      );
+    },
+  });
 }
 
 /** Cancels an active first read whose response could predate a mutation. */

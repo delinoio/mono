@@ -27,7 +27,14 @@ import {
   useQueryClient,
   type InfiniteData,
 } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useI18n } from "./i18n.ts";
 import {
   DateTime,
@@ -88,6 +95,8 @@ export function MemoryPanel({
   const [confirmDelete, setConfirmDelete] = useState<number>();
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
+  const editorErrorId = useId();
+  const searchErrorId = useId();
   // The field reports the query that it shows, not the last submitted search.
   const tooLong = new TextEncoder().encode(query).length > queryByteLimit;
   const searchActive = !!search;
@@ -143,10 +152,20 @@ export function MemoryPanel({
   const panel = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
+  const searchForm = useRef<HTMLFormElement>(null);
   const errorArea = useRef<HTMLDivElement>(null);
   const revealedSaveError = useRef<Error>(null);
   const revealedDeletion = useRef<SaveMemoryResponse>(null);
   const latest = current.data?.pages[0]?.memories[0];
+  const hasEditor = current.data !== undefined;
+  // The loaded editor inserts above the revision history and can move a focused
+  // search control below the viewport, including where autoFocus is suppressed.
+  useLayoutEffect(() => {
+    if (!visible || !hasEditor) return;
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && searchForm.current?.contains(focused))
+      focused.scrollIntoView({ block: "nearest" });
+  }, [visible, hasEditor]);
   const history =
     revisions.data?.pages
       .flatMap((p) => p.memories)
@@ -353,6 +372,7 @@ export function MemoryPanel({
               autoFocus={autoFocus}
               rows={9}
               aria-invalid={tooLarge}
+              aria-describedby={tooLarge ? editorErrorId : undefined}
               value={text}
               disabled={save.isPending}
               onChange={(e) => {
@@ -363,7 +383,11 @@ export function MemoryPanel({
             />
           </label>
           {stale && <p role="alert">{t("changed")}</p>}
-          {tooLarge && <p role="alert">{t("memoryTooLarge")}</p>}
+          {tooLarge && (
+            <p id={editorErrorId} role="alert">
+              {t("memoryTooLarge")}
+            </p>
+          )}
           <div className="row">
             <Button
               disabled={
@@ -440,6 +464,7 @@ export function MemoryPanel({
       <hr />
       <h2>{t("history")}</h2>
       <form
+        ref={searchForm}
         className="row"
         onSubmit={(e) => {
           e.preventDefault();
@@ -461,6 +486,7 @@ export function MemoryPanel({
           value={query}
           aria-label={t("search")}
           aria-invalid={tooLong || undefined}
+          aria-describedby={tooLong ? searchErrorId : undefined}
           onChange={(e) => {
             setQuery(e.target.value);
             if (!e.target.value) setSearch("");
@@ -471,7 +497,9 @@ export function MemoryPanel({
         </Button>
       </form>
       {tooLong ? (
-        <p role="alert">{t("searchTooLong")}</p>
+        <p id={searchErrorId} role="alert">
+          {t("searchTooLong")}
+        </p>
       ) : (
         <>
           {search && <Problem error={matches.error} />}

@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   asArray,
+  asRecord,
   BadgeTone,
   formatCompactTokens,
+  formatMicroUSD,
   formatPerMillionUSD,
 } from "../format";
 import { attemptOrder, candidateWeight } from "../alias-route-order";
 import { canOperate, execute, friendly, type Values } from "../operations";
 import { plural, t } from "../i18n";
-import { ResultContent } from "../result";
+import { hasRoutePreview, ResultContent } from "../result";
 import {
   Badge,
   EmptyState,
@@ -30,6 +32,128 @@ function strategyLabel(row: Values): string {
   return row.Strategy ? String(row.Strategy) : t("aliases.priorityFailover");
 }
 
+/** The displayed identity of one route candidate in a routing plan. */
+function candidateLabel(route: Values): string {
+  const target = String(route.Provider || route.Pool || "");
+  return `${target} / ${String(route.Model ?? "")}`;
+}
+
+/** Whether a simulator reply carries a routing plan. */
+function isRouteDecision(data: unknown): data is Values {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+  const record = data as Values;
+  return (
+    Array.isArray(record.Routes) ||
+    typeof record.Selected === "number" ||
+    typeof record.Denial === "string"
+  );
+}
+
+/**
+ * A simulated routing decision. The status comes first so a refused request and
+ * its reason appear before the candidate routes, and the detailed plan stays
+ * available in Raw JSON below.
+ */
+function RouteDecision({ data }: { data: Values }) {
+  const routes = asArray<Values>(data.Routes);
+  const quotes = asArray<Values>(data.Quotes);
+  const denial = typeof data.Denial === "string" ? data.Denial.trim() : "";
+  const selected =
+    typeof data.Selected === "number" && Number.isInteger(data.Selected)
+      ? data.Selected
+      : -1;
+  const accepted = denial === "" && selected >= 0 && selected < routes.length;
+  const waiting = !accepted && denial === "waiting for capacity";
+  const selectedRoute = accepted ? routes[selected] : undefined;
+  return (
+    <div className="section-stack">
+      {accepted ? (
+        <div className="notice notice-info">
+          <div className="row">
+            <strong>{t("aliases.routeSelectedForExecution")}</strong>
+            {selectedRoute && (
+              <span className="mono">{candidateLabel(selectedRoute)}</span>
+            )}
+          </div>
+        </div>
+      ) : denial ? (
+        <div className={waiting ? "notice notice-warning" : "notice"}>
+          <div className="cell-stack">
+            <strong>
+              {t(
+                waiting ? "aliases.requestWouldWait" : "aliases.requestRefused",
+              )}
+            </strong>
+            <span>{t("aliases.denialReason", { reason: denial })}</span>
+          </div>
+        </div>
+      ) : (
+        <div className="notice notice-warning">
+          <strong>{t("aliases.noRouteSelected")}</strong>
+        </div>
+      )}
+      {routes.length > 0 && (
+        <div className="section-stack">
+          <h3>{t("aliases.candidateRoutes")}</h3>
+          <div
+            className="inset-list"
+            role="list"
+            aria-label={t("aliases.candidateRoutes")}
+          >
+            {routes.map((route, index) => {
+              const quote = quotes[index];
+              // A quote with unavailable pricing is not a zero charge.
+              const unpriced =
+                quote?.Known === false || Boolean(route.UnknownCost);
+              const expected = unpriced
+                ? t("usage.unpriced")
+                : formatMicroUSD(quote?.Expected ?? route.Cost);
+              const maximum = unpriced
+                ? t("usage.unpriced")
+                : formatMicroUSD(quote?.Maximum ?? route.Cost);
+              const meta = [
+                route.Key
+                  ? t("aliases.key", { key: String(route.Key) })
+                  : route.Pool
+                    ? t("aliases.accountPool")
+                    : null,
+              ].filter(Boolean);
+              const chosen = accepted && index === selected;
+              return (
+                <div className="inset-row" role="listitem" key={index}>
+                  <div className="cell-stack">
+                    <span className="cell-strong cell-mono">
+                      {candidateLabel(route)}
+                    </span>
+                    {meta.length > 0 && (
+                      <span className="caption">{meta.join(" · ")}</span>
+                    )}
+                    <dl className="kv-compact">
+                      <div className="kv-row">
+                        <dt>{t("result.expectedCost")}</dt>
+                        <dd className="cell-numeric">{expected}</dd>
+                      </div>
+                      <div className="kv-row">
+                        <dt>{t("result.maximumCost")}</dt>
+                        <dd className="cell-numeric">{maximum}</dd>
+                      </div>
+                    </dl>
+                  </div>
+                  <Badge tone={chosen ? BadgeTone.Success : BadgeTone.Neutral}>
+                    {chosen
+                      ? t("aliases.selectedForExecution")
+                      : t("aliases.candidateRoute")}
+                  </Badge>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ==========================================================================
    Aliases Page (Redesigned)
    ========================================================================== */
@@ -43,6 +167,8 @@ export function AliasesPage({
   initialOptions,
   open,
 }: PageContext) {
+  const aliasNamePrefix = useId();
+  const previewHeadingId = useId();
   const [filter, setFilter] = useState("");
 
   // Inline simulator & estimator state
@@ -66,6 +192,15 @@ export function AliasesPage({
   // of them starts a new generation, so a reply of an earlier one is dropped.
   const simGeneration = useRef(0);
   const shownSample = useRef(sampleInput);
+  const previewRef = useRef<HTMLElement>(null);
+
+  // Disabling the submitted action drops keyboard focus to the document body
+  // in a browser. Move focus to the decision preview so the pending state and
+  // the completed outcome reach assistive technology from the simulator panel.
+  useLayoutEffect(() => {
+    if (!simPending) return;
+    previewRef.current?.focus({ preventScroll: true });
+  }, [simPending]);
 
   useEffect(() => {
     if (shownSample.current === sampleInput) return;
@@ -138,6 +273,16 @@ export function AliasesPage({
     }
   }
 
+  const simStatus = simPending
+    ? t(simPending === "estimate" ? "aliases.estimating" : "aliases.running")
+    : simResult
+      ? String(asRecord(simResult.data).Denial ?? "") === "no_eligible_route"
+        ? t("aliases.noEligibleRoute")
+        : simResult.method === "estimate"
+          ? t("aliases.costEstimateReady")
+          : t("aliases.routingDecisionReady")
+      : "";
+
   function openEditAlias(row: Values) {
     open({
       action: "alias.set",
@@ -202,12 +347,19 @@ export function AliasesPage({
                   const routes = asArray<Values>(row.Routes);
                   const strategy = strategyLabel(row);
                   const localOnly = Boolean(row.LocalOnly);
+                  const headingId = `${aliasNamePrefix}-${encodeURIComponent(name)}`;
 
                   return (
-                    <article className="entity-card" key={name}>
+                    <article
+                      className="entity-card"
+                      key={name}
+                      aria-labelledby={headingId}
+                    >
                       <div className="entity-card-head">
                         <div className="row">
-                          <h2 className="entity-name mono">{name}</h2>
+                          <h2 id={headingId} className="entity-name mono">
+                            {name}
+                          </h2>
                           {localOnly ? (
                             <Badge tone={BadgeTone.Success}>{strategy}</Badge>
                           ) : (
@@ -223,6 +375,9 @@ export function AliasesPage({
                               <button
                                 type="button"
                                 className="small"
+                                aria-label={t("aliases.simulateAlias", {
+                                  name,
+                                })}
                                 onClick={() => {
                                   editSimulator(() => setSimModel(name));
                                   setTab("simulator");
@@ -233,6 +388,9 @@ export function AliasesPage({
                               <button
                                 type="button"
                                 className="small"
+                                aria-label={t("aliases.estimateAlias", {
+                                  name,
+                                })}
                                 onClick={() =>
                                   open({
                                     action: "estimate",
@@ -248,6 +406,7 @@ export function AliasesPage({
                             <button
                               type="button"
                               className="small"
+                              aria-label={t("aliases.editAlias", { name })}
                               onClick={() => openEditAlias(row)}
                             >
                               {t("common.edit")}
@@ -265,6 +424,7 @@ export function AliasesPage({
                             <button
                               type="button"
                               className="danger-subtle small"
+                              aria-label={t("aliases.deleteAlias", { name })}
                               onClick={() =>
                                 open({
                                   action: "alias.delete",
@@ -435,9 +595,20 @@ export function AliasesPage({
               </div>
             </article>
 
-            <article className="surface-card">
+            {/* The status region stays outside the busy preview article so
+                assistive technologies do not defer pending updates. */}
+            <p className="visually-hidden" role="status">
+              {simStatus}
+            </p>
+            <article
+              ref={previewRef}
+              className="surface-card"
+              aria-labelledby={previewHeadingId}
+              aria-busy={simPending !== null}
+              tabIndex={-1}
+            >
               <div className="card-header">
-                <h2>{t("aliases.decisionPreview")}</h2>
+                <h2 id={previewHeadingId}>{t("aliases.decisionPreview")}</h2>
                 {simResult?.id && (
                   <Badge mono>
                     {t("aliases.requestId", { id: simResult.id })}
@@ -454,18 +625,26 @@ export function AliasesPage({
                   description={t("aliases.waitingForTheResult")}
                 />
               ) : simResult ? (
-                <ResultContent
-                  method={simResult.method}
-                  data={simResult.data}
-                  oneTime={false}
-                />
+                isRouteDecision(simResult.data) ? (
+                  <RouteDecision data={simResult.data} />
+                ) : (
+                  <ResultContent
+                    method={simResult.method}
+                    data={simResult.data}
+                    oneTime={false}
+                  />
+                )
               ) : (
                 <EmptyState
                   title={t("aliases.readyToSimulate")}
                   description={t("aliases.chooseAVirtualKeyAnd")}
                 />
               )}
-              {simResult && <RawJsonDetails value={simResult.data} />}
+              {simResult &&
+                (isRouteDecision(simResult.data) ||
+                  !hasRoutePreview(simResult.data)) && (
+                  <RawJsonDetails value={simResult.data} />
+                )}
             </article>
           </div>
         )}

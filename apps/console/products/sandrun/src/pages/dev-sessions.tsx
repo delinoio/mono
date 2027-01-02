@@ -6,6 +6,7 @@ import {
 } from "@connectrpc/connect-query";
 import {
   type InfiniteData,
+  focusManager,
   useInfiniteQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -20,7 +21,14 @@ import {
   type ListDevSessionsResponse,
 } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
-import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   refreshAuditEventsAfterWrite,
   invalidateServices,
@@ -106,7 +114,7 @@ function pauseResumeActionFor(
 }
 
 /** Owner filter of the dev session list. */
-export enum OwnerFilter {
+enum OwnerFilter {
   Everyone = "everyone",
   Mine = "mine",
 }
@@ -199,18 +207,27 @@ export function DevSessionsPage() {
     refetchOnMount: refetchUnlessContinuationFailed,
     refetchOnReconnect: refetchUnlessContinuationFailed,
     refetchOnWindowFocus: refetchUnlessContinuationFailed,
-    refetchInterval: (query) => {
-      // An automatic refresh restarts at the first page and would clear a
-      // failed continuation without loading its page, so keep the retry until
-      // the user resolves it.
-      if (!refetchUnlessContinuationFailed(query)) return false;
-      return query.state.data?.pages.some((page) =>
-        page.devSessions.some((s) => PAUSE_TRANSITION_STATES.has(s.state)),
-      )
-        ? PAUSE_REFRESH_INTERVAL_MS
-        : false;
-    },
   });
+  const showsPauseTransition =
+    list.data?.pages.some((page) =>
+      page.devSessions.some((session) =>
+        PAUSE_TRANSITION_STATES.has(session.state),
+      ),
+    ) ?? false;
+  // React Query restarts refetchInterval on every query update, so loading a
+  // later page with Show more would postpone the transition poll. Keep the
+  // poll on its own five second schedule, and skip it while a failed
+  // continuation keeps its retry, because an automatic refresh restarts at
+  // the first page and would clear the retry without loading its page.
+  const continuationFailed = list.isFetchNextPageError;
+  useEffect(() => {
+    if (!showsPauseTransition || continuationFailed) return;
+    const timer = setInterval(() => {
+      if (!focusManager.isFocused()) return;
+      void list.refetch({ cancelRefetch: false });
+    }, PAUSE_REFRESH_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [showsPauseTransition, continuationFailed, list.refetch]);
   const { signInError, startAction } = useActionSignInNotice();
   // The dev sessions whose pause or resume request has no answer yet. The guard
   // lives outside the page, so it also holds after a route change remounts it.

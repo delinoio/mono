@@ -21,8 +21,15 @@ import {
 } from "@delino/ownsand-protos/v1/common_pb";
 import { GetDeviceResponseSchema } from "@delino/ownsand-protos/v1/device_pb";
 import { GetOrganizationResponseSchema } from "@delino/ownsand-protos/v1/organization_pb";
-import { GetSandboxResponseSchema } from "@delino/ownsand-protos/v1/sandbox_pb";
+import {
+  GetSandboxResponseSchema,
+  SandboxService,
+} from "@delino/ownsand-protos/v1/sandbox_pb";
 import { createAccessTokenInterceptor } from "delino-auth/connect";
+import {
+  cancelUncachedList,
+  supersedeContinuationFailures,
+} from "./pagination.ts";
 
 export { createQueryClient } from "../../../src/shared/query-client.ts";
 
@@ -157,17 +164,44 @@ export function snapshotSettling(snapshot: {
   );
 }
 
+/**
+ * Cancels pending uncached `ListSandboxes` first-page reads for the
+ * organization, including filtered lists. Call it before invalidating
+ * `SandboxService` after a successful lifecycle change: invalidation reuses a
+ * pending read without cached data, so its older result would replace the
+ * refreshed list.
+ */
+export function cancelUncachedSandboxLists(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+): Promise<void> {
+  return cancelUncachedList(
+    queryClient,
+    createConnectQueryKey({
+      schema: SandboxService.method.listSandboxes,
+      cardinality: "infinite",
+      transport,
+      input: { organizationId },
+    }),
+    { exact: false },
+  );
+}
+
 /** Invalidates every cached query of the given services. */
 export function invalidateServices(
   queryClient: QueryClient,
   ...services: DescService[]
 ): Promise<void> {
   return Promise.all(
-    services.map((schema) =>
-      queryClient.invalidateQueries({
-        queryKey: createConnectQueryKey({ schema, cardinality: undefined }),
-      }),
-    ),
+    services.map((schema) => {
+      const queryKey = createConnectQueryKey({
+        schema,
+        cardinality: undefined,
+      });
+      supersedeContinuationFailures(queryClient, queryKey);
+      return queryClient.invalidateQueries({ queryKey });
+    }),
   ).then(() => undefined);
 }
 

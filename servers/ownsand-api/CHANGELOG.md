@@ -1,5 +1,22 @@
 # @servers/ownsand-api
 
+## 0.10.3
+
+### Patch Changes
+
+- 1bc50ae: Fail unfinished snapshot exports after seven days and clean up their uploaded parts. Bind upload URL requests to the attempt ID so a retry can use the same agent channel without interrupting other exports.
+- 0e0e7d4: Keep the root file system frozen through Firecracker OUTBOUND pauses and disk-only captures. Reject captures without a confirmed durable pause. Publish the compatible Linux image before releasing this agent. On existing devices, follow the [image rollout and replacement procedure](https://github.com/delinoio/mono/blob/main/docs/cmds-ownsand-linux-image.md#image-rollout-for-firecracker-disk-snapshots) before updating the agent.
+
+  Classify the guest disk control RPCs as non-billable.
+
+- 09663c6: Ignore invalid UUID v7 IDs when revoking late agent state and log an empty grant ID for invalid relay grant reports.
+- eb8d9d1: Dispatch new billing pause and resume work while earlier commands wait for agents. Limit each organization's share of ordering slots so an unresponsive organization leaves capacity for other organizations.
+- 80aa4f7: Run active data-path authorization checks concurrently with a fixed limit so a stalled directory check leaves capacity for other principals.
+- 58de125: Log why an OwnSand directory check failed and why a session or relay grant lost access, with a bounded failure code and no error text or credentials.
+- 5eb13aa: Release database connections and locks before checking live organization access with Delino Accounts.
+- 1231fa7: Keep device authentication and removal confirmation available after the per-device failure limit is reached. Apply only the trusted client address limit to challenge requests.
+- 7bbc5aa: Keep unvisited device delete queues available for retry when the deferred delete worker stops early.
+
 ## 0.10.2
 
 ### Patch Changes

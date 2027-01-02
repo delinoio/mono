@@ -107,6 +107,7 @@ describe("a snapshot export pending across a view switch", () => {
       const row = within(list).getByRole("listitem");
       expect(within(row).getByText("Only on its device")).toBeTruthy();
       const exportName = `Export snapshot ${shortIdText(MOCK_IDS.snapshot)}`;
+      const exportStarted = `Export started for snapshot ${shortIdText(MOCK_IDS.snapshot)}.`;
       const exportButton = within(row).getByRole("button", {
         name: exportName,
       });
@@ -124,7 +125,7 @@ describe("a snapshot export pending across a view switch", () => {
       await settle(100);
       expect(held.seen.ExportSnapshot).toBe(1);
       expect(exportButton.getAttribute("aria-disabled")).toBe("true");
-      expect(screen.queryByText("Export started.")).toBeNull();
+      expect(screen.queryByText(exportStarted)).toBeNull();
 
       await act(async () => {
         fireEvent.click(screen.getByRole("radio", { name: /^Templates \(/ }));
@@ -160,7 +161,7 @@ describe("a snapshot export pending across a view switch", () => {
       await settle(100);
       expect(held.seen.ExportSnapshot).toBe(1);
       expect(held.calls.ExportSnapshot).toHaveLength(1);
-      expect(screen.queryByText("Export started.")).toBeNull();
+      expect(screen.queryByText(exportStarted)).toBeNull();
 
       await act(async () => {
         held.calls.ExportSnapshot![0]!.settle();
@@ -169,9 +170,9 @@ describe("a snapshot export pending across a view switch", () => {
         () => expect(within(returnedRow).getByText("Exporting")).toBeTruthy(),
         WAIT,
       );
-      expect(
-        await screen.findAllByText("Export started.", {}, WAIT),
-      ).toHaveLength(1);
+      expect(await screen.findAllByText(exportStarted, {}, WAIT)).toHaveLength(
+        1,
+      );
       expect(
         within(returnedRow).queryByRole("button", { name: exportName }),
       ).toBeNull();

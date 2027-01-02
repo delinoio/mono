@@ -89,7 +89,7 @@ export function PageHeader({
 }
 
 /** Shows a failed action in a toast. */
-export function toastError(error: unknown, t: Translate): void {
+function toastError(error: unknown, t: Translate): void {
   toast.error(errorMessage(error, t));
 }
 
@@ -840,7 +840,7 @@ enum FormSubmitPhase {
 }
 
 /** Controls for one pending form submission. */
-export interface FormSubmission {
+interface FormSubmission {
   /**
    * Marks that the server accepted the change. The dialog announces that the
    * change is saved and that data is refreshing; Cancel is disabled because

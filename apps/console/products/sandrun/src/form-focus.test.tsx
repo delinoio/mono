@@ -207,9 +207,14 @@ describe.each(PAGES)("$page form focus", (form) => {
     expect(name.getAttribute("aria-invalid")).toBeNull();
   });
 
-  test("focuses the page heading when a refresh removes the edited record", async () => {
+  test("focuses and reveals the page heading when a refresh removes the edited record", async () => {
     const { client, transport } = renderPage(form.page);
     const opener = await firstEditButton(form.list);
+    const heading = screen.getByRole("heading", { level: 1 });
+    let scrollOptions: boolean | ScrollIntoViewOptions | undefined;
+    heading.scrollIntoView = (options) => {
+      scrollOptions = options;
+    };
     await press(opener);
     screen.getByRole("dialog");
     await act(async () => {
@@ -219,25 +224,28 @@ describe.each(PAGES)("$page form focus", (form) => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await settle();
     expect(opener.isConnected).toBe(false);
-    expect(document.activeElement).toBe(
-      screen.getByRole("heading", { level: 1 }),
-    );
+    expect(document.activeElement).toBe(heading);
+    expect(scrollOptions).toEqual({ block: "nearest" });
   });
 
-  test("focuses the page heading after a deleted record removes its delete button", async () => {
+  test("focuses and reveals the page heading after a deleted record removes its delete button", async () => {
     renderPage(form.page);
     const rows = await screen.findByRole("list", { name: form.list });
     const opener = within(rows).getAllByRole("button", {
       name: /^Delete /,
     })[0]!;
+    const heading = screen.getByRole("heading", { level: 1 });
+    let scrollOptions: boolean | ScrollIntoViewOptions | undefined;
+    heading.scrollIntoView = (options) => {
+      scrollOptions = options;
+    };
     await press(opener);
     const dialog = await screen.findByRole("alertdialog");
     await press(within(dialog).getByRole("button", { name: "Delete profile" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     await settle();
     expect(opener.isConnected).toBe(false);
-    expect(document.activeElement).toBe(
-      screen.getByRole("heading", { level: 1 }),
-    );
+    expect(document.activeElement).toBe(heading);
+    expect(scrollOptions).toEqual({ block: "nearest" });
   });
 });

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError } from "@connectrpc/connect";
 import { useMutation, useTransport } from "@connectrpc/connect-query";
 import { useMutationState, useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
@@ -52,15 +53,14 @@ import {
   MAX_DISPLAY_NAME_BYTES,
 } from "../forms.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
-import { type FollowedPages, cancelUncachedList } from "../pagination.ts";
+import { type FollowedPages } from "../pagination.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 import {
-  LIST_SURFACES,
   applyConfirmedSnapshotExport,
   cacheRulesOutSnapshotDeletion,
   cacheRulesOutTemplateSource,
-  snapshotListOptions,
-  templateListOptions,
+  cancelUncachedSnapshotLists,
+  type SnapshotListKind,
   useSnapshots,
   useTemplates,
 } from "../snapshot-lists.ts";
@@ -98,6 +98,21 @@ function exportStateVariant(state: SnapshotExportState): BadgeVariant {
       return BadgeVariant.Neutral;
   }
 }
+// Deleting a snapshot whose export has started cancels an active export and
+// removes its exported copy from remote storage. Tell the user which effect
+// applies before they confirm.
+function snapshotDeleteDescriptionKey(
+  exportState: SnapshotExportState | undefined,
+): MessageKey {
+  switch (exportState) {
+    case SnapshotExportState.EXPORTING:
+      return "snapshots.deleteDialog.descriptionExporting";
+    case SnapshotExportState.EXPORTED:
+      return "snapshots.deleteDialog.descriptionExported";
+    default:
+      return "snapshots.deleteDialog.description";
+  }
+}
 
 function snapshotsViewFromSearch(search: string): SnapshotsView {
   return new URLSearchParams(search).get("tab") === SnapshotsView.Templates
@@ -131,30 +146,31 @@ export function SnapshotsPage() {
   const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const transport = useTransport();
-  const refresh = () => {
-    void invalidateServices(queryClient, SnapshotService);
-  };
+  const refresh = () => invalidateServices(queryClient, SnapshotService);
   // Invalidation reuses a pending fetch that has no cached data, so a list read
   // that started before the write could still cache its older result. Cancel
   // those uncached reads first. Cached lists keep their pages.
+  const cancelAndRefresh = (
+    submittedOrganizationId: string | undefined,
+    lists: SnapshotListKind,
+  ): Promise<void> => {
+    if (submittedOrganizationId === undefined) {
+      return refresh();
+    }
+    return cancelUncachedSnapshotLists(
+      queryClient,
+      transport,
+      submittedOrganizationId,
+      [lists],
+    ).then(refresh);
+  };
+  // A mutation settles without waiting for its background refresh, so a
+  // dialog can close before the list changes.
   const refreshAfterWrite = (
     submittedOrganizationId: string | undefined,
-    lists: "snapshots" | "templates",
+    lists: SnapshotListKind,
   ) => {
-    if (submittedOrganizationId === undefined) {
-      refresh();
-      return;
-    }
-    const listOptions =
-      lists === "snapshots" ? snapshotListOptions : templateListOptions;
-    void Promise.all(
-      LIST_SURFACES.map((surface) =>
-        cancelUncachedList(
-          queryClient,
-          listOptions(transport, submittedOrganizationId, surface).queryKey,
-        ),
-      ),
-    ).then(refresh);
+    void cancelAndRefresh(submittedOrganizationId, lists);
   };
   const snapshots = useSnapshots(organizationId, "management");
   const templates = useTemplates(organizationId, "management");
@@ -192,6 +208,14 @@ export function SnapshotsPage() {
   const createTemplate = useMutation(SnapshotService.method.createTemplate, {
     onSuccess: (_, { organizationId: submittedOrganizationId }) =>
       refreshAfterWrite(submittedOrganizationId, "templates"),
+    // A not_found response can mean that the source snapshot is gone. Read the
+    // snapshot inventory before the failed submission settles, so the form can
+    // replace the failed-request notice with the unavailable-source notice.
+    onError: (error, { organizationId: submittedOrganizationId }) => {
+      if (error.code === Code.NotFound) {
+        return cancelAndRefresh(submittedOrganizationId, "snapshots");
+      }
+    },
   });
   const deleteTemplate = useMutation(SnapshotService.method.deleteTemplate, {
     onSuccess: (_, { organizationId: submittedOrganizationId }) =>
@@ -304,6 +328,14 @@ export function SnapshotsPage() {
   if (deletingTemplate && isTerminalError(templates.boundary.error)) {
     setDeletingTemplate(undefined);
   }
+
+  // Follow the loaded row when a refresh changes its export state, and keep
+  // the state captured at selection when an incomplete list omits it.
+  const deletingSnapshotRow = deletingSnapshot
+    ? (snapshots.rows.find(
+        ({ snapshotId }) => snapshotId === deletingSnapshot.snapshotId,
+      ) ?? deletingSnapshot)
+    : undefined;
 
   return (
     <>
@@ -466,10 +498,14 @@ export function SnapshotsPage() {
                                         SnapshotExportState.EXPORTED
                                         ? "snapshots.exportAlreadyComplete"
                                         : "snapshots.exportStarted",
+                                      { id: displayId },
                                     ),
                                   );
                                 } catch (error) {
-                                  action.reportActionError(error);
+                                  action.reportActionError(error, {
+                                    key: "snapshots.exportFailed",
+                                    values: { id: displayId },
+                                  });
                                 }
                               }}
                             >
@@ -688,11 +724,33 @@ export function SnapshotsPage() {
             setTemplateNameError(DisplayNameError.ControlCharacters);
             return;
           }
-          await createTemplate.mutateAsync({
-            organizationId,
-            snapshotId: templateFrom.snapshotId,
-            name: trimmedName,
-          });
+          try {
+            await createTemplate.mutateAsync({
+              organizationId,
+              snapshotId: templateFrom.snapshotId,
+              name: trimmedName,
+            });
+          } catch (error) {
+            // The failed mutation has already refreshed the snapshot
+            // inventory. When that complete read confirms the source is not
+            // usable, keep the draft and show that explanation instead of the
+            // missing-resource failure.
+            if (
+              error instanceof ConnectError &&
+              error.code === Code.NotFound &&
+              opening.isCurrent() &&
+              cacheRulesOutTemplateSource(
+                queryClient,
+                transport,
+                organizationId,
+                templateFrom.snapshotId,
+              )
+            ) {
+              setTemplateFrom({ ...templateFrom, unavailable: true });
+              return;
+            }
+            throw error;
+          }
           // The list refreshes either way (`onSuccess`). A request of a
           // dismissed opening does not close the form of a later opening.
           if (!opening.isCurrent()) return;
@@ -735,7 +793,9 @@ export function SnapshotsPage() {
             ? snapshotLabel(deletingSnapshot.snapshotId)
             : "",
         })}
-        description={t("snapshots.deleteDialog.description")}
+        description={t(
+          snapshotDeleteDescriptionKey(deletingSnapshotRow?.exportState),
+        )}
         confirmLabel={t("snapshots.deleteDialog.confirm")}
         onClosed={openerRemovalFocus.closed}
         onConfirm={async (opening) => {

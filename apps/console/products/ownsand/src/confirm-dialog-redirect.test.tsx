@@ -28,6 +28,11 @@ import {
 } from "@testing-library/react";
 import { deviceListOptions } from "./devices.ts";
 import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
+import {
+  LIST_SURFACES,
+  snapshotListOptions,
+  templateListOptions,
+} from "./snapshot-lists.ts";
 import { holdingTransport, renderConsole, settle } from "./test-support.tsx";
 
 beforeEach(() => {
@@ -414,7 +419,7 @@ describe("device removal refreshes an uncached first device list", () => {
     return filters;
   }
 
-  test("a cached device list is not cancelled and the cancellation targets only the submitted organization and transport", async () => {
+  test("a cached list is not cancelled and the cancellations target only the submitted organization and transport", async () => {
     const stale = staleListTransport(() => false);
     const removal = holdingTransport(
       ["RemoveDevice"],
@@ -422,16 +427,6 @@ describe("device removal refreshes an uncached first device list", () => {
       stale.transport,
     );
     const queryClient = new QueryClient();
-    // A list of another organization and a list on another transport.
-    const otherTransport = createMockTransport({ userId });
-    const otherOrganization = deviceListOptions(
-      removal.transport,
-      MOCK_IDS.northwind,
-    );
-    const otherTransportList = deviceListOptions(
-      otherTransport,
-      organizationId,
-    );
     const filters = recordCancellations(queryClient);
     renderConsole(devicesPath, {
       transport: removal.transport,
@@ -440,9 +435,27 @@ describe("device removal refreshes an uncached first device list", () => {
     });
     await screen.findByRole("link", { name: "build-box-1" });
     const key = deviceListOptions(removal.transport, organizationId).queryKey;
+    const sandboxKey = createConnectQueryKey({
+      schema: SandboxService.method.listSandboxes,
+      cardinality: "infinite",
+      transport: removal.transport,
+      input: { organizationId },
+    });
+    const expectedKeys = [
+      key,
+      sandboxKey,
+      ...LIST_SURFACES.map(
+        (surface) =>
+          snapshotListOptions(removal.transport, organizationId, surface)
+            .queryKey,
+      ),
+      ...LIST_SURFACES.map(
+        (surface) =>
+          templateListOptions(removal.transport, organizationId, surface)
+            .queryKey,
+      ),
+    ];
     expect(queryClient.getQueryData(key)).toBeDefined();
-    expect(otherOrganization.queryKey).not.toEqual(key);
-    expect(otherTransportList.queryKey).not.toEqual(key);
 
     await act(async () => {
       fireEvent.click(await screen.findByRole("link", { name: "build-box-1" }));
@@ -452,12 +465,14 @@ describe("device removal refreshes an uncached first device list", () => {
     fireEvent.click(within(dialog).getByRole("button", removeButton));
     await waitFor(() => expect(removal.calls.RemoveDevice).toHaveLength(1));
     await act(() => removal.calls.RemoveDevice![0]!.settle());
-    await waitFor(() => expect(filters).toHaveLength(1));
+    await waitFor(() => expect(filters).toHaveLength(expectedKeys.length));
 
+    expect(filters.map((filter) => filter?.queryKey)).toEqual(expectedKeys);
+    for (const filter of filters) {
+      expect(filter?.fetchStatus).toBe("fetching");
+    }
     const [filter] = filters;
-    expect(filter?.queryKey).toEqual(key);
     expect(filter?.exact).toBe(true);
-    expect(filter?.fetchStatus).toBe("fetching");
     const cachedQuery = queryClient.getQueryCache().find({ queryKey: key });
     expect(cachedQuery?.state.data).toBeDefined();
     // Only an uncached read matches the cancellation.

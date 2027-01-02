@@ -54,6 +54,27 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Resolve the Gateway race cache paths and key
+        id: go-race-cache-key
+        env:
+          CACHE_INPUTS_HASH: ${{ hashFiles('go.sum') }}
+        run: |
+          set -euo pipefail
+          # The Gateway shard in ci-go.yml saves this cache on main.
+          prefix="go-test-race-$RUNNER_OS-$RUNNER_ARCH-${ImageOS:-unknown}-$(go env GOVERSION)-"
+          {
+            echo "prefix=$prefix"
+            echo "key=$prefix$CACHE_INPUTS_HASH"
+            echo 'paths<<EOF'
+            go env GOCACHE GOMODCACHE
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+      - name: Restore the Gateway race module and build caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-race-cache-key.outputs.paths }}
+          key: ${{ steps.go-race-cache-key.outputs.key }}
+          restore-keys: ${{ steps.go-race-cache-key.outputs.prefix }}
       - &setup-pnpm
         uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
       - &setup-node
@@ -148,6 +169,14 @@ jobs:
             cef_path="$(cygpath -w "$cef_path")"
           fi
           echo "CEF_PATH=$cef_path" >> "$GITHUB_ENV"
+      - name: Restore the Rust and CEF cache from CI
+        # Use the rust-test job ID on Linux and ci-rust.yml's runner key
+        # followed by the rust-platforms job ID on macOS and Windows.
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ runner.os == 'Linux' && 'rust-test' || format('{0}-rust-platforms', matrix.runner) }}
+          cache-directories: ~/.cache/cef
+          save-if: false
       - run: bash scripts/ci/repeat-tests.sh cargo test --workspace --locked --no-fail-fast
   workspace:
     if: github.ref == 'refs/heads/main'

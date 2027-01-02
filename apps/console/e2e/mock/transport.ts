@@ -20,7 +20,19 @@ import { createMockTransport as sandrun } from "../../products/sandrun/e2e/profi
 import { browserTransport as sandcrew } from "../../products/sandcrew/src/mock/browser.ts";
 import { MOCK_IDS as sandcrewIds } from "../../products/sandcrew/src/mock/mock-api.ts";
 import { WorkflowService } from "../../../../protos/delino/sandflow/v1/sandflow_pb.ts";
-import { CHAIN_KEY, fixtureFor, runFixture } from "../sandflow/run-fixture.ts";
+import {
+  CHAIN_KEY,
+  EVENT_SPACING_KEY,
+  eventSpacingFixture,
+  fixtureFor,
+  MEMORY_KEY,
+  memoryFixture,
+  RUN_PAGED_KEY,
+  RUN_PICKER_KEY,
+  runFixture,
+  runPagedFixture,
+  runPickerFixture,
+} from "../sandflow/run-fixture.ts";
 
 // The product seeds predate the shared directory. Give the fixtures the same
 // IDs before seeding until they use one shared set of organizations.
@@ -144,15 +156,54 @@ function createBackend(baseUrl: string) {
     case sandflowResource: {
       const chain = runFixture(sessionStorage.getItem(CHAIN_KEY));
       const fixture = chain ? fixtureFor(chain) : null;
+      const picker = sessionStorage.getItem(RUN_PICKER_KEY)
+        ? runPickerFixture()
+        : null;
+      const paged = sessionStorage.getItem(RUN_PAGED_KEY)
+        ? runPagedFixture()
+        : null;
+      const spacing = sessionStorage.getItem(EVENT_SPACING_KEY)
+        ? eventSpacingFixture()
+        : null;
+      const workflow = paged?.workflow ?? picker?.workflow ?? fixture?.workflow;
+      const workflows = spacing ?? (workflow ? [workflow] : []);
+      const runs = spacing
+        ? []
+        : paged
+          ? paged.pages.flat()
+          : (picker?.runs ?? (fixture ? [fixture.run] : []));
       return createRouterTransport((router) =>
         router.service(WorkflowService, {
           listWorkflows: () => ({
-            workflows: fixture ? [fixture.workflow] : [],
+            workflows,
           }),
+          listMemory: async () => {
+            if (sessionStorage.getItem(MEMORY_KEY) === "hold") {
+              await new Promise<void>((resolve) => {
+                window.addEventListener(
+                  `${MEMORY_KEY}-release`,
+                  () => resolve(),
+                  { once: true },
+                );
+                sessionStorage.setItem(`${MEMORY_KEY}-held`, "true");
+              });
+            }
+            return {
+              memories:
+                sessionStorage.getItem(MEMORY_KEY) === "loaded"
+                  ? memoryFixture()
+                  : [],
+            };
+          },
           listRunnerProfiles: () => ({ profiles: [] }),
-          listRuns: () => ({ runs: fixture ? [fixture.run] : [] }),
+          listRuns: ({ pageToken }) => {
+            if (!paged) return { runs };
+            return pageToken === "older"
+              ? { runs: paged.pages[1] }
+              : { runs: paged.pages[0], nextPageToken: "older" };
+          },
           getRun: ({ runId }) => ({
-            run: fixture?.run.runId === runId ? fixture.run : undefined,
+            run: runs.find((run) => run.runId === runId),
           }),
         }),
       );

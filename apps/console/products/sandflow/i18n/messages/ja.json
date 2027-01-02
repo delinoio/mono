@@ -31,6 +31,7 @@
   "profileHint": "エージェントを使うには、SandCrew でプロファイルの使用を許可してください。TypeScript にはサンドボックス内の SJE が必要です。",
   "triggers": "トリガー",
   "interval": "繰り返し間隔（秒、最小 60）",
+  "intervalInvalid": "60 秒から 31,536,000 秒までの整数を入力するか、欄を空にしてください。",
   "eventName": "開始イベント",
   "off": "オフ",
   "triggerHint": "手動でのみ実行する場合は、両方の欄を空にしてください。",
@@ -38,6 +39,9 @@
   "manual": "手動",
   "select": "選択してください",
   "more": "さらに読み込む",
+  "loadingMoreRuns": "さらに実行履歴を読み込み中…",
+  "runsAvailable.one": "{count} 件の実行履歴が利用可能",
+  "runsAvailable.other": "{count} 件の実行履歴が利用可能",
   "save": "保存",
   "retry": "再試行",
   "runs": "実行履歴",
@@ -73,6 +77,7 @@
   "parallel": "並列グループ",
   "children": "サブステップ",
   "attempt": "試行",
+  "suppliedResult": "オーナーが提供した結果",
   "device": "デバイス",
   "conversation": "会話を開く",
   "result": "結果",
@@ -103,5 +108,7 @@
   "resolveAgentShape": "エージェントの結果には sessionId と text のみを含める必要があります。",
   "resolveAgentSessionId": "エージェントの結果には空の sessionId が必要です。",
   "resolveAgentText": "エージェントの結果には空でない text が必要です。",
+  "resolveNewAttempt": "新しい試行があります。この結果を送信する前に試行 {attempt} を確認してください。",
+  "resolveReviewAttempt": "試行 {attempt} を確認しました",
   "close": "閉じる"
 }

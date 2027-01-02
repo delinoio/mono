@@ -589,7 +589,7 @@ describe("work", () => {
     const table = await screen.findByRole("table", { name: "Requests" });
     expect(
       screen.getByText(
-        "Each request is one GitHub Actions job or dev session. Active requests are sorted by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first.",
+        "The list shows GitHub Actions jobs and dev sessions, plus historical requests from retired workload kinds. Active requests are sorted by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first. A request that changes while more pages load, including one that ends, keeps its loaded position until the list reloads.",
       ),
     ).toBeTruthy();
     const requestIds = (table: HTMLElement) =>
@@ -1333,6 +1333,74 @@ describe("work", () => {
         ["", true],
         ["50", true],
       ]);
+    });
+
+    test("explains that a request that ends while paging keeps its loaded position", async () => {
+      const queuedAt = Date.UTC(2026, 0, 1);
+      const canceled = {
+        ...request(1),
+        state: RequestState.CANCELED,
+        queuedAt: timestampFromMs(queuedAt),
+        endedAt: timestampFromMs(queuedAt + 60 * 60_000),
+      };
+      const olderEnded = {
+        ...request(51),
+        state: RequestState.ENDED,
+        queuedAt: timestampFromMs(queuedAt - 120 * 60_000),
+        endedAt: timestampFromMs(queuedAt - 60 * 60_000),
+      };
+      const finalRequests = [...firstPage.slice(1), canceled, olderEnded];
+      const description =
+        "The list shows GitHub Actions jobs and dev sessions, plus historical requests from retired workload kinds. Active requests are sorted by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first. A request that changes while more pages load, including one that ends, keeps its loaded position until the list reloads.";
+      const paged = requestPages((token) =>
+        token === ""
+          ? { requests: firstPage, nextPageToken: "50" }
+          : { requests: [canceled, olderEnded] },
+      );
+      renderConsole(path(MOCK_IDS.globex), { transport: paged.transport });
+      await screen.findByRole("table", { name: "Requests" });
+      await click(
+        screen.getByRole("checkbox", { name: "Show ended requests" }),
+      );
+      await click(await screen.findByRole("button", { name: "Show more" }));
+
+      expect(screen.getByText(description)).toBeTruthy();
+      expect(sources()).toEqual([
+        ...firstPage.map((row) => row.sourceKey),
+        "request-51",
+      ]);
+      expect(
+        rows().map((row) => within(row).getAllByRole("cell")[4]?.textContent),
+      ).toEqual([
+        "Canceled",
+        ...firstPage.slice(1).map(() => "Queued"),
+        "Ended",
+      ]);
+      expect(screen.getAllByRole("button", { name: CANCEL })).toHaveLength(49);
+
+      cleanup();
+      const fresh = requestPages((token) =>
+        token === ""
+          ? { requests: finalRequests.slice(0, 50), nextPageToken: "50" }
+          : { requests: finalRequests.slice(50) },
+      );
+      renderConsole(path(MOCK_IDS.globex), { transport: fresh.transport });
+      await screen.findByRole("table", { name: "Requests" });
+      await click(
+        screen.getByRole("checkbox", { name: "Show ended requests" }),
+      );
+      await click(await screen.findByRole("button", { name: "Show more" }));
+
+      expect(screen.getByText(description)).toBeTruthy();
+      expect(sources()).toEqual(finalRequests.map((row) => row.sourceKey));
+      expect(
+        rows().map((row) => within(row).getAllByRole("cell")[4]?.textContent),
+      ).toEqual([
+        ...firstPage.slice(1).map(() => "Queued"),
+        "Canceled",
+        "Ended",
+      ]);
+      expect(screen.getAllByRole("button", { name: CANCEL })).toHaveLength(49);
     });
 
     test("passes the opaque continuation to load the last two requests", async () => {

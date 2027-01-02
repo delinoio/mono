@@ -3,7 +3,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { toast } from "delino-ui/toast";
-import { Fragment, type ReactNode, useState } from "react";
+import {
+  Fragment,
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   ConfirmDialog,
   Empty,
@@ -12,6 +19,7 @@ import {
   PageHeader,
   RefetchNotice,
 } from "../../components/ui.tsx";
+import { adjacentRowControl, isHoldingFocus } from "../../focus.ts";
 import { formatIsoDateTime } from "../../format.ts";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import {
@@ -110,6 +118,7 @@ function DeviceIcon({
 }
 
 export function SessionsSection() {
+  const rowPrefix = useId();
   const client = useLogtoAccountClient();
   const queryClient = useQueryClient();
   const i18n = useI18n();
@@ -128,6 +137,13 @@ export function SessionsSection() {
   const [revokingSession, setRevokingSession] = useState<LogtoSession>();
   const [confirmSignOutOthers, setConfirmSignOutOthers] = useState(false);
   const [revokingApp, setRevokingApp] = useState<LogtoAuthorizedApp>();
+  const activeSessionsListRef = useRef<HTMLUListElement>(null);
+  const activeSessionsHeadingRef = useRef<HTMLHeadingElement>(null);
+  const focusedSessionRef = useRef<{ id: string; index: number } | null>(null);
+  const previousSessionsRef = useRef<string | undefined>(undefined);
+  const previousApiAvailableRef = useRef<boolean | undefined>(undefined);
+  const fallbackFocusLostRef = useRef(false);
+  const [sessionUpdateVersion, setSessionUpdateVersion] = useState(0);
 
   const openSecurityCenter = () => {
     const url = client.accountCenterUrl(AccountCenterPath.Security, {
@@ -141,6 +157,54 @@ export function SessionsSection() {
   const sessions = data?.sessions ?? [];
   const otherSessionCount = sessions.filter((s) => !s.current).length;
   const authorizedApps = data?.authorizedApps ?? [];
+
+  // A background refresh can remove the row whose action has the keyboard
+  // focus, which drops the focus to the page body. Move it to a surviving
+  // row action, or to the list heading when no row control remains, and
+  // announce that the device list changed. When the fallback notice clears,
+  // announce the restored list and move focus to its heading if the notice
+  // action had focus.
+  useLayoutEffect(() => {
+    if (data === undefined) {
+      previousApiAvailableRef.current = undefined;
+      return;
+    }
+    const wasFallback = previousApiAvailableRef.current === false;
+    previousApiAvailableRef.current = data.apiAvailable;
+    if (!data.apiAvailable) {
+      focusedSessionRef.current = null;
+      setSessionUpdateVersion((version) => (version === 0 ? version : 0));
+      return;
+    }
+    const serialized = JSON.stringify(sessions);
+    const previous = previousSessionsRef.current;
+    previousSessionsRef.current = serialized;
+    if (wasFallback || (previous !== undefined && previous !== serialized)) {
+      setSessionUpdateVersion((version) => version + 1);
+    }
+    if (wasFallback) {
+      const lostFocus = fallbackFocusLostRef.current;
+      fallbackFocusLostRef.current = false;
+      if (lostFocus && !isHoldingFocus(document.activeElement)) {
+        activeSessionsHeadingRef.current?.focus({ preventScroll: true });
+      }
+    }
+    const focused = focusedSessionRef.current;
+    if (focused === null) return;
+    const remainingIndex = sessions.findIndex(
+      (session) => session.id === focused.id,
+    );
+    if (remainingIndex !== -1) {
+      focusedSessionRef.current = { id: focused.id, index: remainingIndex };
+      return;
+    }
+    focusedSessionRef.current = null;
+    if (isHoldingFocus(document.activeElement)) return;
+    const target =
+      adjacentRowControl(activeSessionsListRef.current, focused.index, null) ??
+      activeSessionsHeadingRef.current;
+    target?.focus({ preventScroll: true });
+  }, [data, sessions]);
 
   return (
     <>
@@ -163,6 +227,13 @@ export function SessionsSection() {
         error={query.isRefetchError ? query.error : undefined}
         onRetry={() => query.refetch()}
       />
+      <p className="visually-hidden" role="status" aria-live="polite">
+        {sessionUpdateVersion > 0 ? (
+          <span key={sessionUpdateVersion}>
+            {t("account.sessions.updated")}
+          </span>
+        ) : null}
+      </p>
       {query.isPending ? (
         <Loading label={t("account.sessions.loading")} />
       ) : query.error && data === undefined ? (
@@ -173,6 +244,9 @@ export function SessionsSection() {
           <Button
             variant={ButtonVariant.Secondary}
             size={ButtonSize.Small}
+            onFocus={() => {
+              fallbackFocusLostRef.current = true;
+            }}
             onClick={openSecurityCenter}
           >
             {t("account.security.openSignInSettings")}
@@ -181,7 +255,11 @@ export function SessionsSection() {
       ) : (
         <div className="stack">
           <section className="section" aria-labelledby="sessions-active-title">
-            <h2 id="sessions-active-title">
+            <h2
+              id="sessions-active-title"
+              ref={activeSessionsHeadingRef}
+              tabIndex={-1}
+            >
               {t("account.sessions.activeTitle")}
             </h2>
             <p className="muted">{t("account.sessions.activeDescription")}</p>
@@ -192,8 +270,11 @@ export function SessionsSection() {
                 className="list"
                 role="list"
                 aria-label={t("account.sessions.activeList")}
+                ref={activeSessionsListRef}
               >
-                {sessions.map((session) => {
+                {sessions.map((session, index) => {
+                  const titleId = `${rowPrefix}-session-${index}-name`;
+                  const actionId = `${rowPrefix}-session-${index}-action`;
                   return (
                     <li key={session.id} className="list-row">
                       <div className="list-row-lead">
@@ -203,7 +284,7 @@ export function SessionsSection() {
                         />
                         <div className="list-main">
                           <div className="list-title-row">
-                            <span className="list-title">
+                            <span className="list-title" id={titleId}>
                               {sessionDeviceLabel(session.device, i18n)}
                             </span>
                             {session.current ? (
@@ -246,8 +327,16 @@ export function SessionsSection() {
                           </span>
                         ) : (
                           <Button
+                            id={actionId}
+                            aria-labelledby={`${actionId} ${titleId}`}
                             variant={ButtonVariant.Secondary}
                             size={ButtonSize.Small}
+                            onFocus={() => {
+                              focusedSessionRef.current = {
+                                id: session.id,
+                                index,
+                              };
+                            }}
                             onClick={() => setRevokingSession(session)}
                           >
                             {session.kind === SessionDeviceKind.DeviceAuth
@@ -274,11 +363,15 @@ export function SessionsSection() {
                 role="list"
                 aria-label={t("account.sessions.appsList")}
               >
-                {authorizedApps.map((app) => {
+                {authorizedApps.map((app, index) => {
+                  const titleId = `${rowPrefix}-app-${index}-name`;
+                  const actionId = `${rowPrefix}-app-${index}-action`;
                   return (
                     <li key={app.id} className="list-row">
                       <div className="list-main">
-                        <span className="list-title">{app.name}</span>
+                        <span className="list-title" id={titleId}>
+                          {app.name}
+                        </span>
                         <MetaLine
                           parts={[
                             app.scopes,
@@ -299,6 +392,8 @@ export function SessionsSection() {
                       </div>
                       <div className="list-actions">
                         <Button
+                          id={actionId}
+                          aria-labelledby={`${actionId} ${titleId}`}
                           variant={ButtonVariant.Secondary}
                           size={ButtonSize.Small}
                           onClick={() => setRevokingApp(app)}

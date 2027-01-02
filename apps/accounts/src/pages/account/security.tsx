@@ -4,7 +4,7 @@ import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   ConfirmDialog,
   ErrorNotice,
@@ -15,6 +15,7 @@ import {
   PageHeader,
   RefetchNotice,
 } from "../../components/ui.tsx";
+import { isHoldingFocus } from "../../focus.ts";
 import { formatIsoDate } from "../../format.ts";
 import { checkAccountName } from "../../forms.ts";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
@@ -89,6 +90,10 @@ export function SecuritySection() {
   const [renameError, setRenameError] = useState<string>();
   const [removing, setRemoving] = useState<LogtoPasskey>();
   const [disablingTotp, setDisablingTotp] = useState(false);
+  const passkeysHeadingRef = useRef<HTMLHeadingElement>(null);
+  const previousApiAvailableRef = useRef<boolean | undefined>(undefined);
+  const fallbackFocusLostRef = useRef(false);
+  const [securityUpdateVersion, setSecurityUpdateVersion] = useState(0);
 
   const openCenter = (path: AccountCenterPath) => {
     const url = client.accountCenterUrl(path, { returnPath, lang });
@@ -106,6 +111,29 @@ export function SecuritySection() {
   const canRemovePasskey = totalSignInMethods > 1;
   const hasMfa = Boolean(data?.mfaEnabled);
 
+  // When the Account API fallback notice clears, announce the restored
+  // security settings and move focus to the first heading if the notice
+  // action had focus.
+  useLayoutEffect(() => {
+    if (data === undefined) {
+      previousApiAvailableRef.current = undefined;
+      return;
+    }
+    const wasFallback = previousApiAvailableRef.current === false;
+    previousApiAvailableRef.current = data.apiAvailable;
+    if (!data.apiAvailable) {
+      setSecurityUpdateVersion((version) => (version === 0 ? version : 0));
+      return;
+    }
+    if (!wasFallback) return;
+    setSecurityUpdateVersion((version) => version + 1);
+    const lostFocus = fallbackFocusLostRef.current;
+    fallbackFocusLostRef.current = false;
+    if (lostFocus && !isHoldingFocus(document.activeElement)) {
+      passkeysHeadingRef.current?.focus({ preventScroll: true });
+    }
+  }, [data]);
+
   return (
     <>
       <PageHeader
@@ -116,6 +144,13 @@ export function SecuritySection() {
         error={query.isRefetchError ? query.error : undefined}
         onRetry={() => query.refetch()}
       />
+      <p className="visually-hidden" role="status" aria-live="polite">
+        {securityUpdateVersion > 0 ? (
+          <span key={securityUpdateVersion}>
+            {t("account.security.updated")}
+          </span>
+        ) : null}
+      </p>
       {query.isPending ? (
         <Loading label={t("account.security.loading")} />
       ) : query.error && data === undefined ? (
@@ -126,6 +161,9 @@ export function SecuritySection() {
           <Button
             variant={ButtonVariant.Secondary}
             size={ButtonSize.Small}
+            onFocus={() => {
+              fallbackFocusLostRef.current = true;
+            }}
             onClick={() => openCenter(AccountCenterPath.Security)}
           >
             {t("account.security.openSignInSettings")}
@@ -139,7 +177,11 @@ export function SecuritySection() {
           >
             <div className="section-header">
               <div className="list-title-row">
-                <h2 id="security-passkeys-title">
+                <h2
+                  id="security-passkeys-title"
+                  ref={passkeysHeadingRef}
+                  tabIndex={-1}
+                >
                   {t("account.security.passkeys.title")}
                 </h2>
                 <Badge variant={BadgeVariant.AccentSubtle}>

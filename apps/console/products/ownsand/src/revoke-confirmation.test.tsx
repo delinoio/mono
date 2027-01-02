@@ -6,6 +6,7 @@ import { createConnectQueryKey } from "@connectrpc/connect-query";
 import {
   focusManager,
   type InfiniteData,
+  onlineManager,
   QueryClient,
 } from "@tanstack/react-query";
 import {
@@ -47,6 +48,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  onlineManager.setOnline(true);
   // The toaster and its announcers are module state outside the rendered tree.
   // Remove the live regions: the UI SDK writes an announcement 100 ms after
   // the toast, and a cleared region would receive a pending write in the next
@@ -381,6 +383,98 @@ describe.each([
 
       expect(state.revokes).toBe(0);
       await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    });
+  },
+);
+
+/** A transport that can hold its token list read and refuses every revocation. */
+function offlineTokenListTransport() {
+  const mock = createMockTransport();
+  const state = {
+    revocations: 0,
+    rows: [] as EnrollmentToken[],
+    holdList: false,
+    heldList: false,
+    releaseList: undefined as (() => void) | undefined,
+  };
+  const transport: Transport = {
+    ...mock,
+    async unary(method, ...rest) {
+      if (method.name === "RevokeEnrollmentToken") {
+        state.revocations += 1;
+        throw new ConnectError("revocation refused", Code.Unavailable);
+      }
+      if (method.name === "ListEnrollmentTokens") {
+        if (state.holdList) {
+          state.holdList = false;
+          state.heldList = true;
+          await new Promise<void>((resolve) => {
+            state.releaseList = resolve;
+          });
+        }
+        const response = await mock.unary(method, ...rest);
+        return {
+          ...response,
+          message: {
+            ...response.message,
+            tokens: state.rows,
+            nextPageToken: "",
+          },
+        };
+      }
+      return mock.unary(method, ...rest);
+    },
+  };
+  return { transport, state };
+}
+
+describe.each([
+  ["used", EnrollmentTokenState.USED],
+  ["expired", EnrollmentTokenState.EXPIRED],
+] as const)(
+  "an enrollment token whose held refresh marks it %s while revocation is queued offline",
+  (_label, nextState) => {
+    test("discards the queued revocation before reconnect", async () => {
+      const { transport, state } = offlineTokenListTransport();
+      const { token } = await createClient(
+        DeviceService,
+        transport,
+      ).createEnrollmentToken({
+        organizationId: MOCK_IDS.acme,
+        ttl: { seconds: 3600n },
+      });
+      expect(token).toBeDefined();
+      const target = token!;
+      state.rows = [target];
+      renderConsole(`/orgs/${MOCK_IDS.acme}/enrollment-tokens`, { transport });
+      await press(
+        await screen.findByRole("button", {
+          name: new RegExp(`Revoke.*${target.tokenPrefix}`),
+        }),
+      );
+      const confirm = within(await screen.findByRole("alertdialog")).getByRole(
+        "button",
+        { name: "Revoke token" },
+      );
+
+      state.holdList = true;
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await waitFor(() => expect(state.heldList).toBe(true));
+
+      await act(async () => onlineManager.setOnline(false));
+      await press(confirm);
+      expect(state.revocations).toBe(0);
+      expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+      state.rows = [{ ...target, state: nextState }];
+      await act(async () => state.releaseList?.());
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+      await act(async () => onlineManager.setOnline(true));
+      await settle(60);
+      expect(state.revocations).toBe(0);
     });
   },
 );

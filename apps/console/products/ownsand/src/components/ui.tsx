@@ -46,7 +46,7 @@ import {
   focusPendingPageHeading,
 } from "./focus.ts";
 import { ACCOUNTS_URL, PRODUCTION_ACCOUNTS_URL } from "../config.ts";
-import { errorMessage, labels } from "../format.ts";
+import { type DeadlineText, errorMessage, labels } from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
 import type { FollowedPages } from "../pagination.ts";
 import { useRouter } from "../router.tsx";
@@ -75,12 +75,23 @@ export function PageHeader({
   );
 }
 
+/** The failure text template of one direct action. */
+interface ActionFailureContext {
+  /** Catalog key with an `{error}` placeholder for the error text. */
+  key: MessageKey;
+  /** Values for the other placeholders in that text. */
+  values?: Readonly<Record<string, string | number>>;
+}
+
 /** The outcome reporters of one direct action. */
-export interface ActionAttempt {
+interface ActionAttempt {
   /** Clears the sign-in notice when no newer attempt has completed. */
   reportSuccess: () => void;
-  /** Shows the sign-in notice or an error toast for a failed action. */
-  reportActionError: (error: unknown) => void;
+  /**
+   * Shows the sign-in notice or an error toast for a failed action. The
+   * optional context identifies the failed action in the toast text.
+   */
+  reportActionError: (error: unknown, context?: ActionFailureContext) => void;
 }
 
 /**
@@ -135,7 +146,7 @@ export function useActionSignInNotice() {
     const attempt = ++attempts.last;
     return {
       reportSuccess: () => settle(visit, attempt),
-      reportActionError(error: unknown) {
+      reportActionError(error: unknown, context?: ActionFailureContext) {
         if (
           error instanceof ConnectError &&
           error.code === Code.Unauthenticated
@@ -152,8 +163,12 @@ export function useActionSignInNotice() {
           attempt,
         );
         const message = errorMessage(error, { t: latestT });
+        const text =
+          context === undefined
+            ? message
+            : latestT(context.key, { ...context.values, error: message });
         if (billingReasonOf(error) !== undefined) {
-          toast.error(message, {
+          toast.error(text, {
             action: {
               label: latestT("common.openBilling"),
               href: ACCOUNTS_URL,
@@ -161,7 +176,7 @@ export function useActionSignInNotice() {
           });
           return;
         }
-        toast.error(message);
+        toast.error(text);
       },
     };
   }
@@ -269,17 +284,23 @@ export function SignInFailureNotice() {
  * A `not_found`, `permission_denied` or `invalid_argument` error never offers
  * a retry either: the same request fails the same way, so the button would be
  * futile. `children` (for example a link out of the page) render after the
- * buttons.
+ * buttons. `subject` names the failed list in the alert, and `retryLabel`
+ * overrides the retry button's accessible name when several notices share the
+ * displayed text.
  */
 export function ErrorNotice({
   error,
   onRetry,
   onSignIn,
+  subject,
+  retryLabel,
   children,
 }: {
   error: unknown;
   onRetry?: () => void | Promise<unknown>;
   onSignIn?: () => void | Promise<void>;
+  subject?: string;
+  retryLabel?: string;
   children?: ReactNode;
 }) {
   const i18n = useI18n();
@@ -291,10 +312,16 @@ export function ErrorNotice({
       error.code === Code.InvalidArgument);
   const unauthenticated =
     error instanceof ConnectError && error.code === Code.Unauthenticated;
+  const message = <TextWithAccountsLink text={errorMessage(error, i18n)} />;
   return (
     <div className="notice notice-error" role="alert">
       <p>
-        <TextWithAccountsLink text={errorMessage(error, i18n)} />
+        {subject === undefined
+          ? message
+          : i18n.rich("errors.subject", {
+              subject: <strong>{subject}</strong>,
+              error: message,
+            })}
       </p>
       {unauthenticated ? (
         <SignInButton onSignIn={onSignIn} />
@@ -302,6 +329,7 @@ export function ErrorNotice({
         <Button
           variant={ButtonVariant.Secondary}
           pendingAnnouncement={i18n.t("common.loading")}
+          aria-label={retryLabel}
           onClick={onRetry}
         >
           {i18n.t("common.tryAgain")}
@@ -340,24 +368,36 @@ export function showsFullError(query: BoundaryQuery<unknown>): boolean {
  */
 export function RefreshFailedNotice({
   query,
+  subject,
+  retryLabel,
 }: {
   query: BoundaryQuery<unknown>;
+  subject?: string;
+  retryLabel?: string;
 }) {
   const i18n = useI18n();
   const billing = billingReasonOf(query.error) !== undefined;
+  const message = (
+    <TextWithAccountsLink text={errorMessage(query.error, i18n)} />
+  );
   return (
     <div className="notice notice-error" role="alert">
       <p>
         {i18n.rich("errors.refreshFailed", {
-          error: (
-            <TextWithAccountsLink text={errorMessage(query.error, i18n)} />
-          ),
+          error:
+            subject === undefined
+              ? message
+              : i18n.rich("errors.subject", {
+                  subject: <strong>{subject}</strong>,
+                  error: message,
+                }),
         })}
       </p>
       {billing ? null : (
         <Button
           variant={ButtonVariant.Secondary}
           disabled={query.isFetching}
+          aria-label={retryLabel}
           onClick={() => void query.refetch()}
         >
           {i18n.t("common.tryAgain")}
@@ -377,10 +417,14 @@ export function RefreshFailedNotice({
 export function QueryBoundary<T>({
   query,
   loading,
+  subject,
+  retryLabel,
   children,
 }: {
   query: BoundaryQuery<T>;
   loading: string;
+  subject?: string;
+  retryLabel?: string;
   children: (data: T) => ReactNode;
 }) {
   const failed = query.error !== null && query.error !== undefined;
@@ -389,12 +433,23 @@ export function QueryBoundary<T>({
   }
   if (showsFullError(query)) {
     return (
-      <ErrorNotice error={query.error} onRetry={() => void query.refetch()} />
+      <ErrorNotice
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        subject={subject}
+        retryLabel={retryLabel}
+      />
     );
   }
   return (
     <>
-      {failed ? <RefreshFailedNotice query={query} /> : null}
+      {failed ? (
+        <RefreshFailedNotice
+          query={query}
+          subject={subject}
+          retryLabel={retryLabel}
+        />
+      ) : null}
       {children(query.data as T)}
     </>
   );
@@ -409,6 +464,7 @@ export enum ListNoun {
   EnrollmentTokens = "enrollmentTokens",
   ApiKeys = "apiKeys",
   Snapshots = "snapshots",
+  Sandboxes = "sandboxes",
   Templates = "templates",
 }
 
@@ -442,6 +498,10 @@ const MORE_PAGES_TEXT = {
     notShown: "morePages.snapshots.notShown",
     loading: "morePages.snapshots.loading",
   },
+  [ListNoun.Sandboxes]: {
+    notShown: "morePages.sandboxes.notShown",
+    loading: "morePages.sandboxes.loading",
+  },
   [ListNoun.Templates]: {
     notShown: "morePages.templates.notShown",
     loading: "morePages.templates.loading",
@@ -461,12 +521,16 @@ const MORE_PAGES_TEXT = {
 export function MorePagesNotice({
   noun,
   pages,
+  subject,
+  retryLabel,
 }: {
   noun: ListNoun;
   pages: Pick<
     FollowedPages,
     "isIncomplete" | "isLoadingMore" | "loadMoreError" | "retryLoadMore"
   >;
+  subject?: string;
+  retryLabel?: string;
 }) {
   const { t } = useI18n();
   const text = MORE_PAGES_TEXT[noun];
@@ -482,6 +546,8 @@ export function MorePagesNotice({
         <ErrorNotice
           error={pages.loadMoreError}
           onRetry={pages.retryLoadMore}
+          subject={subject}
+          retryLabel={retryLabel}
         />
       </>
     );
@@ -553,6 +619,15 @@ export function SandboxStateBadge({
       : enumText(i18n, labels.sandboxState, state);
   return (
     <Badge variant={SANDBOX_BADGE[state] ?? BadgeVariant.Neutral}>{text}</Badge>
+  );
+}
+
+/** A deadline value: its visible text and, when it shows one, its instant. */
+export function DeadlineValue({ value }: { value: DeadlineText }) {
+  return value.dateTime === undefined ? (
+    <>{value.text}</>
+  ) : (
+    <time dateTime={value.dateTime}>{value.text}</time>
   );
 }
 
@@ -738,7 +813,11 @@ export function FormDialog({
   formRef?: Ref<HTMLFormElement>;
   /** Disables the submit button, for example while there is nothing to submit. */
   submitDisabled?: boolean;
-  /** Clears a submission error when the form's current request changes. */
+  /**
+   * Clears a submission error when the form's current request changes. A
+   * failure that arrives after that change belongs to the earlier request and
+   * is not shown on the new one.
+   */
   errorResetKey?: string;
   /** A wider panel for forms with several fields per row. */
   wide?: boolean;
@@ -762,6 +841,8 @@ export function FormDialog({
   const { t } = useI18n();
   const [error, setError] = useState<unknown>();
   const [shownErrorResetKey, setShownErrorResetKey] = useState(errorResetKey);
+  const errorResetKeyRef = useRef(errorResetKey);
+  errorResetKeyRef.current = errorResetKey;
   const [pending, setPending] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
   if (shownErrorResetKey !== errorResetKey) {
@@ -787,7 +868,11 @@ export function FormDialog({
     try {
       await onSubmit(mine);
     } catch (e) {
-      if (mine.isCurrent()) setError(e);
+      // This closure holds the reset key of the submitted request. If an edit
+      // changed the key while the request ran, the failure is outdated.
+      if (mine.isCurrent() && errorResetKeyRef.current === errorResetKey) {
+        setError(e);
+      }
     } finally {
       // A request of an ended opening must not clear the pending state of
       // the request that the current opening sent.

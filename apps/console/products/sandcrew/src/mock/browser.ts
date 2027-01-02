@@ -25,6 +25,16 @@ export function browserTransport() {
     sessionRefreshFixture: () => mockSetting("sandcrew.mock-session-refresh"),
     pausedRetentionExpiredSession: () =>
       mockSetting("sandcrew.mock-paused-retention-expired-session") === "true",
+    pausedEmptySession: () =>
+      mockSetting("sandcrew.mock-paused-empty-session") === "true",
+    failSendMessage: () => {
+      switch (mockSetting("sandcrew.mock-send-message-error")) {
+        case "failed_precondition":
+          return Code.FailedPrecondition;
+      }
+    },
+    emptyMineSessions: () =>
+      mockSetting("sandcrew.mock-empty-mine-sessions") === "true",
     responseDelayMs: mockResponseDelayMs(),
     singleRowListPages:
       mockSetting("sandcrew.mock-single-row-list-pages") === "true",
@@ -69,6 +79,8 @@ export function browserTransport() {
     runnerProfileName: () => mockSetting("sandcrew.mock-runner-profile-name"),
     manyToolCalls: () =>
       mockSetting("sandcrew.mock-many-tool-calls") === "true",
+    longTranscript: () =>
+      mockSetting("sandcrew.mock-long-transcript") === "true",
     numberedLists: () => mockSetting("sandcrew.mock-numbered-lists") === "true",
     spacedPaths: () => mockSetting("sandcrew.mock-spaced-paths") === "true",
   });

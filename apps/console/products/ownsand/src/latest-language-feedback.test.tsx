@@ -396,12 +396,19 @@ describe("members, export and policy toast language", () => {
 
       expect(
         await screen.findAllByText(
-          koreanMessages["snapshots.exportAlreadyComplete"],
+          koreanMessages["snapshots.exportAlreadyComplete"].replace(
+            "{id}",
+            shortIdText(MOCK_IDS.snapshot),
+          ),
           {},
           WAIT,
         ),
       ).toHaveLength(1);
-      expect(screen.queryByText("Export already complete.")).toBeNull();
+      expect(
+        screen.queryByText(
+          `Export already complete for snapshot ${shortIdText(MOCK_IDS.snapshot)}.`,
+        ),
+      ).toBeNull();
     },
     5 * WAIT.timeout + TEST_SETUP_MS,
   );
@@ -427,7 +434,11 @@ describe("members, export and policy toast language", () => {
       await release(calls.ExportSnapshot![0]!);
 
       expect(
-        await screen.findAllByText("Export already complete.", {}, WAIT),
+        await screen.findAllByText(
+          `Export already complete for snapshot ${shortIdText(MOCK_IDS.snapshot)}.`,
+          {},
+          WAIT,
+        ),
       ).toHaveLength(1);
     },
     5 * WAIT.timeout + TEST_SETUP_MS,
