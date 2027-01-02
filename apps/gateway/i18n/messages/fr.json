@@ -386,6 +386,7 @@
   "accounts.fieldKey": "Clé",
   "accounts.thisIsMyOwnAccount": "Il s’agit de mon propre compte et les conditions du fournisseur autorisent cet usage",
   "accounts.anAccountWithThisName": "Un compte portant ce nom existe déjà. Choisissez un autre nom.",
+  "accounts.anAccountWithThisNameReconnect": "Un compte portant ce nom existe déjà. Choisissez un autre nom, ou fermez ce formulaire et utilisez « Reconnecter » pour remplacer sa clé.",
   "accounts.enterANewKeyFor": "Saisissez une nouvelle clé {serviceName} pour {account}. Le pool et le forfait restent les mêmes.",
   "accounts.chooseYourSubscription": "Choisissez votre abonnement",
   "accounts.servicesUnavailable": "Services indisponibles",
