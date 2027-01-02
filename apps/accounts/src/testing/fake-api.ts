@@ -1057,7 +1057,7 @@ export function createFakeApi({
         api.accountLatestExport = {
           exportId: newId(),
           status: AccountDataExportStatus.COMPLETED,
-          createTime: ts(),
+          createTime: timestampFromMs(api.now()),
         };
         return { export: api.accountLatestExport };
       },

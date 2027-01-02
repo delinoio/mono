@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMutation, useQuery } from "@connectrpc/connect-query";
-import { AccountService } from "@delino/accounts-protos/v1/account_pb";
+import {
+  createConnectQueryKey,
+  useMutation,
+  useQuery,
+  useTransport,
+} from "@connectrpc/connect-query";
+import {
+  AccountService,
+  type GetAccountDeletionStatusResponse,
+} from "@delino/accounts-protos/v1/account_pb";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertDialog,
@@ -42,8 +50,31 @@ export function DangerSection() {
   const currentI18n = useCurrentI18n(i18n);
   const { lang, t } = i18n;
 
+  const transport = useTransport();
   const query = useQuery(AccountService.method.getAccountDeletionStatus, {});
-  const requestExport = useMutation(AccountService.method.requestDataExport);
+  const deletionStatusKey = createConnectQueryKey({
+    schema: AccountService.method.getAccountDeletionStatus,
+    transport,
+    input: {},
+    cardinality: "finite",
+  });
+  const requestExport = useMutation(AccountService.method.requestDataExport, {
+    onSuccess: async (response) => {
+      const latestExport = response.export;
+      if (latestExport === undefined) return;
+      // An in-flight status read from before the export request could replace
+      // the confirmed export with a stale status.
+      await queryClient.cancelQueries({
+        queryKey: deletionStatusKey,
+        exact: true,
+      });
+      queryClient.setQueryData<GetAccountDeletionStatusResponse>(
+        deletionStatusKey,
+        (previous) =>
+          previous === undefined ? previous : { ...previous, latestExport },
+      );
+    },
+  });
   const deleteAccount = useMutation(AccountService.method.deleteAccount);
 
   const [exportError, setExportError] = useState<unknown>();
