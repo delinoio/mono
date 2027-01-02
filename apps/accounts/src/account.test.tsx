@@ -383,6 +383,49 @@ describe("account management pages", () => {
     expect(nameInput.value).toBe("New name");
   });
 
+  test("Profile: brings the first rejected field into view and focuses it without saving", async () => {
+    const api = createFakeApi();
+    renderApp("/account", { api });
+
+    const nameInput = (await screen.findByLabelText(
+      "Display name",
+    )) as HTMLInputElement;
+    const nameScroll = rs.fn();
+    nameInput.scrollIntoView = nameScroll;
+    fireEvent.change(nameInput, { target: { value: "   " } });
+    const save = screen.getByRole("button", { name: "Save changes" });
+    fireEvent.click(save);
+
+    expect(await screen.findByText("Enter a name.")).toBeTruthy();
+    expect(nameInput.getAttribute("aria-invalid")).toBe("true");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(nameInput);
+    });
+    expect(nameScroll).toHaveBeenCalledWith({ block: "center" });
+
+    fireEvent.change(nameInput, { target: { value: "Alex Kim" } });
+    const usernameInput = (await screen.findByLabelText(
+      "Username",
+    )) as HTMLInputElement;
+    const usernameScroll = rs.fn();
+    usernameInput.scrollIntoView = usernameScroll;
+    fireEvent.change(usernameInput, { target: { value: "Bad Name!" } });
+    fireEvent.click(save);
+
+    expect(
+      await screen.findByText(/Use 3 to 32 lowercase letters/i),
+    ).toBeTruthy();
+    expect(usernameInput.getAttribute("aria-invalid")).toBe("true");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(usernameInput);
+    });
+    expect(usernameScroll).toHaveBeenCalledWith({ block: "center" });
+    expect(nameScroll).toHaveBeenCalledTimes(1);
+    expect(
+      api.calls.filter(({ method }) => method === "UpdateProfile"),
+    ).toHaveLength(0);
+  });
+
   test("Profile: visible field errors change language without a new submission and clear on edit", async () => {
     await renderAppWithI18n("/account");
 
