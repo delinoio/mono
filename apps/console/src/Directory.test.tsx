@@ -423,6 +423,43 @@ test.each([de, messages, es, fr, ja, ko, ptBR, zhHans])(
   },
 );
 
+test("stops at a repeated organization page token and offers a retry", async () => {
+  const reads: string[] = [];
+  mount("/orgs/studio/", {
+    listOrganizations: ({ pageToken }) => {
+      reads.push(pageToken);
+      if (reads.length > 7) throw new Error("Too many directory reads");
+      return { nextPageToken: pageToken === "A" ? "B" : "A" };
+    },
+  });
+
+  await screen.findByText(messages.failed);
+  expect(reads).toEqual(["", "A", "B"]);
+  using reload = rs
+    .spyOn(window.location, "reload")
+    .mockImplementation(() => {});
+  fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+  expect(reload).toHaveBeenCalledTimes(1);
+});
+
+test("loads the team catalog after empty organization pages with fresh tokens", async () => {
+  const reads: string[] = [];
+  mount("/orgs/studio/", {
+    listOrganizations: ({ pageToken }) => {
+      reads.push(pageToken);
+      if (!pageToken) return { nextPageToken: "A" };
+      if (pageToken === "A") return { nextPageToken: "B" };
+      return { organizations: [personal, team] };
+    },
+  });
+
+  await screen.findByRole("heading", { name: "Studio", level: 1 });
+  expect(reads).toEqual(["", "A", "B"]);
+  expect(
+    screen.getByRole("button", { name: "Organization: Studio" }),
+  ).toBeTruthy();
+});
+
 test("resolves a later page and preserves the team on switches", async () => {
   mount("/orgs/studio/ownsand");
   await screen.findByRole("heading", { name: "OwnSand", level: 1 });
