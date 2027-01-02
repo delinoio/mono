@@ -38,6 +38,7 @@ import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
 import {
   type CSSProperties,
   type FormEvent,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -683,6 +684,22 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
   const vcpuDraft = useRef<NumberInputDraft>(null);
   const [draft, setDraft] = useState<DeviceLimitsDraft>({});
   const [fieldError, setFieldError] = useState<DeviceLimitError | null>(null);
+  const formElement = useRef<HTMLFormElement>(null);
+  const focusInvalidField = useRef(false);
+  // A save that fails draft validation moves the focus to the invalid field
+  // and scrolls it into view. Otherwise the inline error pushes the focused
+  // Save limits button below a short viewport. Only that save moves the
+  // focus, not a later render.
+  useEffect(() => {
+    if (!focusInvalidField.current) return;
+    focusInvalidField.current = false;
+    const field = formElement.current?.querySelector<HTMLElement>(
+      '[aria-invalid="true"]',
+    );
+    // Center the field, so its label and its message are visible too.
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView({ block: "center" });
+  }, [fieldError]);
   // Whether the text in the vCPU input fails draft validation. The input
   // keeps such text, and the committed draft stays at the previous valid
   // value, so the effective limit preview must not use that value.
@@ -802,6 +819,7 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
       overcommitPercent: Number(overcommit),
     });
     if ("error" in input) {
+      focusInvalidField.current = true;
       setFieldError(input);
       toast.error(t(input.error, input.values));
       return;
@@ -1008,7 +1026,7 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
       <section className="section" aria-labelledby="limits-title">
         <h2 id="limits-title">{t("device.limits.title")}</h2>
         <p className="muted">{t("device.limits.description")}</p>
-        <form className="form" onSubmit={save}>
+        <form ref={formElement} className="form" onSubmit={save}>
           <div className="field-grid-2">
             <NumberInput
               // The input keeps its own text. A new key for the read-only
