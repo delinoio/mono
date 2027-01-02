@@ -164,6 +164,75 @@ describe("organizations", () => {
     );
   });
 
+  test("keeps both product billing actions disabled for a slug whose request is still pending after leaving Organizations", async () => {
+    const api = createFakeApi();
+    api.userId = OWNER;
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    account.linked = [];
+    const held = deferNextCall(api, "SetProductBilling");
+    try {
+      await renderAccount(undefined, { api });
+      await openTab("Organizations");
+      await screen.findByText("No linked organizations");
+      await type(
+        screen.getByRole("textbox", { name: "Organization slug" }),
+        "studio",
+      );
+      await click(screen.getByRole("button", { name: "Link services" }));
+      await waitFor(() =>
+        expect(calls(api, "SetProductBilling")).toMatchObject([
+          {
+            billingAccountId: ACCOUNT_ID,
+            organizationSlug: "studio",
+            action: ProductBillingAction.LINK,
+          },
+        ]),
+      );
+
+      await openTab("Members");
+      await screen.findByRole("heading", { name: "Members" });
+      await openTab("Organizations");
+      const slugField = await screen.findByRole("textbox", {
+        name: "Organization slug",
+      });
+      const link = () =>
+        screen.getByRole<HTMLButtonElement>("button", {
+          name: "Link services",
+        });
+      const unlink = () =>
+        screen.getByRole<HTMLButtonElement>("button", {
+          name: "Unlink services",
+        });
+
+      await type(slugField, "other");
+      expect(link().disabled).toBe(false);
+      expect(unlink().disabled).toBe(false);
+
+      await type(slugField, "studio");
+      expect(link().disabled).toBe(true);
+      expect(unlink().disabled).toBe(true);
+      await click(unlink());
+      expect(calls(api, "SetProductBilling")).toHaveLength(1);
+
+      held.release();
+      const list = await screen.findByRole("list", {
+        name: "Linked organizations",
+      });
+      await waitFor(() =>
+        expect(within(list).getAllByRole("listitem")).toHaveLength(4),
+      );
+      expect(calls(api, "SetProductBilling")).toMatchObject([
+        {
+          billingAccountId: ACCOUNT_ID,
+          organizationSlug: "studio",
+          action: ProductBillingAction.LINK,
+        },
+      ]);
+    } finally {
+      held.release();
+    }
+  });
+
   test.each([
     { button: "Link services", action: ProductBillingAction.LINK, links: 3 },
     { button: "Link services", action: ProductBillingAction.LINK, links: 4 },
