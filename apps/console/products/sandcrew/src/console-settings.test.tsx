@@ -6,13 +6,20 @@ import {
   type Transport,
 } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
-import { GuestOs } from "@delino/sandcrew-protos/v1/common_pb";
+import {
+  AgentVendor,
+  CredentialScope,
+  CredentialUpdateSource,
+  GuestOs,
+  VendorCredentialKind,
+} from "@delino/sandcrew-protos/v1/common_pb";
 import {
   CredentialService,
   ListSessionSecretsResponseSchema,
   ListVendorCredentialsResponseSchema,
   SessionSecretSchema,
   SessionSecretWriteMode,
+  VendorCredentialSchema,
 } from "@delino/sandcrew-protos/v1/credential_pb";
 import {
   GetOrganizationSettingsResponseSchema,
@@ -25,7 +32,14 @@ import {
 import { create, isMessage } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { onlineManager } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import {
   act,
   cleanup,
@@ -34,9 +48,10 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { invalidateServices } from "./api.ts";
+import { QUERY_STALE_TIME_MS } from "../../../src/shared/query-client.ts";
+import { createQueryClient, invalidateServices } from "./api.ts";
 import { MAX_AUTH_JSON_BYTES } from "./components/credentials.tsx";
-import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
+import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
 import {
   afterEach as afterEachConsoleTest,
   beforeEach as beforeEachConsoleTest,
@@ -163,6 +178,158 @@ describe("settings: credential deletion while the list fails", () => {
         within(dialog).getByRole("button", { name: "Delete credential" }),
       );
       await waitFor(() => expect(deletes(calls)).toHaveLength(1));
+    });
+  });
+});
+
+describe("settings: deletion confirmations follow the latest list", () => {
+  const secretId = "0193b000-0000-7000-8000-0000000000e1";
+  const credentialId = "0193b000-0000-7000-8000-0000000000e2";
+  const createdAt = create(TimestampSchema, { seconds: 1n });
+  const secret = () =>
+    create(SessionSecretSchema, {
+      sessionSecretId: secretId,
+      name: "GITHUB_TOKEN",
+      createdAt,
+      valueSetAt: createdAt,
+    });
+  const credential = () =>
+    create(VendorCredentialSchema, {
+      vendorCredentialId: credentialId,
+      scope: CredentialScope.ORGANIZATION,
+      vendor: AgentVendor.CLAUDE_CODE,
+      kind: VendorCredentialKind.API_KEY,
+      ownerUserId: "",
+      createdAt,
+      valueSetAt: createdAt,
+      updatedBy: CredentialUpdateSource.USER,
+    });
+
+  const surfaces = [
+    {
+      name: "session secret on user settings",
+      path: `/orgs/${ACME}/settings?tab=secrets`,
+      deleteMethod: "DeleteSessionSecret",
+      deleteLabel: "Delete GITHUB_TOKEN",
+      confirmLabel: "Delete secret",
+      removedText: "No session secrets",
+      field: "sessionSecretId",
+      id: secretId,
+    },
+    {
+      name: "organization vendor credential on organization settings",
+      path: `/orgs/${ACME}/settings/organization`,
+      deleteMethod: "DeleteVendorCredential",
+      deleteLabel: "Delete the Claude Code credential",
+      confirmLabel: "Delete credential",
+      removedText: "Set the Claude Code credential",
+      field: "vendorCredentialId",
+      id: credentialId,
+    },
+  ] as const;
+
+  describe.each(surfaces)("$name", (surface) => {
+    test("closes when a refresh removes the entry and needs a fresh selection", async () => {
+      let now = 1_700_000_000_000;
+      using _now = rs.spyOn(Date, "now").mockImplementation(() => now);
+      let secretList = [secret()];
+      let vendorList = [credential()];
+      const base = createMockTransport({ agentStepMs: 5 });
+      const { transport: recorded, calls } = recording({
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name === "ListSessionSecrets") {
+            return {
+              method,
+              header: new Headers(),
+              trailer: new Headers(),
+              stream: false,
+              service: method.parent,
+              message: create(ListSessionSecretsResponseSchema, {
+                secrets: secretList,
+                nextPageToken: "",
+              }),
+            } as never;
+          }
+          if (method.name === "ListVendorCredentials") {
+            return {
+              method,
+              header: new Headers(),
+              trailer: new Headers(),
+              stream: false,
+              service: method.parent,
+              message: create(ListVendorCredentialsResponseSchema, {
+                credentials: vendorList,
+                nextPageToken: "",
+              }),
+            } as never;
+          }
+          if (
+            method.name === "DeleteSessionSecret" ||
+            method.name === "DeleteVendorCredential"
+          ) {
+            throw new ConnectError("entry no longer exists", Code.NotFound);
+          }
+          return base.unary(method, ...rest);
+        },
+      });
+      const deletions = () =>
+        calls.filter((call) => call.method === surface.deleteMethod);
+      renderConsole(surface.path, {
+        transport: recorded,
+        queryClient: createQueryClient(),
+      });
+      await click(
+        await screen.findByRole("button", { name: surface.deleteLabel }),
+      );
+      expect(await screen.findByRole("alertdialog")).toBeTruthy();
+
+      // A successful empty refresh arrives while the confirmation is open.
+      now += QUERY_STALE_TIME_MS + 1;
+      secretList = [];
+      vendorList = [];
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await settle();
+      // A stale confirmation would still send a deletion for the removed ID.
+      const remaining = screen.queryByRole("button", {
+        name: surface.confirmLabel,
+      });
+      if (remaining) await click(remaining);
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      if (surface.field === "sessionSecretId") {
+        expect(await screen.findByText(surface.removedText)).toBeTruthy();
+      } else {
+        expect(
+          await screen.findByRole("button", { name: surface.removedText }),
+        ).toBeTruthy();
+      }
+      expect(deletions()).toHaveLength(0);
+
+      // A later refresh that lists the entry again does not reopen the prompt.
+      now += QUERY_STALE_TIME_MS + 1;
+      secretList = [secret()];
+      vendorList = [credential()];
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: surface.deleteLabel }),
+        ).toBeTruthy(),
+      );
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+
+      // A fresh Delete click opens the confirmation and sends its deletion.
+      await click(screen.getByRole("button", { name: surface.deleteLabel }));
+      const fresh = await screen.findByRole("alertdialog");
+      await click(
+        within(fresh).getByRole("button", { name: surface.confirmLabel }),
+      );
+      await waitFor(() => expect(deletions()).toHaveLength(1));
+      const input = deletions()[0]!.input as Record<string, unknown>;
+      expect(input[surface.field]).toBe(surface.id);
     });
   });
 });
@@ -374,6 +541,101 @@ describe("settings", () => {
     }
   });
 
+  test("starts credential replacement with the stored kind and lets the user choose another", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "ListVendorCredentials") {
+          return {
+            ...response,
+            message: create(ListVendorCredentialsResponseSchema, {
+              credentials: [
+                create(VendorCredentialSchema, {
+                  vendorCredentialId: "claude-token",
+                  scope: CredentialScope.USER,
+                  vendor: AgentVendor.CLAUDE_CODE,
+                  kind: VendorCredentialKind.CLAUDE_OAUTH_TOKEN,
+                  ownerUserId: MOCK_USER,
+                  updatedBy: CredentialUpdateSource.USER,
+                }),
+                create(VendorCredentialSchema, {
+                  vendorCredentialId: "codex-auth-json",
+                  scope: CredentialScope.USER,
+                  vendor: AgentVendor.OPENAI_CODEX,
+                  kind: VendorCredentialKind.CODEX_AUTH_JSON,
+                  ownerUserId: MOCK_USER,
+                  updatedBy: CredentialUpdateSource.USER,
+                }),
+              ],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        return response;
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    renderConsole(`/orgs/${ACME}/settings`, { transport: recorded });
+    const list = await screen.findByRole("list", {
+      name: "Your vendor credentials",
+    });
+    await waitFor(() =>
+      expect(within(list).getByText(/Claude Code token · set/)).toBeTruthy(),
+    );
+    await waitFor(() =>
+      expect(within(list).getByText(/Codex auth\.json · set/)).toBeTruthy(),
+    );
+
+    const openReplace = async (vendor: string) => {
+      await click(
+        screen.getByRole("button", {
+          name: `Replace the ${vendor} credential`,
+        }),
+      );
+      return screen.findByRole("dialog");
+    };
+    const close = async (dialog: HTMLElement) => {
+      await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+
+    let dialog = await openReplace("Claude Code");
+    let form = within(dialog);
+    expect(form.getByRole("combobox", { name: "Kind" }).textContent).toBe(
+      "Claude Code token",
+    );
+    expect(
+      (form.getByLabelText("Claude Code token") as HTMLInputElement).type,
+    ).toBe("password");
+    expect(form.queryByLabelText("API key")).toBeNull();
+    await choose(form.getByRole("combobox", { name: "Kind" }), "API key");
+    expect((form.getByLabelText("API key") as HTMLInputElement).type).toBe(
+      "password",
+    );
+    expect(form.queryByLabelText("Claude Code token")).toBeNull();
+    await close(dialog);
+
+    dialog = await openReplace("OpenAI Codex");
+    form = within(dialog);
+    expect(form.getByRole("combobox", { name: "Kind" }).textContent).toBe(
+      "Codex auth.json",
+    );
+    expect(
+      (form.getByLabelText("auth.json file") as HTMLInputElement).type,
+    ).toBe("file");
+    expect(form.queryByLabelText("API key")).toBeNull();
+    await choose(form.getByRole("combobox", { name: "Kind" }), "API key");
+    expect((form.getByLabelText("API key") as HTMLInputElement).type).toBe(
+      "password",
+    );
+    expect(form.queryByLabelText("auth.json file")).toBeNull();
+    await close(dialog);
+
+    expect(calls.some((c) => c.method === "SetVendorCredential")).toBe(false);
+  });
+
   test.each([
     ["personal", "API key", `/orgs/${ACME}/settings`],
     ["personal", "auth.json", `/orgs/${ACME}/settings`],
@@ -444,12 +706,24 @@ describe("settings", () => {
       expect(sent).toBe(
         flow === "API key" ? "first-value" : '{"OPENAI_API_KEY":"first"}',
       );
-      // The saved value is gone: the next opening starts empty and editable.
+      // The saved value is gone: the next opening starts with the stored kind
+      // selected and an empty, editable input.
       dialog = await open();
       form = within(dialog);
-      const reopened = form.getByLabelText("API key") as HTMLInputElement;
-      expect(reopened.value).toBe("");
-      expect(isDisabled(reopened)).toBe(false);
+      if (flow === "auth.json") {
+        expect(form.getByRole("combobox", { name: "Kind" }).textContent).toBe(
+          "Codex auth.json",
+        );
+        const reopened = form.getByLabelText(
+          "auth.json file",
+        ) as HTMLInputElement;
+        expect(reopened.value).toBe("");
+        expect(isDisabled(reopened)).toBe(false);
+      } else {
+        const reopened = form.getByLabelText("API key") as HTMLInputElement;
+        expect(reopened.value).toBe("");
+        expect(isDisabled(reopened)).toBe(false);
+      }
       expect(form.queryByText("Selected: auth.json")).toBeNull();
     },
   );
@@ -1340,6 +1614,157 @@ describe("settings", () => {
     await waitFor(() =>
       expect(within(list).getByText("NPM_TOKEN")).toBeTruthy(),
     );
+  });
+
+  test("keeps a server duplicate-name error until a successful refresh confirms the name is gone", async () => {
+    const base = createMockTransport();
+    let mode: "initial" | "fail" | "listed" | "empty" = "initial";
+    const refreshHeld = holdResponse();
+    let refreshStarted = false;
+    const duplicateError =
+      "This name is already in use. Use Replace on that secret to change its value.";
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessionSecrets") {
+          const response = await base.unary(method, ...rest);
+          if (mode === "fail") {
+            refreshStarted = true;
+            await refreshHeld.promise;
+            throw new ConnectError("list unavailable", Code.Unavailable);
+          }
+          if (mode === "listed" || mode === "empty") {
+            return {
+              ...response,
+              message: create(ListSessionSecretsResponseSchema, {
+                secrets:
+                  mode === "empty"
+                    ? []
+                    : [
+                        create(SessionSecretSchema, {
+                          sessionSecretId: "second-view-secret",
+                          name: "NPM_TOKEN",
+                          valueSetAt: create(TimestampSchema, { seconds: 1n }),
+                        }),
+                      ],
+                nextPageToken: "",
+              }),
+            } as never;
+          }
+          return response;
+        }
+        if (method.name === "SetSessionSecret") {
+          throw new ConnectError(
+            "a session secret with this name already exists",
+            Code.AlreadyExists,
+          );
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport: recorded } = recording(transport);
+    renderConsole(`/orgs/${ACME}/settings?tab=secrets`, {
+      transport: recorded,
+    });
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    await within(list).findByText("GITHUB_TOKEN");
+    await click(screen.getByRole("button", { name: "Add secret" }));
+    const dialog = await screen.findByRole("dialog");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      "NPM_TOKEN",
+    );
+    await type(within(dialog).getByLabelText("Value"), "inert-value");
+
+    mode = "fail";
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    await waitFor(() => expect(refreshStarted).toBe(true));
+    expect(await within(dialog).findByText(duplicateError)).toBeTruthy();
+    await act(async () => refreshHeld.resolve());
+    await settle();
+    // The failed refresh leaves the cached list in place, so the server
+    // conflict explanation stays visible.
+    expect(within(dialog).getByText(duplicateError)).toBeTruthy();
+
+    mode = "listed";
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() =>
+      expect(within(list).getByText("NPM_TOKEN")).toBeTruthy(),
+    );
+    expect(within(dialog).getByText(duplicateError)).toBeTruthy();
+
+    mode = "empty";
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(await screen.findByText("No session secrets")).toBeTruthy();
+    await waitFor(() =>
+      expect(within(dialog).queryByText(duplicateError)).toBeNull(),
+    );
+  });
+
+  test("blocks a stale Replace dialog when the secret was removed elsewhere", async () => {
+    const base = createMockTransport();
+    let removed = false;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessionSecrets") {
+          const response = await base.unary(method, ...rest);
+          return {
+            ...response,
+            message: create(ListSessionSecretsResponseSchema, {
+              secrets: removed
+                ? []
+                : [
+                    create(SessionSecretSchema, {
+                      sessionSecretId: "synthetic-session-secret",
+                      name: "SYNTHETIC_TOKEN",
+                      valueSetAt: create(TimestampSchema, { seconds: 1n }),
+                    }),
+                  ],
+            }),
+          } as never;
+        }
+        if (method.name === "SetSessionSecret") {
+          throw new ConnectError(
+            "intercepted session secret write",
+            Code.FailedPrecondition,
+          );
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    renderConsole(`/orgs/${ACME}/settings`, { transport: recorded });
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    await within(list).findByText("SYNTHETIC_TOKEN");
+    await click(
+      screen.getByRole("button", {
+        name: "Replace the value of SYNTHETIC_TOKEN",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await type(within(dialog).getByLabelText("Value"), "inert-fixture-value");
+
+    removed = true;
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(await screen.findByText("No session secrets")).toBeTruthy();
+    expect(screen.getByRole("dialog")).toBe(dialog);
+
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    expect(
+      await within(dialog).findByText(
+        "This secret is no longer in the list. Close this dialog and use Add secret to create it again.",
+      ),
+    ).toBeTruthy();
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(0);
   });
 
   test("keeps Add unavailable until the first secret list is complete", async () => {

@@ -46,6 +46,7 @@ import {
   FormDialog,
   PageHeader,
   QueryBoundary,
+  showsFullError,
 } from "../components/ui.tsx";
 import { formatTime } from "../format.ts";
 import {
@@ -407,13 +408,23 @@ export function UserSettingsPage({
 function SessionSecretsSection() {
   const { organizationId } = useOrg();
   const { t, lang } = useI18n();
+  const transport = useTransport();
   const queryClient = useQueryClient();
   const secrets = useSessionSecrets(organizationId);
+  const listKey = allPagesKey(
+    CredentialService.method.listSessionSecrets,
+    { organizationId },
+    transport,
+  );
   // A session secret write changes only the session secret list. Refreshing
   // the whole service would also wait for the unrelated vendor credential
   // list before the dialog can close.
   const refresh = () =>
     invalidateMethods(queryClient, CredentialService.method.listSessionSecrets);
+  const listRevision = () =>
+    queryClient.getQueryCache().find({ queryKey: listKey, exact: true })?.state
+      .dataUpdateCount ?? 0;
+  const currentListRevision = listRevision();
   const set = useMutation(CredentialService.method.setSessionSecret, {
     onSuccess: refresh,
   });
@@ -427,24 +438,50 @@ function SessionSecretsSection() {
   const [errors, setErrors] = useState<{
     name?: MessageKey;
     value?: MessageKey;
+    missing?: MessageKey;
   }>({});
   const [deleting, setDeleting] = useState<SessionSecret>();
+  // The list update count when the current duplicate-name error was set. Only
+  // a successful list fetch newer than the conflict can revalidate the error.
+  const duplicateNameConflict = useRef<number | undefined>(undefined);
+  // Follow the selected secret in the current list. A failed list or a
+  // successful refresh that no longer lists the secret clears the target, so
+  // the confirmation closes and a later refetch does not reopen it.
+  const listUnavailable = showsFullError(secrets);
+  const deletingEntry =
+    deleting === undefined || listUnavailable
+      ? undefined
+      : secrets.data?.find(
+          (secret) => secret.sessionSecretId === deleting.sessionSecretId,
+        );
+  if (deleting !== undefined && deletingEntry === undefined) {
+    setDeleting(undefined);
+  }
 
   const close = () => {
     setEditing(undefined);
     setName("");
     setValue("");
     setErrors({});
+    duplicateNameConflict.current = undefined;
   };
 
   // A duplicate-name error can become stale when a list refresh removes the
-  // matching secret. Revalidate it against the newest complete list so the
-  // Add dialog stops directing the user to a row that is gone.
+  // matching secret. Revalidate it only after a successful list fetch newer
+  // than the conflict, so a failed or pending refresh keeps a server conflict
+  // error visible instead of clearing it against the old cached list.
   useEffect(() => {
     if (editing !== null || errors.name !== "secrets.error.nameExists") {
       return;
     }
-    if (secrets.data === undefined) return;
+    if (secrets.data === undefined || secrets.fetchStatus !== "idle") return;
+    const conflictRevision = duplicateNameConflict.current;
+    if (
+      conflictRevision === undefined ||
+      currentListRevision <= conflictRevision
+    ) {
+      return;
+    }
     const trimmedName = name.trim();
     if (!secrets.data.some((s) => s.name === trimmedName)) {
       setErrors((current) =>
@@ -453,7 +490,14 @@ function SessionSecretsSection() {
           : current,
       );
     }
-  }, [editing, errors.name, name, secrets.data]);
+  }, [
+    currentListRevision,
+    editing,
+    errors.name,
+    name,
+    secrets.data,
+    secrets.fetchStatus,
+  ]);
 
   return (
     <section className="section" aria-labelledby="secrets-heading">
@@ -545,14 +589,18 @@ function SessionSecretsSection() {
           // cannot run and the service would replace an existing secret.
           if (editing === null && secrets.data === undefined) return;
           const trimmedName = name.trim();
-          const nextErrors = {
+          const nextErrors: {
+            name?: MessageKey;
+            value?: MessageKey;
+            missing?: MessageKey;
+          } = {
             name: secretNameError(trimmedName),
             value:
               value === ""
-                ? ("credentials.error.enterValue" as const)
+                ? "credentials.error.enterValue"
                 : new TextEncoder().encode(value).byteLength >
                     MAX_SECRET_VALUE_BYTES
-                  ? ("secrets.error.valueTooLarge" as const)
+                  ? "secrets.error.valueTooLarge"
                   : undefined,
           };
           // Add must not overwrite a secret: the service matches names
@@ -565,9 +613,22 @@ function SessionSecretsSection() {
             secrets.data!.some((s) => s.name === trimmedName)
           ) {
             nextErrors.name = "secrets.error.nameExists";
+            duplicateNameConflict.current = currentListRevision;
+          }
+          // Replace must not recreate a row that another view already
+          // removed: with the default write mode, the service creates a new
+          // secret when the name is gone.
+          if (editing !== null && editing !== undefined) {
+            const originalId = editing.sessionSecretId;
+            if (
+              secrets.data === undefined ||
+              !secrets.data.some((s) => s.sessionSecretId === originalId)
+            ) {
+              nextErrors.missing = "secrets.error.notListed";
+            }
           }
           setErrors(nextErrors);
-          if (nextErrors.name || nextErrors.value) return;
+          if (nextErrors.name || nextErrors.value || nextErrors.missing) return;
           try {
             await set.mutateAsync({
               organizationId,
@@ -588,8 +649,10 @@ function SessionSecretsSection() {
             }
             // Another view created the name. Show that secret in the list so
             // that the user can replace it there.
+            const conflictRevision = currentListRevision;
             void refresh();
             if (opening.isCurrent()) {
+              duplicateNameConflict.current = conflictRevision;
               setErrors({ name: "secrets.error.nameExists" });
             }
             return;
@@ -626,21 +689,30 @@ function SessionSecretsSection() {
           autoComplete="off"
           autoFocus={editing !== null && shouldAutoFocus()}
         />
+        {errors.missing === undefined ? null : (
+          <p className="field-error" role="alert">
+            {t(errors.missing)}
+          </p>
+        )}
       </FormDialog>
       <ConfirmDialog
-        open={deleting !== undefined}
+        open={deletingEntry !== undefined}
         onOpenChange={(open) => !open && setDeleting(undefined)}
         title={t("secrets.deleteTitle", {
-          name: deleting?.name ?? t("secrets.thisSecret"),
+          name: deletingEntry?.name ?? t("secrets.thisSecret"),
         })}
         description={t("secrets.deleteDescription")}
         confirmLabel={t("secrets.deleteConfirm")}
-        onConfirm={() =>
-          remove.mutateAsync({
+        onConfirm={async () => {
+          if (deletingEntry === undefined || showsFullError(secrets)) {
+            setDeleting(undefined);
+            return;
+          }
+          await remove.mutateAsync({
             organizationId,
-            sessionSecretId: deleting!.sessionSecretId,
-          })
-        }
+            sessionSecretId: deletingEntry.sessionSecretId,
+          });
+        }}
       />
     </section>
   );
