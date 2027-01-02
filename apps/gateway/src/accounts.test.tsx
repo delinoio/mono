@@ -950,6 +950,79 @@ test("connecting an account sends the key once and clears its input", async () =
   await waitFor(() => expect(sent(calls, "account.usage")).toHaveLength(2));
 });
 
+test("connecting an account rejects names over 512 UTF-8 bytes", async () => {
+  const { calls, results } = openAccounts({
+    "account.usage": { Accounts: [], Pools: [pool] },
+    "account.connect": Response.json(
+      {
+        code: "invalid_argument",
+        details: [
+          {
+            debug: {
+              message: "This value is not valid.",
+              field: "/Name",
+            },
+          },
+        ],
+      },
+      { status: 400 },
+    ),
+  });
+  await screen.findByRole("heading", { name: "coding-pool" });
+  fireEvent.click(button("+ Connect account"));
+  await screen.findByRole("option", { name: "OpenCode Go" });
+  enter("Service", "opencode-go");
+  const name = screen.getByLabelText<HTMLInputElement>("Account name");
+  const poolInput = screen.getByLabelText<HTMLInputElement>("Pool");
+  const hint =
+    "At most 512 bytes in UTF-8. Characters such as accented letters or emoji use more than one byte.";
+  const hints = screen.getAllByText(hint);
+  expect(hints).toHaveLength(2);
+  expect(name.getAttribute("aria-describedby")).toBe(hints[0].id);
+  expect(poolInput.getAttribute("aria-describedby")).toBe(hints[1].id);
+
+  // Hangul syllables use three UTF-8 bytes, so 171 are 513 bytes.
+  const korean = "가".repeat(171);
+  expect(new TextEncoder().encode(korean)).toHaveLength(513);
+  enter("Account name", korean);
+  enter("Pool", "coding-pool");
+  enter("Key", "private-key");
+  fireEvent.click(screen.getByRole("checkbox"));
+  const form = poolInput.closest("form")!;
+  fireEvent.submit(form);
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Account name is too long. Use at most 512 bytes in UTF-8. Characters such as accented letters or emoji use more than one byte.",
+  );
+  expect(name.value).toBe(korean);
+  expect(sent(calls, "account.connect")).toEqual([]);
+
+  const longPool = "a".repeat(513);
+  enter("Account name", "go-1");
+  enter("Pool", longPool);
+  fireEvent.submit(form);
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Pool is too long. Use at most 512 bytes in UTF-8. Characters such as accented letters or emoji use more than one byte.",
+  );
+  expect(poolInput.value).toBe(longPool);
+  expect(sent(calls, "account.connect")).toEqual([]);
+
+  // A value exactly at the limit is accepted.
+  results["account.connect"] = { Replaced: false };
+  enter("Pool", "a".repeat(512));
+  fireEvent.submit(form);
+  await waitFor(() =>
+    expect(sent(calls, "account.connect")).toEqual([
+      {
+        Service: "opencode-go",
+        Name: "go-1",
+        Pool: "a".repeat(512),
+        Secret: "private-key",
+        OwnAccount: true,
+      },
+    ]),
+  );
+});
+
 test("changing the subscription clears billing fields and requires a new acknowledgment", async () => {
   const { calls } = openAccounts({
     "account.usage": { Accounts: [], Pools: [] },
@@ -1035,6 +1108,68 @@ test("Reconnect asks only for the new key", async () => {
       {
         Service: "kimi-code",
         Name: "kimi-1",
+        Pool: "coding-pool",
+        Secret: "new-key",
+        OwnAccount: true,
+      },
+    ]),
+  );
+});
+
+test("Reconnect rejects a pool name over 512 UTF-8 bytes", async () => {
+  const { calls, results } = openAccounts({
+    "account.usage": {
+      Accounts: [
+        account("red", {
+          Providers: ["kimi-code"],
+          Pools: [],
+          Status: "reconnect_needed",
+        }),
+      ],
+      Pools: [pool],
+    },
+    "account.connect": Response.json(
+      {
+        code: "invalid_argument",
+        details: [
+          {
+            debug: {
+              message: "This value is not valid.",
+              field: "/Pool",
+            },
+          },
+        ],
+      },
+      { status: 400 },
+    ),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Reconnect/ }));
+  screen.getByRole("heading", { name: "Reconnect red" });
+  const poolInput = screen.getByLabelText<HTMLInputElement>("Pool");
+  expect(
+    screen.getByText(
+      "At most 512 bytes in UTF-8. Characters such as accented letters or emoji use more than one byte.",
+    ),
+  ).toBeTruthy();
+  enter("Pool", "a".repeat(513));
+  enter("Key", "new-key");
+  fireEvent.click(screen.getByRole("checkbox"));
+  const form = poolInput.closest("form")!;
+  fireEvent.submit(form);
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Pool is too long. Use at most 512 bytes in UTF-8. Characters such as accented letters or emoji use more than one byte.",
+  );
+  expect(poolInput.value).toBe("a".repeat(513));
+  expect(sent(calls, "account.connect")).toEqual([]);
+
+  results["account.connect"] = { Replaced: true };
+  enter("Pool", "coding-pool");
+  fireEvent.submit(form);
+  await waitFor(() =>
+    expect(sent(calls, "account.connect")).toEqual([
+      {
+        Service: "kimi-code",
+        Name: "red",
         Pool: "coding-pool",
         Secret: "new-key",
         OwnAccount: true,

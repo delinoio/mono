@@ -32,6 +32,12 @@ interface FormProps {
 
 const maxPoolMembers = 64;
 const maxPoolTier = 100;
+const maxNameBytes = 512;
+
+/** The gateway counts the UTF-8 bytes of a trimmed account or pool name. */
+function fitsNameBytes(text: string): boolean {
+  return new TextEncoder().encode(text).length <= maxNameBytes;
+}
 
 /**
  * Reads a tier as an exact whole number from 0 to 100 without rounding.
@@ -123,6 +129,8 @@ export function ConnectAccountForm({
 }: FormProps & { session: Session }) {
   const reconnect = initial?.Reconnect;
   const poolList = useId();
+  const nameHint = useId();
+  const poolHint = useId();
   const [services, setServices] = useState<Preset[]>();
   const [loadError, setLoadError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -168,6 +176,12 @@ export function ConnectAccountForm({
     ] as const)
       if (!field)
         return setLocalError(t("accounts.checkField", { field: t(label) }));
+    for (const [field, label] of [
+      [Name, "accounts.fieldName"],
+      [Pool, "accounts.fieldPool"],
+    ] as const)
+      if (!fitsNameBytes(field))
+        return setLocalError(t("accounts.nameTooLong", { field: t(label) }));
     if (!reconnect && names(initial?.Names).includes(Name))
       return setLocalError(t("accounts.anAccountWithThisName"));
     const params: Values = {
@@ -227,28 +241,40 @@ export function ConnectAccountForm({
             </select>
           </label>
           <div className="form-grid-2">
-            <label>
-              <span>{t("accounts.fieldName")}</span>
-              <input
-                name="Name"
-                required
-                spellCheck={false}
-                placeholder="go-1"
-                readOnly={pending}
-              />
-            </label>
-            <label>
-              <span>{t("accounts.fieldPool")}</span>
-              <input
-                name="Pool"
-                required
-                spellCheck={false}
-                placeholder="coding-pool"
-                list={poolList}
-                defaultValue={initial?.Pool}
-                readOnly={pending}
-              />
-            </label>
+            <div className="field-group">
+              <label>
+                <span>{t("accounts.fieldName")}</span>
+                <input
+                  name="Name"
+                  required
+                  spellCheck={false}
+                  placeholder="go-1"
+                  readOnly={pending}
+                  aria-describedby={nameHint}
+                />
+              </label>
+              <p id={nameHint} className="caption">
+                {t("accounts.nameLimit")}
+              </p>
+            </div>
+            <div className="field-group">
+              <label>
+                <span>{t("accounts.fieldPool")}</span>
+                <input
+                  name="Pool"
+                  required
+                  spellCheck={false}
+                  placeholder="coding-pool"
+                  list={poolList}
+                  defaultValue={initial?.Pool}
+                  readOnly={pending}
+                  aria-describedby={poolHint}
+                />
+              </label>
+              <p id={poolHint} className="caption">
+                {t("accounts.nameLimit")}
+              </p>
+            </div>
           </div>
           <datalist id={poolList}>
             {names(initial?.Pools).map((pool) => (
@@ -271,16 +297,22 @@ export function ConnectAccountForm({
         </div>
       )}
       {reconnect && !initial?.Pool && (
-        <label>
-          <span>{t("accounts.fieldPool")}</span>
-          <input
-            name="Pool"
-            required
-            spellCheck={false}
-            placeholder="coding-pool"
-            readOnly={pending}
-          />
-        </label>
+        <div className="field-group">
+          <label>
+            <span>{t("accounts.fieldPool")}</span>
+            <input
+              name="Pool"
+              required
+              spellCheck={false}
+              placeholder="coding-pool"
+              readOnly={pending}
+              aria-describedby={poolHint}
+            />
+          </label>
+          <p id={poolHint} className="caption">
+            {t("accounts.nameLimit")}
+          </p>
+        </div>
       )}
       <div className="field-group">
         <label>
