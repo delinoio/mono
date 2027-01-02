@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
-	"os"
 	"path/filepath"
 	"sync/atomic"
 	"time"
@@ -23,15 +22,6 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
-
-// The manager serializes pause, resume and capture per sandbox. Pending
-// includes a request whose reply was lost. Held requires a successful reply
-// and a confirmed HCS pause before the guest can release the freeze.
-type diskFreeze struct {
-	Generation uint64 `json:"generation"`
-	Pending    bool   `json:"pending"`
-	Held       bool   `json:"held"`
-}
 
 type diskCommand int
 
@@ -133,23 +123,4 @@ func (f diskFreeze) save(dir string, s savedState) error {
 		return err
 	}
 	return store.WriteFileAtomic(filepath.Join(dir, s.StateFile+".freeze"), data, 0600)
-}
-
-func savedDiskFreeze(dir string, s savedState) (diskFreeze, error) {
-	var f diskFreeze
-	data, err := os.ReadFile(filepath.Join(dir, s.StateFile+".freeze"))
-	if errors.Is(err, os.ErrNotExist) {
-		// A legacy pause has no proof for a cold snapshot.
-		return f, nil
-	}
-	if err != nil {
-		return f, err
-	}
-	if err := json.Unmarshal(data, &f); err != nil {
-		return f, err
-	}
-	if f.Held && !f.Pending || f.Pending && f.Generation == 0 {
-		return f, errors.New("invalid disk freeze receipt")
-	}
-	return f, nil
 }

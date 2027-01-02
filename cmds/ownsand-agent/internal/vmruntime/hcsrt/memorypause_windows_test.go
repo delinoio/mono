@@ -486,12 +486,13 @@ func TestRestoreFromMemoryStateRejectsWithoutAVM(t *testing.T) { //nolint:parall
 func TestRestoreWithSharingViolation(t *testing.T) { //nolint:paralleltest // Replaces openSystemFunc.
 	for _, tc := range []struct {
 		name string
-		// A nonempty file selects the marker. Otherwise use the .vmrs file.
+		// Use the memory file unless the test selects a marker or receipt.
 		file  string
 		share uint32
 		steps []string
 	}{
 		{name: "record read blocked", file: savedStateRecordFile},
+		{name: "freeze receipt read blocked", file: ".freeze"},
 		{name: "memory read blocked"},
 		{
 			name: "record delete blocked", file: savedStateRecordFile,
@@ -507,8 +508,8 @@ func TestRestoreWithSharingViolation(t *testing.T) { //nolint:paralleltest // Re
 				t.Fatal(err)
 			}
 			name := tc.file
-			if name == "" {
-				name = saved.StateFile
+			if name == "" || name == ".freeze" {
+				name = saved.StateFile + name
 			}
 			path, err := windows.UTF16PtrFromString(store.Win32StatePath(filepath.Join(f.stateDir, name)))
 			if err != nil {
@@ -594,7 +595,7 @@ func TestSnapshotFromSavedState(t *testing.T) { //nolint:paralleltest // Not par
 			f.requireComplete(true)
 		})
 	}
-	t.Run("legacy state without receipt", func(t *testing.T) {
+	t.Run("lost freeze receipt", func(t *testing.T) {
 		f := newMemoryPauseFixture(t)
 		f.paused()
 		state, _, err := readSavedState(f.stateDir)
@@ -604,10 +605,34 @@ func TestSnapshotFromSavedState(t *testing.T) { //nolint:paralleltest // Not par
 		if err := os.Remove(filepath.Join(f.stateDir, state.StateFile+".freeze")); err != nil {
 			t.Fatal(err)
 		}
+		if v, err := f.r.restoreFromMemoryState(t.Context(), f.spec, f.stateDir, f.ops); v != nil || !errors.Is(err, vmruntime.ErrIncompleteSavedState) {
+			t.Fatalf("restore without receipt = %v, %v", v, err)
+		}
+		f.requireSteps()
+		f.requireTracked(false)
+		f.requireComplete(false)
+	})
+	t.Run("legacy state without receipt", func(t *testing.T) {
+		f := newMemoryPauseFixture(t)
+		f.paused()
+		state, _, err := readSavedState(f.stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state.Version = 1
+		if _, err := commitSavedState(f.stateDir, state); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(f.stateDir, state.StateFile+".freeze")); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := f.r.SnapshotFromSavedState(t.Context(), f.spec, f.stateDir, t.TempDir()); !errors.Is(err, vmruntime.ErrSnapshotBoundary) {
 			t.Fatalf("legacy capture=%v", err)
 		}
 		f.requireComplete(true)
+		if _, err := f.r.restoreFromMemoryState(t.Context(), f.spec, f.stateDir, f.ops); err != nil {
+			t.Fatalf("legacy restore=%v", err)
+		}
 	})
 	t.Run("partial state", func(t *testing.T) {
 		f := newMemoryPauseFixture(t)

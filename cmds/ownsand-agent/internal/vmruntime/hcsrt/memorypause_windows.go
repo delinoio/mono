@@ -296,9 +296,7 @@ func (r *Runtime) restoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 		return nil, err
 	}
 	v := newVM(spec)
-	if v.freeze, err = savedDiskFreeze(stateDir, saved); err != nil {
-		return nil, err
-	}
+	v.freeze = saved.freeze
 	if v.gatewayMAC, err = saved.gatewayMAC(); err != nil {
 		return nil, err
 	}
@@ -427,8 +425,6 @@ func (r *Runtime) SnapshotFromSavedState(ctx context.Context, spec vmruntime.Spe
 		return vmruntime.SnapshotInfo{}, err
 	}
 	v := newVM(spec)
-	if v.freeze, err = savedDiskFreeze(stateDir, saved); err != nil {
-		return vmruntime.SnapshotInfo{}, err
-	}
+	v.freeze = saved.freeze
 	return r.captureDisk(ctx, v, dstDir)
 }
