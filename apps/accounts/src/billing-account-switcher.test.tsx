@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync } from "node:fs";
 import { Code, ConnectError } from "@connectrpc/connect";
+import { createConnectQueryKey } from "@connectrpc/connect-query";
+import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
   afterEach,
   beforeEach,
@@ -17,6 +19,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { createQueryClient } from "./api.ts";
 import {
   ACCOUNT_ID,
   addBillingAccounts,
@@ -547,6 +550,247 @@ describe("billing account switcher", () => {
         selector: '[role="menuitem"]',
       }),
     ).toBeTruthy();
+  });
+
+  test("keeps the trigger and heading in step when the switcher refresh learns the current account's new name", async () => {
+    rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    const api = createFakeApi();
+    addBillingAccounts(api, 1);
+    const current = api.accounts.get(ACCOUNT_ID)!;
+    const other = [...api.accounts.values()].at(-1)!;
+    current.name = "Alpha";
+    other.name = "Beta";
+
+    renderApp(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { name: "Alpha", level: 1 });
+    const trigger = () =>
+      screen.getByRole("button", { name: /, Switch billing account$/ });
+    await click(trigger());
+    expect(
+      await screen.findByText("Alpha", { selector: '[role="menuitem"]' }),
+    ).toBeTruthy();
+    await click(trigger());
+
+    current.name = "Alpha Renamed";
+    other.name = "Beta Renamed";
+    rs.setSystemTime(Date.now() + 32_000);
+    await click(trigger());
+
+    expect(
+      await screen.findByText("Alpha Renamed", {
+        selector: '[role="menuitem"]',
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Beta Renamed", { selector: '[role="menuitem"]' }),
+    ).toBeTruthy();
+    expect(trigger().textContent).toContain("Alpha Renamed");
+    expect(
+      screen.getByRole("heading", { name: "Alpha Renamed", level: 1 }),
+    ).toBeTruthy();
+
+    await click(
+      screen.getByText("Alpha Renamed", { selector: '[role="menuitem"]' }),
+    );
+    expect(window.location.pathname).toBe(ACCOUNT_PATH);
+    expect(trigger().textContent).toContain("Alpha Renamed");
+    expect(
+      screen.getByRole("heading", { name: "Alpha Renamed", level: 1 }),
+    ).toBeTruthy();
+
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await settle();
+    expect(trigger().textContent).toContain("Alpha Renamed");
+    expect(
+      screen.getByRole("heading", { name: "Alpha Renamed", level: 1 }),
+    ).toBeTruthy();
+  });
+
+  test("keeps a newer account name when a later switcher page loads and after navigation", async () => {
+    rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    const api = createFakeApi();
+    addBillingAccounts(api, 200);
+    const current = api.accounts.get(ACCOUNT_ID)!;
+    current.name = "Alpha";
+    api.failContinuation.set(
+      "ListBillingAccounts",
+      new ConnectError("page 2 failed", Code.Internal),
+    );
+
+    renderApp(ACCOUNT_PATH, { api, queryClient: createQueryClient() });
+    await screen.findByRole("heading", { name: "Alpha", level: 1 });
+    const trigger = () =>
+      screen.getByRole("button", { name: /, Switch billing account$/ });
+    await click(trigger());
+    expect(
+      await screen.findByText("Alpha", { selector: '[role="menuitem"]' }),
+    ).toBeTruthy();
+    await screen.findByText(
+      "Try again",
+      { selector: '[role="menuitem"]' },
+      { timeout: HEAVY_LIST_WAIT_MS },
+    );
+
+    current.name = "Alpha Renamed";
+    rs.setSystemTime(Date.now() + 32_000);
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await settle();
+    await waitFor(() =>
+      expect(trigger().textContent).toContain("Alpha Renamed"),
+    );
+    expect(
+      screen.getByRole("heading", { name: "Alpha Renamed", level: 1 }),
+    ).toBeTruthy();
+
+    rs.setSystemTime(Date.now() + 1_000);
+    api.failContinuation.delete("ListBillingAccounts");
+    await click(
+      screen.getByText("Try again", { selector: '[role="menuitem"]' }),
+    );
+    expect(
+      await screen.findByText(
+        "Account 0200",
+        { selector: '[role="menuitem"]' },
+        { timeout: HEAVY_LIST_WAIT_MS },
+      ),
+    ).toBeTruthy();
+    await settle();
+    expect(trigger().textContent).toContain("Alpha Renamed");
+    expect(
+      screen.getByRole("heading", { name: "Alpha Renamed", level: 1 }),
+    ).toBeTruthy();
+
+    // Remount the switcher while both the account and the list are fresh.
+    const accountReads = () =>
+      api.calls.filter(
+        ({ method }) =>
+          method === "GetBillingAccount" || method === "ListBillingAccounts",
+      ).length;
+    const readsBeforeNavigation = accountReads();
+    await act(async () => {
+      window.history.pushState(null, "", "/unknown");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(
+      screen.queryByRole("button", { name: /Switch billing account/ }),
+    ).toBeNull();
+    await act(async () => {
+      window.history.pushState(null, "", ACCOUNT_PATH);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await settle();
+    expect(accountReads()).toBe(readsBeforeNavigation);
+    expect(trigger().textContent).toContain("Alpha Renamed");
+    expect(
+      screen.getByRole("heading", { name: "Alpha Renamed", level: 1 }),
+    ).toBeTruthy();
+  });
+
+  test("advances switcher page freshness when an identical refresh confirms the name", async () => {
+    rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    const api = createFakeApi();
+    addBillingAccounts(api, 1);
+    const current = api.accounts.get(ACCOUNT_ID)!;
+    const other = [...api.accounts.values()].at(-1)!;
+    current.name = "Alpha";
+    other.name = "Other";
+
+    const { queryClient } = renderApp(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { name: "Alpha", level: 1 });
+    const trigger = () =>
+      screen.getByRole("button", { name: /, Switch billing account$/ });
+    await click(trigger());
+    expect(
+      await screen.findByText("Alpha", { selector: '[role="menuitem"]' }),
+    ).toBeTruthy();
+    await click(trigger());
+
+    const list = queryClient.getQueryCache().find({
+      queryKey: createConnectQueryKey({
+        schema: BillingAccountService.method.listBillingAccounts,
+        cardinality: undefined,
+      }),
+      exact: false,
+    });
+    const cachedData = list?.state.data;
+    expect(cachedData).toBeDefined();
+    current.name = "Beta";
+    rs.setSystemTime(Date.now() + 1_000);
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await settle();
+    await waitFor(() => expect(trigger().textContent).toContain("Beta"));
+    expect(
+      screen.getByRole("heading", { name: "Beta", level: 1 }),
+    ).toBeTruthy();
+
+    current.name = "Alpha";
+    rs.setSystemTime(Date.now() + 32_000);
+    await click(trigger());
+    expect(
+      await screen.findByText("Alpha", { selector: '[role="menuitem"]' }),
+    ).toBeTruthy();
+    await waitFor(() => expect(trigger().textContent).toContain("Alpha"));
+    expect(list?.state.data).toBe(cachedData);
+    expect(
+      screen.getByRole("heading", { name: "Alpha", level: 1 }),
+    ).toBeTruthy();
+  });
+
+  test("keeps a failed account refresh notice when the switcher updates the name", async () => {
+    rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    const api = createFakeApi();
+    addBillingAccounts(api, 1);
+    const current = api.accounts.get(ACCOUNT_ID)!;
+    const other = [...api.accounts.values()].at(-1)!;
+    current.name = "Alpha";
+    other.name = "Beta";
+
+    renderApp(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { name: "Alpha", level: 1 });
+    rs.setSystemTime(Date.now() + 1_000);
+    api.failNext.set(
+      "GetBillingAccount",
+      new ConnectError("internal error", Code.Internal),
+    );
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await settle();
+    expect(
+      await screen.findByText("Something went wrong. Try again."),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+
+    current.name = "Alpha Renamed";
+    other.name = "Beta Renamed";
+    rs.setSystemTime(Date.now() + 32_000);
+    await click(
+      screen.getByRole("button", { name: /, Switch billing account$/ }),
+    );
+    expect(
+      await screen.findByText("Alpha Renamed", {
+        selector: '[role="menuitem"]',
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Beta Renamed", { selector: '[role="menuitem"]' }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: /Alpha Renamed, Switch billing account/,
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "Alpha Renamed", level: 1 }),
+    ).toBeTruthy();
+    expect(screen.getByText("Something went wrong. Try again.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
   test("offers sign-in when an open switcher refresh fails with Unauthenticated", async () => {
