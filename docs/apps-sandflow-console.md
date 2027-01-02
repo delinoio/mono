@@ -30,7 +30,7 @@ Console runs the [in-app browser script](packages-delino-ui-foundation.md#in-app
 - An unresolved start keeps its request ID for an unchanged retry and keeps Start run disabled while it is pending, including after switching to another workflow and returning.
 - All requests use `WorkflowService` from `@delino/sandflow-protos`. The API origin defaults to `https://sandflow.api.delino.io`.
 - While the initial SandFlow language catalog loads, the product area shows a busy loading placeholder and starts no SandFlow read. The workspace mounts after that catalog, or the source language fallback, is ready.
-- Assistive technology reads the workflow controls and the translation failure alert in their visible language after the Console language changes, even when the SandFlow translation cannot download.
+- Assistive technology reads the workflow controls and the translation failure alert in their visible language after the Console language changes, even when the SandFlow translation cannot download. Selecting the failed language again in the Console language menu retries the SandFlow catalog download while keeping the current draft.
 - The translation failure alert stays below the sticky Console controls while the workspace is scrolled, so the owner sees it where the language changed without moving the current Edit position or losing its draft.
 - The repeat interval field accepts the whole number of seconds as the selected language displays it or ungrouped digits, rejects decimal separators and out-of-range values at the field, keeps an accepted interval when the Console language changes, retains an invalid interval draft as an unsaved edit, and saves the same interval in every language.
 
