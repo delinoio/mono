@@ -71,6 +71,7 @@ const changesetInputs = new Set([
 // Files that select fixed tooling tests in addition to what the rules of
 // `planFixtures` select, because those tests read them.
 const workspaceNodeTest = "scripts/ci/workspace-node.test.mjs";
+const turboEnvTest = "scripts/ci/turbo-env.test.mjs";
 // The planner tests compare the hand-written input lists of this module with
 // the files that they mirror, so a change to one of those files runs them.
 const plannerTest = "scripts/ci/plan.test.mjs";
@@ -154,7 +155,7 @@ const fixtureTestInputs = new Map([
   // The Node.js version guard test does not run this launcher.
   ["servers/sandcrew-api/scripts/dev.mjs", [plannerTest]],
   ["servers/sandflow-api/scripts/worker.mjs", launcherTests],
-  ["apps/delidev/third-party-licenses.mjs", launcherTests],
+  ["apps/delidev/third-party-licenses.mjs", [...launcherTests, turboEnvTest]],
   ["servers/ownsand-api/scripts/dev.mjs", launcherTests],
   ["servers/sandrun-api/scripts/dev.mjs", launcherTests],
   // The modules that the Go server entry points import.
@@ -171,6 +172,14 @@ const fixtureTestInputs = new Map([
     "apps/delidev/src-tauri/entitlements/helper.plist",
     ["scripts/ci/delidev-release.test.mjs"],
   ],
+  // The Turbo fixture checks that these external dependencies are task inputs.
+  ["apps/delidev/tauri-arguments.mjs", [turboEnvTest]],
+  ["docs/servers-delino-gateway-contract.md", [turboEnvTest]],
+  ["oss-servers/gateway/OPERATIONS.md", [turboEnvTest]],
+  ["oss-servers/gateway/managed.go", [turboEnvTest]],
+  // The Turbo fixture follows the real API suites' relative imports.
+  ["apps/console/products/ownsand/e2e/dialog-exit.ts", [turboEnvTest]],
+  ["apps/console/products/sandrun/e2e/dialog-exit.ts", [turboEnvTest]],
   // The mobile QA tests import the native command mocks.
   ["apps/console/e2e/mobile/delidev.mjs", ["scripts/dev/qa-mobile.test.mjs"]],
   ["apps/console/e2e/mobile/lino.mjs", ["scripts/dev/qa-mobile.test.mjs"]],
@@ -363,8 +372,13 @@ function planFixtures(paths, existingSkillTests, root) {
     // `plan-checks.test.mjs` reads the Go sources of the SandFlow API.
     if (path.startsWith(sandflowApiDirectory) && path.endsWith(".go"))
       tests.add(checksTest);
-    if (realApiSuiteInput.test(path) || envLoaderInput.test(path))
-      tests.add("scripts/ci/turbo-env.test.mjs");
+    if (
+      realApiSuiteInput.test(path) ||
+      envLoaderInput.test(path) ||
+      path.startsWith("apps/delidev/license-texts/") ||
+      path.startsWith("apps/console/products/sandcrew/i18n/messages/")
+    )
+      tests.add(turboEnvTest);
     if (realApiSuiteInput.test(path))
       tests.add("scripts/dev/check-changed.test.mjs");
     if (
@@ -396,11 +410,12 @@ function planFixtures(paths, existingSkillTests, root) {
       tests.add("scripts/ci/deploy-signing-budget.test.mjs");
       tests.add("scripts/ci/deploy-workflow.test.mjs");
     } else if (isTurboConfigInput(path)) {
-      // The planner tests check that the planner selects the files that a
-      // `turbo.json` names outside its package.
-      tests.add("scripts/ci/plan.test.mjs");
-      tests.add("scripts/ci/turbo-env.test.mjs");
+      // The planner tests check declared inputs, and the Node.js version
+      // guard test runs an unfiltered root dev dry run.
+      tests.add(plannerTest);
+      tests.add(turboEnvTest);
       tests.add("scripts/ci/turbo-node-pin.test.mjs");
+      tests.add(workspaceNodeTest);
     } else if (
       fixtureInputs.has(path) ||
       path.startsWith("scripts/ci/") ||
