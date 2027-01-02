@@ -47,6 +47,7 @@
   "cloud.localWorkspaceId": "lokale Arbeitsbereichs-ID",
   "cloud.publishConfirm": "Richtlinie dieser Installation ersetzen",
   "cloud.installationId": "Installations-ID",
+  "cloud.installationWithId": "{name} ({id})",
   "cloud.activePolicy": "Aktive Richtlinie",
   "cloud.noneReported": "Nichts gemeldet",
   "cloud.unsupportedDate": "Nicht unterstütztes Datum",

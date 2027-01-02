@@ -47,6 +47,7 @@
   "cloud.localWorkspaceId": "로컬 워크스페이스 ID",
   "cloud.publishConfirm": "이 설치 환경의 정책 바꾸기",
   "cloud.installationId": "설치 환경 ID",
+  "cloud.installationWithId": "{name} ({id})",
   "cloud.activePolicy": "활성 정책",
   "cloud.noneReported": "보고된 항목 없음",
   "cloud.unsupportedDate": "지원하지 않는 날짜",

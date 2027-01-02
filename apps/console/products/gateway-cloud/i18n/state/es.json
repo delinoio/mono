@@ -47,6 +47,7 @@
   "messages/cloud.localWorkspaceId": "792882dbc0a392ce5bb0e0723d8704148f12f4d25632fcd79554c006779dd9ed",
   "messages/cloud.publishConfirm": "10a711a3245f7700e2d34adcdc8721b3cf144b051cc1301d6e2df13a5a8c0294",
   "messages/cloud.installationId": "a20e85bba3cf890ff87c9dbcdfe9589a9a1ee6f8a23f728139bfee66fd1c43b0",
+  "messages/cloud.installationWithId": "a37fb6c849811fda33748d1428dc3dae758844657b2b68b76fb848f24714bcd5",
   "messages/cloud.activePolicy": "487f8884e2c92ca33cec3d9df9369e91f4f48b96c2de3f9023e5defa8cbe2237",
   "messages/cloud.noneReported": "ffcae7fc619081e1aee380a867e0d7334732a125d5b8aaf9e96cddfede22bcc0",
   "messages/cloud.unsupportedDate": "a92fd64f8c29076387198b710af9d1ab9cea09e0ebca03910e012c615bdd95a7",
