@@ -21,8 +21,10 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
 ### 使用 macOS 安装包安装
 
 1. 按照快速入门指南的[第 1 步](/zh-Hans/guide/ownsand/quickstart#create-an-organization)和[第 2 步](/zh-Hans/guide/ownsand/quickstart#link-billing)选择您的组织并关联结算账户。
-2. 下载 `ownsand-agent-darwin-arm64.pkg`，并在登录管理员账户的情况下于启动卷上打开该安装包。安装程序会将代理程序安装到 `/Library/PrivilegedHelperTools/io.delino.ownsand-agent`，并配置 `launchd` 服务（`/Library/LaunchDaemons/io.delino.ownsand-agent.plist`）。安装包不会注册 Mac；使用相同或更新版本重新安装或修复时，现有的注册信息、沙箱、镜像和快照均会保留。
-3. 注册 Mac（`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent enroll`），按照下文步骤安装至少一个基础镜像，然后在控制台中设置设备限额。
+2. 下载 `ownsand-agent-darwin-arm64.pkg`，并在登录管理员账户的情况下于启动卷上打开该安装包。安装程序会将代理程序安装到 `/Library/PrivilegedHelperTools/io.delino.ownsand-agent`，并配置 `launchd` 服务（`/Library/LaunchDaemons/io.delino.ownsand-agent.plist`）。安装包不会将 `ownsand-agent` 添加到 `PATH`，也不会注册 Mac；使用相同或更新版本重新安装或修复时，现有的注册信息、沙箱、镜像和快照均会保留。
+3. 运行 `sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent enroll` 注册 Mac。
+4. 按照下文步骤安装至少一个基础镜像。由于安装包不会将 `ownsand-agent` 添加到 `PATH`，运行下文中的 `image install`、`version`、`image build` 和 `status` 命令时，请使用 `/Library/PrivilegedHelperTools/io.delino.ownsand-agent` 代替 `ownsand-agent`。
+5. 使用 `sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent status` 检查设备状态，然后在控制台中打开**设备**，选择这台 Mac 并设置其资源限制。
 
 如需稍后卸载安装包方式安装的代理程序，请以管理员身份运行 `/Library/PrivilegedHelperTools/io.delino.ownsand-uninstall`（`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-uninstall`）。
 
@@ -59,7 +61,7 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
 
 ## 添加 Linux 基础镜像
 
-如需使用 [Delino 提供的镜像](/zh-Hans/guide/ownsand/base-images#download-the-linux-image)，请运行 `sudo ownsand-agent image install`，然后跳过以下两个步骤。如果您想自行构建小型镜像，请按以下步骤操作：
+如需使用 [Delino 提供的镜像](/zh-Hans/guide/ownsand/base-images#download-the-linux-image)，请运行 `sudo ownsand-agent image install`（使用 macOS 安装包安装时，请运行 `sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent image install`），然后跳过以下两个步骤。如果您想自行构建小型镜像，请按以下步骤操作：
 
 1. 在这台 Mac 或另一台计算机上构建 `arm64` 镜像。构建需要 Git、Go 1.26.1 或更高版本以及 Docker。
 
@@ -81,6 +83,8 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
 ## 添加 macOS 基础镜像 {#macos-base-image}
 
 代理程序会将 macOS 安装到新的磁盘镜像中。除非您提供恢复镜像，否则代理程序会从 Apple 下载这台 Mac 支持的最新 macOS 版本。您的组织有责任遵守 macOS 的许可条款。
+
+如果您是通过 macOS 安装包安装的，请在以下 `version` 和 `image build` 命令中使用 `/Library/PrivilegedHelperTools/io.delino.ownsand-agent` 代替 `ownsand-agent`。
 
 1. 使用与您的代理程序版本对应的源代码构建客户机辅助程序。代理程序会将其安装到镜像中。此步骤需要 Git 和 Go 1.26.1 或更高版本。
 
@@ -114,13 +118,13 @@ macOS 沙箱以 root 身份运行命令，没有可供登录的用户账户。�
 
 ## 服务 {#service}
 
-| 任务             | 命令                                                                                   |
-| ---------------- | -------------------------------------------------------------------------------------- |
-| 启动             | `sudo launchctl bootstrap system /Library/LaunchDaemons/io.delino.ownsand-agent.plist` |
-| 停止             | `sudo launchctl bootout system/io.delino.ownsand-agent`                                |
-| 重启             | `sudo launchctl kickstart -k system/io.delino.ownsand-agent`                           |
-| 查看日志         | `sudo tail -f /Library/Logs/ownsand-agent.log`                                         |
-| 查看代理程序状态 | `sudo ownsand-agent status`                                                            |
+| 任务             | 命令                                                                                                                          |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| 启动             | `sudo launchctl bootstrap system /Library/LaunchDaemons/io.delino.ownsand-agent.plist`                                        |
+| 停止             | `sudo launchctl bootout system/io.delino.ownsand-agent`                                                                       |
+| 重启             | `sudo launchctl kickstart -k system/io.delino.ownsand-agent`                                                                  |
+| 查看日志         | `sudo tail -f /Library/Logs/ownsand-agent.log`                                                                                |
+| 查看代理程序状态 | `sudo ownsand-agent status`（使用 macOS 安装包安装时为 `sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent status`） |
 
 服务会在 Mac 启动时、用户登录前启动。请将 Mac 设置为不进入睡眠状态。处于睡眠状态的 Mac 会离线。
 

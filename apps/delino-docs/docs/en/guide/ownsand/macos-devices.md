@@ -21,8 +21,10 @@ You can install the signed macOS package (`ownsand-agent-darwin-arm64.pkg`) or t
 ### Install with the macOS package
 
 1. Do [step 1](/guide/ownsand/quickstart#create-an-organization) and [step 2](/guide/ownsand/quickstart#link-billing) of the quickstart to select your organization and link a billing account.
-2. Download `ownsand-agent-darwin-arm64.pkg` and open it on the startup volume while logged in to an administrator account. The installer places the agent at `/Library/PrivilegedHelperTools/io.delino.ownsand-agent` and configures the `launchd` service (`/Library/LaunchDaemons/io.delino.ownsand-agent.plist`). It does not enroll the Mac; existing registration, sandboxes, images and snapshots stay in place when you reinstall or repair with the same or a newer release.
-3. Enroll the Mac (`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent enroll`), install at least one base image from the next sections, and set the device limits in the console.
+2. Download `ownsand-agent-darwin-arm64.pkg` and open it on the startup volume while logged in to an administrator account. The installer places the agent at `/Library/PrivilegedHelperTools/io.delino.ownsand-agent` and configures the `launchd` service (`/Library/LaunchDaemons/io.delino.ownsand-agent.plist`). It does not add `ownsand-agent` to `PATH` and does not enroll the Mac; existing registration, sandboxes, images and snapshots stay in place when you reinstall or repair with the same or a newer release.
+3. Enroll the Mac with `sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent enroll`.
+4. Install at least one base image from the next sections. Because the package does not add `ownsand-agent` to `PATH`, use `/Library/PrivilegedHelperTools/io.delino.ownsand-agent` instead of `ownsand-agent` when running the `image install`, `version`, `image build` and `status` commands below.
+5. Check the device with `sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent status`, then open **Devices** in the console, select the Mac, and set its limits.
 
 To remove a package installation later, run `/Library/PrivilegedHelperTools/io.delino.ownsand-uninstall` as an administrator (`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-uninstall`).
 
@@ -59,7 +61,7 @@ To remove a package installation later, run `/Library/PrivilegedHelperTools/io.d
 
 ## Add the Linux base image
 
-To use the [image that Delino provides](/guide/ownsand/base-images#download-the-linux-image), run `sudo ownsand-agent image install`, and skip the two steps below. To build a small image instead:
+To use the [image that Delino provides](/guide/ownsand/base-images#download-the-linux-image), run `sudo ownsand-agent image install` (or `sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent image install` for the macOS package), and skip the two steps below. To build a small image instead:
 
 1. On this Mac or on another computer, build an `arm64` image. The build needs Git, Go 1.26.1 or later, and Docker.
 
@@ -81,6 +83,8 @@ To use a full Linux distribution, make a [larger Linux image](/guide/ownsand/lar
 ## Add the macOS base image {#macos-base-image}
 
 The agent installs macOS into a new disk image. Unless you provide a restore image, it downloads from Apple the latest macOS version that this Mac supports. Your organization is responsible for the license terms of macOS.
+
+If you installed the macOS package, use `/Library/PrivilegedHelperTools/io.delino.ownsand-agent` instead of `ownsand-agent` for the `version` and `image build` commands below.
 
 1. Build the guest helper from the source of your agent version. The agent installs it in the image. This step needs Git and Go 1.26.1 or later.
 
@@ -114,13 +118,13 @@ A macOS sandbox runs commands as root and has no user account to log in to. The 
 
 ## Service {#service}
 
-| Task                 | Command                                                                                |
-| -------------------- | -------------------------------------------------------------------------------------- |
-| Start                | `sudo launchctl bootstrap system /Library/LaunchDaemons/io.delino.ownsand-agent.plist` |
-| Stop                 | `sudo launchctl bootout system/io.delino.ownsand-agent`                                |
-| Restart              | `sudo launchctl kickstart -k system/io.delino.ownsand-agent`                           |
-| Read the log         | `sudo tail -f /Library/Logs/ownsand-agent.log`                                         |
-| Read the agent state | `sudo ownsand-agent status`                                                            |
+| Task                 | Command                                                                                                                     |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Start                | `sudo launchctl bootstrap system /Library/LaunchDaemons/io.delino.ownsand-agent.plist`                                      |
+| Stop                 | `sudo launchctl bootout system/io.delino.ownsand-agent`                                                                     |
+| Restart              | `sudo launchctl kickstart -k system/io.delino.ownsand-agent`                                                                |
+| Read the log         | `sudo tail -f /Library/Logs/ownsand-agent.log`                                                                              |
+| Read the agent state | `sudo ownsand-agent status` (or `sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent status` for the macOS package) |
 
 The service starts when the Mac starts, before a user logs in. Configure the Mac so that it does not sleep. A sleeping Mac is offline.
 

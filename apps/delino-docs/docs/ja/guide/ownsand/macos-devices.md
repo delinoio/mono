@@ -21,8 +21,10 @@ Firecracker などのハイパーバイザーは必要ありません。
 ### macOS パッケージでインストールする
 
 1. クイックスタートの[ステップ 1](/ja/guide/ownsand/quickstart#create-an-organization) と[ステップ 2](/ja/guide/ownsand/quickstart#link-billing) に従って、組織を選択し、請求先アカウントをリンクします。
-2. `ownsand-agent-darwin-arm64.pkg` をダウンロードし、管理者アカウントでログインした状態で起動ボリューム上で開きます。インストーラーはエージェントを `/Library/PrivilegedHelperTools/io.delino.ownsand-agent` に配置し、`launchd` サービス（`/Library/LaunchDaemons/io.delino.ownsand-agent.plist`）を構成します。Mac の登録は行われません。同じリリースまたは新しいリリースで再インストールまたは修復しても、既存の登録、サンドボックス、イメージ、スナップショットは保持されます。
-3. Mac を登録し（`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent enroll`）、次のセクションの手順で少なくとも 1 つのベースイメージをインストールしてから、コンソールでデバイスの上限を設定します。
+2. `ownsand-agent-darwin-arm64.pkg` をダウンロードし、管理者アカウントでログインした状態で起動ボリューム上で開きます。インストーラーはエージェントを `/Library/PrivilegedHelperTools/io.delino.ownsand-agent` に配置し、`launchd` サービス（`/Library/LaunchDaemons/io.delino.ownsand-agent.plist`）を構成します。`ownsand-agent` は `PATH` に追加されず、Mac の登録も行われません。同じリリースまたは新しいリリースで再インストールまたは修復しても、既存の登録、サンドボックス、イメージ、スナップショットは保持されます。
+3. `sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent enroll` を実行して Mac を登録します。
+4. 次のセクションの手順で少なくとも 1 つのベースイメージをインストールします。パッケージでは `ownsand-agent` が `PATH` に追加されないため、以下の `image install`、`version`、`image build`、`status` コマンドを実行する際は `ownsand-agent` の代わりに `/Library/PrivilegedHelperTools/io.delino.ownsand-agent` を使用してください。
+5. `sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent status` でデバイスの状態を確認し、コンソールで**デバイス**を開いて Mac を選択し、上限を設定します。
 
 パッケージでインストールした環境を後からアンインストールするには、管理者権限で `/Library/PrivilegedHelperTools/io.delino.ownsand-uninstall` を実行します（`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-uninstall`）。
 
@@ -59,7 +61,7 @@ Firecracker などのハイパーバイザーは必要ありません。
 
 ## Linux ベースイメージの追加
 
-[Delino が提供するイメージ](/ja/guide/ownsand/base-images#download-the-linux-image)を使用する場合は、`sudo ownsand-agent image install` を実行し、以下の 2 つのステップをスキップしてください。代わりに小容量のイメージをビルドする場合は、以下の手順に従います。
+[Delino が提供するイメージ](/ja/guide/ownsand/base-images#download-the-linux-image)を使用する場合は、`sudo ownsand-agent image install`（macOS パッケージの場合は `sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent image install`）を実行し、以下の 2 つのステップをスキップしてください。代わりに小容量のイメージをビルドする場合は、以下の手順に従います。
 
 1. この Mac または別のコンピューターで `arm64` イメージをビルドします。ビルドには Git、Go 1.26.1 以降、Docker が必要です。
 
@@ -81,6 +83,8 @@ Firecracker などのハイパーバイザーは必要ありません。
 ## macOS ベースイメージの追加 {#macos-base-image}
 
 エージェントは新しいディスクイメージに macOS をインストールします。復元イメージを指定しない場合は、この Mac がサポートする最新バージョンの macOS を Apple からダウンロードします。macOS のライセンス条項を遵守する責任は、お客様の組織にあります。
+
+macOS パッケージをインストールした場合は、以下の `version` コマンドと `image build` コマンドで `ownsand-agent` の代わりに `/Library/PrivilegedHelperTools/io.delino.ownsand-agent` を使用してください。
 
 1. 使用しているエージェントのバージョンに対応するソースコードからゲストヘルパーをビルドします。エージェントがゲストヘルパーをイメージにインストールします。このステップには Git と Go 1.26.1 以降が必要です。
 
@@ -114,13 +118,13 @@ macOS サンドボックスではコマンドが root として実行され、�
 
 ## サービス {#service}
 
-| 操作                     | コマンド                                                                               |
-| ------------------------ | -------------------------------------------------------------------------------------- |
-| 起動                     | `sudo launchctl bootstrap system /Library/LaunchDaemons/io.delino.ownsand-agent.plist` |
-| 停止                     | `sudo launchctl bootout system/io.delino.ownsand-agent`                                |
-| 再起動                   | `sudo launchctl kickstart -k system/io.delino.ownsand-agent`                           |
-| ログの確認               | `sudo tail -f /Library/Logs/ownsand-agent.log`                                         |
-| エージェントの状態の確認 | `sudo ownsand-agent status`                                                            |
+| 操作                     | コマンド                                                                                                                     |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| 起動                     | `sudo launchctl bootstrap system /Library/LaunchDaemons/io.delino.ownsand-agent.plist`                                       |
+| 停止                     | `sudo launchctl bootout system/io.delino.ownsand-agent`                                                                      |
+| 再起動                   | `sudo launchctl kickstart -k system/io.delino.ownsand-agent`                                                                 |
+| ログの確認               | `sudo tail -f /Library/Logs/ownsand-agent.log`                                                                               |
+| エージェントの状態の確認 | `sudo ownsand-agent status`（macOS パッケージの場合は `sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent status`） |
 
 サービスは Mac の起動時に、ユーザーがログインする前に起動します。Mac がスリープしないように設定してください。スリープ中の Mac はオフラインになります。
 
