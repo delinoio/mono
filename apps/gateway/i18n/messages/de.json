@@ -1352,5 +1352,8 @@
   "browser.open": "Im Browser öffnen",
   "browser.continue": "Hier fortfahren",
   "browser.help": "Falls sich die Seite nicht öffnet, wählen Sie im App-Menü „Im Browser öffnen“.",
-  "form.tooManyPasswordAttempts": "Zu viele Versuche. Warten Sie einen Moment und versuchen Sie es erneut."
+  "form.tooManyPasswordAttempts": "Zu viele Versuche. Warten Sie einen Moment und versuchen Sie es erneut.",
+  "access.teamCreated": "Team erstellt",
+  "access.workspaceCreated": "Arbeitsbereich erstellt",
+  "access.directoryRefreshFailed": "Das Verzeichnis konnte nicht aktualisiert werden. Wählen Sie „Aktualisieren“, um den neuen Eintrag zu sehen. Sie müssen ihn nicht erneut erstellen."
 }
