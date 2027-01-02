@@ -1956,6 +1956,53 @@ test.each([Code.Unknown, Code.Unavailable, Code.Internal])(
   },
 );
 
+test("blocks a duplicate save when a refresh removes the selected profile", async () => {
+  const sent: string[] = [];
+  let profiles = [{ runnerProfileId: "linux", name: "Linux dev" }];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: () => ({ profiles }),
+    saveWorkflow: ({ workflow }) => {
+      sent.push(workflow?.runnerProfileId ?? "");
+      throw new ConnectError("response lost", Code.Internal);
+    },
+  });
+  await screen.findByText("Linux dev");
+  enter(messages.name, "Release check");
+  enter(messages.goal, "Check the branch");
+  enter(messages.profile, "linux");
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  fireEvent.click(save);
+  await screen.findByText(messages.saveUncertain);
+  fireEvent.click(save);
+  const dialog = await screen.findByRole("alertdialog");
+  const confirm = within(dialog).getByRole("button", {
+    name: messages.saveAnyway,
+  }) as HTMLButtonElement;
+  expect(confirm.disabled).toBe(false);
+
+  profiles = [{ runnerProfileId: "other", name: "Other Linux" }];
+  fireEvent(window, new Event("visibilitychange"));
+  await screen.findByText(messages.profileUnavailable);
+  expect(save.disabled).toBe(true);
+  await act(async () => {
+    fireEvent.click(confirm);
+  });
+  expect(sent).toEqual(["linux"]);
+  expect(confirm.disabled).toBe(true);
+
+  fireEvent.click(within(dialog).getByRole("button", { name: messages.close }));
+  enter(messages.profile, "other");
+  fireEvent.click(save);
+  const retry = await screen.findByRole("alertdialog");
+  fireEvent.click(
+    within(retry).getByRole("button", { name: messages.saveAnyway }),
+  );
+  await waitFor(() => expect(sent).toEqual(["linux", "other"]));
+});
+
 test.each([undefined, Code.Internal])(
   "warns before a second create when a save response omits the workflow or fails with %s",
   async (code) => {

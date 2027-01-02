@@ -38,6 +38,8 @@ Console runs the [in-app browser script](packages-delino-ui-foundation.md#in-app
 - The translation failure alert stays below the sticky Console controls while the workspace is scrolled, so the owner sees it where the language changed without moving the current Edit position or losing its draft.
 - The repeat interval field accepts the whole number of seconds as the selected language displays it or ungrouped digits, rejects decimal separators and out-of-range values at the field, keeps an accepted interval when the Console language changes, retains an invalid interval draft as an unsaved edit, and saves the same interval in every language.
 
+- If a complete profile list refresh removes the selected profile while the duplicate workflow warning is open, Save anyway stays disabled. The owner can close the warning, select a listed profile and confirm the save again.
+
 ## Storage
 
 When [Console](apps-console-foundation.md) loads `apps/console/products/sandflow/src/embed.tsx`, it supplies a dedicated transport, query cache, language and organization. The editor requires that organization for profile lookup, new workflows and links to SandRun and SandCrew. Only Console selects the organization.
