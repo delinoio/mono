@@ -160,11 +160,6 @@ const nativeVersionInput =
 // scripts that they run select the Go checks.
 const imageScriptTest = /^cmds\/ownsand-agent\/images\/linux\/[^/]+_test\.go$/;
 
-// `test:tooling` runs every `*.test.mjs` file directly in this skill script
-// directory, so a changed or added test file selects itself.
-const skillScriptTest =
-  /^\.agents\/skills\/fix-many-issues\/scripts\/[^/]+\.test\.mjs$/;
-
 // The command whose Go import closure `plan-checks.test.mjs` reads to check the
 // workspace selector.
 const planChecksGoCommands = ["cmds/delino-gateway"];
@@ -204,28 +199,15 @@ export function planChecksGoPackages(root) {
   return goImportClosure(root, planChecksGoCommands);
 }
 
-function revisionHasPath(root, revision, path) {
-  try {
-    execFileSync("git", ["cat-file", "-e", `${revision}:${path}`], {
-      cwd: root,
-      stdio: "ignore",
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 // Publish only fixed test paths. A shared or unknown tooling input selects
 // the complete suite, even if another file selected a narrower set.
-function planFixtures(paths, existingSkillTests, root) {
+function planFixtures(paths, root) {
   const tests = new Set();
   for (const path of paths) {
     for (const test of fixtureTestInputs.get(path) ?? []) tests.add(test);
     if (nativeVersionInput.test(path))
       tests.add("scripts/ci/native-version.test.mjs");
     if (imageScriptTest.test(path)) tests.add(checksTest);
-    if (existingSkillTests.has(path)) tests.add(path);
     // `plan-events.test.mjs` and `plan-workspace.test.mjs` read every tracked
     // Go test file, and `plan-workspace.test.mjs` reads every Go file of the
     // Gateway console.
@@ -248,14 +230,6 @@ function planFixtures(paths, existingSkillTests, root) {
       path === "scripts/ci/imported-skills.test.mjs"
     ) {
       tests.add("scripts/ci/imported-skills.test.mjs");
-      if (path.startsWith(".agents/skills/setup-infisical-dev/")) {
-        tests.add("scripts/dev/setup-infisical-skill.test.mjs");
-      }
-      // The Fix Many Issues skill holds the tests of its scripts.
-      if (path.startsWith(".agents/skills/fix-many-issues/")) {
-        tests.add(".agents/skills/fix-many-issues/scripts/dispatch.test.mjs");
-        tests.add(".agents/skills/fix-many-issues/scripts/merge-plan.test.mjs");
-      }
     } else if (
       path === "scripts/ci/repository-rules.mjs" ||
       path === "scripts/ci/repository-rules.test.mjs"
@@ -972,13 +946,6 @@ export function plan(
     validateCiOrchestration && paths.some(isCiOrchestrationInput);
   const selects = (input) => fullValidation || paths.some(input);
   const format = changedFormatting || selects(isPnpmJobInput);
-  // A deleted or renamed skill test has no file at head, and `node --test`
-  // fails on a path that does not exist.
-  const existingSkillTests = new Set(
-    paths.filter(
-      (path) => skillScriptTest.test(path) && revisionHasPath(root, head, path),
-    ),
-  );
   // The release files that the `github-release` packages of the validation
   // checkout declare. `deploy-plan.mjs --check` verifies them in the changesets
   // job, so a change, deletion or rename of one must run it. The diff lists
@@ -1001,7 +968,7 @@ export function plan(
   );
   const fixtures = fullValidation
     ? { fixtures: true, fixtureTests: [] }
-    : planFixtures(paths, existingSkillTests, root);
+    : planFixtures(paths, root);
   const go =
     fullValidation ||
     paths.some((path) =>

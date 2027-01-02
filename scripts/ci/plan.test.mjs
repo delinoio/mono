@@ -242,10 +242,9 @@ test("skill and rule changes select only their tooling tests", (t) => {
       readFileSync(output, "utf8").includes(`fixtureTests=${expected}\n`),
     );
   }
-  f.write(".agents/skills/setup-infisical-dev/SKILL.md");
+  f.write(".agents/skills/second/SKILL.md");
   assert.deepEqual(plan(f.cwd, head, f.commit()).fixtureTests, [
     "scripts/ci/imported-skills.test.mjs",
-    "scripts/dev/setup-infisical-skill.test.mjs",
   ]);
   f.write("scripts/ci/new-helper.mjs");
   const shared = plan(f.cwd, f.base, f.commit());
@@ -334,20 +333,6 @@ test("files that tooling tests read select those tests", async (t) => {
       "oss-servers/gateway/managed.go",
     ].map((path) => [path, [turboEnv]]),
     ["apps/delidev/src-tauri/entitlements/helper.plist", [delidevRelease]],
-    ...[
-      ".agents/skills/fix-many-issues/SKILL.md",
-      ".agents/skills/fix-many-issues/scripts/dispatch.mjs",
-      ".agents/skills/fix-many-issues/scripts/dispatch.test.mjs",
-      ".agents/skills/fix-many-issues/scripts/merge-plan.mjs",
-      ".agents/skills/fix-many-issues/scripts/merge-plan.test.mjs",
-    ].map((path) => [
-      path,
-      [
-        ".agents/skills/fix-many-issues/scripts/dispatch.test.mjs",
-        ".agents/skills/fix-many-issues/scripts/merge-plan.test.mjs",
-        "scripts/ci/imported-skills.test.mjs",
-      ],
-    ]),
     [
       ".github/workflows/ownsand-linux-image.yml",
       ["scripts/ci/deploy-workflow.test.mjs"],
@@ -408,69 +393,6 @@ test("the Go packages that the planner check test reads select it", async (t) =>
       f.git("reset", "--hard", base);
     });
   }
-});
-
-test("new skill script test files select themselves", async (t) => {
-  const imported = "scripts/ci/imported-skills.test.mjs";
-  const fixMany = [
-    ".agents/skills/fix-many-issues/scripts/dispatch.test.mjs",
-    ".agents/skills/fix-many-issues/scripts/merge-plan.test.mjs",
-  ];
-  for (const [path, expected] of [
-    [
-      ".agents/skills/fix-many-issues/scripts/new.test.mjs",
-      [
-        ...fixMany,
-        ".agents/skills/fix-many-issues/scripts/new.test.mjs",
-        imported,
-      ],
-    ],
-    // Only direct `*.test.mjs` files of this script directory select
-    // themselves.
-    ...[
-      ".agents/skills/fix-many-issues/scripts/nested/new.test.mjs",
-      ".agents/skills/fix-many-issues/new.test.mjs",
-    ].map((path) => [path, [...fixMany, imported]]),
-    [".agents/skills/other/scripts/new.test.mjs", [imported]],
-  ]) {
-    await t.test(path, (t) => {
-      const f = fixture(t);
-      f.write(path);
-      const result = plan(f.cwd, f.base, f.commit());
-      assert.equal(result.fixtures, true);
-      assert.deepEqual(result.fixtureTests, expected);
-    });
-  }
-  await t.test(
-    "deleted skill script test files do not select themselves",
-    (t) => {
-      const f = fixture(t);
-      const removed = ".agents/skills/fix-many-issues/scripts/old.test.mjs";
-      f.write(removed);
-      const base = f.commit();
-      f.git("rm", removed);
-      const result = plan(f.cwd, base, f.commit());
-      assert.equal(result.fixtures, true);
-      assert.deepEqual(result.fixtureTests, [...fixMany, imported]);
-    },
-  );
-  await t.test(
-    "renamed skill script test files select only the new path",
-    (t) => {
-      const f = fixture(t);
-      const oldPath = ".agents/skills/fix-many-issues/scripts/old.test.mjs";
-      const newPath = ".agents/skills/fix-many-issues/scripts/new.test.mjs";
-      f.write(oldPath);
-      const base = f.commit();
-      f.git("mv", oldPath, newPath);
-      const result = plan(f.cwd, base, f.commit());
-      assert.equal(result.fixtures, true);
-      assert.deepEqual(
-        result.fixtureTests,
-        [...fixMany, newPath, imported].sort(),
-      );
-    },
-  );
 });
 
 // The repository modules that `entry` loads through static relative imports,

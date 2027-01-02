@@ -1,6 +1,0 @@
-interface:
-  display_name: "Fix Many Issues"
-  short_description: "Fix issues by priority for https://linear.app/delinoio/team/AI"
-
-policy:
-  allow_implicit_invocation: false
