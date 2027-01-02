@@ -1104,11 +1104,18 @@ a:where(:not(.dui-button)):focus-visible {
 
   .console-switcher-trigger {
     max-width: 160px;
-    min-width: 0;
+    /* Keep the kind icon, mark and chevron inside a trigger that shrinks for
+       a long label: border 2 + padding 18 + icon 15 + gaps 10 + chevron 14. */
+    min-width: 59px;
     flex: 0 1 auto;
     padding: 0 9px;
     gap: 5px;
     font-size: 13px;
+  }
+
+  /* The product mark is 18px wide, 3px wider than the organization kind icon. */
+  .console-product-trigger {
+    min-width: 62px;
   }
 
   .console-switcher-kind {
@@ -1232,7 +1239,14 @@ a:where(:not(.dui-button)):focus-visible {
 @media (max-width: 480px) {
   .console-breadcrumb-has-product .console-switcher-trigger {
     max-width: 118px;
+    /* Border 2 + padding 14 + gap 5 + chevron 14 without the hidden kind icon. */
+    min-width: 35px;
     padding: 0 7px;
+  }
+
+  .console-breadcrumb-has-product .console-product-trigger {
+    /* Border 2 + padding 14 + mark 18 + gaps 10 + chevron 14. */
+    min-width: 58px;
   }
 
   .console-breadcrumb-has-product
