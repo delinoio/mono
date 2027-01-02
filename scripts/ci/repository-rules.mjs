@@ -65,6 +65,7 @@ export const RuleKind = Object.freeze({
   NonEnglishComment: "non-english-comment",
   MoneyField: "money-field",
   AgentInstructionBudget: "agent-instruction-budget",
+  TopLevelDirectory: "top-level-directory",
 });
 
 export const GoModulePath = "github.com/delinoio/mono";
@@ -88,6 +89,29 @@ export const ScopedInstructionBudgetBytes = 0;
 export const FslDirectories = Object.freeze([
   "cmds/ownsand-agent/",
   "cmds/ownsand-guest/",
+]);
+
+// The top-level directories of the repository. A new one needs an owning
+// contract and a deliberate addition to this list.
+export const TopLevelDirectories = Object.freeze([
+  ".agents",
+  ".changeset",
+  ".claude",
+  ".codex",
+  ".github",
+  ".omp",
+  "apps",
+  "assets",
+  "cmds",
+  "crates",
+  "docs",
+  "go",
+  "internal",
+  "oss-servers",
+  "packages",
+  "patches",
+  "protos",
+  "scripts",
 ]);
 
 export const SpdxLicense = Object.freeze({
@@ -1341,6 +1365,25 @@ export function checkAgentInstructionBudget(repo) {
   return problems;
 }
 
+// Reports each top-level directory once, by its name.
+export function checkTopLevelDirectories(repo) {
+  const names = new Set(
+    repo.entries
+      .filter((path) => path.includes("/"))
+      .map((path) => path.slice(0, path.indexOf("/"))),
+  );
+  return [...names]
+    .filter((name) => !TopLevelDirectories.includes(name))
+    .sort()
+    .map((name) =>
+      problem(
+        RuleKind.TopLevelDirectory,
+        name,
+        "move the files to a listed top-level directory, or add the directory to TopLevelDirectories in scripts/ci/repository-rules.mjs with its owning contract",
+      ),
+    );
+}
+
 export const Rules = Object.freeze([
   checkNonUtf8Paths,
   checkClaudeInstructionFiles,
@@ -1365,6 +1408,7 @@ export const Rules = Object.freeze([
   checkNonEnglishComments,
   checkMoneyFields,
   checkAgentInstructionBudget,
+  checkTopLevelDirectories,
 ]);
 
 export function verifyRepositoryRules(root, options = {}) {

@@ -182,6 +182,19 @@ test("tracked dist output, nested Go modules and secret files are rejected", (t)
   );
 });
 
+test("only known top-level directories are accepted", (t) => {
+  const root = fixture(t, {
+    "extra/one.txt": "x\n",
+    "extra/nested/two.txt": "x\n",
+    ".hidden/three.txt": "x\n",
+    "root-file.txt": "x\n",
+  });
+  assert.deepEqual(rulesOf(root), [
+    `${RuleKind.TopLevelDirectory} .hidden`,
+    `${RuleKind.TopLevelDirectory} extra`,
+  ]);
+});
+
 test("large files need a Git LFS attribute", (t) => {
   const big = "x".repeat(LfsThresholdBytes);
   assert.ok(
