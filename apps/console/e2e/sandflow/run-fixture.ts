@@ -23,6 +23,7 @@ export const RUN_PICKER_IDS = [
 
 export const EVENT_SPACING_KEY = "sandflow-e2e-event-spacing";
 export const MEMORY_KEY = "sandflow-e2e-memory";
+export const MEMORY_SEARCH_KEY = "sandflow-e2e-memory-search";
 export const MEMORY_DOCUMENT =
   "Current notes from the loaded document.\nKeep the revision history concise.";
 export const EVENT_SPACING_WORKFLOWS = [
