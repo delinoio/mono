@@ -1,4 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
+import { create, toBinary } from "@bufbuild/protobuf";
+import {
+  BillingAccountRole,
+  GetBillingAccountResponseSchema,
+} from "@delino/accounts-protos/v1/billing_account_pb";
+import {
+  GetAlertSettingsResponseSchema,
+  GetAutoTopUpSettingsResponseSchema,
+  GetBalanceResponseSchema,
+  GetSubscriptionResponseSchema,
+  SubscriptionStatus,
+} from "@delino/accounts-protos/v1/credit_pb";
+import {
+  ListLinkedOrganizationsResponseSchema,
+  ListUsageSummaryResponseSchema,
+} from "@delino/accounts-protos/v1/usage_pb";
 import type { Browser, WebRoute } from "@e2e-dev/web";
 import { API_RESOURCE } from "../src/config.ts";
 
@@ -6,6 +22,7 @@ export const API_ORIGIN = "http://127.0.0.1:28100";
 export const LOGTO_ENDPOINT = "https://logto.test";
 export const LOGTO_APP_ID = "accounts-e2e";
 export const FIXTURE_USER_ID = "fixture-user";
+export const ACCOUNT_ID = "0193a1b2-0000-7000-8000-000000000001";
 
 export async function seedFixtureSession(
   browser: Browser,
@@ -70,6 +87,76 @@ export async function seedFixtureSession(
       accountToken,
     },
   );
+}
+
+export async function interceptAccount(browser: Browser, appOrigin: string) {
+  await seedFixtureSession(browser, appOrigin);
+  const responses: Record<string, Uint8Array> = {
+    GetBillingAccount: toBinary(
+      GetBillingAccountResponseSchema,
+      create(GetBillingAccountResponseSchema, {
+        billingAccount: {
+          billingAccountId: ACCOUNT_ID,
+          name: "Acme Robotics",
+          callerRole: BillingAccountRole.OWNER,
+        },
+      }),
+    ),
+    GetAutoTopUpSettings: toBinary(
+      GetAutoTopUpSettingsResponseSchema,
+      create(GetAutoTopUpSettingsResponseSchema, {
+        settings: {
+          enabled: true,
+          thresholdUsdMicros: 10_000_000n,
+          amountUsdMicros: 25_000_000n,
+          monthlyCapUsdMicros: 100_000_000n,
+          consecutiveFailures: 0,
+          monthToDateUsdMicros: 0n,
+        },
+      }),
+    ),
+    GetAlertSettings: toBinary(
+      GetAlertSettingsResponseSchema,
+      create(GetAlertSettingsResponseSchema, {
+        settings: { lowBalanceThresholdUsdMicros: 10_000_000n },
+      }),
+    ),
+    GetSubscription: toBinary(
+      GetSubscriptionResponseSchema,
+      create(GetSubscriptionResponseSchema, {
+        subscription: { status: SubscriptionStatus.ACTIVE },
+      }),
+    ),
+    GetBalance: toBinary(
+      GetBalanceResponseSchema,
+      create(GetBalanceResponseSchema, { balanceUsdMicros: 50_000_000n }),
+    ),
+    ListUsageSummary: toBinary(
+      ListUsageSummaryResponseSchema,
+      create(ListUsageSummaryResponseSchema, {}),
+    ),
+    ListLinkedOrganizations: toBinary(
+      ListLinkedOrganizationsResponseSchema,
+      create(ListLinkedOrganizationsResponseSchema, {}),
+    ),
+  };
+  await browser.route(`${API_ORIGIN}/**`, async (route) => {
+    const headers = {
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "POST",
+      "access-control-allow-headers": "*",
+    };
+    if (route.request.method === "OPTIONS") {
+      await route.fulfill({ status: 204, headers });
+      return;
+    }
+    const method = new URL(route.request.url).pathname.split("/").pop() ?? "";
+    await route.fulfill({
+      contentType: "application/proto",
+      headers,
+      body: responses[method] ?? new Uint8Array(),
+    });
+  });
 }
 
 const REQUEST_BYTES_HEADER = "x-e2e-request-bytes";

@@ -42,7 +42,7 @@ import { StateBadge } from "./ui.tsx";
 const chatRow = { "data-chat-row": "", tabIndex: -1 } as const;
 
 /** What a permission request can do in the current view. */
-export interface PermissionActions {
+interface PermissionActions {
   /** Answers a pending request; unset when the user cannot answer. */
   answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
   /**
@@ -90,7 +90,7 @@ function Disclosure({
   );
 }
 
-export function ContentBlockView({ block }: { block: ContentBlock }) {
+function ContentBlockView({ block }: { block: ContentBlock }) {
   const { t } = useI18n();
   switch (block.block.case) {
     case "text":
@@ -340,7 +340,7 @@ const utf8 = new TextEncoder();
  * not empty and has at most 500 UTF-8 bytes, in the order that the agent
  * offered them. The chat shows no other option, because the API rejects it.
  */
-export function answerableOptions<T extends { optionId: string }>(
+function answerableOptions<T extends { optionId: string }>(
   options: readonly T[],
 ): T[] {
   const answerable: T[] = [];

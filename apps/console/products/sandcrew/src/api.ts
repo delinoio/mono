@@ -25,13 +25,13 @@ export {
 export { uuidV7 } from "../../../src/shared/uuid.ts";
 
 /** The largest page that the control plane returns. */
-export const MAX_PAGE_SIZE = 200;
+const MAX_PAGE_SIZE = 200;
 
 /** The page size of the session list. */
 export const SESSION_PAGE_SIZE = 50;
 
 /** A page of a list response: its items and the continuation token. */
-export interface Page<T> {
+interface Page<T> {
   items: readonly T[];
   nextPageToken: string;
 }

@@ -99,6 +99,7 @@
   "emailRequired": "Introduzca una dirección de correo electrónico.",
   "emailInvalid": "Introduzca una dirección de correo electrónico como nombre@example.com.",
   "inviteLinkExpires": "Vence el {date}",
+  "inviteLinkExpired": "Venció el {date}",
   "copyLink": "Copiar enlace",
   "copied": "Copiado",
   "inviteLinkCopied": "Enlace de invitación copiado al portapapeles.",

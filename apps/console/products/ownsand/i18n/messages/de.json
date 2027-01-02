@@ -172,6 +172,8 @@
   "morePages.snapshots.loading": "Weitere Snapshots werden geladen",
   "morePages.templates.notShown": "Einige Vorlagen werden noch nicht angezeigt.",
   "morePages.templates.loading": "Weitere Vorlagen werden geladen",
+  "morePages.sandboxes.notShown": "Einige Sandboxes werden noch nicht angezeigt.",
+  "morePages.sandboxes.loading": "Weitere Sandboxes werden geladen",
   "secret.copied": "Kopiert",
   "secret.copyFailed": "Kopieren fehlgeschlagen. Markieren Sie den Text und kopieren Sie ihn.",
   "secret.description": "Dieser Wert wird nur einmal angezeigt. Kopieren Sie ihn jetzt und bewahren Sie ihn sicher auf. OwnSand kann ihn nicht erneut anzeigen.",

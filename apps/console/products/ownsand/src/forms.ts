@@ -15,7 +15,7 @@ import { MAX_INT32 } from "./format.ts";
 import { type MessageKey, sourceText, type Text } from "./text.ts";
 
 export const MAX_TTL_SECONDS = 7 * 24 * 3600;
-export const MAX_LABELS = 32;
+const MAX_LABELS = 32;
 
 export interface TtlInput {
   idleMinutes: number | null;
@@ -267,7 +267,7 @@ export enum DeviceLimitField {
  * and disk are the text of their inputs: an `int64` limit above 2^53 is not
  * exact as a `number`, so the form keeps the digits and parses them on save.
  */
-export interface DeviceLimitsForm {
+interface DeviceLimitsForm {
   vcpu: number | null;
   memoryMib: string;
   diskGib: string;

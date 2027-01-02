@@ -18,7 +18,7 @@ import {
 import { uniqueRows } from "../../../src/shared/pagination.ts";
 
 /** The members of one organization, as the members page and the settings show them. */
-export interface MembersResult extends FollowedPages {
+interface MembersResult extends FollowedPages {
   /** Every member that the loaded pages hold, in the server's order. */
   members: Member[];
   /** Whether the first page is still loading. */

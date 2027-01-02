@@ -9,10 +9,10 @@ import {
 import { englishText, type Text } from "./text.ts";
 
 /** A field value that passed validation, or the message of the field error. */
-export type Checked<T> = { ok: true; value: T } | { ok: false; error: string };
+type Checked<T> = { ok: true; value: T } | { ok: false; error: string };
 
 /** Upper limit of a billing account name, in Unicode code points. */
-export const MAX_ACCOUNT_NAME_LENGTH = 100;
+const MAX_ACCOUNT_NAME_LENGTH = 100;
 
 /**
  * The white space that Go's `strings.TrimSpace` removes (`unicode.IsSpace`):

@@ -33,14 +33,14 @@ import {
  * so without `clearQueryClients` the worker heap keeps every client of every
  * test and runs out of memory.
  */
-export const queryClients = new Set<QueryClient>();
+const queryClients = new Set<QueryClient>();
 
 export function trackQueryClient(queryClient: QueryClient): QueryClient {
   queryClients.add(queryClient);
   return queryClient;
 }
 
-export async function clearQueryClients() {
+async function clearQueryClients() {
   const clients = [...queryClients];
   queryClients.clear();
   for (const queryClient of clients) {
@@ -71,11 +71,7 @@ export const config = {
 export type I18nState = ReturnType<typeof useI18n>;
 
 /** Reports the latest i18n state to a test. */
-export function I18nProbe({
-  onState,
-}: {
-  onState: (state: I18nState) => void;
-}) {
+function I18nProbe({ onState }: { onState: (state: I18nState) => void }) {
   onState(useI18n());
   return null;
 }
@@ -216,7 +212,7 @@ export async function refetch(queryClient: QueryClient) {
  * handler runs, so the dialog still renders the former roster while the query
  * cache already holds the new one.
  */
-export type RosterChange =
+type RosterChange =
   "terminal error" | "absent target" | "owner target" | "no data";
 
 export async function confirmAfterRosterChange(

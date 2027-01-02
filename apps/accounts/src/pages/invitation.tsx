@@ -78,6 +78,25 @@ export function InvitationPage({ configured }: { configured: boolean }) {
     recoveryHeadingRef.current?.focus({ preventScroll: true });
   }, [needsRecovery]);
 
+  // A retryable failure inserts the alert above the acceptance actions and can
+  // move the focused button below a compact viewport. Reveal the focused
+  // button so the error and the next Enter target stay visible.
+  useLayoutEffect(() => {
+    if (acceptError === undefined) return;
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused === acceptButtonRef.current) {
+      focused.scrollIntoView?.({ block: "nearest" });
+      // Nearest alignment can leave a fraction of the border past the viewport
+      // edge when the layout position has a fractional pixel.
+      const { top, bottom } = focused.getBoundingClientRect();
+      if (bottom > window.innerHeight) {
+        window.scrollBy?.(0, Math.ceil(bottom - window.innerHeight));
+      } else if (top < 0) {
+        window.scrollBy?.(0, -Math.ceil(-top));
+      }
+    }
+  }, [acceptError]);
+
   useEffect(() => {
     if (auth.signInFailed) {
       signingIn.current = false;

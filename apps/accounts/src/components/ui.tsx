@@ -163,7 +163,7 @@ export function RefetchNotice({
  * The part of a TanStack infinite query result that `InfiniteListNotice`
  * reads. Any `useInfiniteQuery` result satisfies it.
  */
-export interface InfiniteListState {
+interface InfiniteListState {
   data:
     | {
         pages: readonly { nextPageToken: string }[];
@@ -352,7 +352,7 @@ export function Empty({
  * across dismissal so that reopening it cannot send a conflicting request
  * for the same target.
  */
-export interface DialogSubmissionOptions {
+interface DialogSubmissionOptions {
   /**
    * Keeps a submission pending after the dialog closes until its request
    * settles, so reopening cannot start a second request for the same target.
@@ -517,7 +517,7 @@ export function ConfirmDialog({
   );
 }
 
-export enum FormSubmitOutcome {
+enum FormSubmitOutcome {
   /** The input passed the checks and the request was sent and succeeded. */
   Submitted = "submitted",
   /** The input failed a check; the form shows the message and sent nothing. */

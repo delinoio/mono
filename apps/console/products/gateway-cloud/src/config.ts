@@ -3,10 +3,10 @@
 import { resolveOrigin } from "delino-auth/origin";
 
 /** Production origin of the Gateway Cloud API. */
-export const DEFAULT_API_ORIGIN = "https://gateway.api.delino.io";
+const DEFAULT_API_ORIGIN = "https://gateway.api.delino.io";
 
 /** The fixed development listener of the Gateway Cloud API. */
-export const DEVELOPMENT_API_ORIGIN = "http://127.0.0.1:18800";
+const DEVELOPMENT_API_ORIGIN = "http://127.0.0.1:18800";
 
 /** The Logto API resource indicator of the Gateway Cloud API. */
 export const API_RESOURCE = "https://gateway.api.delino.io";
@@ -18,7 +18,7 @@ export const REQUIRED_API_SCOPE = "gateway:manage";
 export const ACCOUNTS_URL = "https://accounts.delino.io";
 
 /** Build-time variables of the console. All are public. */
-export interface ConsoleBuildEnv {
+interface ConsoleBuildEnv {
   readonly PUBLIC_API_ORIGIN?: string;
   readonly PUBLIC_LOGTO_ENDPOINT?: string;
   readonly PUBLIC_LOGTO_APP_ID?: string;

@@ -10,11 +10,11 @@ import { englishText, type MessageKey, type Text } from "./text.ts";
  */
 
 /** Micro-USD in one USD. */
-export const MICROS_PER_USD = 1_000_000n;
+const MICROS_PER_USD = 1_000_000n;
 const MICROS_PER_CREDIT = 1_000n;
 
 /** Micro-USD in one cent. Paddle amounts are whole cents. */
-export const MICROS_PER_CENT = 10_000n;
+const MICROS_PER_CENT = 10_000n;
 
 /**
  * The debt from which the owner cannot delete a billing account: $0.01. The
@@ -51,7 +51,7 @@ export enum AmountError {
   NotWholeCents = "not-whole-cents",
 }
 
-export type ParsedAmount =
+type ParsedAmount =
   { ok: true; micros: bigint } | { ok: false; error: AmountError };
 
 export function parseCredits(text: string): ParsedAmount {

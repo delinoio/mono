@@ -761,3 +761,115 @@ describe("sandboxes page when a successful page repeats a used token", () => {
     5 * WAIT.timeout + TEST_SETUP_MS,
   );
 });
+
+/**
+ * Serves one sandbox per ListSandboxes page with continuation token `A`. The
+ * token fails with `invalid_argument` in the "rejected" mode, or serves a
+ * second sandbox and repeats `A` in the "repeated" mode. A restart from the
+ * first page returns the complete list.
+ */
+function incompleteListTransport(mode: "rejected" | "repeated") {
+  const mock = createMockTransport();
+  const state = { tokens: [] as string[] };
+  let mockToken = "";
+  const transport: Transport = {
+    ...mock,
+    async unary(m, signal, timeout, header, input, contextValues) {
+      if (m.name !== "ListSandboxes") {
+        return mock.unary(m, signal, timeout, header, input, contextValues);
+      }
+      const send = (request: typeof input) =>
+        mock.unary(m, signal, timeout, header, request, contextValues);
+      const request = input as typeof input & { pageToken: string };
+      state.tokens.push(request.pageToken);
+      if (request.pageToken === "") {
+        // A second first-page request is the restart from Try again.
+        const restarted = state.tokens.length > 1;
+        const response = await send({
+          ...request,
+          pageSize: restarted ? 50 : 1,
+          pageToken: "",
+        });
+        const message = response.message as ListSandboxesResponse;
+        if (restarted) {
+          message.nextPageToken = "";
+          return response;
+        }
+        mockToken = message.nextPageToken;
+        message.nextPageToken = "A";
+        return response;
+      }
+      if (request.pageToken !== "A") {
+        throw new ConnectError("unknown page token", Code.InvalidArgument);
+      }
+      if (mode === "rejected") {
+        throw new ConnectError("invalid page token", Code.InvalidArgument);
+      }
+      const response = await send({
+        ...request,
+        pageSize: 1,
+        pageToken: mockToken,
+      });
+      const message = response.message as ListSandboxesResponse;
+      message.nextPageToken = "A";
+      return response;
+    },
+  };
+  return { transport, state };
+}
+
+describe("sandboxes page incomplete-list notice after a rejected or repeated token", () => {
+  const incomplete = "Some sandboxes are not shown yet.";
+
+  for (const mode of ["rejected", "repeated"] as const) {
+    test(
+      `keeps the loaded rows and explains the incomplete list after a ${mode} token without a search`,
+      async () => {
+        const { transport, state } = incompleteListTransport(mode);
+        renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, { transport });
+        const more = await screen.findByRole(
+          "button",
+          { name: "Show more" },
+          WAIT,
+        );
+        expect(rows()).toHaveLength(1);
+        expect(screen.queryByText(incomplete)).toBeNull();
+        await act(async () => {
+          fireEvent.click(more);
+        });
+        const loaded = mode === "rejected" ? 1 : 2;
+        await waitFor(() => {
+          expect(screen.getByText(incomplete)).toBeTruthy();
+          expect(rows()).toHaveLength(loaded);
+        }, WAIT);
+        expect(notices()).toHaveLength(1);
+        expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+        // The search partial notice already appeared; the incomplete-list
+        // notice is visible with or without a search term.
+        await search("test-");
+        expect(
+          screen.getByText(
+            "The search is partial. It covers only the sandboxes loaded so far.",
+          ),
+        ).toBeTruthy();
+        expect(screen.getByText(incomplete)).toBeTruthy();
+        await search("");
+        expect(screen.getByText(incomplete)).toBeTruthy();
+
+        // A successful restart clears the incomplete-list notice.
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+        });
+        await waitFor(
+          () => expect(screen.queryByText(incomplete)).toBeNull(),
+          WAIT,
+        );
+        expect(rows()).toHaveLength(3);
+        expect(state.tokens).toEqual(["", "A", ""]);
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+      },
+      3 * WAIT.timeout + TEST_SETUP_MS,
+    );
+  }
+});

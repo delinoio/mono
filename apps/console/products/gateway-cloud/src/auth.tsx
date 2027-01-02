@@ -22,7 +22,7 @@ import {
 } from "./config.ts";
 
 /** The signed-in state that the console needs, independent of the provider. */
-export interface Auth {
+interface Auth {
   isLoading: boolean;
   isAuthenticated: boolean;
   /** Browser policy prevented the initial Logto session read. */
@@ -56,7 +56,7 @@ const SIGN_IN_DESTINATION_KEY = "delino-gateway.sign-in-destination";
 const PAGE_ROUTE = /^#!\/[a-z-]+(\/[a-z-]+)?$/;
 
 /** A new attempt replaces any previous destination in this tab. */
-export function saveSignInDestination(hash = ""): void {
+function saveSignInDestination(hash = ""): void {
   try {
     if (PAGE_ROUTE.test(hash)) {
       window.sessionStorage.setItem(SIGN_IN_DESTINATION_KEY, hash);

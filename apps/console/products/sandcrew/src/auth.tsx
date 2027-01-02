@@ -48,7 +48,7 @@ export const { useAuth, AuthContextProvider } = createAuthContext<Auth>();
 
 /** The notice of a build that has no sign-in configuration. */
 /** Path of the sign-in callback route. */
-export const CALLBACK_PATH = "/callback";
+const CALLBACK_PATH = "/callback";
 
 const SIGN_IN_DESTINATION_KEY = "sandcrew.sign-in-destination";
 

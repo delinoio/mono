@@ -142,7 +142,7 @@ function NavIcon({ id }: { id: RouteId }) {
 }
 
 /** Sections of the navigation that a role may see. */
-export function visibleSections(role: Role | undefined, shared = false) {
+function visibleSections(role: Role | undefined, shared = false) {
   return SECTIONS.filter((s) => canOpenSection(role, s.id, shared));
 }
 
@@ -151,7 +151,7 @@ export function visibleSections(role: Role | undefined, shared = false) {
  * current section and a bookmark can name any section, so the shell checks
  * the role of the destination organization, not only the navigation.
  */
-export function canOpenSection(
+function canOpenSection(
   role: Role | undefined,
   id: RouteId,
   shared = false,

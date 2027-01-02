@@ -2,6 +2,11 @@
 #
 # actionlint configuration; actionlint reads this file automatically.
 #
+# actionlint v1.7.12 lacks GitHub's hosted Xcode 27 label. Remove this
+# entry when the pinned version recognizes the label.
+self-hosted-runner:
+  labels: [xcode-27]
+
 # Workaround: actionlint v1.7.12 does not know the `queue` key of the
 # `concurrency` section, so it reports `unexpected key "queue" for
 # "concurrency" section` for `deploy.yml`, which sets `queue: max` to keep

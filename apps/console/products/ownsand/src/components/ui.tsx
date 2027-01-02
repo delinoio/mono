@@ -76,7 +76,7 @@ export function PageHeader({
 }
 
 /** The failure text template of one direct action. */
-export interface ActionFailureContext {
+interface ActionFailureContext {
   /** Catalog key with an `{error}` placeholder for the error text. */
   key: MessageKey;
   /** Values for the other placeholders in that text. */
@@ -84,7 +84,7 @@ export interface ActionFailureContext {
 }
 
 /** The outcome reporters of one direct action. */
-export interface ActionAttempt {
+interface ActionAttempt {
   /** Clears the sign-in notice when no newer attempt has completed. */
   reportSuccess: () => void;
   /**
@@ -464,6 +464,7 @@ export enum ListNoun {
   EnrollmentTokens = "enrollmentTokens",
   ApiKeys = "apiKeys",
   Snapshots = "snapshots",
+  Sandboxes = "sandboxes",
   Templates = "templates",
 }
 
@@ -496,6 +497,10 @@ const MORE_PAGES_TEXT = {
   [ListNoun.Snapshots]: {
     notShown: "morePages.snapshots.notShown",
     loading: "morePages.snapshots.loading",
+  },
+  [ListNoun.Sandboxes]: {
+    notShown: "morePages.sandboxes.notShown",
+    loading: "morePages.sandboxes.loading",
   },
   [ListNoun.Templates]: {
     notShown: "morePages.templates.notShown",

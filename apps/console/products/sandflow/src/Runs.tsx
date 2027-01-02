@@ -1072,7 +1072,7 @@ interface Branch {
   index: number;
 }
 
-export function stepTree(steps: Step[]) {
+function stepTree(steps: Step[]) {
   const roots: Branch[] = [];
   const parents = new Map<string, Branch>();
   steps.forEach((step, i) => {

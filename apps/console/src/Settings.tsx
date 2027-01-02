@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create } from "@bufbuild/protobuf";
+import { timestampMs } from "@bufbuild/protobuf/wkt";
 import type { Client } from "@connectrpc/connect";
 import {
   OrganizationInvitationSchema,
@@ -59,6 +60,7 @@ import {
   organizationNameError,
   trimOrganizationName,
 } from "./shared/organization-name.ts";
+import { useExpiryClock } from "./shared/use-expiry-clock.ts";
 import { matchesMedia, useMediaQuery } from "./shared/use-media-query.ts";
 
 enum ConfirmKind {
@@ -182,6 +184,15 @@ function InvitationLink({
   const link = useRef<HTMLInputElement>(null);
   const [clipboardStatus, setClipboardStatus] = useState<ClipboardStatus>();
   const url = `${window.location.origin}/invite/${invitation.invitationId}`;
+  const expireMs = invitation.expireTime
+    ? timestampMs(invitation.expireTime)
+    : undefined;
+  const expiryFloor =
+    expireMs !== undefined && Number.isFinite(expireMs) && expireMs > 0
+      ? expireMs
+      : null;
+  const now = useExpiryClock(expiryFloor === null ? [] : [expiryFloor]);
+  const expired = expiryFloor !== null && expiryFloor <= now;
   const expiry = formatDateTime(invitation.expireTime, lang);
 
   useEffect(() => {
@@ -194,15 +205,32 @@ function InvitationLink({
   }, [clipboardStatus]);
 
   async function copy() {
-    if (isRevocationPending()) return;
+    if (
+      expired ||
+      isRevocationPending() ||
+      (expiryFloor !== null && expiryFloor <= Date.now())
+    ) {
+      return;
+    }
     try {
       await navigator.clipboard.writeText(url);
-      // The invitation can start revoking or disappear while the copy completes.
-      if (!link.current || isRevocationPending()) return;
+      // The invitation can expire, start revoking or disappear while the copy
+      // completes.
+      if (
+        !link.current ||
+        isRevocationPending() ||
+        (expiryFloor !== null && expiryFloor <= Date.now())
+      ) {
+        return;
+      }
       setClipboardStatus(ClipboardStatus.Copied);
       toast({ title: t("inviteLinkCopied") });
     } catch {
-      if (link.current && !isRevocationPending()) {
+      if (
+        link.current &&
+        !isRevocationPending() &&
+        (expiryFloor === null || expiryFloor > Date.now())
+      ) {
         setClipboardStatus(ClipboardStatus.Failed);
       }
     }
@@ -214,34 +242,41 @@ function InvitationLink({
         <span className="console-invite-callout-title">{invitation.email}</span>
         {expiry ? (
           <span className="console-invite-callout-expiry">
-            · {t("inviteLinkExpires", { date: expiry })}
+            ·{" "}
+            {t(expired ? "inviteLinkExpired" : "inviteLinkExpires", {
+              date: expiry,
+            })}
           </span>
         ) : null}
       </div>
       <div className="console-invite-callout-row">
-        <input
-          ref={link}
-          readOnly
-          disabled={isRevoking}
-          aria-label={t("inviteLink")}
-          className="dui-text-field-input console-invite-url-input"
-          value={isRevoking ? "" : url}
-          onFocus={(event) => event.currentTarget.select()}
-          onCopy={(event) => {
-            if (isRevocationPending()) event.preventDefault();
-          }}
-        />
-        <Button
-          variant={ButtonVariant.Secondary}
-          size={ButtonSize.Small}
-          className="console-copy-button"
-          disabled={isRevoking}
-          onClick={() => void copy()}
-        >
-          {!isRevoking && clipboardStatus === ClipboardStatus.Copied
-            ? t("copied")
-            : t("copyLink")}
-        </Button>
+        {!expired ? (
+          <>
+            <input
+              ref={link}
+              readOnly
+              disabled={isRevoking}
+              aria-label={t("inviteLink")}
+              className="dui-text-field-input console-invite-url-input"
+              value={isRevoking ? "" : url}
+              onFocus={(event) => event.currentTarget.select()}
+              onCopy={(event) => {
+                if (isRevocationPending()) event.preventDefault();
+              }}
+            />
+            <Button
+              variant={ButtonVariant.Secondary}
+              size={ButtonSize.Small}
+              className="console-copy-button"
+              disabled={isRevoking}
+              onClick={() => void copy()}
+            >
+              {!isRevoking && clipboardStatus === ClipboardStatus.Copied
+                ? t("copied")
+                : t("copyLink")}
+            </Button>
+          </>
+        ) : null}
         <Button
           variant={ButtonVariant.Secondary}
           size={ButtonSize.Small}
@@ -253,7 +288,7 @@ function InvitationLink({
           {t("revoke")}
         </Button>
       </div>
-      {!isRevoking && clipboardStatus === ClipboardStatus.Failed ? (
+      {!expired && !isRevoking && clipboardStatus === ClipboardStatus.Failed ? (
         <Banner variant={BannerVariant.Danger} role="alert">
           {t("copyLinkFailed")}
         </Banner>

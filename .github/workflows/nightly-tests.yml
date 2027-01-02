@@ -169,6 +169,14 @@ jobs:
             cef_path="$(cygpath -w "$cef_path")"
           fi
           echo "CEF_PATH=$cef_path" >> "$GITHUB_ENV"
+      - name: Restore the Rust and CEF cache from CI
+        # Use the rust-test job ID on Linux and ci-rust.yml's runner key
+        # followed by the rust-platforms job ID on macOS and Windows.
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ runner.os == 'Linux' && 'rust-test' || format('{0}-rust-platforms', matrix.runner) }}
+          cache-directories: ~/.cache/cef
+          save-if: false
       - run: bash scripts/ci/repeat-tests.sh cargo test --workspace --locked --no-fail-fast
   workspace:
     if: github.ref == 'refs/heads/main'
