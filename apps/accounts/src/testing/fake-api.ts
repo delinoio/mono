@@ -870,6 +870,7 @@ export function createFakeApi({
     accountDeleted: false,
   } as FakeApi;
   let nextId = 100;
+  let preferencesUpdatedAt = T0.getTime();
   const newId = () =>
     `0193a1b2-0000-7000-8000-${String(nextId++).padStart(12, "0")}`;
 
@@ -1013,13 +1014,14 @@ export function createFakeApi({
         record("UpdatePreferences", req);
         await api.gates.get("UpdatePreferences");
         await awaitDeferredCall(api, "UpdatePreferences");
+        preferencesUpdatedAt += 1;
         api.accountPreferences = {
           language: req.language,
           timeZone: req.timeZone,
           appearance: req.appearance,
           billingAndAccountNoticesEnabled: req.billingAndAccountNoticesEnabled,
           productUpdatesEnabled: req.productUpdatesEnabled,
-          updateTime: ts(),
+          updateTime: ts(new Date(preferencesUpdatedAt)),
         };
         if (api.omitNextAccountRecords.delete("UpdatePreferences")) return {};
         return deliverReply(api, "UpdatePreferences", {

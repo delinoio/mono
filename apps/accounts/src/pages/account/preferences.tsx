@@ -84,6 +84,38 @@ type SavedPreferences = Required<PreferencesDraft>;
  */
 const retainedSubmitErrors = new WeakMap<QueryClient, unknown>();
 
+/** Compares two server update times, treating an unset time as unknown. */
+function compareUpdateTime(
+  a: AccountPreferences["updateTime"],
+  b: AccountPreferences["updateTime"],
+): number {
+  if (a === undefined && b === undefined) return 0;
+  if (a === undefined) return -1;
+  if (b === undefined) return 1;
+  if (a.seconds !== b.seconds) return a.seconds < b.seconds ? -1 : 1;
+  return a.nanos - b.nanos;
+}
+
+/** Reports whether `candidate` is newer than `baseline`. */
+function isNewerUpdateTime(
+  candidate: AccountPreferences["updateTime"],
+  baseline: AccountPreferences["updateTime"],
+): boolean {
+  return candidate !== undefined && compareUpdateTime(candidate, baseline) > 0;
+}
+
+/** Reports whether `candidate` is older than `current`. */
+function isOlderUpdateTime(
+  candidate: AccountPreferences["updateTime"],
+  current: AccountPreferences["updateTime"],
+): boolean {
+  return (
+    candidate !== undefined &&
+    current !== undefined &&
+    compareUpdateTime(candidate, current) < 0
+  );
+}
+
 /** The saved values that an untouched Preferences control falls back to. */
 function savedPreferences(
   saved: AccountPreferences | undefined,
@@ -131,19 +163,54 @@ export function PreferencesSection() {
   const query = useQuery(preferencesQuery);
   const update = useMutation(AccountService.method.updatePreferences, {
     mutationKey: updatePreferencesFilter.mutationKey,
-    onSuccess: async (response, submitted) => {
+    onMutate: () => {
+      const cached = queryClient.getQueryData<GetPreferencesResponse>(
+        preferencesQuery.queryKey,
+      );
+      return cached?.preferences?.updateTime;
+    },
+    onSuccess: async (response, submitted, baseUpdateTime) => {
+      const { queryKey } = preferencesQuery;
+      const cached =
+        queryClient.getQueryData<GetPreferencesResponse>(queryKey)?.preferences;
+      // A reply that is older than a newer confirmed snapshot must not replace
+      // that snapshot or cancel its reads.
+      const stale =
+        response.preferences !== undefined
+          ? isOlderUpdateTime(
+              response.preferences.updateTime,
+              cached?.updateTime,
+            )
+          : isNewerUpdateTime(cached?.updateTime, baseUpdateTime);
+      if (stale) return;
       // A read from a later visit can still hold the pre-save values. Cancel
       // it before publishing the confirmed values and allowing another save.
-      const { queryKey } = preferencesQuery;
       await queryClient.cancelQueries({ queryKey, exact: true });
       queryClient.setQueryData(
         queryKey,
         (previous: GetPreferencesResponse | undefined) => {
           if (!previous?.preferences) return undefined;
-          // An empty success still replaces every submitted preference.
+          if (response.preferences !== undefined) {
+            if (
+              isOlderUpdateTime(
+                response.preferences.updateTime,
+                previous.preferences.updateTime,
+              )
+            ) {
+              return previous;
+            }
+            return { ...previous, preferences: response.preferences };
+          }
+          // An empty success still replaces every submitted preference, unless
+          // a newer snapshot arrived while this save was pending.
+          if (
+            isNewerUpdateTime(previous.preferences.updateTime, baseUpdateTime)
+          ) {
+            return previous;
+          }
           return {
             ...previous,
-            preferences: response.preferences ?? {
+            preferences: {
               ...previous.preferences,
               language: submitted.language ?? "",
               timeZone: submitted.timeZone ?? "",
@@ -324,72 +391,89 @@ export function PreferencesSection() {
     // A save that does not edit the account language field leaves the explicit
     // top-bar selection active instead of switching to the carried saved value.
     const languageEdited = draft.language !== undefined;
+    const baseUpdateTime = queryClient.getQueryData<GetPreferencesResponse>(
+      preferencesQuery.queryKey,
+    )?.preferences?.updateTime;
     setSubmitting(true);
     setSubmitError(undefined);
     // A new save clears the previous failure, including one retained for a
     // later visit.
     retainedSubmitErrors.delete(queryClient);
     try {
-      await update.mutateAsync({
+      const response = await update.mutateAsync({
         language: submittedLanguage,
         timeZone: submittedTimeZone,
         appearance: selectedAppearance,
         billingAndAccountNoticesEnabled: billingNotices,
         productUpdatesEnabled: productUpdates,
       });
-      // Fields that the user changed after the request started keep their
-      // draft for the next save, and the saved value does not replace them on
-      // screen. A newer Preferences visit keeps its active appearance preview
-      // until it is left; otherwise the saved appearance applies now.
-      const latest = mountedRef.current ? latestDraft.current : {};
-      const keepAppearancePreview = mountedRef.current
-        ? latest.appearance !== undefined &&
-          latest.appearance !== selectedAppearance
-        : hasActiveAppearancePreview();
-      if (keepAppearancePreview) {
-        storeSavedAppearance(selectedAppearance);
-      } else {
-        applyAppearance(selectedAppearance);
-      }
-      if (
-        languageEdited &&
-        submittedLanguage &&
-        submittedLanguage !== lang &&
-        (latest.language === undefined || latest.language === submittedLanguage)
-      ) {
-        try {
-          await setLanguage(submittedLanguage);
-        } catch {
-          const languageLabel =
-            locales.find((locale) => locale.lang === submittedLanguage)
-              ?.label ?? submittedLanguage;
-          toast.error(
-            currentI18n.current.t("common.languageLoadFailed", {
-              language: languageLabel,
-            }),
-          );
+      const confirmed = queryClient.getQueryData<GetPreferencesResponse>(
+        preferencesQuery.queryKey,
+      )?.preferences?.updateTime;
+      const stale =
+        response.preferences !== undefined
+          ? isOlderUpdateTime(response.preferences.updateTime, confirmed)
+          : isNewerUpdateTime(confirmed, baseUpdateTime);
+      if (!stale) {
+        // Fields that the user changed after the request started keep their
+        // draft for the next save, and the saved value does not replace them on
+        // screen. A newer Preferences visit keeps its active appearance preview
+        // until it is left; otherwise the saved appearance applies now.
+        const latest = mountedRef.current ? latestDraft.current : {};
+        const keepAppearancePreview = mountedRef.current
+          ? latest.appearance !== undefined &&
+            latest.appearance !== selectedAppearance
+          : hasActiveAppearancePreview();
+        if (keepAppearancePreview) {
+          storeSavedAppearance(selectedAppearance);
+        } else {
+          applyAppearance(selectedAppearance);
         }
+        if (
+          languageEdited &&
+          submittedLanguage &&
+          submittedLanguage !== lang &&
+          (latest.language === undefined ||
+            latest.language === submittedLanguage)
+        ) {
+          try {
+            await setLanguage(submittedLanguage);
+          } catch {
+            const languageLabel =
+              locales.find((locale) => locale.lang === submittedLanguage)
+                ?.label ?? submittedLanguage;
+            toast.error(
+              currentI18n.current.t("common.languageLoadFailed", {
+                language: languageLabel,
+              }),
+            );
+          }
+        }
+        setDraft((current) => ({
+          language:
+            current.language === submittedLanguage
+              ? undefined
+              : current.language,
+          timeZone:
+            current.timeZone === submittedTimeZone
+              ? undefined
+              : current.timeZone,
+          appearance:
+            current.appearance === selectedAppearance
+              ? undefined
+              : current.appearance,
+          billingNotices:
+            current.billingNotices === billingNotices
+              ? undefined
+              : current.billingNotices,
+          productUpdates:
+            current.productUpdates === productUpdates
+              ? undefined
+              : current.productUpdates,
+        }));
+        await invalidateServices(queryClient, AccountService);
+        toast.success(currentI18n.current.t("account.preferences.saved"));
       }
-      setDraft((current) => ({
-        language:
-          current.language === submittedLanguage ? undefined : current.language,
-        timeZone:
-          current.timeZone === submittedTimeZone ? undefined : current.timeZone,
-        appearance:
-          current.appearance === selectedAppearance
-            ? undefined
-            : current.appearance,
-        billingNotices:
-          current.billingNotices === billingNotices
-            ? undefined
-            : current.billingNotices,
-        productUpdates:
-          current.productUpdates === productUpdates
-            ? undefined
-            : current.productUpdates,
-      }));
-      await invalidateServices(queryClient, AccountService);
-      toast.success(currentI18n.current.t("account.preferences.saved"));
     } catch (error) {
       if (mountedRef.current) {
         setSubmitError(error);
