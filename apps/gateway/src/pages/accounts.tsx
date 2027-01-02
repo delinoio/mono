@@ -379,12 +379,12 @@ export function AccountsPage({
   // not wait for the service catalog.
   const [poolList, setPoolList] = useState<{
     rows: Pool[];
-    failed: boolean;
+    errors: unknown[];
   }>();
   const [services, setServices] = useState<{
     providers: Values[];
     presets: Preset[];
-    failed: boolean;
+    errors: unknown[];
   }>();
   const [editing, setEditing] = useState<string>();
   // `pool` is set only for the missing-pool notice, which a refresh can clear.
@@ -427,14 +427,16 @@ export function AccountsPage({
       setServices({
         providers: asArray<Values>(providers),
         presets: asArray<Preset>(presets),
-        failed: results.some((result) => result.status === "rejected"),
+        errors: results.flatMap((result) =>
+          result.status === "rejected" ? [result.reason] : [],
+        ),
       });
     });
     void execute(session, "pool.list", {}, signal).then(
       (result) => {
         if (signal.aborted) return;
         const rows = asArray<Pool>(result.data);
-        setPoolList({ rows, failed: false });
+        setPoolList({ rows, errors: [] });
         // A refresh that lists the pool again makes the missing-pool notice
         // stale, because Edit pool can open the pool now.
         setEditError((current) => {
@@ -447,9 +449,9 @@ export function AccountsPage({
             : current;
         });
       },
-      () => {
+      (error) => {
         if (signal.aborted) return;
-        setPoolList({ rows: [], failed: true });
+        setPoolList({ rows: [], errors: [error] });
       },
     );
     return () => controller.abort();
@@ -472,6 +474,11 @@ export function AccountsPage({
   const outside = accounts.filter((account) => !account.Pools?.length);
   const reset = nextReset(own, now);
   const paid = usedVersusPaid(own);
+  const partialFailure = [
+    ...new Set(
+      [...(services?.errors ?? []), ...(poolList?.errors ?? [])].map(friendly),
+    ),
+  ].join(" · ");
 
   function presetOf(account: Account) {
     const name = account.Providers?.[0];
@@ -616,9 +623,9 @@ export function AccountsPage({
           {editError.message}
         </p>
       )}
-      {(poolList?.failed || services?.failed) && (
+      {partialFailure && (
         <p className="notice notice-warning" role="status">
-          {t("accounts.someDetailsCouldNotBe")}
+          {t("accounts.someDetailsCouldNotBe")} {partialFailure}
         </p>
       )}
 
