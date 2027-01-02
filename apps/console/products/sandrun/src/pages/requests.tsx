@@ -324,7 +324,7 @@ export function RequestsPage() {
     },
   });
   const admin = can(role, Permission.CancelRequests);
-  const now = useQueueWaitClock();
+  const now = useQueueWaitClock(list.dataUpdatedAt);
   const mobileCards = useMobileTableLayout();
   const requests = requestsById(usableQueryData(list));
   const orderedRequests = Array.from(requests.values());

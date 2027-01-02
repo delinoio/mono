@@ -2415,6 +2415,12 @@
     border-bottom: 1px solid var(--dui-color-border-subtle);
   }
 
+  /* A sticky bar at least as tall as the viewport covers the whole scrollport
+     even at the end of the page. AppTopBar marks it so it scrolls away. */
+  .dui-topbar[data-overflows-viewport] {
+    position: static;
+  }
+
   .dui-topbar-minimal {
     justify-content: space-between;
   }
@@ -3590,6 +3596,15 @@
 
     .dui-collapsible-panel[data-open] .dui-button:focus-visible {
       outline-color: ButtonText;
+    }
+
+    /* Dialog: forced colors replace both the borderless panel background and
+       its backdrop with Canvas, so the panel edge blends into the page behind
+       it. Draw an inside CanvasText outline so the panel boundary stays
+       visible without changing the panel size. */
+    .dui-dialog-content {
+      outline: 1px solid CanvasText;
+      outline-offset: -1px;
     }
 
     /* An unpressed Toggle in an open panel draws its outline inside a
