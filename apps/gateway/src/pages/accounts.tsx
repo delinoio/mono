@@ -381,6 +381,11 @@ export function AccountsPage({
     rows: Pool[];
     errors: unknown[];
   }>();
+  // The newest confirmed pool list and the page read that supplied it. An Edit
+  // pool read that started before a newer page read must not open with its
+  // delayed settings, because `pool.set` replaces the complete pool.
+  const poolReadVersion = useRef(0);
+  const latestPools = useRef<Pool[]>([]);
   const [services, setServices] = useState<{
     providers: Values[];
     presets: Preset[];
@@ -449,6 +454,8 @@ export function AccountsPage({
       (result) => {
         if (signal.aborted) return;
         const rows = asArray<Pool>(result.data);
+        poolReadVersion.current += 1;
+        latestPools.current = rows;
         setPoolList({ rows, errors: [] });
         // A refresh that lists the pool again makes the missing-pool notice
         // stale, because Edit pool can open the pool now.
@@ -565,10 +572,15 @@ export function AccountsPage({
     const { signal } = controller;
     setEditing(name);
     setNotice(undefined);
+    const read = poolReadVersion.current;
     try {
       const result = await execute(session, "pool.list", {}, signal);
       if (signal.aborted) return;
-      const pool = asArray<Pool>(result.data).find(
+      const rows =
+        poolReadVersion.current === read
+          ? asArray<Pool>(result.data)
+          : latestPools.current;
+      const pool = rows.find(
         (item) => item.Name === name && item.Owner === directory.Actor,
       );
       if (pool)
