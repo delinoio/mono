@@ -4797,6 +4797,116 @@ test("announces a repeated failure once across the run, steps and attempts", asy
   ).toHaveLength(1);
 });
 
+test("announces a timed out command once and keeps its resolved history out of alerts", async () => {
+  rs.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    const reason = "command timed out";
+    const resolution = '{"exitCode":0,"stdout":"verified","stderr":""}';
+    let reads = 0;
+    mount(<Timeline runId="run" />, {
+      getRun: () => {
+        reads += 1;
+        if (reads === 1)
+          return {
+            run: {
+              organizationId: "studio",
+              runId: "run",
+              status: Status.RUNNING,
+              steps: [
+                {
+                  stepId: "build",
+                  kind: Kind.COMMAND,
+                  name: "Build",
+                  status: Status.RUNNING,
+                  attempts: [{ attemptId: "build-1" }],
+                },
+              ],
+            },
+          };
+        if (reads === 2)
+          return {
+            run: {
+              organizationId: "studio",
+              runId: "run",
+              status: Status.PAUSED,
+              error: reason,
+              steps: [
+                {
+                  stepId: "build",
+                  kind: Kind.COMMAND,
+                  name: "Build",
+                  status: Status.PAUSED,
+                  error: reason,
+                  attempts: [{ attemptId: "build-1", error: reason }],
+                },
+              ],
+            },
+          };
+        return {
+          run: {
+            organizationId: "studio",
+            runId: "run",
+            status: Status.RUNNING,
+            steps: [
+              {
+                stepId: "build",
+                kind: Kind.COMMAND,
+                name: "Build",
+                status: Status.SUCCEEDED,
+                resultJson: resolution,
+                attempts: [
+                  { attemptId: "build-1", error: reason },
+                  {
+                    attemptId: "build-2",
+                    manual: true,
+                    outputJson: resolution,
+                  },
+                ],
+              },
+            ],
+          },
+        };
+      },
+    });
+    await screen.findByRole("article", {
+      name: /^1 Build Command Running$/,
+    });
+    expect(reads).toBe(1);
+
+    await act(async () => {
+      rs.advanceTimersByTime(2500);
+    });
+    await waitFor(() => expect(reads).toBe(2));
+    await screen.findByRole("article", { name: /^1 Build Command Paused$/ });
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].textContent).toBe(reason);
+    const copies = screen.getAllByText(reason);
+    expect(copies).toHaveLength(3);
+    expect(
+      copies.filter((copy) => copy.getAttribute("role") === "alert"),
+    ).toHaveLength(1);
+
+    await act(async () => {
+      rs.advanceTimersByTime(2500);
+    });
+    await waitFor(() => expect(reads).toBe(3));
+    const article = await screen.findByRole("article", {
+      name: /^1 Build Command Succeeded$/,
+    });
+    const details = article.querySelector("details");
+    expect(details?.open).toBe(false);
+    fireEvent.click(article.querySelector("summary")!);
+    expect(details?.open).toBe(true);
+    expect(screen.queryAllByRole("alert")).toHaveLength(0);
+    const history = within(article).getByText(reason);
+    expect(history.getAttribute("role")).not.toBe("alert");
+  } finally {
+    cleanup();
+    rs.useRealTimers();
+  }
+});
+
 test("shows the entire proposed batch before approval and sends JSON only to the requested event", async () => {
   const actions: InterveneRequest[] = [];
   mount(<Timeline runId="run" />, {
