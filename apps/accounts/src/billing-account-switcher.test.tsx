@@ -662,6 +662,57 @@ describe("billing account switcher", () => {
     ).toBeTruthy();
   });
 
+  test("keeps a failed account refresh notice when the switcher updates the name", async () => {
+    rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    const api = createFakeApi();
+    addBillingAccounts(api, 1);
+    const current = api.accounts.get(ACCOUNT_ID)!;
+    const other = [...api.accounts.values()].at(-1)!;
+    current.name = "Alpha";
+    other.name = "Beta";
+
+    renderApp(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { name: "Alpha", level: 1 });
+    rs.setSystemTime(Date.now() + 1_000);
+    api.failNext.set(
+      "GetBillingAccount",
+      new ConnectError("internal error", Code.Internal),
+    );
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await settle();
+    expect(
+      await screen.findByText("Something went wrong. Try again."),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+
+    current.name = "Alpha Renamed";
+    other.name = "Beta Renamed";
+    rs.setSystemTime(Date.now() + 32_000);
+    await click(
+      screen.getByRole("button", { name: /, Switch billing account$/ }),
+    );
+    expect(
+      await screen.findByText("Alpha Renamed", {
+        selector: '[role="menuitem"]',
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Beta Renamed", { selector: '[role="menuitem"]' }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: /Alpha Renamed, Switch billing account/,
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "Alpha Renamed", level: 1 }),
+    ).toBeTruthy();
+    expect(screen.getByText("Something went wrong. Try again.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
   test("offers sign-in when an open switcher refresh fails with Unauthenticated", async () => {
     rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
     const api = createFakeApi();

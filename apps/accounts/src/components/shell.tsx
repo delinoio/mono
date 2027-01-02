@@ -239,26 +239,27 @@ function BillingAccountSwitcher({
       },
     });
     for (const detailQuery of detailQueries) {
-      // A cached switcher list can be older than a rename already applied to
-      // the account read. Only a list read newer than that account read
-      // updates the name shown by the trigger and the page header.
+      // A cached switcher page can be older than an account read. Only a
+      // page read newer than that account read updates the name shown by the
+      // trigger and the page header.
       if (currentItemUpdatedAt <= detailQuery.state.dataUpdatedAt) continue;
-      queryClient.setQueryData<GetBillingAccountResponse | { gone: unknown }>(
-        detailQuery.queryKey,
-        (data) => {
-          if (data === undefined || "gone" in data) return data;
-          const billingAccount = data.billingAccount;
-          if (
-            billingAccount === undefined ||
-            billingAccount.name === currentItem.name
-          )
-            return data;
-          return {
-            ...data,
-            billingAccount: { ...billingAccount, name: currentItem.name },
-          };
+      const data = detailQuery.state.data as
+        GetBillingAccountResponse | { gone: unknown } | undefined;
+      if (data === undefined || "gone" in data) continue;
+      const billingAccount = data.billingAccount;
+      if (
+        billingAccount === undefined ||
+        billingAccount.name === currentItem.name
+      )
+        continue;
+      // Keep the account query's status and error so a failed background
+      // refresh keeps its retry notice; this update changes only the name.
+      detailQuery.setState({
+        data: {
+          ...data,
+          billingAccount: { ...billingAccount, name: currentItem.name },
         },
-      );
+      });
     }
   }, [currentId, currentItem, currentItemUpdatedAt, currentName, queryClient]);
   const name = currentName ?? currentItem?.name;
