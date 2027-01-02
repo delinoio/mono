@@ -8,9 +8,12 @@ import (
 	"runtime"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/guestdisk"
 )
 
 var (
@@ -159,13 +162,23 @@ func (v *vssInterface) holdVolumes(hold *volumeHold, volumes []string) error {
 	if err := v.runAsync(14, "PrepareForBackup"); err != nil {
 		return err
 	}
-	if err := v.checkWriters(); err != nil {
+	writers := make(map[windows.GUID]struct{})
+	if err := v.checkWriters(writers, writersPrepared); err != nil {
 		return err
 	}
-	// VSS sends Freeze during DoSnapshotSet. A writer veto aborts the
-	// operation before CommitSnapshots can acknowledge the hold.
-	request.prepared.Store(true)
-	if err := v.runAsync(38, "DoSnapshotSet"); err != nil {
+	// Publish the prepared writer roster to the provider callback. A
+	// successful PrepareForBackup says nothing about later writer events.
+	request.mu.Lock()
+	request.checkFreeze = func() error { return v.checkWriters(writers, writersFrozen) }
+	request.mu.Unlock()
+	err := v.runAsync(38, "DoSnapshotSet")
+	// Retire the callback before releasing the COM object, including on a
+	// VSS timeout. Keep the writer error behind the provider's generic veto.
+	request.mu.Lock()
+	request.checkFreeze = nil
+	err = errors.Join(err, request.writerErr)
+	request.mu.Unlock()
+	if err != nil {
 		return err
 	}
 	return errors.New("VSS completed without the expected provider veto")
@@ -178,7 +191,11 @@ func (v *vssInterface) runAsync(slot int, op string) error {
 		return err
 	}
 	defer async.release()
-	hr, _, _ = syscall.SyscallN(async.method(4), uintptr(unsafe.Pointer(async)), 0xffffffff)
+	wait := uintptr(windows.INFINITE)
+	if slot == 16 { // GatherWriterStatus can run while applications are frozen.
+		wait = uintptr(guestdisk.WindowsPauseBudget / time.Millisecond)
+	}
+	hr, _, _ = syscall.SyscallN(async.method(4), uintptr(unsafe.Pointer(async)), wait)
 	if err := vssResult("IVssAsync.Wait", hr); err != nil {
 		return err
 	}
@@ -194,7 +211,16 @@ func (v *vssInterface) runAsync(slot int, op string) error {
 	return nil
 }
 
-func (v *vssInterface) checkWriters() error {
+type writerPhase int
+
+const (
+	writersPrepared writerPhase = iota
+	writersFrozen
+)
+
+// Record every prepared instance, then consume that set once on precommit.
+// A replacement, duplicate or missing writer cannot confirm the freeze.
+func (v *vssInterface) checkWriters(prepared map[windows.GUID]struct{}, phase writerPhase) error {
 	if err := v.runAsync(16, "GatherWriterStatus"); err != nil {
 		return err
 	}
@@ -218,10 +244,30 @@ func (v *vssInterface) checkWriters() error {
 			return err
 		}
 		freeString.Call(name)
-		// After PrepareForBackup a writer can be stable or waiting for freeze.
-		if failure != 0 || (state != 1 && state != 2) {
+		const (
+			stable           = 1 // VSS_WS_STABLE
+			waitingForFreeze = 2 // VSS_WS_WAITING_FOR_FREEZE
+			waitingForThaw   = 3 // VSS_WS_WAITING_FOR_THAW
+		)
+		if failure != 0 || (phase == writersPrepared && state != stable && state != waitingForFreeze) ||
+			(phase == writersFrozen && state != waitingForThaw) {
 			return fmt.Errorf("VSS writer %v in state %d returned HRESULT 0x%08x", writer, state, failure)
 		}
+		_, known := prepared[instance]
+		if phase == writersPrepared {
+			if known {
+				return fmt.Errorf("duplicate VSS writer instance %v", instance)
+			}
+			prepared[instance] = struct{}{}
+		} else {
+			if !known {
+				return fmt.Errorf("unexpected VSS writer instance %v", instance)
+			}
+			delete(prepared, instance)
+		}
+	}
+	if phase == writersFrozen && len(prepared) != 0 {
+		return errors.New("missing VSS writer freeze status")
 	}
 	return nil
 }

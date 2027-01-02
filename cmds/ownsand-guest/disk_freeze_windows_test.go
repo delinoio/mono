@@ -6,6 +6,7 @@ import (
 	"errors"
 	"runtime"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -49,6 +50,19 @@ func TestVSSWriterParticipation(t *testing.T) { //nolint:paralleltest // Uses th
 	if runtime.GOARCH != "amd64" {
 		t.Skip("Windows guest images are x64 only")
 	}
+	initProvider()
+	preCommit := unsafe.Slice(createSet.table, 6)[4]
+	const (
+		prepareSnapshotFailure = 100 + iota
+		freezeFailure
+		statusUnavailable
+		writerChanged
+		wrongState
+		writerMissing
+		statusPending
+		duplicateWriter
+	)
+	checked := []int{9, 14, 16, 19, 38, 16, 19}
 	for _, tc := range []struct {
 		name string
 		fail int
@@ -58,17 +72,28 @@ func TestVSSWriterParticipation(t *testing.T) { //nolint:paralleltest // Uses th
 		{"prepare failed", 14, []int{9, 14}},
 		{"writer failed", 19, []int{9, 14, 16, 19}},
 		{"freeze vetoed", 38, []int{9, 14, 16, 19, 38}},
-		{"writers ready", 0, []int{9, 14, 16, 19, 38}},
+		{"OnPrepareSnapshot reported failure", prepareSnapshotFailure, checked},
+		{"OnFreeze reported failure", freezeFailure, checked},
+		{"freeze status unavailable", statusUnavailable, []int{9, 14, 16, 19, 38, 16}},
+		{"different writer instance", writerChanged, checked},
+		{"writer still waiting for freeze", wrongState, checked},
+		{"one of two writers missing", writerMissing, []int{9, 14, 16, 19, 19, 38, 16, 19}},
+		{"freeze status pending", statusPending, []int{9, 14, 16, 19, 38, 16}},
+		{"duplicate writer after freeze", duplicateWriter, []int{9, 14, 16, 19, 19, 38, 16, 19, 19}},
+		{"writers ready", 0, checked},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls []int
 			var backupContext, copyBackup bool
+			var duringSnapshot bool
+			var preCommitResult uintptr
+			var asyncSlot int
 			ok := windows.NewCallback(func(uintptr) uintptr { return 0 })
 			var async [6]uintptr
 			async[2], async[4] = ok, ok
 			async[5] = windows.NewCallback(func(_ uintptr, status *uint32, _ uintptr) uintptr {
 				*status = 0x4230a // VSS_S_ASYNC_FINISHED
-				switch calls[len(calls)-1] {
+				switch asyncSlot {
 				case 9:
 					if tc.fail == 9 {
 						*status = 0x4230b // VSS_S_ASYNC_CANCELLED
@@ -76,6 +101,10 @@ func TestVSSWriterParticipation(t *testing.T) { //nolint:paralleltest // Uses th
 				case 14:
 					if tc.fail == 14 {
 						*status = vssVeto
+					}
+				case 16:
+					if duringSnapshot && tc.fail == statusPending {
+						*status = 0x42309 // VSS_S_ASYNC_PENDING
 					}
 				case 38:
 					*status = vssVeto
@@ -99,22 +128,56 @@ func TestVSSWriterParticipation(t *testing.T) { //nolint:paralleltest // Uses th
 			for _, slot := range []int{9, 14, 16, 38} {
 				table[slot] = windows.NewCallback(func(_ uintptr, out **vssInterface) uintptr {
 					calls = append(calls, slot)
-					if slot == 38 && tc.fail == 0 {
-						commitSet(providerID)
+					if slot == 16 && duringSnapshot && tc.fail == statusUnavailable {
+						return vssVeto
 					}
+					if slot == 38 && tc.fail != 38 {
+						// A writer can set its failure and return TRUE. VSS
+						// continues into the provider in that case.
+						duringSnapshot = true
+						preCommitResult, _, _ = syscall.SyscallN(preCommit, uintptr(unsafe.Pointer(&createSet)), uintptr(unsafe.Pointer(&providerID)))
+						if preCommitResult == 0 {
+							commitSet(providerID)
+						}
+					}
+					// The precommit status query completes inside DoSnapshotSet.
+					asyncSlot = slot
 					*out = &vssInterface{table: &async[0]}
 					return 0
 				})
 			}
 			table[17] = windows.NewCallback(func(_ uintptr, count *uint32) uintptr {
 				*count = 1
+				if (!duringSnapshot && tc.fail == writerMissing) || tc.fail == duplicateWriter {
+					*count = 2
+				}
 				return 0
 			})
-			table[19] = windows.NewCallback(func(_, _, _, _, _ uintptr, state, failure *uint32) uintptr {
+			table[19] = windows.NewCallback(func(_, index uintptr, instance *windows.GUID, _, _ uintptr, state, failure *uint32) uintptr {
 				calls = append(calls, 19)
+				*instance = providerID
+				if index == 1 {
+					*instance = providerVersion
+				}
 				*state = 1
 				if tc.fail == 19 {
 					*failure = vssVeto
+				}
+				if duringSnapshot {
+					*state = 3 // VSS_WS_WAITING_FOR_THAW
+					switch tc.fail {
+					case prepareSnapshotFailure:
+						*state, *failure = 8, 0x800423f3
+					case freezeFailure:
+						// Even a healthy-looking state cannot override SetWriterFailure.
+						*failure = 0x800423f3
+					case writerChanged:
+						*instance = providerClass
+					case duplicateWriter:
+						*instance = providerID
+					case wrongState:
+						*state = 2
+					}
 				}
 				return 0
 			})
@@ -122,8 +185,14 @@ func TestVSSWriterParticipation(t *testing.T) { //nolint:paralleltest // Uses th
 			h.thaw()
 			v := &vssInterface{table: &table[0]}
 			err := v.holdVolumes(h, []string{"system"})
+			if duringSnapshot && tc.fail != 0 && preCommitResult != vssVeto {
+				t.Errorf("provider accepted unconfirmed writers: HRESULT %x", preCommitResult)
+			}
 			if err == nil || !backupContext || !copyBackup || !slices.Equal(calls, tc.want) || activeSet.Load() != nil {
 				t.Fatalf("backup=%t copy=%t calls=%v err=%v", backupContext, copyBackup, calls, err)
+			}
+			if (tc.fail == prepareSnapshotFailure || tc.fail == freezeFailure) && !strings.Contains(err.Error(), "0x800423f3") {
+				t.Errorf("lost writer failure behind provider veto: %v", err)
 			}
 			frozen := false
 			select {
@@ -163,7 +232,15 @@ func TestVSSCommitHold(t *testing.T) { //nolint:paralleltest // Uses the process
 		if invoke(&request.id) != vssVeto || activeSet.Load() != request {
 			return errors.New("accepted commit before writer preparation")
 		}
-		request.prepared.Store(true)
+		request.mu.Lock()
+		request.checkFreeze = func() error { return nil }
+		request.mu.Unlock()
+		if invoke(&request.id) != vssVeto || activeSet.Load() != request {
+			return errors.New("accepted commit without a freeze status check")
+		}
+		if preCommitSet(providerClass) != vssVeto || preCommitSet(request.id) != 0 {
+			return errors.New("unexpected precommit result")
+		}
 		if invoke(&providerClass) != vssVeto || activeSet.Load() != request {
 			return errors.New("accepted unrelated snapshot")
 		}

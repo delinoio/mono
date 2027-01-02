@@ -3,6 +3,7 @@
 package main
 
 import (
+	"sync"
 	"sync/atomic"
 
 	"golang.org/x/sys/windows"
@@ -21,7 +22,11 @@ type snapshotRequest struct {
 	id   windows.GUID
 	hold *volumeHold
 	// AddToSnapshotSet can query volume support before writer preparation.
-	prepared atomic.Bool
+	// Only precommit calls the requester, which must outlive that callback.
+	mu          sync.Mutex
+	checkFreeze func() error
+	writerErr   error
+	verified    atomic.Bool
 }
 
 var (
@@ -87,9 +92,32 @@ func supportsVolume(_ uintptr, _ uintptr, out *int32) uintptr {
 	return 0
 }
 
+// PreCommitSnapshots runs after OnPrepareSnapshot and OnFreeze, before
+// Windows holds disk I/O. A writer can report failure and still return TRUE.
+// Do the status query here, never inside the I/O-free CommitSnapshots.
+// https://learn.microsoft.com/windows/win32/api/vsprov/nf-vsprov-ivssprovidercreatesnapshotset-precommitsnapshots
+func preCommitSet(id windows.GUID) uintptr {
+	request := activeSet.Load()
+	if request == nil || id != request.id {
+		return vssVeto
+	}
+	request.mu.Lock()
+	defer request.mu.Unlock()
+	if request.checkFreeze == nil {
+		return vssVeto
+	}
+	request.writerErr = request.checkFreeze()
+	request.checkFreeze = nil
+	if request.writerErr != nil {
+		return vssVeto
+	}
+	request.verified.Store(true)
+	return 0
+}
+
 func commitSet(id windows.GUID) uintptr {
 	request := activeSet.Load()
-	if request != nil && id == request.id && request.prepared.Load() && activeSet.CompareAndSwap(request, nil) {
+	if request != nil && id == request.id && request.verified.Load() && activeSet.CompareAndSwap(request, nil) {
 		request.hold.commit()
 	}
 	return vssVeto
@@ -97,8 +125,8 @@ func commitSet(id windows.GUID) uintptr {
 
 // VSS_ID is a GUID passed by value. Windows x64 passes a pointer to a
 // temporary copy. OwnSand supports only x64 Windows guests.
-func commitCallback() uintptr {
-	return windows.NewCallback(func(_ uintptr, id *windows.GUID) uintptr { return commitSet(*id) })
+func commitCallback(callback func(windows.GUID) uintptr) uintptr {
+	return windows.NewCallback(func(_ uintptr, id *windows.GUID) uintptr { return callback(*id) })
 }
 
 // The method order follows IClassFactory (unknwn.h) and the three provider
@@ -125,5 +153,5 @@ func initProvider() {
 		}),
 		veto, veto, veto, // SetSnapshotProperty, RevertToSnapshot, QueryRevertStatus
 	)
-	createSet.table = providerTable(ok, ok, commitCallback(), ok, ok, ok, ok)
+	createSet.table = providerTable(ok, commitCallback(preCommitSet), commitCallback(commitSet), ok, ok, ok, ok)
 }
