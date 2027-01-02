@@ -10,7 +10,7 @@ import {
   AccountService,
   type GetPreferencesResponse,
 } from "@delino/accounts-protos/v1/account_pb";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "delino-ui/button";
 import {
   SegmentedControl,
@@ -59,6 +59,11 @@ const COMMON_TIME_ZONES: readonly { value: string; label: string }[] = [
   { value: "Europe/Berlin", label: "Europe/Berlin (CET/CEST)" },
   { value: "America/Sao_Paulo", label: "America/Sao_Paulo (BRT)" },
 ];
+
+const updatePreferencesFilter = {
+  mutationKey: ["accounts", "updatePreferences"],
+  exact: true,
+} as const;
 
 type PreferencesDraft = {
   language?: string;
@@ -115,6 +120,7 @@ export function PreferencesSection() {
   const transport = useTransport();
   const query = useQuery(accountPreferencesQueryOptions(transport));
   const update = useMutation(AccountService.method.updatePreferences, {
+    mutationKey: updatePreferencesFilter.mutationKey,
     // The response holds the confirmed preferences. Store them before the page
     // drops the draft, so a failed confirmation read cannot bring back the
     // values from before the save.
@@ -145,7 +151,11 @@ export function PreferencesSection() {
   // user kept editing.
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
-  const [saving, setSaving] = useState(false);
+  // A replacement can outlive this visit. Keep the local guard through the
+  // confirmation read and track outstanding writes across visits.
+  const [submitting, setSubmitting] = useState(false);
+  const pendingUpdates = useIsMutating(updatePreferencesFilter);
+  const saving = submitting || pendingUpdates > 0;
   const [submitError, setSubmitError] = useState<unknown>();
 
   const setDraftField = <K extends keyof PreferencesDraft>(
@@ -268,12 +278,19 @@ export function PreferencesSection() {
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    // Never send a replacement update without the stored preferences record.
-    if (saving || saved === undefined) return;
+    // Check the cache at submit time in case another submit started before
+    // React rendered the disabled button.
+    if (
+      saving ||
+      saved === undefined ||
+      queryClient.isMutating(updatePreferencesFilter) > 0
+    ) {
+      return;
+    }
     // A save that does not edit the account language field leaves the explicit
     // top-bar selection active instead of switching to the carried saved value.
     const languageEdited = draft.language !== undefined;
-    setSaving(true);
+    setSubmitting(true);
     setSubmitError(undefined);
     try {
       await update.mutateAsync({
@@ -339,7 +356,7 @@ export function PreferencesSection() {
     } catch (error) {
       setSubmitError(error);
     } finally {
-      setSaving(false);
+      setSubmitting(false);
     }
   };
 
