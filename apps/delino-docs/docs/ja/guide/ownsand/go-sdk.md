@@ -138,7 +138,8 @@ go run .
 - サンドボックスを使用する前に `WaitStable` を呼び出してください。サンドボックスが実行中、一時停止、失敗、削除済みのいずれかの状態になると処理が戻ります。このメソッド自体には時間制限がないため、期限を設定したコンテキストを使用してください。
 - `MaxTTL` を指定しない場合、または 0 に設定した場合、サンドボックスの[存続期間に上限はありません](/ja/guide/ownsand/sandboxes#no-maximum-ttl)。`IdleTTL` は常に必須です。
 - 必ず状態を `SANDBOX_STATE_RUNNING` と比較してください。サンドボックスが失敗状態になっても、`WaitStable` はエラーを返しません。
-- `client.Sandbox("", sandboxID)` は既存のサンドボックスのハンドルを返します。
+- 容量が一時的に不足している場合にリクエストをキューに入れるには、`CreateSandboxParams` で `Priority` と `MaxQueueWait` を設定します。対応する `CreateWarmPoolRequest` を作成するには、`CreateSandboxParams.WarmPoolRequest` を呼び出します。
+- `client.Sandbox("", sandboxID)` は既存のサンドボックスに対して `(*Sandbox, error)` を返します。
 - `Pause`、`Resume`、`Snapshot`、`Get`、`Delete` はハンドルのメソッドです。
 - `Close` はデバイスへの接続を閉じます。サンドボックスの削除やコマンドの停止は行いません。
 
@@ -169,6 +170,8 @@ go run .
 | `WriteFileBytes` | `[]byte` をファイルに書き込みます                                                                           |
 | `ReadFile`       | ファイルを読み取って `io.Writer` に書き込み、ファイルサイズを返します                                       |
 | `ReadFileBytes`  | ファイルをメモリに読み込みます                                                                              |
+| `ReadFileFrom`   | 指定したオフセット（`FileReadParams`）からファイルをストリーミングし、再開可能な読み取りに対応します        |
+| `OpenFileWrite`  | 再開可能なストリーミング書き込み用のチャンク単位の `*FileWrite` ハンドル（`FileWriteParams`）を開きます     |
 
 パスの規則は [CLI](/ja/guide/ownsand/commands-and-files#copy-files) と同じです。
 
@@ -176,13 +179,16 @@ go run .
 
 クライアントからは、各グループの API 呼び出しも利用できます。リクエストとレスポンスは `github.com/delinoio/mono/protos/delino/ownsand/v1` パッケージに定義されています。
 
-| メソッド             | リソース                                   | API キー         |
-| -------------------- | ------------------------------------------ | ---------------- |
-| `client.Sandboxes()` | サンドボックス                             | 使用可能         |
-| `client.WarmPools()` | ウォームプール                             | 使用可能         |
-| `client.Snapshots()` | スナップショットとテンプレート             | 使用可能         |
-| `client.Devices()`   | デバイスとエージェントのバージョンポリシー | 読み取り専用     |
-| `client.Billing()`   | 請求状況                                   | `GetStatus` のみ |
+| メソッド                 | リソース                                   | API キー             |
+| ------------------------ | ------------------------------------------ | -------------------- |
+| `client.Sandboxes()`     | サンドボックス                             | 使用可能             |
+| `client.WarmPools()`     | ウォームプール                             | 使用可能             |
+| `client.Snapshots()`     | スナップショットとテンプレート             | 使用可能             |
+| `client.Devices()`       | デバイスとエージェントのバージョンポリシー | 読み取り専用         |
+| `client.Billing()`       | 請求状況                                   | `GetStatus` のみ     |
+| `client.Organizations()` | 組織                                       | 不可（ユーザーのみ） |
+| `client.APIKeys()`       | 組織の API キー                            | 不可（ユーザーのみ） |
+| `client.DataPath()`      | カスタムデータパスのシグナリングとリレー   | 使用可能             |
 
 次の例では、デバイス一覧のすべてのページを取得します。
 

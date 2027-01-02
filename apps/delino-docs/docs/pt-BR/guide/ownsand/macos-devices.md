@@ -16,6 +16,18 @@ Você não precisa do Firecracker nem de outro hipervisor.
 
 ## Instalar o agente
 
+Você pode instalar o pacote assinado do macOS (`ownsand-agent-darwin-arm64.pkg`) ou o binário independente (`ownsand-agent-darwin-arm64`) na [versão mais recente do agente de dispositivo](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
+
+### Instalar com o pacote do macOS
+
+1. Siga a [etapa 1](/pt-BR/guide/ownsand/quickstart#create-an-organization) e a [etapa 2](/pt-BR/guide/ownsand/quickstart#link-billing) do guia de início rápido para selecionar sua organização e vincular uma conta de faturamento.
+2. Baixe `ownsand-agent-darwin-arm64.pkg` e abra-o no volume de inicialização com login feito em uma conta de administrador. O instalador coloca o agente em `/Library/PrivilegedHelperTools/io.delino.ownsand-agent` e configura o serviço `launchd` (`/Library/LaunchDaemons/io.delino.ownsand-agent.plist`). Ele não registra o Mac; o registro, os sandboxes, as imagens e os snapshots existentes permanecem intactos ao reinstalar ou reparar com a mesma versão ou uma mais recente.
+3. Registre o Mac (`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent enroll`), instale pelo menos uma imagem base das próximas seções e defina os limites do dispositivo no console.
+
+Para remover posteriormente uma instalação feita por pacote, execute `/Library/PrivilegedHelperTools/io.delino.ownsand-uninstall` como administrador (`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-uninstall`).
+
+### Instalar o binário independente
+
 1. Siga a [etapa 1](/pt-BR/guide/ownsand/quickstart#create-an-organization) e a [etapa 2](/pt-BR/guide/ownsand/quickstart#link-billing) do guia de início rápido para selecionar sua organização e vincular uma conta de faturamento.
 2. Baixe `ownsand-agent-darwin-arm64` e `SHA256SUMS` da [versão mais recente do agente de dispositivo](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
 3. Verifique o arquivo e instale-o:

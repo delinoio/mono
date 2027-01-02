@@ -16,6 +16,18 @@ Vous n’avez besoin ni de Firecracker ni d’un autre hyperviseur.
 
 ## Installer l’agent
 
+Vous pouvez installer le paquet macOS signé (`ownsand-agent-darwin-arm64.pkg`) ou le binaire autonome (`ownsand-agent-darwin-arm64`) depuis la page de la dernière [version de l’agent pour appareils](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
+
+### Installer avec le paquet macOS
+
+1. Suivez [l’étape 1](/fr/guide/ownsand/quickstart#create-an-organization) et [l’étape 2](/fr/guide/ownsand/quickstart#link-billing) du guide de démarrage rapide pour sélectionner votre organisation et associer un compte de facturation.
+2. Téléchargez `ownsand-agent-darwin-arm64.pkg` et ouvrez-le sur le volume de démarrage en étant connecté à un compte administrateur. Le programme d’installation place l’agent dans `/Library/PrivilegedHelperTools/io.delino.ownsand-agent` et configure le service `launchd` (`/Library/LaunchDaemons/io.delino.ownsand-agent.plist`). Il n’inscrit pas le Mac ; l’inscription, les bacs à sable, les images et les instantanés existants restent en place lorsque vous réinstallez ou réparez avec la même version ou une version plus récente.
+3. Inscrivez le Mac (`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent enroll`), installez au moins une image de base à l’aide des sections suivantes, puis définissez les limites de l’appareil dans la console.
+
+Pour supprimer ultérieurement une installation effectuée par paquet, exécutez `/Library/PrivilegedHelperTools/io.delino.ownsand-uninstall` en tant qu’administrateur (`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-uninstall`).
+
+### Installer le binaire autonome
+
 1. Suivez [l’étape 1](/fr/guide/ownsand/quickstart#create-an-organization) et [l’étape 2](/fr/guide/ownsand/quickstart#link-billing) du guide de démarrage rapide pour sélectionner votre organisation et associer un compte de facturation.
 2. Téléchargez `ownsand-agent-darwin-arm64` et `SHA256SUMS` depuis la page de la dernière [version de l’agent pour appareils](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
 3. Vérifiez le fichier, puis installez-le :

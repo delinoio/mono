@@ -12,7 +12,7 @@ A lista de dispositivos no console e o comando `delino ownsand device list` most
 | Offline  | O agente não está conectado. Os sandboxes aparecem como **Inacessível**, e o dispositivo não recebe novos sandboxes |
 | Removido | O dispositivo foi removido da organização                                                                           |
 
-O OwnSand marca um dispositivo como offline quando a conexão é encerrada ou 45 segundos após a última mensagem do agente. A página do dispositivo também mostra a capacidade do host, os sistemas operacionais convidados compatíveis e o horário do último contato.
+O OwnSand marca um dispositivo como offline quando a conexão é encerrada ou 45 segundos após a última mensagem do agente. A página do dispositivo também mostra a capacidade do host, os sistemas operacionais convidados compatíveis e o horário do último contato. `delino ownsand device list` e `delino ownsand device get` também mostram a carga em tempo real do host (`CPU_BUSY`, `AVAILABLE_MEMORY`) e se novos trabalhos estão pausados localmente (`NEW_WORK_PAUSED`).
 
 Quando um dispositivo está offline, os sandboxes podem continuar em execução. O agente aplica os limites de tempo dos sandboxes mesmo sem conexão. Quando o dispositivo se reconecta, o OwnSand mostra o estado real de cada sandbox.
 
@@ -35,11 +35,11 @@ Os limites representam o total de recursos que todos os sandboxes do dispositivo
 - Os snapshots e as imagens base não entram no cálculo do limite de disco, mas ocupam espaço em disco. Além de verificar o limite, o OwnSand verifica o espaço livre em disco informado pelo dispositivo.
 - Use a sobrealocação quando os sandboxes ficarem ociosos a maior parte do tempo, por exemplo, no caso de agentes de programação que aguardam a resposta de um modelo. Não é possível usar a sobrealocação de memória ou disco.
 - Você pode definir um limite abaixo do uso atual. Os sandboxes existentes continuam em execução, e o dispositivo não recebe novos sandboxes até que haja capacidade livre suficiente.
-- Os sandboxes consomem recursos durante a criação, a execução, a pausa ou a exclusão. Um sandbox pausado mantém suas vCPUs e sua memória, a menos que o agente [salve a memória em disco](/pt-BR/guide/ownsand/sandboxes#pause).
+- Os sandboxes consomem recursos durante a criação, a execução, a pausa ou a exclusão. Um sandbox pausado mantém suas vCPUs e sua memória, a menos que o agente [salve a memória em disco](/pt-BR/guide/ownsand/sandboxes#pause). Sandboxes não reivindicados de pools pré-aquecidos também contam para os limites do dispositivo e cedem capacidade para cargas de trabalho comuns.
 
 ## Esvaziar um dispositivo {#drain}
 
-O OwnSand não tem uma opção para desativar um dispositivo. Para impedir que ele receba novos sandboxes, defina os limites como 0:
+O console e a CLI não têm uma opção remota para desativar um dispositivo (aplicativos desktop locais, como o Lino, podem pausar novos trabalhos localmente no dispositivo). Para impedir remotamente que o dispositivo receba novos sandboxes, defina os limites como 0:
 
 1. Anote os limites atuais.
 2. Defina os limites de vCPUs, memória e disco como `0` e salve-os. Os novos sandboxes são direcionados para outros dispositivos.
@@ -53,7 +53,7 @@ O OwnSand não tem uma opção para desativar um dispositivo. Para impedir que e
 
 O agente pode se atualizar automaticamente. Ele baixa uma versão assinada, verifica a assinatura e o hash e instala a versão quando o dispositivo está ocioso. Um sandbox impede a atualização, a menos que esteja pausado e tenha o estado completo da memória salvo. As transferências e restaurações de snapshots também impedem a instalação. Após a instalação, o serviço inicia a nova versão.
 
-A política da organização determina qual versão os dispositivos recebem. O proprietário ou um administrador pode alterá-la em **Configurações**, **Geral e política**, **Política de versão do agente**:
+A política da organização determina qual versão os dispositivos recebem. O proprietário ou um administrador pode alterá-la em **Configurações** → **Geral e política** → **Política de versão do agente**:
 
 | Modo de atualização        | Efeito                                                                                                                         |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
@@ -107,7 +107,7 @@ Ao remover um dispositivo, o OwnSand:
 - revoga as credenciais do dispositivo,
 - encerra os sandboxes do dispositivo com o motivo **Dispositivo removido**,
 - exclui os snapshots do dispositivo e os modelos que os utilizam. Os snapshots exportados e os snapshots copiados para outro dispositivo são mantidos,
-- instrui o agente a excluir todos os dados locais, inclusive as imagens base. Se o dispositivo estiver offline, o agente fará isso se o dispositivo se reconectar em até 1 ano.
+- instrui o agente a excluir todos os dados locais, inclusive as imagens base. Se o dispositivo estiver offline, o agente exclui os dados quando se reconecta em até 1 ano.
 
 Em seguida, desinstale o agente do dispositivo. No Linux:
 

@@ -16,6 +16,18 @@ Firecracker などのハイパーバイザーは必要ありません。
 
 ## エージェントのインストール
 
+最新の[デバイスエージェントのリリース](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)から、署名済みの macOS パッケージ（`ownsand-agent-darwin-arm64.pkg`）またはスタンドアロンバイナリ（`ownsand-agent-darwin-arm64`）をインストールできます。
+
+### macOS パッケージでインストールする
+
+1. クイックスタートの[ステップ 1](/ja/guide/ownsand/quickstart#create-an-organization) と[ステップ 2](/ja/guide/ownsand/quickstart#link-billing) に従って、組織を選択し、請求先アカウントをリンクします。
+2. `ownsand-agent-darwin-arm64.pkg` をダウンロードし、管理者アカウントでログインした状態で起動ボリューム上で開きます。インストーラーはエージェントを `/Library/PrivilegedHelperTools/io.delino.ownsand-agent` に配置し、`launchd` サービス（`/Library/LaunchDaemons/io.delino.ownsand-agent.plist`）を構成します。Mac の登録は行われません。同じリリースまたは新しいリリースで再インストールまたは修復しても、既存の登録、サンドボックス、イメージ、スナップショットは保持されます。
+3. Mac を登録し（`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent enroll`）、次のセクションの手順で少なくとも 1 つのベースイメージをインストールしてから、コンソールでデバイスの上限を設定します。
+
+パッケージでインストールした環境を後からアンインストールするには、管理者権限で `/Library/PrivilegedHelperTools/io.delino.ownsand-uninstall` を実行します（`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-uninstall`）。
+
+### スタンドアロンバイナリをインストールする
+
 1. クイックスタートの[ステップ 1](/ja/guide/ownsand/quickstart#create-an-organization) と[ステップ 2](/ja/guide/ownsand/quickstart#link-billing) に従って、組織を選択し、請求先アカウントをリンクします。
 2. 最新の[デバイスエージェントのリリース](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)から `ownsand-agent-darwin-arm64` と `SHA256SUMS` をダウンロードします。
 3. ファイルを検証してからインストールします。

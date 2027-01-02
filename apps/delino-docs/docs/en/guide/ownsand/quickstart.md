@@ -48,7 +48,7 @@ Do these steps on the Linux machine. In the console, **Add a device** on the **D
    ```
 
 3. Download `ownsand-agent-linux-amd64` or `ownsand-agent-linux-arm64`, and `SHA256SUMS`, from the newest [device agent release](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
-4. Check the file, and install it:
+4. Check the file and install it:
 
    ```sh
    sha256sum --check --ignore-missing SHA256SUMS
@@ -105,7 +105,7 @@ This small image has a shell and the basic BusyBox commands, but no package mana
 
 The device list shows **Needs limits** for a new device, which cannot run sandboxes yet.
 
-1. In the console, open **Devices**, and select the device.
+1. In the console, open **Devices** and select the device.
 2. In **Limits**, enter the total vCPUs, memory in MiB and disk in GiB that all sandboxes together can use. Keep some capacity for the device's operating system.
 3. Select **Save limits**.
 
@@ -137,7 +137,7 @@ Do these steps on your own computer. The commands use `bash`.
    delino ownsand sandbox exec <sandbox-id> -- uname -a
    ```
 
-6. Copy a file into the sandbox, and read it back:
+6. Copy a file into the sandbox and read it back:
 
    ```sh
    echo 'hello from my computer' | delino ownsand file write <sandbox-id> /root/hello.txt

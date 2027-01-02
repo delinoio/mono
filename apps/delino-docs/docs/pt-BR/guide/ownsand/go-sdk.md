@@ -138,7 +138,8 @@ O programa exibe `hello` e a arquitetura do sandbox.
 - Chame `WaitStable` antes de usar o sandbox. O método retorna quando o sandbox está em execução, pausado, com falha ou excluído. Ele não tem limite de tempo próprio, portanto use um contexto com prazo definido.
 - Sem `MaxTTL` ou com o valor 0, o sandbox [não tem tempo de vida máximo](/pt-BR/guide/ownsand/sandboxes#no-maximum-ttl). `IdleTTL` é sempre obrigatório.
 - Sempre compare o estado com `SANDBOX_STATE_RUNNING`. `WaitStable` não retorna um erro quando o sandbox falha.
-- `client.Sandbox("", sandboxID)` retorna um identificador de acesso a um sandbox existente.
+- Defina `Priority` e `MaxQueueWait` em `CreateSandboxParams` para enfileirar solicitações quando a capacidade estiver temporariamente indisponível. Chame `CreateSandboxParams.WarmPoolRequest` para montar uma solicitação `CreateWarmPoolRequest` correspondente.
+- `client.Sandbox("", sandboxID)` retorna `(*Sandbox, error)` para um sandbox existente.
 - `Pause`, `Resume`, `Snapshot`, `Get` e `Delete` são métodos do identificador de acesso.
 - `Close` fecha a conexão com o dispositivo. Não exclui o sandbox nem interrompe comandos.
 
@@ -169,6 +170,8 @@ Para continuar acompanhando um comando a partir de outro processo, defina `ExecI
 | `WriteFileBytes` | Gravar um `[]byte` em um arquivo                                                                             |
 | `ReadFile`       | Ler um arquivo para um `io.Writer` e retornar o tamanho do arquivo                                           |
 | `ReadFileBytes`  | Ler um arquivo para a memória                                                                                |
+| `ReadFileFrom`   | Transmitir um arquivo a partir de um deslocamento (`FileReadParams`), com suporte a leituras retomáveis      |
+| `OpenFileWrite`  | Abrir um identificador `*FileWrite` em blocos (`FileWriteParams`) para gravações em streaming retomáveis     |
 
 As regras para caminhos são as mesmas [da CLI](/pt-BR/guide/ownsand/commands-and-files#copy-files).
 
@@ -176,13 +179,16 @@ As regras para caminhos são as mesmas [da CLI](/pt-BR/guide/ownsand/commands-an
 
 O cliente também dá acesso a cada grupo de chamadas da API. As solicitações e respostas estão no pacote `github.com/delinoio/mono/protos/delino/ownsand/v1`.
 
-| Método               | Recursos                                     | Chave de API       |
-| -------------------- | -------------------------------------------- | ------------------ |
-| `client.Sandboxes()` | Sandboxes                                    | Sim                |
-| `client.WarmPools()` | Pools pré-aquecidos                          | Sim                |
-| `client.Snapshots()` | Snapshots e modelos                          | Sim                |
-| `client.Devices()`   | Dispositivos e política de versões do agente | Somente leitura    |
-| `client.Billing()`   | Status do faturamento                        | Apenas `GetStatus` |
+| Método                   | Recursos                                                | Chave de API         |
+| ------------------------ | ------------------------------------------------------- | -------------------- |
+| `client.Sandboxes()`     | Sandboxes                                               | Sim                  |
+| `client.WarmPools()`     | Pools pré-aquecidos                                     | Sim                  |
+| `client.Snapshots()`     | Snapshots e modelos                                     | Sim                  |
+| `client.Devices()`       | Dispositivos e política de versões do agente            | Somente leitura      |
+| `client.Billing()`       | Status do faturamento                                   | Apenas `GetStatus`   |
+| `client.Organizations()` | Organizações                                            | Não (apenas usuário) |
+| `client.APIKeys()`       | Chaves de API da organização                            | Não (apenas usuário) |
+| `client.DataPath()`      | Sinalização e retransmissão de caminho de dados próprio | Sim                  |
 
 Este exemplo lê todas as páginas da lista de dispositivos:
 

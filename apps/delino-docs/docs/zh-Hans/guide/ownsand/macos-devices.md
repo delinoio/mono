@@ -16,6 +16,18 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
 
 ## 安装代理程序
 
+您可以从最新的[设备代理程序发行版](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)安装已签名的 macOS 安装包（`ownsand-agent-darwin-arm64.pkg`）或独立可执行文件（`ownsand-agent-darwin-arm64`）。
+
+### 使用 macOS 安装包安装
+
+1. 按照快速入门指南的[第 1 步](/zh-Hans/guide/ownsand/quickstart#create-an-organization)和[第 2 步](/zh-Hans/guide/ownsand/quickstart#link-billing)选择您的组织并关联结算账户。
+2. 下载 `ownsand-agent-darwin-arm64.pkg`，并在登录管理员账户的情况下于启动卷上打开该安装包。安装程序会将代理程序安装到 `/Library/PrivilegedHelperTools/io.delino.ownsand-agent`，并配置 `launchd` 服务（`/Library/LaunchDaemons/io.delino.ownsand-agent.plist`）。安装包不会注册 Mac；使用相同或更新版本重新安装或修复时，现有的注册信息、沙箱、镜像和快照均会保留。
+3. 注册 Mac（`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent enroll`），按照下文步骤安装至少一个基础镜像，然后在控制台中设置设备限额。
+
+如需稍后卸载安装包方式安装的代理程序，请以管理员身份运行 `/Library/PrivilegedHelperTools/io.delino.ownsand-uninstall`（`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-uninstall`）。
+
+### 安装独立可执行文件
+
 1. 按照快速入门指南的[第 1 步](/zh-Hans/guide/ownsand/quickstart#create-an-organization)和[第 2 步](/zh-Hans/guide/ownsand/quickstart#link-billing)选择您的组织并关联结算账户。
 2. 从最新的[设备代理程序发行版](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)下载 `ownsand-agent-darwin-arm64` 和 `SHA256SUMS`。
 3. 校验文件并安装：

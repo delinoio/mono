@@ -62,7 +62,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 8. `.\ownsand-agent.exe status`로 기기 상태를 확인하세요. 연결 상태는 `connected`이고 `hyper-v` 검사 결과는 `passed`입니다.
 9. 콘솔에서 **기기**를 열고 해당 기기를 선택한 다음 한도를 설정하세요.
 
-`service install`은 에이전트를 `C:\Program Files\OwnSand Agent`에 복사합니다. 서비스는 이 복사본을 실행하며, 업데이트 시 이 복사본이 교체됩니다.
+`service install`은 `C:\Program Files\OwnSand Agent`에 복구 실행기(`ownsand-service.exe`)와 버전이 지정된 에이전트 복사본을 설치합니다. 서비스는 이 실행기를 시작하며, 업데이트 시 에이전트 페이로드가 교체됩니다.
 
 ## Linux 기본 이미지 추가
 
@@ -151,4 +151,4 @@ Windows 샌드박스는 `LocalSystem` 계정으로 명령을 실행합니다. Wi
 ## 다음 단계
 
 - [기기 관리](/ko/guide/ownsand/manage-devices): 한도, 업데이트 및 제거
-- [스냅샷 및 템플릿](/ko/guide/ownsand/snapshots-and-templates): 준비된 디스크 보관
+- [스냅샷과 템플릿](/ko/guide/ownsand/snapshots-and-templates): 준비된 디스크 보관

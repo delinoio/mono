@@ -1,10 +1,10 @@
 # 기본 이미지
 
-기본 이미지는 새 샌드박스를 시작할 때 사용하는 디스크입니다. 각 기기에는 Linux, macOS, Windows 기본 이미지를 각각 하나씩만 둘 수 있습니다. Delino는 서명된 Linux 이미지를 제공하며 `ownsand-agent image install`로 내려받습니다. macOS와 Windows 이미지는 직접 빌드합니다. 이미지는 해당 기기에 보관되며, OwnSand는 한 기기에서 다른 기기로 기본 이미지를 복사하지 않습니다.
+기본 이미지는 새 샌드박스를 시작할 때 사용하는 디스크입니다. 각 기기에는 Linux, macOS, Windows 기본 이미지를 각각 하나씩만 둘 수 있습니다. Delino는 서명된 Linux 이미지를 제공하며 `ownsand-agent image install`로 다운로드합니다. macOS와 Windows 이미지는 직접 빌드합니다. 이미지는 해당 기기에 보관되며, OwnSand는 한 기기에서 다른 기기로 기본 이미지를 복사하지 않습니다.
 
 ## 사용 가능한 이미지
 
-| 이미지  | 기기                  | 준비 방법                                                                               | 최소 샌드박스 디스크 크기 |
+| 이미지  | 기기                  | 출처                                                                                    | 최소 샌드박스 디스크 크기 |
 | ------- | --------------------- | --------------------------------------------------------------------------------------- | ------------------------- |
 | Linux   | Linux, macOS, Windows | `ownsand-agent image install`, 소스 저장소의 빌드 스크립트 또는 자체 디스크 이미지 사용 | 이미지 크기               |
 | macOS   | macOS                 | [`ownsand-agent image build`](/ko/guide/ownsand/macos-devices#macos-base-image)         | 기본값 64 GiB             |
@@ -27,7 +27,7 @@ Linux 이미지는 두 파일로 구성됩니다.
 | macOS   | `/Library/Application Support/ownsand-agent/images/linux/` |
 | Windows | `C:\ProgramData\ownsand-agent\images\linux\`               |
 
-### 이미지 내려받기 {#download-the-linux-image}
+### 이미지 다운로드 {#download-the-linux-image}
 
 기기에서 다음 명령을 실행하세요. Windows에서는 관리자 권한으로 실행한 PowerShell에서 `.\ownsand-agent.exe image install`을 실행합니다.
 
@@ -35,9 +35,9 @@ Linux 이미지는 두 파일로 구성됩니다.
 sudo ownsand-agent image install
 ```
 
-에이전트는 기기의 프로세서에 맞는 이미지를 내려받아 검증한 후 `Linux base image ready`를 출력합니다. 기기에 이미 Linux 이미지가 있으면 그대로 둡니다.
+에이전트는 기기의 프로세서에 맞는 이미지를 다운로드하여 검증한 후 `Linux base image ready`를 출력합니다. 기기에 이미 Linux 이미지가 있으면 `ownsand-agent image install`은 기존 이미지를 그대로 두며 제자리에서 업그레이드하지 않습니다. 이전 이미지를 새로 고치려면(예: Firecracker 디스크 전용 스냅샷의 게스트 파일 시스템 동결 지원 추가) 먼저 기존 파일을 교체하거나 삭제하세요.
 
-이 이미지는 Bash, `apt-get`, Git, `curl`, TLS 인증서가 포함된 Debian 시스템입니다. 이 이미지로 샌드박스를 만들려면 디스크가 1GiB 이상이어야 합니다.
+이 이미지는 Bash, `apt-get`, Git, `curl`, TLS 인증서가 포함된 Debian 시스템입니다. 이 이미지로 샌드박스를 만들려면 디스크가 1 GiB 이상이어야 합니다.
 
 ### 작은 이미지 빌드
 
@@ -71,14 +71,13 @@ cmds/ownsand-agent/images/linux/build-image.sh <amd64|arm64> <output-directory> 
 Linux 기기에서 Linux 이미지를 교체하려면 새 파일을 기존 파일과 같은 디렉터리에 복사한 다음 이름을 변경하세요. 이렇게 하면 같은 순간에 시작되는 샌드박스가 일부만 복사된 파일을 읽는 일이 없습니다.
 
 ```sh
-cd /
 sudo install -m 0600 "$HOME/ownsand-image/rootfs.ext4" /var/lib/ownsand-agent/images/linux/rootfs.ext4.new
 sudo mv /var/lib/ownsand-agent/images/linux/rootfs.ext4.new /var/lib/ownsand-agent/images/linux/rootfs.ext4
 ```
 
 macOS 또는 Windows 이미지를 교체하려면 `ownsand-agent image build`를 다시 실행하세요. 에이전트는 새 이미지가 한 번 부팅되고 빌드가 완료될 때까지 기존 이미지를 유지합니다. 빌드에 실패하면 기존 이미지를 계속 사용합니다.
 
-어떤 종류의 이미지를 처음 추가하면, 에이전트를 다시 시작하지 않아도 에이전트가 새 이미지를 OwnSand에 보고합니다. 보고가 도착하기 전까지는 샌드박스 생성이 `the device has not built the base image` 오류와 함께 실패합니다.
+어떤 종류의 이미지를 처음 추가하면 에이전트를 다시 시작하지 않아도 새 이미지가 OwnSand에 보고됩니다. 보고가 도착하기 전까지는 샌드박스 생성이 `the device has not built the base image` 오류와 함께 실패합니다.
 
 ## 여러 기기에서 동일한 이미지 사용
 

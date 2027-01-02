@@ -16,6 +16,18 @@ Sie benötigen weder Firecracker noch einen anderen Hypervisor.
 
 ## Agenten installieren
 
+Sie können das signierte macOS-Paket (`ownsand-agent-darwin-arm64.pkg`) oder die eigenständige Binärdatei (`ownsand-agent-darwin-arm64`) aus der neuesten [Version des Geräteagenten](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true) installieren.
+
+### Mit dem macOS-Paket installieren
+
+1. Führen Sie [Schritt 1](/de/guide/ownsand/quickstart#create-an-organization) und [Schritt 2](/de/guide/ownsand/quickstart#link-billing) der Schnellstartanleitung aus, um Ihre Organisation auszuwählen und ein Abrechnungskonto zu verknüpfen.
+2. Laden Sie `ownsand-agent-darwin-arm64.pkg` herunter und öffnen Sie das Paket auf dem Startvolume, während Sie mit einem Administratorkonto angemeldet sind. Das Installationsprogramm legt den Agenten unter `/Library/PrivilegedHelperTools/io.delino.ownsand-agent` ab und richtet den `launchd`-Dienst (`/Library/LaunchDaemons/io.delino.ownsand-agent.plist`) ein. Es registriert den Mac nicht; eine bestehende Registrierung sowie Sandboxes, Images und Snapshots bleiben bei einer Neuinstallation oder Reparatur mit derselben oder einer neueren Version erhalten.
+3. Registrieren Sie den Mac (`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent enroll`), installieren Sie mindestens ein Basis-Image aus den folgenden Abschnitten und legen Sie die Gerätelimits in der Konsole fest.
+
+Um eine Paketinstallation später zu entfernen, führen Sie `/Library/PrivilegedHelperTools/io.delino.ownsand-uninstall` als Administrator aus (`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-uninstall`).
+
+### Eigenständige Binärdatei installieren
+
 1. Führen Sie [Schritt 1](/de/guide/ownsand/quickstart#create-an-organization) und [Schritt 2](/de/guide/ownsand/quickstart#link-billing) der Schnellstartanleitung aus, um Ihre Organisation auszuwählen und ein Abrechnungskonto zu verknüpfen.
 2. Laden Sie `ownsand-agent-darwin-arm64` und `SHA256SUMS` aus der neuesten [Version des Geräteagenten](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true) herunter.
 3. Überprüfen Sie die Datei und installieren Sie sie:

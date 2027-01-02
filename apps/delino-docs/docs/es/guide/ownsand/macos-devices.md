@@ -16,6 +16,18 @@ No necesita Firecracker ni otro hipervisor.
 
 ## Instalar el agente
 
+Puede instalar el paquete firmado de macOS (`ownsand-agent-darwin-arm64.pkg`) o el binario independiente (`ownsand-agent-darwin-arm64`) desde la [versión más reciente del agente para dispositivos](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
+
+### Instalar con el paquete de macOS
+
+1. Siga el [paso 1](/es/guide/ownsand/quickstart#create-an-organization) y el [paso 2](/es/guide/ownsand/quickstart#link-billing) de la guía de inicio rápido para seleccionar su organización y vincular una cuenta de facturación.
+2. Descargue `ownsand-agent-darwin-arm64.pkg` y ábralo en el volumen de arranque con la sesión iniciada en una cuenta de administrador. El instalador coloca el agente en `/Library/PrivilegedHelperTools/io.delino.ownsand-agent` y configura el servicio de `launchd` (`/Library/LaunchDaemons/io.delino.ownsand-agent.plist`). No registra el Mac; el registro, los sandboxes, las imágenes y las instantáneas existentes permanecen intactos al reinstalar o reparar con la misma versión o una más reciente.
+3. Registre el Mac (`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent enroll`), instale al menos una imagen base de las secciones siguientes y establezca los límites del dispositivo en la consola.
+
+Para eliminar más adelante una instalación realizada mediante paquete, ejecute `/Library/PrivilegedHelperTools/io.delino.ownsand-uninstall` como administrador (`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-uninstall`).
+
+### Instalar el binario independiente
+
 1. Siga el [paso 1](/es/guide/ownsand/quickstart#create-an-organization) y el [paso 2](/es/guide/ownsand/quickstart#link-billing) de la guía de inicio rápido para seleccionar su organización y vincular una cuenta de facturación.
 2. Descargue `ownsand-agent-darwin-arm64` y `SHA256SUMS` de la [versión más reciente del agente para dispositivos](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
 3. Verifique el archivo e instálelo:

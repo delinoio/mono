@@ -13,11 +13,11 @@
 | `the enrollment token is empty`                                     | 토큰을 입력하지 않고 Enter 키를 눌렀거나 토큰 파일이 비어 있습니다                                                                                                             |
 | `enrollment link expired or closed. Run ownsand-agent enroll again` | 10분 이내에 링크를 승인하지 않았거나 링크를 더 이상 사용할 수 없습니다. 명령을 다시 실행하고 새 링크를 승인하세요                                                              |
 | `this device is already enrolled; run ... reset first`              | 기기가 이미 조직에 속해 있습니다. 그 조직에서 기기를 제거하고 [기기를 초기화](/ko/guide/ownsand/manage-devices#reset)하세요                                                    |
-| `billing account required` 또는 `billing blocked`                   | 지금은 조직에 기기를 추가할 수 없습니다. [결제](#billing)를 참조하세요                                                                                                         |
+| `billing account required` 또는 `billing blocked`                   | 지금은 조직에 기기를 추가할 수 없습니다. [결제](#billing)를 참고하세요                                                                                                         |
 | `enrollment timed out`, `connection refused` 또는 `no such host`    | 기기가 TCP 포트 443을 통해 `ownsand-relay.api.delino.io`에 연결할 수 없습니다. [방화벽](/ko/guide/ownsand/networking#firewall)을 확인하고 같은 토큰으로 명령을 다시 실행하세요 |
 | 상태 디렉터리에 대한 `permission denied`                            | 루트 또는 관리자 권한으로 명령을 실행하세요                                                                                                                                    |
 
-## 기기가 오프라인 상태임 {#offline}
+## 기기가 오프라인인 경우 {#offline}
 
 1. 서비스가 실행 중인지 확인하세요. [Linux](/ko/guide/ownsand/linux-devices#service), [macOS](/ko/guide/ownsand/macos-devices#service) 또는 [Windows](/ko/guide/ownsand/windows-devices#service)에 해당하는 명령을 사용하세요.
 2. 로그의 마지막 부분을 확인하세요.
@@ -51,7 +51,7 @@
 
 상태에 `Capabilities: unknown`이 표시되면 실행 중인 에이전트가 아직 연결되지 않은 것입니다.
 
-## 샌드박스를 실행할 수 있는 기기가 없음 {#placement-errors}
+## 샌드박스를 실행할 수 있는 기기가 없는 경우 {#placement-errors}
 
 메시지는 `no device can run the sandbox:`로 시작하고 사유로 끝납니다. 기기가 여러 대여도 메시지에는 사유가 하나만 표시됩니다.
 
@@ -63,7 +63,7 @@
 | `the request has more vCPUs than the device vCPU limit`, `the request needs more memory than the device limit`, `the request needs more disk than the device limit` | 요청량을 줄이거나 [한도](/ko/guide/ownsand/manage-devices#limits)를 늘리세요. 새 기기의 한도는 0입니다 |
 | `the device has not built the base image`                                                                                                                           | 기기에 기본 이미지를 설치하세요                                                                        |
 | `the device does not support the guest OS`, `the device does not support macOS guests`                                                                              | [지원 기기 목록](/ko/guide/ownsand)에 있는 기기를 사용하거나 실패한 검사를 해결하세요                  |
-| `the request needs more disk than a Hyper-V Linux guest supports`, `the request needs more disk than a Hyper-V Windows guest supports`                              | 더 작은 디스크를 요청하세요. Windows 기기에서 Linux 샌드박스의 디스크는 최대 2040GiB입니다             |
+| `the request needs more disk than a Hyper-V Linux guest supports`, `the request needs more disk than a Hyper-V Windows guest supports`                              | 더 작은 디스크를 요청하세요. Windows 기기에서 Linux 샌드박스의 디스크는 최대 2040 GiB입니다            |
 | `the device cannot provide outbound networking`                                                                                                                     | `outbound-network` 검사를 해결하거나 `--network none`을 사용하세요                                     |
 | `Windows guests require NONE networking`                                                                                                                            | `--network none`을 사용하세요                                                                          |
 | `macOS guests need an Apple silicon Mac`                                                                                                                            | Mac 기기를 사용하세요                                                                                  |
@@ -75,21 +75,21 @@
 
 다음 사유의 오류 코드는 `unavailable`입니다. 나중에 다시 시도하세요.
 
-| 사유                                                                                                                                | 해결 방법                                                                                                          |
-| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `the device is offline`                                                                                                             | [기기가 오프라인 상태임](#offline)을 참조하세요                                                                    |
-| `the device paused new work`                                                                                                        | 기기에서 새 작업 수락이 일시 중지되었습니다. 샌드박스를 다시 받을 준비가 되면 재개하세요                           |
-| `running sandboxes hold the vCPU capacity` 및 메모리와 디스크에 관한 같은 형식의 메시지                                             | 기다리거나 샌드박스를 삭제하세요. 일시 중지된 샌드박스도 용량을 사용합니다                                         |
-| `the device does not have enough free disk space`                                                                                   | 스냅샷을 삭제하거나 기기의 디스크 공간을 확보하세요                                                                |
-| `the host has insufficient available memory`                                                                                        | 컴퓨터의 여유 메모리가 샌드박스에 필요한 양보다 적습니다. 기기의 프로그램을 종료하거나 메모리를 더 적게 요청하세요 |
-| `the device already runs two macOS guests`                                                                                          | 기다리거나 macOS 샌드박스를 삭제하세요                                                                             |
-| `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | 동일한 원본에서 만든 macOS 샌드박스는 한 번에 하나만 실행할 수 있습니다. 기다리거나 다른 샌드박스를 삭제하세요     |
-| `the device has not reported its capabilities`                                                                                      | 에이전트가 연결된 지 얼마 되지 않았습니다. 1분 후에 다시 시도하세요                                                |
-| `the device is draining for an agent update`, `the device is installing an agent update`, `the device runs a revoked agent version` | 실행 중인 샌드박스가 종료되고 [업데이트](/ko/guide/ownsand/manage-devices#updates)가 설치될 때까지 기다리세요      |
+| 사유                                                                                                                                 | 해결 방법                                                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `the device is offline`                                                                                                              | [기기가 오프라인인 경우](#offline)를 참고하세요                                                                                                        |
+| `the device paused new work`                                                                                                         | 기기에서 새 작업 수락이 로컬로 일시 중지되었습니다(예: Lino 같은 로컬 데스크톱 앱에서 중지). 샌드박스를 다시 받을 준비가 되면 해당 기기에서 재개하세요 |
+| `running sandboxes hold the vCPU capacity`, `running sandboxes hold the memory capacity`, `running sandboxes hold the disk capacity` | 기다리거나 샌드박스를 삭제하세요. 일시 중지된 샌드박스도 용량을 사용합니다                                                                             |
+| `the device does not have enough free disk space`                                                                                    | 스냅샷을 삭제하거나 기기의 디스크 공간을 확보하세요                                                                                                    |
+| `the host has insufficient available memory`                                                                                         | 컴퓨터의 여유 메모리가 샌드박스에 필요한 양보다 적습니다. 기기의 프로그램을 종료하거나 메모리를 더 적게 요청하세요                                     |
+| `the device already runs two macOS guests`                                                                                           | 기다리거나 macOS 샌드박스를 삭제하세요                                                                                                                 |
+| `a running sandbox uses the macOS machine identifier of the snapshot`                                                                | 동일한 원본에서 만든 macOS 샌드박스는 한 번에 하나만 실행할 수 있습니다. 기다리거나 다른 샌드박스를 삭제하세요                                         |
+| `the device has not reported its capabilities`                                                                                       | 에이전트가 연결된 지 얼마 되지 않았습니다. 1분 후에 다시 시도하세요                                                                                    |
+| `the device is draining for an agent update`, `the device is installing an agent update`, `the device runs a revoked agent version`  | 실행 중인 샌드박스가 종료되고 [업데이트](/ko/guide/ownsand/manage-devices#updates)가 설치될 때까지 기다리세요                                          |
 
 `device not found` 오류는 `--device`로 지정한 기기가 이 조직에 없다는 뜻입니다.
 
-## 샌드박스가 "생성 실패"로 종료됨 {#create-failed}
+## 샌드박스가 "생성 실패"로 종료된 경우 {#create-failed}
 
 OwnSand는 콘솔이나 CLI에 원인을 표시하지 않습니다. 에이전트 로그에서 `sandbox create failed`와 샌드박스 ID를 검색하세요. Linux 기기에서는 다음 명령을 사용하세요.
 
@@ -101,19 +101,19 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 - **디스크가 너무 작습니다.** 로그에 `the Linux base image needs at least` 또는 `the snapshot disk needs at least`와 함께 크기가 표시됩니다. 더 큰 디스크를 요청하세요. macOS 또는 Windows 샌드박스의 경우 디스크 크기와 이미지 크기를 비교하세요.
 - **게스트가 응답하지 않습니다.** 샌드박스가 한동안 생성 중 상태에 머물다가 실패합니다. 직접 만든 Linux 이미지에서는 `/sbin/init`이 게스트 도우미인지, 도우미가 기기 아키텍처에 맞는 정적 실행 파일인지, 이미지에 파티션 테이블이 없는지 확인하세요.
-- **jail을 구성할 수 없습니다.** Linux에서 상태 디렉터리가 `noexec`나 `nodev`로 마운트된 파일 시스템에 있거나 Firecracker가 정적 실행 파일이 아닌 경우입니다. [Firecracker jail](/ko/guide/ownsand/linux-devices#jail)을 참조하세요.
+- **jail을 구성할 수 없습니다.** Linux에서 상태 디렉터리가 `noexec`나 `nodev`로 마운트된 파일 시스템에 있거나 Firecracker가 정적 실행 파일이 아닌 경우입니다. [Firecracker jail](/ko/guide/ownsand/linux-devices#jail)을 참고하세요.
 - **네트워크를 시작할 수 없습니다.** Linux에서는 기기의 인터페이스가 `172.30.0.0/16` 범위의 주소를 사용 중이거나 `nft`가 오류를 보고한 경우입니다. `--network none`으로 테스트하세요.
-- **기기에 여유 디스크 공간이 없거나** 같은 시점에 한도가 변경되었습니다.
+- **기기에 여유 디스크 공간이 없거나 한도가 변경되었습니다.** 디스크 여유 공간과 기기 한도를 확인하세요.
 - **내보낸 스냅샷을 다운로드하지 못했습니다.** 기기가 `*.r2.cloudflarestorage.com`에 연결할 수 있는지 확인하세요.
 
-## 샌드박스가 예기치 않게 종료됨 {#ended}
+## 샌드박스가 예기치 않게 종료된 경우 {#ended}
 
-| 사유                | 원인 및 해결 방법                                                                                                                          |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| **유휴 TTL 만료**   | 실행된 명령도 복사된 파일도 없습니다. 백그라운드 프로세스는 활동으로 간주되지 않습니다. 유휴 TTL을 늘리거나 명령을 계속 실행 상태로 두세요 |
-| **최대 TTL 만료**   | 샌드박스가 최대 수명에 도달했습니다. 일시 중지된 시간도 포함됩니다                                                                         |
-| **기기에서 유실됨** | 에이전트나 기기가 다시 시작되었거나, 운영 체제 업데이트로 컴퓨터가 다시 시작되었거나, 샌드박스의 시스템이 비정상 종료되었거나 꺼졌습니다   |
-| **기기 제거됨**     | 관리자가 기기를 제거했습니다                                                                                                               |
+| 사유                | 원인 및 해결 방법                                                                                                                                             |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **유휴 TTL 만료**   | 일정 시간 동안 실행된 명령이나 복사된 파일이 없었습니다. 백그라운드 프로세스는 활동으로 간주되지 않습니다. 유휴 TTL을 늘리거나 명령을 계속 실행 상태로 두세요 |
+| **최대 TTL 만료**   | 샌드박스가 최대 수명에 도달했습니다. 일시 중지된 시간도 포함됩니다                                                                                            |
+| **기기에서 유실됨** | 에이전트나 기기가 다시 시작되었거나, 운영 체제 업데이트로 컴퓨터가 다시 시작되었거나, 샌드박스의 시스템이 비정상 종료되었거나 꺼졌습니다                      |
+| **기기 제거됨**     | 관리자가 기기를 제거했습니다                                                                                                                                  |
 
 ## 명령 및 파일 {#operations}
 
@@ -135,16 +135,16 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 ## 일시 중지, 재개, 스냅샷 및 템플릿 {#snapshots}
 
-| 메시지                                                                               | 원인 및 해결 방법                                                                |
-| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
-| `the agent did not confirm the sandbox command`                                      | 기기가 60초 이내에 응답하지 않았습니다. 샌드박스 상태를 확인하고 다시 시도하세요 |
-| `the sandbox's device is offline`                                                    | [기기가 오프라인 상태임](#offline)을 참조하세요                                  |
-| `PauseSandbox is not allowed in state ...` 및 유사한 메시지                          | 샌드박스가 실행 중 또는 일시 중지 상태가 아닙니다                                |
-| `only a ready snapshot can be exported`, `only a ready snapshot can back a template` | 스냅샷이 준비될 때까지 기다리세요. 실패했다면 새 스냅샷을 만드세요               |
-| `a template references the snapshot`                                                 | 먼저 템플릿을 삭제하세요                                                         |
-| `a template with this name already exists`                                           | 다른 이름을 사용하세요                                                           |
-| `no device that holds the snapshot has a live agent channel`                         | 스냅샷이 있는 기기가 오프라인 상태입니다                                         |
-| `invalid resources.disk_gib: must be at least the snapshot's disk size`              | 더 큰 디스크를 요청하세요                                                        |
+| 메시지                                                                                                   | 원인 및 해결 방법                                                                |
+| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `the agent did not confirm the sandbox command`, `the agent did not confirm the requested sandbox state` | 기기가 60초 이내에 응답하지 않았습니다. 샌드박스 상태를 확인하고 다시 시도하세요 |
+| `the sandbox's device is offline`, `the sandbox's device has no live agent channel`                      | [기기가 오프라인인 경우](#offline)를 참고하세요                                  |
+| `PauseSandbox is not allowed in state ...` 및 유사한 메시지                                              | 샌드박스가 실행 중 또는 일시 중지 상태가 아닙니다                                |
+| `only a ready snapshot can be exported`, `only a ready snapshot can back a template`                     | 스냅샷이 준비될 때까지 기다리세요. 실패했다면 새 스냅샷을 만드세요               |
+| `a template references the snapshot`                                                                     | 먼저 템플릿을 삭제하세요                                                         |
+| `a template with this name already exists`                                                               | 다른 이름을 사용하세요                                                           |
+| `no device that holds the snapshot has a live agent channel`                                             | 스냅샷이 있는 기기가 오프라인 상태입니다                                         |
+| `invalid resources.disk_gib: must be at least the snapshot's disk size`                                  | 더 큰 디스크를 요청하세요                                                        |
 
 ## 접근 권한 {#access}
 

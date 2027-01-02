@@ -9,6 +9,7 @@ El propietario administra todos los productos. Los demás, incluidos los adminis
 | Acción                                                                                        | Propietario | Administrador | Miembro | Clave de API |
 | --------------------------------------------------------------------------------------------- | ----------- | ------------- | ------- | ------------ |
 | Crear, usar, pausar y eliminar sandboxes                                                      | Sí          | Sí            | Sí      | Sí           |
+| Administrar grupos precalentados                                                              | Sí          | Sí            | Sí      | Sí           |
 | Crear, exportar y eliminar instantáneas y plantillas                                          | Sí          | Sí            | Sí      | Sí           |
 | Ver los dispositivos y la política de versiones del agente                                    | Sí          | Sí            | Sí      | Sí           |
 | Ver el estado de facturación                                                                  | Sí          | Sí            | Sí      | Sí           |
@@ -35,7 +36,7 @@ Cuando usted elimina a un miembro:
 
 - La persona pierde inmediatamente el acceso a la organización. Sus conexiones abiertas a los sandboxes se cierran poco después.
 - Se revocan las invitaciones pendientes que haya creado esa persona.
-- Los sandboxes de esa persona siguen en ejecución.
+- Los sandboxes ordinarios de OwnSand de esa persona siguen en ejecución (los sandboxes creados para SandCrew se eliminan cuando su propietario pierde el acceso).
 - Las claves de API personales y los tokens de registro sin usar de esa persona dejan de funcionar.
 - Las claves de API de la organización que haya creado esa persona siguen funcionando. Revoque las claves que conozca esa persona.
 
@@ -83,7 +84,7 @@ Solo el propietario puede eliminar el equipo en **Configuración** → **Miembro
 
 ## Eventos de auditoría {#audit}
 
-OwnSand registra los cambios en los dispositivos, los tokens de registro, las claves de API y las políticas, así como el inicio y la finalización de los sandboxes. Conserva estos registros durante 90 días. No contienen comandos, resultados, archivos ni etiquetas. En esta versión no hay ninguna página, comando ni API para consultarlos.
+OwnSand registra los cambios en los dispositivos, los tokens de registro, las claves de API y las políticas, así como el inicio y la finalización de los sandboxes. Conserva estos registros durante 90 días. No contienen comandos, resultados, archivos ni etiquetas. En esta versión no puede ver los eventos de auditoría en la consola, la CLI ni la API.
 
 ## Próximos pasos
 

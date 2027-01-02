@@ -16,6 +16,18 @@ Firecracker나 다른 하이퍼바이저는 필요하지 않습니다.
 
 ## 에이전트 설치
 
+최신 [기기 에이전트 릴리스](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)에서 서명된 macOS 패키지(`ownsand-agent-darwin-arm64.pkg`) 또는 독립 실행 파일(`ownsand-agent-darwin-arm64`)을 설치할 수 있습니다.
+
+### macOS 패키지로 설치
+
+1. 빠른 시작 가이드의 [1단계](/ko/guide/ownsand/quickstart#create-an-organization)와 [2단계](/ko/guide/ownsand/quickstart#link-billing)에 따라 조직을 선택하고 결제 계정을 연결하세요.
+2. `ownsand-agent-darwin-arm64.pkg`를 다운로드하고 관리자 계정으로 로그인한 상태에서 시동 볼륨에서 여세요. 설치 프로그램은 에이전트를 `/Library/PrivilegedHelperTools/io.delino.ownsand-agent`에 설치하고 `launchd` 서비스(`/Library/LaunchDaemons/io.delino.ownsand-agent.plist`)를 구성합니다. 설치 프로그램은 Mac을 등록하지 않으며, 동일하거나 더 최신 버전의 패키지로 다시 설치하거나 복구해도 기존 등록, 샌드박스, 이미지, 스냅샷이 유지됩니다.
+3. Mac을 등록하고(`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-agent enroll`), 다음 섹션을 참고하여 기본 이미지를 하나 이상 설치한 다음 콘솔에서 기기 한도를 설정하세요.
+
+나중에 패키지 설치를 제거하려면 관리자 권한으로 `/Library/PrivilegedHelperTools/io.delino.ownsand-uninstall`을 실행하세요(`sudo /Library/PrivilegedHelperTools/io.delino.ownsand-uninstall`).
+
+### 독립 실행 파일로 설치
+
 1. 빠른 시작 가이드의 [1단계](/ko/guide/ownsand/quickstart#create-an-organization)와 [2단계](/ko/guide/ownsand/quickstart#link-billing)에 따라 조직을 선택하고 결제 계정을 연결하세요.
 2. 최신 [기기 에이전트 릴리스](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)에서 `ownsand-agent-darwin-arm64`와 `SHA256SUMS`를 다운로드하세요.
 3. 파일을 검증한 후 설치하세요.
@@ -96,7 +108,7 @@ Firecracker나 다른 하이퍼바이저는 필요하지 않습니다.
 | `--cpus`         | `4`                                                                         | 빌드용 가상 머신의 vCPU 수    |
 | `--memory-mib`   | `8192`(단, 호스트 메모리의 절반 이하)                                       | 빌드용 가상 머신의 메모리     |
 
-macOS 샌드박스에는 이미지의 디스크 크기 이상의 디스크가 필요합니다. 기본값을 사용하는 경우 macOS 샌드박스를 만들 때 디스크 크기를 64GiB 이상으로 설정하세요. 복원 이미지에 따라 최소 vCPU 수와 최소 메모리 용량이 요구될 수도 있습니다.
+macOS 샌드박스에는 이미지의 디스크 크기 이상의 디스크가 필요합니다. 기본값을 사용하는 경우 macOS 샌드박스를 만들 때 디스크 크기를 64 GiB 이상으로 설정하세요. 복원 이미지에 따라 최소 vCPU 수와 최소 메모리 용량이 요구될 수도 있습니다.
 
 macOS 샌드박스는 root 권한으로 명령을 실행하며 로그인할 수 있는 사용자 계정이 없습니다. 빌드 과정에서 잠자기 모드, Spotlight 인덱싱, macOS 업데이트 자동 확인 기능을 끕니다. 게스트에서는 macOS를 업데이트할 수 없습니다. 새 버전을 사용하려면 이미지를 다시 빌드하세요.
 
@@ -122,5 +134,5 @@ macOS 샌드박스는 root 권한으로 명령을 실행하며 로그인할 수 
 
 ## 다음 단계
 
-- [기기 관리](/ko/guide/ownsand/manage-devices): 한도 설정, 업데이트 및 기기 삭제
-- [스냅샷 및 템플릿](/ko/guide/ownsand/snapshots-and-templates): 미리 준비한 macOS 디스크 보존
+- [기기 관리](/ko/guide/ownsand/manage-devices): 한도 설정, 업데이트 및 기기 제거
+- [스냅샷과 템플릿](/ko/guide/ownsand/snapshots-and-templates): 미리 준비한 macOS 디스크 보존
