@@ -525,6 +525,76 @@ test.each([
   },
 );
 
+test("a rejected Access name marks the field invalid and associates its explanation", async () => {
+  results["identity.list"] = {
+    ...directory,
+    Teams: [
+      { ID: "team-alpha", Name: "Alpha", Organization: "org-1" },
+      { ID: "team-beta", Name: "Beta", Organization: "org-1" },
+    ],
+    Permissions: {
+      ...directory.Permissions,
+      "team-alpha": ["view", "manage", "manage_roles"],
+      "team-beta": ["view", "manage", "manage_roles"],
+    },
+  };
+  open("#!/access/scopes");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "+ Workspace for Alpha" }),
+  );
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Create workspace" }),
+  );
+  const name = dialog.getByLabelText<HTMLInputElement>("Name");
+  const submit = dialog.getByRole("button", { name: "Create workspace" });
+
+  fireEvent.change(name, { target: { value: "  " } });
+  fireEvent.click(submit);
+  const localAlert = dialog.getByRole("alert");
+  expect(localAlert.textContent).toBe("Check Name.");
+  expect(name.validity.valid).toBe(false);
+  expect(name.getAttribute("aria-invalid")).toBe("true");
+  expect(name.getAttribute("aria-describedby")).toBe(localAlert.id);
+  expect(name.getAttribute("aria-errormessage")).toBe(localAlert.id);
+  expect(calls.some((call) => call.action === "workspace.create")).toBe(false);
+
+  results["workspace.create"] = Response.json(
+    {
+      code: "invalid_argument",
+      requestId: "name-request-1",
+      details: [
+        {
+          debug: {
+            field: "/Name",
+            message: "The name must have 1 to 128 bytes.",
+          },
+        },
+      ],
+    },
+    { status: 400 },
+  );
+  const koreanName = "가".repeat(43);
+  expect(new TextEncoder().encode(koreanName)).toHaveLength(129);
+  fireEvent.change(name, { target: { value: koreanName } });
+  fireEvent.click(submit);
+  const serverAlert = await dialog.findByRole("alert");
+  expect(serverAlert.textContent).toBe(
+    "The name must have 1 to 128 bytes. (/Name) Request ID name-request-1",
+  );
+  expect(name.validity.valid).toBe(false);
+  expect(name.getAttribute("aria-invalid")).toBe("true");
+  expect(name.getAttribute("aria-describedby")).toBe(serverAlert.id);
+  expect(name.getAttribute("aria-errormessage")).toBe(serverAlert.id);
+
+  fireEvent.change(name, { target: { value: "Study" } });
+  fireEvent.blur(name);
+  expect(dialog.queryByRole("alert")).toBeNull();
+  expect(name.validity.valid).toBe(true);
+  expect(name.getAttribute("aria-invalid")).toBeNull();
+  expect(name.getAttribute("aria-describedby")).toBeNull();
+  expect(name.getAttribute("aria-errormessage")).toBeNull();
+});
+
 test("a failed workspace creation keeps keyboard focus inside the Access dialog", async () => {
   results["identity.list"] = {
     ...directory,
