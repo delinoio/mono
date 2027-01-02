@@ -16,6 +16,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/delinoio/mono/go/ownsand/datapath"
 	"github.com/delinoio/mono/go/ownsand/relaybinding"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -356,7 +357,7 @@ func TestNewOrgRelayEgressQuotaMidStreamAndWriteFile(t *testing.T) {
 		SandboxId:      sandbox2,
 		WriteId:        writeID,
 		Path:           "/tmp/big.bin",
-		Data:           bytes.Repeat([]byte("b"), 2048),
+		Data:           incompressibleBytes(2048),
 		BindingSalt:    salt,
 	}
 	writeGrant := authorize(t, key2, org2.ID, sandbox2, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE, writeID, relaybinding.WriteFileDigest(bigWrite))
@@ -777,7 +778,7 @@ func TestNewOrgRelayEgressQuotaSharedAcrossConcurrentWriteFiles(t *testing.T) {
 			SandboxId:      sandboxID,
 			WriteId:        writeID,
 			Path:           "/tmp/shared.bin",
-			Data:           bytes.Repeat([]byte("w"), 600),
+			Data:           incompressibleBytes(600),
 			BindingSalt:    salt,
 		}
 		grants[i] = authorize(t, key, org.ID, sandboxID, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE, writeID, relaybinding.WriteFileDigest(reqs[i]))
@@ -919,5 +920,143 @@ func TestNewOrgRelayEgressQuotaCountsAcceptedAndKeepaliveWireBytes(t *testing.T)
 	assertQuotaExhausted(t, "keepalive and accepted wire-byte cutoff", err)
 	if len(events) == 0 {
 		t.Fatal("expected at least RequestAccepted before keepalives exhausted the 120-byte cap")
+	}
+}
+
+func TestNewOrgRelayEgressQuotaEnforcesWriteFileAgentConnectJSONWireBytes(t *testing.T) {
+	t.Parallel()
+	quotas := api.DefaultNewOrgQuotas()
+	quotas.DailyRelayEgressBytes = 1000
+	env := testenv.New(t, withNewOrgQuotas(quotas))
+	ctx := context.Background()
+	org, agent, sandboxID := runningSandbox(t, env)
+	key := env.Clients(org.APIKey)
+
+	var agentWrites atomic.Int32
+	relayConn := agent.ConnectRelay(func(s *testenv.RelayStream, f *ownsandv1.DataFrame) {
+		if wr := f.GetFileWriteChunk(); wr != nil {
+			agentWrites.Add(1)
+			s.Send(&ownsandv1.WriteFileResponse{WriteId: wr.GetWriteId(), Offset: wr.GetOffset(), Length: int64(len(wr.GetData()))})
+		}
+	}, connect.WithProtoJSON(), connect.WithAcceptCompression("gzip", nil, nil))
+	relayConn.WaitFrame("supported frame kinds", func(f *ownsandv1.DataFrame) bool { return f.GetSupportedFrameKinds() != nil })
+
+	// 650 raw bytes has protobuf FrameCost + 5 around ~770 bytes (< 1000), but
+	// on an uncompressed Connect JSON agent connection the ConnectResponse
+	// wrapper and base64 encoding exceed the 1000-byte daily cap.
+	writeID, _ := uuidv7.NewString()
+	salt, _ := relaybinding.NewSalt()
+	overReq := &ownsandv1.WriteFileRequest{
+		OrganizationId: org.ID,
+		SandboxId:      sandboxID,
+		WriteId:        writeID,
+		Path:           "/tmp/json-over.bin",
+		Data:           incompressibleBytes(650),
+		BindingSalt:    salt,
+	}
+	overGrant := authorize(t, key, org.ID, sandboxID, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE, writeID, relaybinding.WriteFileDigest(overReq))
+	_, err := env.ClientsWith(org.APIKey, grantHeader(overGrant)).Relay.WriteFile(ctx, connect.NewRequest(overReq))
+	assertQuotaExhausted(t, "WriteFile over uncompressed Connect JSON agent connection", err)
+	if got := agentWrites.Load(); got != 0 {
+		t.Fatalf("agent received %d WriteFile frames for over-quota JSON wire message, want 0", got)
+	}
+
+	// A smaller WriteFile whose uncompressed Connect JSON ConnectResponse
+	// envelope fits within 1000 bytes still succeeds and is metered accurately.
+	fitID, _ := uuidv7.NewString()
+	fitSalt, _ := relaybinding.NewSalt()
+	fitReq := &ownsandv1.WriteFileRequest{
+		OrganizationId: org.ID,
+		SandboxId:      sandboxID,
+		WriteId:        fitID,
+		Path:           "/tmp/json-fit.bin",
+		Data:           incompressibleBytes(300),
+		BindingSalt:    fitSalt,
+	}
+	fitGrant := authorize(t, key, org.ID, sandboxID, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE, fitID, relaybinding.WriteFileDigest(fitReq))
+	resp, err := env.ClientsWith(org.APIKey, grantHeader(fitGrant)).Relay.WriteFile(ctx, connect.NewRequest(fitReq))
+	if err != nil {
+		t.Fatalf("fitting WriteFile over uncompressed Connect JSON: %v", err)
+	}
+	if resp.Msg.GetLength() != 300 {
+		t.Fatalf("fitting WriteFile length = %d, want 300", resp.Msg.GetLength())
+	}
+	if got := agentWrites.Load(); got != 1 {
+		t.Fatalf("agent received %d WriteFile frames, want 1", got)
+	}
+	dayStart := time.Date(env.Clock.Now().UTC().Year(), env.Clock.Now().UTC().Month(), env.Clock.Now().UTC().Day(), 0, 0, 0, 0, time.UTC)
+	used := env.App.Metering.PendingQuantitySince(org.ID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, dayStart)
+	if used <= 300 || used > quotas.DailyRelayEgressBytes {
+		t.Fatalf("metered relay egress after fitting JSON WriteFile = %d, want in (300, %d]", used, quotas.DailyRelayEgressBytes)
+	}
+
+	// A second 300-byte WriteFile now exceeds the remaining daily budget.
+	secondID, _ := uuidv7.NewString()
+	secondSalt, _ := relaybinding.NewSalt()
+	secondReq := &ownsandv1.WriteFileRequest{
+		OrganizationId: org.ID,
+		SandboxId:      sandboxID,
+		WriteId:        secondID,
+		Path:           "/tmp/json-second.bin",
+		Data:           incompressibleBytes(300),
+		BindingSalt:    secondSalt,
+	}
+	secondGrant := authorize(t, key, org.ID, sandboxID, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE, secondID, relaybinding.WriteFileDigest(secondReq))
+	_, err = env.ClientsWith(org.APIKey, grantHeader(secondGrant)).Relay.WriteFile(ctx, connect.NewRequest(secondReq))
+	assertQuotaExhausted(t, "second WriteFile exceeding remaining Connect JSON budget", err)
+	if got := agentWrites.Load(); got != 1 {
+		t.Fatalf("agent received %d WriteFile frames after rejected second write, want 1", got)
+	}
+}
+
+func TestNewOrgRelayEgressQuotaEnforcesWriteFileConnectResponseWrapper(t *testing.T) {
+	t.Parallel()
+	// Compute the exact DataFrame FrameCost + 5-byte envelope prefix for a
+	// fixed WriteFile request, then cap the org at that value so only the
+	// outer ConnectResponse protobuf wrapper pushes the wire envelope over cap.
+	writeID, _ := uuidv7.NewString()
+	salt, _ := relaybinding.NewSalt()
+	sampleOrgID, _ := uuidv7.NewString()
+	sampleSandboxID, _ := uuidv7.NewString()
+	sampleReq := &ownsandv1.WriteFileRequest{
+		OrganizationId: sampleOrgID,
+		SandboxId:      sampleSandboxID,
+		WriteId:        writeID,
+		Path:           "/tmp/wrapper-boundary.bin",
+		Data:           incompressibleBytes(400),
+		BindingSalt:    salt,
+	}
+	// Stream ID 1 encodes in 1 varint byte (same as the first opened stream).
+	frameCostPlusEnvelope := datapath.FrameCost(datapath.MustNewFrame(1, sampleSandboxID, sampleReq)) + 5
+
+	quotas := api.DefaultNewOrgQuotas()
+	quotas.DailyRelayEgressBytes = frameCostPlusEnvelope
+	env := testenv.New(t, withNewOrgQuotas(quotas))
+	ctx := context.Background()
+	org, agent, sandboxID := runningSandbox(t, env)
+	key := env.Clients(org.APIKey)
+
+	var agentWrites atomic.Int32
+	relayConn := agent.ConnectRelay(func(s *testenv.RelayStream, f *ownsandv1.DataFrame) {
+		if wr := f.GetFileWriteChunk(); wr != nil {
+			agentWrites.Add(1)
+			s.Send(&ownsandv1.WriteFileResponse{WriteId: wr.GetWriteId(), Offset: wr.GetOffset(), Length: int64(len(wr.GetData()))})
+		}
+	}, connect.WithAcceptCompression("gzip", nil, nil))
+	relayConn.WaitFrame("supported frame kinds", func(f *ownsandv1.DataFrame) bool { return f.GetSupportedFrameKinds() != nil })
+
+	req := &ownsandv1.WriteFileRequest{
+		OrganizationId: org.ID,
+		SandboxId:      sandboxID,
+		WriteId:        writeID,
+		Path:           "/tmp/wrapper-boundary.bin",
+		Data:           incompressibleBytes(400),
+		BindingSalt:    salt,
+	}
+	grant := authorize(t, key, org.ID, sandboxID, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE, writeID, relaybinding.WriteFileDigest(req))
+	_, err := env.ClientsWith(org.APIKey, grantHeader(grant)).Relay.WriteFile(ctx, connect.NewRequest(req))
+	assertQuotaExhausted(t, "WriteFile exceeding cap due to outer ConnectResponse protobuf wrapper", err)
+	if got := agentWrites.Load(); got != 0 {
+		t.Fatalf("agent received %d WriteFile frames when ConnectResponse wrapper pushed wire size over cap, want 0", got)
 	}
 }

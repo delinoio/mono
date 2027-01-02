@@ -569,20 +569,30 @@ func (h RelayHandler) WriteFile(ctx context.Context, req *connect.Request[ownsan
 	if err != nil {
 		return nil, err
 	}
-	// Reserve the Connect-enveloped protobuf frame size on the agent relay
-	// connection; onWritten settles the reservation to the exact metered wire
-	// bytes written to the agent stream.
-	frameCost := datapath.FrameCost(frame) + connectEnvelopePrefixLen
-	reserveDay, usedBytes, limitBytes, ok := c.egressBudget.reserve(frameCost)
-	if !ok {
-		h.S.Logger.WarnContext(ctx, "relay_egress_quota_exceeded",
-			slog.String("organization_id", c.grant.OrgID),
-			slog.String("procedure", c.procedure),
-			slog.Int64("stream_bytes", 0),
-			slog.Int64("frame_bytes", frameCost),
-			slog.Int64("used_bytes", usedBytes),
-			slog.Int64("daily_limit_bytes", limitBytes))
-		return nil, errRelayEgressQuotaExceeded()
+	// Reserve the exact encoded ConnectResponse wire envelope size on the
+	// agent relay connection (including codec, response compression, and the
+	// 5-byte envelope prefix); onWritten settles the reservation to the
+	// metered wire bytes written to the agent stream.
+	var frameCost int64
+	var reserveDay time.Time
+	if c.egressBudget != nil {
+		frameCost, err = c.stream.WireEnvelopeSize(frame)
+		if err != nil {
+			return nil, h.S.internal(ctx, "estimate write file wire size", err)
+		}
+		var usedBytes, limitBytes int64
+		var ok bool
+		reserveDay, usedBytes, limitBytes, ok = c.egressBudget.reserve(frameCost)
+		if !ok {
+			h.S.Logger.WarnContext(ctx, "relay_egress_quota_exceeded",
+				slog.String("organization_id", c.grant.OrgID),
+				slog.String("procedure", c.procedure),
+				slog.Int64("stream_bytes", 0),
+				slog.Int64("frame_bytes", frameCost),
+				slog.Int64("used_bytes", usedBytes),
+				slog.Int64("daily_limit_bytes", limitBytes))
+			return nil, errRelayEgressQuotaExceeded()
+		}
 	}
 	var reservationSettled atomic.Bool
 	var releaseReservation func()
