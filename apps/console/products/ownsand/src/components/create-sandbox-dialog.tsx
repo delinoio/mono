@@ -48,6 +48,7 @@ import {
   TextWithAccountsLink,
 } from "./ui.tsx";
 import {
+  cancelUncachedDeviceList,
   isDeviceRemovedInCache,
   isDeviceUnavailableInCache,
   useDevices,
@@ -945,12 +946,12 @@ export function CreateSandboxDialog({
         if (!rejected) {
           // Refresh allocation and sandbox data in the background so
           // navigation can use the reply immediately.
-          void invalidateServices(queryClient, DeviceService);
-          void cancelUncachedSandboxLists(
-            queryClient,
-            transport,
-            attemptOrg,
-          ).then(() => invalidateServices(queryClient, SandboxService));
+          void Promise.all([
+            cancelUncachedDeviceList(queryClient, transport, attemptOrg),
+            cancelUncachedSandboxLists(queryClient, transport, attemptOrg),
+          ]).then(() =>
+            invalidateServices(queryClient, DeviceService, SandboxService),
+          );
         }
         const sandboxId = res?.sandbox?.sandboxId;
         const confirmed = sandboxId !== undefined && SANDBOX_ID.test(sandboxId);
