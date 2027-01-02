@@ -2122,6 +2122,46 @@ test("removing an alias route hides its validation feedback", async () => {
   expect(document.activeElement).toBe(dialog.getByLabelText("Route to"));
 });
 
+test("removing a duplicate alias route hides its whole-route validation feedback", async () => {
+  const { dialog } = await openAliasDialog(
+    "Edit",
+    { ...storedAlias, Rules: [] },
+    Response.json(
+      {
+        code: "invalid_argument",
+        requestId: "req-duplicate-route",
+        details: [
+          {
+            debug: {
+              field: "/Routes/1",
+              message:
+                "Another route has the same provider, credential, model and version.",
+            },
+          },
+        ],
+      },
+      { status: 400 },
+    ),
+  );
+  const models = dialog.getAllByLabelText(
+    "Upstream model",
+  ) as HTMLInputElement[];
+  fireEvent.change(models[1], { target: { value: models[0].value } });
+  fireEvent.click(dialog.getByRole("button", { name: "Bind alias" }));
+  const error = await dialog.findByRole("alert");
+  expect(error.textContent).toBe(
+    "Another route has the same provider, credential, model and version. (/Routes/1) Request ID req-duplicate-route",
+  );
+
+  fireEvent.click(dialog.getByRole("button", { name: "Move up" }));
+  expect(dialog.getByText(/req-duplicate-route/)).toBeTruthy();
+
+  fireEvent.click(dialog.getAllByRole("button", { name: "Remove" })[0]);
+  expect(dialog.queryByText(/req-duplicate-route/)).toBeNull();
+  expect(dialog.queryByRole("alert")).toBeNull();
+  expect(document.activeElement).toBe(dialog.getByLabelText("Route to"));
+});
+
 test("a new alias stores only the entered fields", async () => {
   const { dialog, submit } = await openAliasDialog("Bind alias");
   fireEvent.change(dialog.getByLabelText("Alias name"), {
