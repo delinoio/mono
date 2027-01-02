@@ -1130,10 +1130,17 @@ function Composer({
   const turn = run.running === running ? run.turn : run.turn + 1;
   if (run.running !== running) setRun({ running, turn });
   const [cancellingTurn, setCancellingTurn] = useState<number>();
-  const [confirmStop, setConfirmStop] = useState(false);
+  const [stopTurnBoundary, setStopTurnBoundary] = useState<number>();
+  const stopDialogOpen =
+    stopTurnBoundary !== undefined &&
+    stopTurnBoundary === transcript.turnBoundary &&
+    running &&
+    queuedCount > 0;
   useEffect(() => {
-    if (confirmStop && (!running || queuedCount === 0)) setConfirmStop(false);
-  }, [confirmStop, queuedCount, running]);
+    if (stopTurnBoundary !== undefined && !stopDialogOpen) {
+      setStopTurnBoundary(undefined);
+    }
+  }, [stopDialogOpen, stopTurnBoundary]);
 
   const deliver = async (message: string, fromDraft: boolean) => {
     if (!historyLoaded || send.isPending) return;
@@ -1226,7 +1233,7 @@ function Composer({
   };
   const stop = async () => {
     if (queuedCount > 0) {
-      setConfirmStop(true);
+      setStopTurnBoundary(transcript.turnBoundary);
       return;
     }
     await cancelTurn();
@@ -1326,12 +1333,14 @@ function Composer({
         </div>
       </form>
       <ConfirmDialog
-        open={confirmStop && running && queuedCount > 0}
-        onOpenChange={setConfirmStop}
+        open={stopDialogOpen}
+        onOpenChange={(open) => {
+          if (!open) setStopTurnBoundary(undefined);
+        }}
         title={t("chat.stopConfirm.title")}
         description={plural("chat.stopConfirm.description", queuedCount)}
         confirmLabel={t("chat.stopConfirm.confirm")}
-        pendingKey={`${session.sessionId}:${turn}`}
+        pendingKey={`${session.sessionId}:${transcript.turnBoundary}:${turn}`}
         onConfirm={() => cancelTurn()}
       />
     </>

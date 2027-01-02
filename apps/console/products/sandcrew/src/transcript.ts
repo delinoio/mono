@@ -142,6 +142,11 @@ export interface Transcript {
   settledInputIds: ReadonlySet<string>;
   /** Inbox IDs of prompts that the bridge reports queued and has not started or settled. */
   queuedInputIds: ReadonlySet<string>;
+  /**
+   * Counts prompt starts, turn ends and bridge process starts. A confirmation
+   * for one active turn is dismissed when this boundary advances.
+   */
+  turnBoundary: number;
   /** Inbox IDs whose old receipt is hidden until a bridge reports it queued again. */
   uncertainReceiptInputIds: ReadonlySet<string>;
   /** The latest activity that the bridge reported. */
@@ -246,10 +251,12 @@ export function buildTranscript(
       admissionSequences.delete(id);
     }
   };
+  let turnBoundary = 0;
   const result: Transcript = {
     items,
     settledInputIds,
     queuedInputIds: queuedPromptIds,
+    turnBoundary,
     uncertainReceiptInputIds,
     activity: AgentActivity.UNSPECIFIED,
     currentModeId: "",
@@ -334,6 +341,7 @@ export function buildTranscript(
       case "agentThoughtChunk": {
         if (e.case === "userMessageChunk") {
           if (e.value.promptInputId) {
+            turnBoundary += 1;
             possibleLegacyStart = undefined;
             activeLegacyStart = undefined;
             settleInput(e.value.promptInputId);
@@ -458,6 +466,7 @@ export function buildTranscript(
         break;
       }
       case "turnEnded":
+        turnBoundary += 1;
         endedLegacyStart =
           activeLegacyStart ?? possibleLegacyStart ?? endedLegacyStart;
         possibleLegacyStart = undefined;
@@ -584,6 +593,8 @@ export function buildTranscript(
         });
         break;
       case "hello":
+        // A new bridge process cannot cancel a turn of the previous process.
+        turnBoundary += 1;
         // Keep old admissions separate from the new process's queue. Its
         // startup idle must not dismiss them, and its Stop only drops the
         // prompts it reports queuing.
@@ -644,6 +655,7 @@ export function buildTranscript(
   result.pendingPermissionIds = [...permissions.values()]
     .filter((p) => p.response === undefined)
     .map((p) => p.permissionRequestId);
+  result.turnBoundary = turnBoundary;
   return result;
 }
 

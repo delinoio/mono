@@ -1588,4 +1588,38 @@ describe("Stop with queued follow-up messages", () => {
     expect(screen.queryByText("Message accepted")).toBeNull();
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
+
+  test("dismisses the confirmation when the active turn ends before confirmation", async () => {
+    const fixture = await renderQueuedChat();
+    await submitQueued(fixture);
+    await click(screen.getByRole("button", { name: "Stop" }));
+    await screen.findByRole("alertdialog", {
+      name: "Stop the active turn?",
+    });
+    expect(fixture.cancels).toHaveLength(0);
+
+    const first = fixture.queue.shift()!;
+    await act(async () => {
+      fixture.publish({
+        case: "turnEnded",
+        value: { stopReason: StopReason.END_TURN },
+      });
+      fixture.publish(userMessage(first.text, first.inputId));
+    });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await within(fixture.transcript).findByText(first.text);
+    expect(fixture.cancels).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+
+    await click(screen.getByRole("button", { name: "Stop" }));
+    const nextDialog = await screen.findByRole("alertdialog", {
+      name: "Stop the active turn?",
+    });
+    expect(
+      within(nextDialog).getByText(
+        "1 queued message is waiting. Stopping the active turn discards it.",
+      ),
+    ).toBeTruthy();
+    expect(fixture.cancels).toHaveLength(0);
+  });
 });
