@@ -14,6 +14,7 @@ import { type Browser, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import {
   API_ORIGIN,
+  interceptAccount,
   LOGTO_ENDPOINT,
   seedFixtureSession,
 } from "./fixture-session.ts";
@@ -81,6 +82,88 @@ async function interceptOverview(
 }
 
 describe("billing account balance", () => {
+  for (const width of [1280, 320]) {
+    test(`shares balance recovery with Credit at ${width} CSS px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 900 });
+      await interceptAccount(browser, app.baseUrl);
+      let reads = 0;
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await browser.route(`${API_ORIGIN}/**/GetBalance`, async (route) => {
+        const headers = {
+          "access-control-allow-origin": "*",
+          "access-control-allow-methods": "POST",
+          "access-control-allow-headers": "*",
+        };
+        if (route.request.method === "OPTIONS") {
+          await route.fulfill({ status: 204, headers });
+          return;
+        }
+        reads++;
+        if (reads === 1 || reads === 3) {
+          await route.fulfill({
+            status: 500,
+            contentType: "application/json",
+            headers,
+            body: JSON.stringify({ code: "internal" }),
+          });
+          return;
+        }
+        if (reads >= 4) await held;
+        await route.fulfill({
+          contentType: "application/proto",
+          headers,
+          body: toBinary(
+            GetBalanceResponseSchema,
+            create(GetBalanceResponseSchema, { balanceUsdMicros: 500_000n }),
+          ),
+        });
+      });
+      await app.open(ACCOUNT_PATH);
+      const alerts = browser.locator('main [role="alert"]');
+      const retry = (name: string) =>
+        screen
+          .getByRole("region", name, { exact: true })
+          .getByRole("button", "Try again");
+      await expect(alerts).toHaveCount(1);
+      await retry("Balance").click();
+      const balance = screen.getByText("500 credits", { exact: true });
+      await expect(balance).toBeVisible();
+      await expect(alerts).toHaveCount(0);
+
+      await browser.evaluate(async () => {
+        const now = Date.now;
+        Date.now = () => now() + 16_000;
+        try {
+          window.dispatchEvent(new Event("visibilitychange"));
+          await Promise.resolve();
+        } finally {
+          Date.now = now;
+        }
+        return null;
+      });
+      await expect(alerts).toHaveCount(1);
+      await expect(balance).toBeVisible();
+      expect(reads).toBe(3);
+      try {
+        await retry("Balance").click();
+        await expect(retry("Credit")).toHaveAttribute("aria-busy", "true");
+        await expect(retry("Credit")).toBeDisabled();
+      } finally {
+        release();
+      }
+      await expect(alerts).toHaveCount(0);
+      await expect(screen.getByRole("button", "Try again")).toHaveCount(0);
+      expect(reads).toBe(4);
+    });
+  }
+
   for (const [width, micros, text, wraps] of [
     [320, 9223372036854775807n, "9,223,372,036,854,775.807 credits", true],
     [320, -9223372036854775808n, "-9,223,372,036,854,775.808 credits", true],

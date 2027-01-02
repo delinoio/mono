@@ -918,6 +918,37 @@ describe("amount input guidance in every language", () => {
       expect(cap).toBe(TOP_UP_MAX_USD_MICROS);
     });
 
+    test("suggests the monthly cap example in the invalid-format error", () => {
+      const cap = MONTHLY_CAP_INPUT_EXAMPLE_USD_MICROS;
+      const expected = formatCreditInputSyntax(cap);
+      const suggested =
+        messages["validation.amountInvalid"].match(/\d[\d,]*/gu) ?? [];
+      expect(suggested).toEqual([expected]);
+      const typed = suggested[0]!;
+      expect(parseCredits(typed)).toEqual({ ok: true, micros: cap });
+      expect(
+        checkAutoTopUp(
+          {
+            enabled: true,
+            threshold: formatCreditInputSyntax(
+              AUTO_TOP_UP_MIN_THRESHOLD_USD_MICROS,
+            ),
+            amount: expected,
+            monthlyCap: typed,
+          },
+          text,
+        ),
+      ).toEqual({
+        ok: true,
+        value: {
+          enabled: true,
+          thresholdUsdMicros: AUTO_TOP_UP_MIN_THRESHOLD_USD_MICROS,
+          amountUsdMicros: cap,
+          monthlyCapUsdMicros: cap,
+        },
+      });
+    });
+
     test("shows limits in the error as amounts the parser accepts", () => {
       const errors = {
         topUpMin: checkTopUpAmount("24990", text),
