@@ -109,6 +109,7 @@
   "errors.notFound": "La ressource est introuvable ou vous n’y avez plus accès.",
   "errors.alreadyExists": "La ressource existe déjà.",
   "errors.unavailable": "OwnSand est indisponible pour le moment. Réessayez dans un instant.",
+  "errors.snapshotExportHolderOffline": "Un appareil contenant une copie de cet instantané doit se reconnecter pour permettre son exportation. Reconnectez l’appareil, puis réessayez.",
   "errors.noDeviceAvailable": "Aucun appareil ne peut exécuter le bac à sable pour le moment : aucun bac à sable n’a donc été créé. Message du serveur : {message}",
   "errors.billing": "Un problème de facturation empêche cette action. Vérifiez votre facturation à l’adresse {url}.",
   "errors.billingAccountRequired": "Aucun compte de facturation n’est associé à cette organisation. Le propriétaire de l’organisation doit en associer un dans Delino Accounts. Gérez la facturation à l’adresse {url}.",

@@ -16,6 +16,7 @@ import {
   SessionService,
   TranscriptEventSchema,
   WatchSessionResponseSchema,
+  type CancelTurnRequest,
   type SendMessageRequest,
   type TranscriptEvent,
 } from "@delino/sandcrew-protos/v1/session_pb";
@@ -164,7 +165,7 @@ function inboxId(clientMessageId: string) {
 function scriptedChat(
   activity: AgentActivity,
   sendMessage: (request: SendMessageRequest) => void = () => {},
-  cancelTurn: () => void | Promise<void> = () => {},
+  cancelTurn: (request: CancelTurnRequest) => void | Promise<void> = () => {},
   legacyAPI = false,
 ) {
   const base = createMockTransport();
@@ -196,8 +197,8 @@ function scriptedChat(
         inputIds.set(request.text, inputId);
         return legacyAPI ? {} : { inputId };
       },
-      async cancelTurn() {
-        await cancelTurn();
+      async cancelTurn(request) {
+        await cancelTurn(request);
         return {};
       },
       async *watchSession({ afterSequence }, { signal }) {
@@ -1725,5 +1726,130 @@ describe("follow-up acknowledgement", () => {
     await waitFor(() =>
       expect(screen.queryByText("Message accepted")).toBeNull(),
     );
+  });
+});
+
+describe("Stop retry identity", () => {
+  test("reuses the cancellation ID when a timed-out Stop is retried on the same turn", async () => {
+    const cancels: string[] = [];
+    const sends: { clientMessageId: string; text: string }[] = [];
+    const { transport } = scriptedChat(
+      AgentActivity.WORKING,
+      (request) => {
+        sends.push({
+          clientMessageId: request.clientMessageId,
+          text: request.text,
+        });
+        if (sends.length === 1) {
+          throw new ConnectError("deadline exceeded", Code.DeadlineExceeded);
+        }
+      },
+      (request) => {
+        cancels.push(request.clientMessageId);
+        if (cancels.length === 1) {
+          throw new ConnectError("deadline exceeded", Code.DeadlineExceeded);
+        }
+      },
+    );
+    const field = await renderChat(transport);
+    const stop = await screen.findByRole("button", { name: "Stop" });
+
+    await click(stop);
+    await waitFor(() => expect(cancels).toHaveLength(1));
+    await waitFor(() => expect(stop.hasAttribute("disabled")).toBe(false));
+
+    // The turn did not change between the attempts, so Stop repeats its ID.
+    await click(stop);
+    await waitFor(() => expect(cancels).toHaveLength(2));
+    await waitFor(() => expect(stop.hasAttribute("disabled")).toBe(false));
+    expect(cancels[1]).toBe(cancels[0]);
+
+    // Control: an unchanged message send repeats its ID after a timeout.
+    const message = "Explain the synthetic fix";
+    await submit(field, message);
+    await waitFor(() => expect(sends).toHaveLength(1));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Send" }).hasAttribute("disabled"),
+      ).toBe(false),
+    );
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sends).toHaveLength(2));
+    expect(sends[1]).toEqual({
+      clientMessageId: sends[0]!.clientMessageId,
+      text: message,
+    });
+  });
+
+  test("uses a new cancellation ID for a queued turn that starts after turnEnded", async () => {
+    const cancels: string[] = [];
+    const { transport, publish } = scriptedChat(
+      AgentActivity.WORKING,
+      undefined,
+      (request) => {
+        cancels.push(request.clientMessageId);
+      },
+    );
+    await renderChat(transport);
+    const stop = await screen.findByRole("button", { name: "Stop" });
+    await click(stop);
+    await waitFor(() => expect(cancels).toHaveLength(1));
+    await waitFor(() => expect(stop.hasAttribute("disabled")).toBe(false));
+
+    await act(async () => {
+      publish({
+        case: "turnEnded",
+        value: { stopReason: StopReason.END_TURN },
+      });
+      // The next queued turn starts without an IDLE activity update.
+      publish(userMessage("Queued prompt", "queued-prompt-input"));
+    });
+    const nextStop = await screen.findByRole("button", { name: "Stop" });
+    await waitFor(() => expect(nextStop.hasAttribute("disabled")).toBe(false));
+
+    await click(nextStop);
+    await waitFor(() => expect(cancels).toHaveLength(2));
+    expect(cancels[1]).not.toBe(cancels[0]);
+  });
+
+  test("uses a new cancellation ID and enables Stop after a bridge restart", async () => {
+    const cancels: string[] = [];
+    let releaseFirst!: () => void;
+    const firstCancel = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const { transport, publish } = scriptedChat(
+      AgentActivity.WORKING,
+      undefined,
+      async (request) => {
+        cancels.push(request.clientMessageId);
+        if (cancels.length === 1) await firstCancel;
+      },
+    );
+    await renderChat(transport);
+    const stop = await screen.findByRole("button", { name: "Stop" });
+    await click(stop);
+    await waitFor(() => expect(cancels).toHaveLength(1));
+    expect(stop.hasAttribute("disabled")).toBe(true);
+
+    try {
+      await act(async () => {
+        publish({ case: "hello", value: {} });
+        // The replacement bridge starts its turn without a turnEnded event.
+        publish(
+          userMessage("Replacement bridge prompt", "replacement-prompt-input"),
+        );
+      });
+      const nextStop = await screen.findByRole("button", { name: "Stop" });
+      await waitFor(() =>
+        expect(nextStop.hasAttribute("disabled")).toBe(false),
+      );
+
+      await click(nextStop);
+      await waitFor(() => expect(cancels).toHaveLength(2));
+      expect(cancels[1]).not.toBe(cancels[0]);
+    } finally {
+      await act(async () => releaseFirst());
+    }
   });
 });

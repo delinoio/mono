@@ -1001,7 +1001,9 @@ export function createFakeApi({
         record("GetPreferences", req);
         await api.gates.get("GetPreferences");
         if (api.omitNextAccountRecords.delete("GetPreferences")) return {};
-        return { preferences: api.accountPreferences };
+        return deliverReply(api, "GetPreferences", {
+          preferences: api.accountPreferences,
+        });
       },
       async updatePreferences(req) {
         record("UpdatePreferences", req);

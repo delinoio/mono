@@ -40,6 +40,7 @@ import ja from "../i18n/messages/ja.json";
 import ko from "../i18n/messages/ko.json";
 import ptBR from "../i18n/messages/pt-BR.json";
 import zhHans from "../i18n/messages/zh-Hans.json";
+import GatewayCloud from "../products/gateway-cloud/src/embed.tsx";
 import { App } from "./App.tsx";
 import {
   callbackTarget,
@@ -111,6 +112,56 @@ function mount(
       </TransportProvider>
     </I18nProvider>,
   );
+}
+
+function mountGateway(path: string) {
+  mount(
+    path,
+    {},
+    {
+      gateway: (organization) => (
+        <GatewayCloud
+          organizationId={organization.organizationId}
+          organizationName={organization.name}
+          organizationPath={organizationPath(organization.slug)}
+          origin="https://gateway.api.delino.io"
+          token={async () => "fixture"}
+          lang="en"
+          onSignOut={() => {}}
+          onReset={() => {}}
+        />
+      ),
+    },
+  );
+}
+
+function mockGatewayReads() {
+  return rs.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
+    const { action } = JSON.parse(String(init?.body ?? "{}"));
+    return Response.json({
+      resultJson: JSON.stringify(
+        action === "identity.list"
+          ? {
+              Actor: "viewer",
+              Users: [{ ID: "viewer" }],
+              Workspaces: [{ ID: "workspace", Name: "Default" }],
+              Permissions: {
+                workspace: ["view", "use", "manage", "manage_keys"],
+              },
+            }
+          : [],
+      ),
+    });
+  });
+}
+
+async function chooseGatewayCloudWithEnter() {
+  fireEvent.click(
+    screen.getByRole("button", { name: "Switch product: Gateway Cloud" }),
+  );
+  const item = await screen.findByRole("menuitem", { name: "Gateway Cloud" });
+  item.focus();
+  fireEvent.keyDown(item, { key: "Enter" });
 }
 
 test("an enrollment link survives login and lists only OwnSand administrators", async () => {
@@ -2240,6 +2291,59 @@ test.each([
     expect(assign).not.toHaveBeenCalled();
   },
 );
+
+test.each([
+  ["#!/requests", "Requests"],
+  ["#!/provider-keys", "Provider keys"],
+] as const)(
+  "reselecting Gateway Cloud from %s returns to its overview",
+  async (hash, heading) => {
+    using fetchMock = mockGatewayReads();
+    using assign = rs
+      .spyOn(window.location, "assign")
+      .mockImplementation(() => {});
+    mountGateway(`/orgs/studio/gateway${hash}`);
+    await screen.findByRole("heading", { name: heading, level: 1 });
+    expect(window.location.hash).toBe(hash);
+
+    await chooseGatewayCloudWithEnter();
+    await screen.findByRole("heading", { name: "Overview", level: 1 });
+    expect(
+      window.location.pathname + window.location.search + window.location.hash,
+    ).toBe("/orgs/studio/gateway");
+    expect(assign).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalled();
+  },
+);
+
+test("reselecting Gateway Cloud on its overview is a no-op", async () => {
+  using fetchMock = mockGatewayReads();
+  using assign = rs
+    .spyOn(window.location, "assign")
+    .mockImplementation(() => {});
+  mountGateway("/orgs/studio/gateway");
+  await screen.findByRole("heading", { name: "Overview", level: 1 });
+
+  using push = rs.spyOn(window.history, "pushState");
+  await chooseGatewayCloudWithEnter();
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("menuitem", { name: "Gateway Cloud" }),
+    ).toBeNull(),
+  );
+  for (const root of ["/orgs/studio/gateway", "/orgs/studio/gateway/"]) {
+    window.history.replaceState(null, "", root);
+    await chooseGatewayCloudWithEnter();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("menuitem", { name: "Gateway Cloud" }),
+      ).toBeNull(),
+    );
+  }
+  expect(push).not.toHaveBeenCalled();
+  expect(assign).not.toHaveBeenCalled();
+  expect(fetchMock).toHaveBeenCalled();
+});
 
 test("hides the product switcher on a missing page of an inaccessible product", async () => {
   mount("/orgs/studio/sandflow/unknown", {
