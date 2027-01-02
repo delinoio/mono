@@ -54,7 +54,14 @@ export const hostedCheckout: Checkout = {
         once: true,
       });
     });
-    signal.addEventListener("abort", finish, options);
+    // A new account or payment scope can launch again immediately. Stop
+    // the outstanding document load before relinquishing this scope.
+    const stop = () => {
+      if (listeners.signal.aborted) return;
+      window.stop();
+      finish();
+    };
+    signal.addEventListener("abort", stop, options);
     window.addEventListener(
       "pageshow",
       (event) => {
@@ -62,11 +69,24 @@ export const hostedCheckout: Checkout = {
       },
       options,
     );
-    // location.assign returns before the destination loads. Observe the
-    // browser's cancellation of this navigation, including the Stop button.
-    window.navigation?.addEventListener(
+    const navigation = window.navigation;
+    navigation?.addEventListener(
       "navigate",
-      (event) => event.signal.addEventListener("abort", finish, options),
+      (event) => {
+        const entry = navigation.currentEntry;
+        event.signal.addEventListener(
+          "abort",
+          () => {
+            // pushState and replaceState abort the NavigateEvent before they
+            // update the history entry, but the checkout can still load.
+            // Wait for the history change before treating this as browser Stop.
+            window.setTimeout(() => {
+              if (navigation.currentEntry === entry) finish();
+            }, 0);
+          },
+          options,
+        );
+      },
       { ...options, once: true },
     );
     try {
@@ -75,14 +95,7 @@ export const hostedCheckout: Checkout = {
       finish();
       throw error;
     }
-    return {
-      returned,
-      stop() {
-        if (listeners.signal.aborted) return;
-        window.stop();
-        finish();
-      },
-    };
+    return { returned, stop };
   },
 };
 

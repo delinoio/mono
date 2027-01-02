@@ -124,8 +124,10 @@ describe("subscription checkout", () => {
     });
   }
 
-  test("ignores the initial pageshow and releases a hosted launch on page restoration", async () => {
-    const { api } = startableApi();
+  test("releases checkout on page restoration and stops only the active load on account change", async () => {
+    const { api, secondId } = startableApi();
+    const stop = rs.fn();
+    rs.stubGlobal("stop", stop);
     const assign = rs
       .spyOn(window.location, "assign")
       .mockImplementation(() => {});
@@ -152,7 +154,12 @@ describe("subscription checkout", () => {
       );
       await act(async () => fireEvent.click(continuation));
       await waitFor(() => expect(assign).toHaveBeenCalledTimes(2));
+      expect(stop).not.toHaveBeenCalled();
+      await goTo(secondId);
+      expect(stop).toHaveBeenCalledTimes(1);
     } finally {
+      cleanup();
+      rs.unstubAllGlobals();
       assign.mockRestore();
     }
   });
