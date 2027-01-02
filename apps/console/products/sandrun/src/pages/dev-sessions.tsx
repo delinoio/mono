@@ -82,6 +82,7 @@ import { useOpenerFocus } from "../use-opener-focus.ts";
 import { canDeleteDevSession, canPauseDevSession } from "../roles.ts";
 import { Link, orgPath, RouteId } from "../router.tsx";
 import { useMobileTableLayout } from "../use-media-query.ts";
+import { updateCachedRequest, updateCachedRunner } from "../work-list-cache.ts";
 import { requestStateTone } from "./requests.tsx";
 
 /** How often the list refreshes while a pause or a resume is in progress. */
@@ -306,14 +307,14 @@ export function DevSessionsPage() {
   }
   const remove = useMutation(DevSessionService.method.deleteDevSession, {
     onSuccess: async (response, variables) => {
-      // Apply the confirmed terminal result to the cached lists before they
-      // refetch, so a pending or failed read cannot offer Delete again.
-      await endCachedDevSession(
-        queryClient,
-        transport,
-        variables.organizationId!,
-        deletedDevSession(response.devSession),
-      );
+      // Retire actions on all three lists before a refresh can fail.
+      const ended = deletedDevSession(response.devSession);
+      const org = variables.organizationId!;
+      await Promise.all([
+        endCachedDevSession(queryClient, transport, org, ended),
+        updateCachedRequest(queryClient, transport, org, ended),
+        updateCachedRunner(queryClient, transport, org, ended),
+      ]);
       await Promise.all([
         invalidateServices(queryClient, DevSessionService, WorkService),
         refreshAuditEventsAfterWrite(queryClient, transport, organizationId),
