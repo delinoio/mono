@@ -34,7 +34,7 @@ Imported agent skills retain their upstream licenses, attribution and notices. A
 
 Future distributions must include the complete applicable license terms and notices. A server image that the deployment workflow builds is a distribution and carries `servers/LICENSE`, `GO-LICENSE` (the Go toolchain license for the statically linked standard library and runtime) and `THIRD-PARTY-LICENSES.txt` (the license files of every third-party Go module that the production command package links) in `/usr/share/licenses/<service>/` ([deployment workflow](repository-workflow-contract.md#deployment-workflow)).
 
-The SandFlow server image also includes the Rust worker’s linked crate licenses and the Rust standard library notice under `/usr/share/licenses/sandflow-api/rust/`.
+The SandFlow server image also includes the Rust worker’s linked crate licenses and the Rust standard library notice under `/usr/share/licenses/sandflow-api/rust/`. That directory includes the root `LICENSE-APACHE` and `NOTICE` for the shared Rustls provider.
 
 The server images are public packages of GitHub Container Registry, and the artifacts of the workflows in this public repository are available to every signed-in GitHub user. Thus an image or a workflow artifact must not contain a program whose license does not permit redistribution, for example a proprietary agent program of a vendor.
 
