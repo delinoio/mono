@@ -51,6 +51,11 @@ func (sb *sandbox) retryReasonBeforeDeadline() ownsandv1.SandboxEndReason {
 			// record save failed, so Tick can commit it without a TTL.
 			return sb.rec.EndReason
 		}
+		if sb.createCleanupTracked && sb.vm == nil {
+			// The caller took over a failed create's cleanup. The CREATING
+			// retry no longer applies and there is no VM exit to wait for.
+			return sb.rec.EndReason
+		}
 		if sb.vm != nil {
 			// The watcher may have seen the VM exit while Delete still owned the end.
 			select {
