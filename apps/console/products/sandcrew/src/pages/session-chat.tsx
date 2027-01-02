@@ -541,11 +541,12 @@ function OwnerChat({ session }: { session: Session }) {
                 ) {
                   return Promise.resolve();
                 }
-                const clientMessageId = answerRetry.idFor(
+                const { clientMessageId, since } = answerRetry.attemptFor(
                   organizationId,
                   sessionId,
                   permissionRequestId,
                   optionId,
+                  transcriptState.snapshotSession,
                 );
                 return runDirectAction(async () => {
                   try {
@@ -570,7 +571,7 @@ function OwnerChat({ session }: { session: Session }) {
                       permissionRequestId,
                     );
                   }
-                });
+                }, since);
               }
         }
       />
