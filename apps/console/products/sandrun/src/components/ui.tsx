@@ -849,6 +849,87 @@ interface FormSubmission {
   saved(): void;
 }
 
+/** How far to keep a revealed control from the dialog scrollport edge. */
+const REVEAL_MARGIN_PX = 8;
+
+/** The field error message that an invalid control describes, if shown. */
+function invalidFieldError(control: HTMLElement): HTMLElement | undefined {
+  // Read the error from the field container: the UI SDK connects
+  // `aria-describedby` after the commit, but the error text is already in the
+  // document when this layout effect runs.
+  const field = control.closest(".dui-text-field, .dui-radio-field");
+  const fieldError = field?.querySelector<HTMLElement>(
+    ".dui-text-field-error, .dui-radio-field-error",
+  );
+  if (fieldError && (fieldError.textContent?.trim() ?? "") !== "") {
+    return fieldError;
+  }
+  const describedBy = control.getAttribute("aria-describedby");
+  if (describedBy === null) return undefined;
+  for (const id of describedBy.split(/\s+/)) {
+    if (id === "") continue;
+    const element = control.ownerDocument.getElementById(id);
+    if (
+      element?.matches(".dui-text-field-error, .dui-radio-field-error") &&
+      (element.textContent?.trim() ?? "") !== ""
+    ) {
+      return element;
+    }
+  }
+  return undefined;
+}
+
+/** The nearest ancestor that scrolls the control vertically. */
+function scrollableAncestor(control: HTMLElement): HTMLElement | undefined {
+  const view = control.ownerDocument.defaultView;
+  if (view === null) return undefined;
+  for (
+    let parent = control.parentElement;
+    parent !== null;
+    parent = parent.parentElement
+  ) {
+    const overflowY = view.getComputedStyle(parent).overflowY;
+    if (
+      (overflowY === "auto" || overflowY === "scroll") &&
+      parent.scrollHeight > parent.clientHeight
+    ) {
+      return parent;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Reveals the invalid control and its linked error message in the dialog
+ * scrollport. When both fit, they are centered together. When the dialog is
+ * too short for both, the focused control stays fully visible near the top so
+ * its focus ring and value remain readable, and the error begins below it.
+ */
+function revealInvalidField(control: HTMLElement) {
+  const scroller = scrollableAncestor(control);
+  if (scroller === undefined) {
+    control.scrollIntoView({ block: "center" });
+    return;
+  }
+  const error = invalidFieldError(control);
+  const controlBox = control.getBoundingClientRect();
+  const errorBox = (error ?? control).getBoundingClientRect();
+  const top = Math.min(controlBox.top, errorBox.top);
+  const bottom = Math.max(controlBox.bottom, errorBox.bottom);
+  const viewTop = scroller.getBoundingClientRect().top + scroller.clientTop;
+  const visibleHeight = scroller.clientHeight;
+  const height = bottom - top;
+  if (height <= visibleHeight) {
+    scroller.scrollTop += top - (viewTop + (visibleHeight - height) / 2);
+    return;
+  }
+  const margin = Math.min(
+    REVEAL_MARGIN_PX,
+    Math.max(0, (visibleHeight - controlBox.height) / 2),
+  );
+  scroller.scrollTop += controlBox.top - (viewTop + margin);
+}
+
 /** A dialog with a form and one submit button. */
 export function FormDialog({
   open,
@@ -938,9 +1019,9 @@ export function FormDialog({
     const invalid = form.current?.querySelector<HTMLElement>(
       '[aria-invalid="true"]',
     );
-    invalid?.focus({ preventScroll: true });
-    // Center the control, so its label and message are visible too.
-    invalid?.scrollIntoView({ block: "center" });
+    if (invalid === null || invalid === undefined) return;
+    invalid.focus({ preventScroll: true });
+    revealInvalidField(invalid);
   }, [rejections]);
   // The control that held the focus at the submit. A browser drops the focus of
   // a control when its fieldset is disabled, also for a submit that only shows
