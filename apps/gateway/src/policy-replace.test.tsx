@@ -829,6 +829,23 @@ test.each([
   },
 );
 
+test("a blank Limits JSON editor keeps the blank draft and requests no replacement", async () => {
+  const stored = record({
+    Limits: { ...(record().Limits as Values), Requests: 72, Budget: 16000 },
+  });
+  const form = await openForm({ workspace: stored });
+  form.mode("Advanced JSON");
+  const reads = form.reads.length;
+  const label = "Limits (JSON)";
+  form.type(label, "");
+  fireEvent.click(form.field("Replace the selected policy"));
+  fireEvent.click(form.dialog.getByRole("button", { name: "Replace policy" }));
+  expect(form.alert()).toBe("Enter a valid JSON object in Limits (JSON).");
+  expect(form.field(label).value).toBe("");
+  expect(form.reads.length).toBe(reads);
+  expect(form.sent).toEqual([]);
+});
+
 test.each(["Allowed models", "Allowed providers"])(
   "%s rejects empty comma-separated entries before requesting a replacement",
   async (name) => {
