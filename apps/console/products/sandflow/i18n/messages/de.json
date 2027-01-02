@@ -114,5 +114,7 @@
   "discardNew": "Diesen Entwurf verwerfen?",
   "discardNewConfirm": "Beim Starten eines neuen Workflows werden der aktuelle Entwurf und etwaige Speicherfehler verworfen. Bearbeiten Sie weiter, um den Entwurf zu behalten.",
   "discardNewAction": "Verwerfen und neu starten",
-  "continueEditing": "Weiter bearbeiten"
+  "continueEditing": "Weiter bearbeiten",
+  "requestQueued": "Offline. Die Anfrage bleibt bis zur erneuten Verbindung in der Warteschlange.",
+  "decisionChanged": "Die Ausführung hat sich geändert. Prüfen Sie sie erneut. Die Anfrage in der Warteschlange wurde nicht gesendet."
 }

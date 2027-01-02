@@ -124,6 +124,11 @@ function serializeCredentialWrite<T>(
   return result;
 }
 
+type EditingCredential = {
+  vendor: AgentVendor;
+  kind: VendorCredentialKind | undefined;
+};
+
 /**
  * The vendor credentials of one scope: the user's own credentials or the
  * organization credentials. Values are write-only: the section shows only
@@ -138,15 +143,26 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
   const remove = useMutation(CredentialService.method.deleteVendorCredential, {
     onSuccess: refresh,
   });
-  const [editing, setEditing] = useState<AgentVendor>();
+  const [editing, setEditing] = useState<EditingCredential>();
   const [deleting, setDeleting] = useState<VendorCredential>();
   const organizationScope = scope === CredentialScope.ORGANIZATION;
-  // QueryBoundary replaces the list with a full error notice in this state.
-  // The confirmation must not stay open over that notice or delete a row the
-  // list no longer shows. Clearing the target also stops a later successful
-  // refetch from reopening the dialog: the user clicks Delete again.
+  // Follow the selected credential in the current list. QueryBoundary
+  // replaces the list with a full error notice in this state, and a
+  // successful refresh can remove the credential. The confirmation must not
+  // stay open over either list or delete a row the list no longer shows.
+  // Clearing the target also stops a later successful refetch from reopening
+  // the dialog: the user clicks Delete again.
   const listUnavailable = showsFullError(credentials);
-  if (listUnavailable && deleting !== undefined) setDeleting(undefined);
+  const deletingEntry =
+    deleting === undefined || listUnavailable
+      ? undefined
+      : credentials.data?.find(
+          (credential) =>
+            credential.vendorCredentialId === deleting.vendorCredentialId,
+        );
+  if (deleting !== undefined && deletingEntry === undefined) {
+    setDeleting(undefined);
+  }
 
   return (
     <>
@@ -205,7 +221,7 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
                     <Button
                       size={ButtonSize.Small}
                       variant={ButtonVariant.Secondary}
-                      onClick={() => setEditing(vendor)}
+                      onClick={() => setEditing({ vendor, kind: own?.kind })}
                       aria-label={t(
                         own === undefined
                           ? "credentials.setLabel"
@@ -238,15 +254,19 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
       </QueryBoundary>
       <CredentialDialog
         scope={scope}
-        vendor={editing}
+        vendor={editing?.vendor}
+        initialKind={editing?.kind}
         onClose={() => setEditing(undefined)}
         onSaved={refresh}
       />
       <ConfirmDialog
-        open={deleting !== undefined && !listUnavailable}
+        open={deletingEntry !== undefined}
         onOpenChange={(open) => !open && setDeleting(undefined)}
         title={t("credentials.deleteTitle", {
-          vendor: deleting === undefined ? "" : vendorName(deleting.vendor, t),
+          vendor:
+            deletingEntry === undefined
+              ? ""
+              : vendorName(deletingEntry.vendor, t),
         })}
         description={
           organizationScope
@@ -255,13 +275,13 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
         }
         confirmLabel={t("credentials.deleteConfirm")}
         onConfirm={async () => {
-          if (deleting === undefined || showsFullError(credentials)) {
+          if (deletingEntry === undefined || showsFullError(credentials)) {
             setDeleting(undefined);
             return;
           }
           await remove.mutateAsync({
             organizationId,
-            vendorCredentialId: deleting.vendorCredentialId,
+            vendorCredentialId: deletingEntry.vendorCredentialId,
           });
         }}
       />
@@ -277,11 +297,13 @@ type CredentialFile =
 function CredentialDialog({
   scope,
   vendor,
+  initialKind,
   onClose,
   onSaved,
 }: {
   scope: CredentialScope;
   vendor: AgentVendor | undefined;
+  initialKind: VendorCredentialKind | undefined;
   onClose: () => void;
   onSaved: () => unknown;
 }) {
@@ -305,7 +327,12 @@ function CredentialDialog({
   // Counts file selections and resets. A file read applies only when no
   // newer selection, kind change or dismissal happened while it ran.
   const fileReads = useRef(0);
-  const selected = kind !== undefined && kinds.includes(kind) ? kind : kinds[0];
+  const defaultKind =
+    initialKind !== undefined && kinds.includes(initialKind)
+      ? initialKind
+      : kinds[0];
+  const selected =
+    kind !== undefined && kinds.includes(kind) ? kind : defaultKind;
   const isFile = selected === VendorCredentialKind.CODEX_AUTH_JSON;
   const fileError = file?.status === "failed" ? file.error : error;
   const fileDescriptionIds = [

@@ -1083,7 +1083,7 @@ describe("top-up", () => {
       ["24990", "Enter at least 25,000."],
       ["10000010", "Enter at most 10,000,000."],
       ["25001", "Enter a multiple of 10 credits."],
-      ["abc", "Enter a credit amount, for example 25,000."],
+      ["abc", "Enter a credit amount, for example 10,000,000."],
     ] as const) {
       await type(input, value);
       await click(
