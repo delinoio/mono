@@ -496,6 +496,19 @@ export function ModelsPage({
                         const id = String(row.ID ?? "");
                         const provider = String(row.Provider ?? "");
                         const features = asArray<string>(row.Features);
+                        const orderedFeatures = query
+                          ? [
+                              ...features.filter((f) =>
+                                f.toLowerCase().includes(query),
+                              ),
+                              ...features.filter(
+                                (f) => !f.toLowerCase().includes(query),
+                              ),
+                            ]
+                          : features;
+                        const visibleFeatures = orderedFeatures.slice(0, 4);
+                        const hiddenFeatureCount =
+                          features.length - visibleFeatures.length;
                         const stale = Boolean(row.Stale);
                         const retires = !isZeroTime(row.RetiresAt);
                         const context = Number(row.Context);
@@ -525,9 +538,12 @@ export function ModelsPage({
                                 </span>
                                 {(features.length > 0 || retires) && (
                                   <div className="pill-list">
-                                    {features.slice(0, 4).map((f) => (
+                                    {visibleFeatures.map((f) => (
                                       <Badge key={f}>{f}</Badge>
                                     ))}
+                                    {hiddenFeatureCount > 0 && (
+                                      <Badge>+{hiddenFeatureCount}</Badge>
+                                    )}
                                     {retires && (
                                       <Badge tone={BadgeTone.Warning}>
                                         {t("models.retires", {
