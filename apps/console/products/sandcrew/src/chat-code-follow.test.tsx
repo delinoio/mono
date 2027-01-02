@@ -263,6 +263,68 @@ describe("code block follow on compact chat", () => {
     },
   );
 
+  test("stops following the compact code pane while the transcript is scrolled back", async () => {
+    const scrolls: Element[] = [];
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function () {
+      scrolls.push(this);
+    };
+    try {
+      const { transport, publishChunk } =
+        streamingTransport(initialTranscript());
+      renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.activeSession}`, {
+        transport,
+      });
+      const transcript = await screen.findByRole("region", {
+        name: "Transcript",
+      });
+      await waitFor(() =>
+        expect(
+          transcript.querySelector("pre.code-block")?.textContent,
+        ).toContain("line 9"),
+      );
+      const pane = transcript.querySelector<HTMLElement>("pre.code-block")!;
+      emulateCodePane(pane, true);
+      const lineCount = () =>
+        (pane.textContent?.match(/line \d+/g) ?? []).length;
+      const appendLines = async (first: number, count: number) => {
+        await act(async () => {
+          for (let offset = 0; offset < count; offset++) {
+            publishChunk(`\nline ${first + offset}`);
+          }
+        });
+        await waitFor(() => expect(lineCount()).toBe(first - 1 + count));
+      };
+      const latestLineVisible = () =>
+        pane.scrollTop + pane.clientHeight >= pane.scrollHeight;
+
+      await appendLines(10, 16);
+      expect(latestLineVisible()).toBe(true);
+      const followedOffset = pane.scrollTop;
+      const marker = transcript.lastElementChild!;
+      marker.getBoundingClientRect = () =>
+        ({ top: window.innerHeight + 2000 }) as DOMRect;
+      fireEvent.scroll(window);
+      const scrollsBefore = scrolls.length;
+
+      // The pane remains internally at its end, but the reader stopped
+      // following the transcript, so appended lines must not move the pane.
+      await appendLines(26, 7);
+      expect(pane.scrollTop).toBe(followedOffset);
+      expect(latestLineVisible()).toBe(false);
+      expect(scrolls.length).toBe(scrollsBefore);
+
+      // Returning the transcript to its end resumes following the pane.
+      marker.getBoundingClientRect = () => ({ top: 0 }) as DOMRect;
+      fireEvent.scroll(window);
+      expect(latestLineVisible()).toBe(true);
+      await appendLines(33, 4);
+      expect(latestLineVisible()).toBe(true);
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
+
   test.each([800, 1150])(
     "keeps the latest lines visible at %ipx without an internal pane scroll",
     async (width) => {
