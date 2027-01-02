@@ -68,12 +68,9 @@ func resetLocalState(cfg config.Config) error {
 		return store.ResetDir(cfg.StateDir)
 	}
 	// Address the VM directory under the same resolved root that the wipe
-	// locks and deletes. An absent root needs no resolution: reset returns
-	// before it calls the callback.
+	// locks and deletes. A missing root resolves to its would-be path.
+	// Even os.ErrNotExist here can mean a dangling parent symlink.
 	root, err := store.ResolveStateDir(cfg.StateDir)
-	if errors.Is(err, os.ErrNotExist) {
-		root, err = cfg.StateDir, nil
-	}
 	if err != nil {
 		return &resetUnverifiedError{err: fmt.Errorf("resolve state directory: %w", err)}
 	}
