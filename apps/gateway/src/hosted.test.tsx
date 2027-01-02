@@ -866,6 +866,48 @@ test("a failed request list keeps Shadow comparison and Find by ID available", a
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+test("a failed request list refresh keeps the master-detail layout", async () => {
+  results["request.list"] = [
+    { ID: "req-retained", Status: "200", Alias: "alias-retained" },
+    { ID: "req-second", Status: "200", Alias: "alias-second" },
+  ];
+  open("#!/requests");
+  await screen.findByRole("button", { name: "Inspect req-retained" });
+  const grid = document.querySelector<HTMLElement>(".master-detail");
+  expect(grid).not.toBeNull();
+  expect(
+    within(grid!).getByRole("region", { name: "Requests table" }),
+  ).toBeTruthy();
+  expect(
+    await within(grid!).findByRole("region", {
+      name: "Request trace · req-retained",
+    }),
+  ).toBeTruthy();
+
+  results["request.list"] = Response.json(
+    { code: "unavailable" },
+    { status: 503, headers: { "X-Request-ID": "request-list-refresh" } },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe(
+    "Could not verify the result. Check your connection and the current state before retrying. Request ID request-list-refresh",
+  );
+  const retained = document.querySelector<HTMLElement>(".master-detail");
+  expect(retained).not.toBeNull();
+  expect(alert.parentElement).toBe(retained);
+  expect(retained!.firstElementChild).toBe(alert);
+  const table = within(retained!).getByRole("region", {
+    name: "Requests table",
+  });
+  expect(within(table).getByText("req-retained")).toBeTruthy();
+  expect(
+    await within(retained!).findByRole("region", {
+      name: "Request trace · req-retained",
+    }),
+  ).toBeTruthy();
+});
+
 test("reselecting Requests keeps the Playground draft in the current workspace", async () => {
   setHost({ ...getHost()!, organizationId: "org-1" });
   results["identity.list"] = {
