@@ -1730,6 +1730,90 @@ describe("chat view", () => {
     });
   });
 
+  test("keeps Running and refreshes metadata when a permission retry replays Resume queued", async () => {
+    const base = createMockTransport();
+    // Keep the active session's outstanding permission in the transcript.
+    const { session } = await createClient(SessionService, base).getSession({
+      organizationId: ACME,
+      sessionId: MOCK_IDS.activeSession,
+    });
+    const paused = { ...session!, state: SessionState.PAUSED };
+    const running = { ...session!, state: SessionState.RUNNING };
+    const watchUpdate = holdResponse();
+    const refresh = holdResponse();
+    const answers: string[] = [];
+    let reads = 0;
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        async getSession() {
+          if (++reads === 1) return { session: paused };
+          // Keep the refresh from masking a stale write by the retry.
+          await refresh.promise;
+          return { session: running };
+        },
+        async answerPermission(request) {
+          answers.push(request.clientMessageId);
+          if (answers.length === 1) {
+            throw new ConnectError("answer reply was lost", Code.Unavailable);
+          }
+          return {
+            session: { ...session!, state: SessionState.RESUME_QUEUED },
+          };
+        },
+        async *watchSession(_request, { signal }) {
+          await watchUpdate.promise;
+          if (signal.aborted) return;
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "session", value: running },
+          });
+          if (!signal.aborted) {
+            await new Promise<void>((resolve) =>
+              signal.addEventListener("abort", () => resolve(), { once: true }),
+            );
+          }
+        },
+      }),
+    );
+    const transport: Transport = {
+      unary(method, ...args) {
+        return method.name === "AnswerPermission" ||
+          method.name === "GetSession"
+          ? fixture.unary(method, ...args)
+          : base.unary(method, ...args);
+      },
+      stream(method, ...args) {
+        return method.name === "WatchSession"
+          ? fixture.stream(method, ...args)
+          : base.stream(method, ...args);
+      },
+    };
+
+    try {
+      renderConsole(chatPath, { transport });
+      const request = within(
+        await screen.findByRole("article", {
+          name: "Permission request for go test ./...",
+        }),
+      );
+      const allow = () => request.getByRole("button", { name: "Allow once" });
+      await click(allow());
+      await waitFor(() => expect(isDisabled(allow())).toBe(false));
+      await act(async () => watchUpdate.resolve());
+      await screen.findByText("Running");
+      expect(reads).toBe(1);
+      await click(allow());
+      await request.findByText("Answer: Allow once");
+      expect(answers).toHaveLength(2);
+      expect(answers[1]).toBe(answers[0]);
+      expect(screen.queryByText("Resume queued")).toBeNull();
+      expect(screen.getByText("Running")).toBeTruthy();
+      await waitFor(() => expect(reads).toBe(2));
+    } finally {
+      watchUpdate.resolve();
+      refresh.resolve();
+    }
+  });
+
   describe("permission answer retry after leaving the chat", () => {
     interface AnswerInput {
       clientMessageId: string;

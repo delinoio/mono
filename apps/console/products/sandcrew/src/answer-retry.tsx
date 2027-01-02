@@ -8,16 +8,20 @@ import {
 } from "react";
 import { uuidV7 } from "./api.ts";
 import { useAuth } from "./auth.tsx";
+import type { SessionSnapshot } from "./session-transcript.ts";
+
+interface AnswerAttempt {
+  readonly clientMessageId: string;
+  readonly since: SessionSnapshot;
+}
 
 /**
- * The `client_message_id` values of the permission answers that no reply
- * confirmed yet. The API returns the first result for a repeated ID and
- * rejects a new ID once an answer was accepted, so a retry of the same choice
- * must reuse the ID even when the user left the chat in between. The store
- * therefore lives above the routes, not in the chat page.
+ * Keep each unconfirmed permission answer above the routes so a retry can
+ * reuse its ID and session snapshot across chat visits. The API returns the
+ * first result for a repeated ID and rejects a new ID after accepting an answer.
  */
 export class AnswerRetryStore {
-  private readonly ids = new Map<string, string>();
+  private readonly attempts = new Map<string, AnswerAttempt>();
   /**
    * The option of each request whose answer a reply confirmed, while the
    * transcript still shows the request as pending. The API accepts one answer
@@ -101,22 +105,25 @@ export class AnswerRetryStore {
     ]);
   }
 
-  /** The ID to send for this choice; the first call for a choice stores it. */
-  idFor(
+  /** A replay describes the session at the first attempt, even after a stream update. */
+  attemptFor(
     organizationId: string,
     sessionId: string,
     permissionRequestId: string,
     optionId: string,
-  ): string {
+    snapshotSession: () => SessionSnapshot,
+  ): AnswerAttempt {
     const key = AnswerRetryStore.key(
       organizationId,
       sessionId,
       permissionRequestId,
       optionId,
     );
-    const id = this.ids.get(key) ?? uuidV7();
-    this.ids.set(key, id);
-    return id;
+    const previous = this.attempts.get(key);
+    if (previous) return previous;
+    const attempt = { clientMessageId: uuidV7(), since: snapshotSession() };
+    this.attempts.set(key, attempt);
+    return attempt;
   }
 
   /**
@@ -155,8 +162,7 @@ export class AnswerRetryStore {
   }
 
   /**
-   * Forgets the ID of a choice that a reply confirmed, and records that the
-   * request holds an accepted answer.
+   * Forgets the confirmed attempt and records the accepted option.
    */
   confirm(
     organizationId: string,
@@ -164,7 +170,7 @@ export class AnswerRetryStore {
     permissionRequestId: string,
     optionId: string,
   ): void {
-    this.ids.delete(
+    this.attempts.delete(
       AnswerRetryStore.key(
         organizationId,
         sessionId,
@@ -184,8 +190,7 @@ export class AnswerRetryStore {
   }
 
   /**
-   * Forgets the IDs of the session's requests that are no longer pending in
-   * its fully loaded transcript, so a settled request keeps no stale ID.
+   * Drops attempts once the fully loaded transcript shows the request settled.
    */
   retainPending(
     organizationId: string,
@@ -193,10 +198,10 @@ export class AnswerRetryStore {
     pendingPermissionIds: readonly string[],
   ): void {
     const pending = new Set(pendingPermissionIds);
-    for (const key of [...this.ids.keys()]) {
+    for (const key of [...this.attempts.keys()]) {
       const [org, session, requestId] = JSON.parse(key) as string[];
       if (org === organizationId && session === sessionId) {
-        if (!pending.has(requestId)) this.ids.delete(key);
+        if (!pending.has(requestId)) this.attempts.delete(key);
       }
     }
     let changed = false;
@@ -212,9 +217,9 @@ export class AnswerRetryStore {
     if (changed) this.notify();
   }
 
-  /** Forgets every ID, for example when the user signs out. */
+  /** Forgets every attempt, for example when the user signs out. */
   clear(): void {
-    this.ids.clear();
+    this.attempts.clear();
     if (this.pending.size > 0 || this.accepted.size > 0) {
       this.pending.clear();
       this.accepted.clear();
