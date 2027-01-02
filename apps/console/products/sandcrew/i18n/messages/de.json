@@ -236,7 +236,7 @@
   "newSession.error.secrets": "Die Sitzungs-Secrets konnten nicht geladen werden.",
   "newSession.retry.credentials": "Zugangsdaten des Agenten erneut laden",
   "newSession.retry.secrets": "Sitzungs-Secrets erneut laden",
-  "newSession.error.incompleteReply": "Die Antwort des Dienstes enthält die neue Sitzung nicht. Prüfen Sie die Sitzungsliste und versuchen Sie es erneut.",
+  "newSession.error.incompleteReply": "Die Antwort des Dienstes enthält die neue Sitzung nicht. Wenn sie in der Sitzungsliste aufgeführt ist, öffnen Sie sie dort. Wenn Sie das wiederhergestellte Formular erneut starten, kann eine weitere Sitzung erstellt werden.",
   "newSession.mode": "Modus",
   "newSession.label": "Bezeichnung (optional)",
   "newSession.labelHelp": "Damit finden Sie die Sitzung leichter in der Liste.",

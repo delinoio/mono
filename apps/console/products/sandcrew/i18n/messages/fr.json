@@ -236,7 +236,7 @@
   "newSession.error.secrets": "Impossible de charger les secrets de la session.",
   "newSession.retry.credentials": "Recharger les identifiants de l’agent",
   "newSession.retry.secrets": "Recharger les secrets de la session",
-  "newSession.error.incompleteReply": "La réponse du service ne contient pas la nouvelle session. Consultez la liste des sessions, puis réessayez.",
+  "newSession.error.incompleteReply": "La réponse du service ne contient pas la nouvelle session. Si elle figure dans la liste des sessions, ouvrez-la depuis cette liste. Relancer depuis le formulaire restauré peut créer une autre session.",
   "newSession.mode": "Mode",
   "newSession.label": "Libellé (facultatif)",
   "newSession.labelHelp": "Vous aide à retrouver la session dans la liste.",

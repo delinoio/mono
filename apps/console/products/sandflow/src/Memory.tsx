@@ -2,6 +2,7 @@
 import { Code } from "@connectrpc/connect";
 import {
   createConnectQueryKey,
+  createInfiniteQueryOptions,
   useMutation,
   useInfiniteQuery,
   useTransport,
@@ -24,6 +25,8 @@ import {
 } from "@delino/sandflow-protos/v1/sandflow_pb";
 import {
   matchQuery,
+  skipToken,
+  useInfiniteQuery as useInfiniteQueryWithOptions,
   useQueryClient,
   type InfiniteData,
 } from "@tanstack/react-query";
@@ -51,6 +54,52 @@ const methods = WorkflowService.method;
 const queryByteLimit = 512;
 // SaveMemory rejects a document of more than 64 KiB of UTF-8.
 const documentByteLimit = 64 * 1024;
+
+// A multi-page refetch reports one error for the whole query. Keep the
+// original error for the query client's retry policy and identify its page.
+const historyErrors = new WeakSet<Error>();
+
+function useCurrentMemory(workflowId: string) {
+  const transport = useTransport();
+  const options = createInfiniteQueryOptions(
+    methods.listMemory,
+    { workflowId, pageToken: "" },
+    { ...pagination, transport },
+  );
+  return useInfiniteQueryWithOptions({
+    ...options,
+    async queryFn(context) {
+      if (context.pageParam) {
+        try {
+          return await options.queryFn(context);
+        } catch (error) {
+          if (error instanceof Error) historyErrors.add(error);
+          throw error;
+        }
+      }
+      const first = await options.queryFn(context);
+      // React Query commits a refresh only after all loaded pages succeed.
+      // Publish a new head immediately. The old pages belong to the previous
+      // continuation chain, so only the ongoing refresh can put them back.
+      if (!context.signal.aborted) {
+        context.client.setQueryData<InfiniteData<ListMemoryResponse>>(
+          context.queryKey,
+          (data) => {
+            if (!data || data.pages.length < 2) return undefined;
+            const previous = data.pages[0];
+            if (
+              previous?.memories[0]?.revision === first.memories[0]?.revision &&
+              previous?.nextPageToken === first.nextPageToken
+            )
+              return undefined;
+            return { pages: [first], pageParams: [context.pageParam] };
+          },
+        );
+      }
+      return first;
+    },
+  });
+}
 
 // Adds a revision that the server confirmed to the cached history.
 function withRevision(
@@ -145,15 +194,14 @@ export function MemoryPanel({
   // The field reports the query that it shows, not the last submitted search.
   const tooLong = new TextEncoder().encode(query).length > queryByteLimit;
   const searchActive = !!search;
-  const current = useInfiniteQuery(
-    methods.listMemory,
-    { workflowId, pageToken: "" },
-    pagination,
-  );
+  const current = useCurrentMemory(workflowId);
+  const historyError =
+    current.error && historyErrors.has(current.error) ? current.error : null;
+  const headRefreshFailed = current.isRefetchError && !historyError;
   const matches = useInfiniteQuery(
     methods.listMemory,
-    { workflowId, query: search, pageToken: "" },
-    { ...pagination, enabled: searchActive },
+    searchActive ? { workflowId, query: search, pageToken: "" } : skipToken,
+    pagination,
   );
   const revisions = searchActive ? matches : current;
   const client = useQueryClient();
@@ -241,7 +289,7 @@ export function MemoryPanel({
     unreturnedRevision !== undefined &&
     latest &&
     latest.revision > unreturnedRevision &&
-    !current.isRefetchError
+    !headRefreshFailed
   ) {
     setUnreturnedRevision(undefined);
     if (draft && latest.markdown === draft.markdown) edit(undefined);
@@ -355,17 +403,15 @@ export function MemoryPanel({
   const deletionSearchFailed =
     save.data?.memory?.markdown === "" && searchActive && matches.isError;
   const savedNotRefreshed =
-    save.isSuccess &&
-    !draft &&
-    (current.isRefetchError || deletionSearchFailed);
+    save.isSuccess && !draft && (headRefreshFailed || deletionSearchFailed);
   // A failed read hides the newer revision of a rejected save conflict too.
   const conflictNotRefreshed =
-    current.isRefetchError && save.error?.code === Code.Aborted;
+    headRefreshFailed && save.error?.code === Code.Aborted;
   const unrefreshed = savedNotRefreshed || conflictNotRefreshed;
   // A failed first read leaves the editor unavailable. Keep its error and
   // retry action in the panel, including while a search shows its own result.
   const readFailed = current.isError && !current.data;
-  const notice = save.error ?? current.error;
+  const notice = save.error ?? (historyError ? null : current.error);
   const unrefreshedNotice = readFailed || revisionUnavailable || unrefreshed;
   return (
     <div ref={panel} className="stack" tabIndex={-1}>
@@ -547,7 +593,16 @@ export function MemoryPanel({
         </p>
       ) : (
         <>
-          {search && <Problem error={matches.error} />}
+          <Problem error={searchActive ? matches.error : historyError} />
+          {!searchActive && historyError && !current.hasNextPage && (
+            <Button
+              variant={ButtonVariant.Secondary}
+              disabled={current.isFetching}
+              onClick={refreshRevisions}
+            >
+              {t("retry")}
+            </Button>
+          )}
           {revisions.isPending ? (
             <p role="status">{t("loading")}</p>
           ) : history.length ? (
