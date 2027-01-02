@@ -27,7 +27,7 @@ import {
 } from "@delino/ownsand-protos/v1/device_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
-import { type FormEvent, useRef, useState } from "react";
+import { type CSSProperties, type FormEvent, useRef, useState } from "react";
 import { cancelUncachedSandboxLists, invalidateServices } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -115,8 +115,24 @@ const MAX_MACOS_GUESTS = 2;
 function meterPercent(allocated: bigint, limit: bigint): number {
   if (allocated <= 0n) return 0;
   if (limit <= 0n) return 100;
-  const pct = Number((allocated * 100n) / limit);
-  return Math.max(0, Math.min(100, pct));
+  if (allocated >= limit) return 100;
+  const whole = Number((allocated * 100n) / limit);
+  if (whole > 0) return whole;
+  // Integer division drops the fraction of a small nonzero allocation (1 of
+  // 128 is 0.78125 percent). Keep that fraction so the meter is not empty.
+  // The allocation is below the limit, so the scaled quotient stays below 1e8
+  // and converts to a number safely.
+  const micros = (allocated * 100_000_000n) / limit;
+  return Math.max(Number(micros) / 1_000_000, 0.000001);
+}
+
+function meterFillStyle(percent: number, allocated: bigint): CSSProperties {
+  return {
+    width: `${percent}%`,
+    // A positive allocation that is narrower than one pixel would still look
+    // empty, so keep a minimum visible fill while zero stays empty.
+    minWidth: allocated > 0n ? "1px" : undefined,
+  };
 }
 
 function meterTone(percent: number): "warning" | "danger" | undefined {
@@ -286,16 +302,19 @@ export function DevicesPage() {
                   </thead>
                   <tbody>
                     {devices.map((d) => {
+                      const vcpuAlloc = deviceAllocatedVcpu(d);
                       const vcpuPct = meterPercent(
-                        BigInt(deviceAllocatedVcpu(d)),
+                        vcpuAlloc,
                         BigInt(d.effectiveVcpuLimitCount),
                       );
+                      const memAlloc = d.allocation?.memoryMib ?? 0n;
                       const memPct = meterPercent(
-                        d.allocation?.memoryMib ?? 0n,
+                        memAlloc,
                         d.limits?.memoryMib ?? 0n,
                       );
+                      const diskAlloc = d.allocation?.diskGib ?? 0n;
                       const diskPct = meterPercent(
-                        d.allocation?.diskGib ?? 0n,
+                        diskAlloc,
                         d.limits?.diskGib ?? 0n,
                       );
                       return (
@@ -344,7 +363,7 @@ export function DevicesPage() {
                                 <div
                                   className="meter-bar-fill"
                                   data-tone={meterTone(vcpuPct)}
-                                  style={{ width: `${vcpuPct}%` }}
+                                  style={meterFillStyle(vcpuPct, vcpuAlloc)}
                                 />
                               </div>
                             </div>
@@ -373,7 +392,7 @@ export function DevicesPage() {
                                 <div
                                   className="meter-bar-fill"
                                   data-tone={meterTone(memPct)}
-                                  style={{ width: `${memPct}%` }}
+                                  style={meterFillStyle(memPct, memAlloc)}
                                 />
                               </div>
                             </div>
@@ -402,7 +421,7 @@ export function DevicesPage() {
                                 <div
                                   className="meter-bar-fill"
                                   data-tone={meterTone(diskPct)}
-                                  style={{ width: `${diskPct}%` }}
+                                  style={meterFillStyle(diskPct, diskAlloc)}
                                 />
                               </div>
                             </div>
@@ -801,7 +820,7 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
             <div
               className="meter-bar-fill"
               data-tone={meterTone(vcpuPct)}
-              style={{ width: `${vcpuPct}%` }}
+              style={meterFillStyle(vcpuPct, vcpuAlloc)}
             />
           </div>
           <span className="meter-card-sub">
@@ -828,7 +847,7 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
             <div
               className="meter-bar-fill"
               data-tone={meterTone(memPct)}
-              style={{ width: `${memPct}%` }}
+              style={meterFillStyle(memPct, memAlloc)}
             />
           </div>
           <span className="meter-card-sub">
@@ -851,7 +870,7 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
             <div
               className="meter-bar-fill"
               data-tone={meterTone(diskPct)}
-              style={{ width: `${diskPct}%` }}
+              style={meterFillStyle(diskPct, diskAlloc)}
             />
           </div>
           <span className="meter-card-sub">
