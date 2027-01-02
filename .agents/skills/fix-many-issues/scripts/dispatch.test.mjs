@@ -2431,6 +2431,10 @@ test("CPU idle headroom is sampled over time and capped by the load average", ()
   assert.equal(effectiveIdleFraction(-0.2, 0, 8), 0);
   assert.equal(effectiveIdleFraction(0.8, Number.POSITIVE_INFINITY, 8), 0.8);
   assert.equal(effectiveIdleFraction(0.8, 4, 0), 0.8);
+  // Host-wide load is normalized by the host CPU count, not a restricted
+  // worker's availableParallelism() ceiling.
+  assert.equal(effectiveIdleFraction(0.9, 8, 4, 64), 0.875);
+  assert.equal(effectiveIdleFraction(0.9, 80, 4, 64), 0);
 });
 
 test("batch rolls back all mutations on error and enforces stopped fence", async (t) => {

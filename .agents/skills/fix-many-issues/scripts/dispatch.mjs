@@ -132,13 +132,20 @@ export function availableMemoryBytes({
 
 // Bound sampled idle headroom by the 1-minute load average. Sampling alone can
 // catch a lull while many runnable threads are still queued; os.loadavg()
-// returns zeros on Windows and is ignored there.
-export function effectiveIdleFraction(sampledIdle, load1, cpu) {
+// returns zeros on Windows and is ignored there. The load average reports the
+// host-wide run queue, so callers pass a matching CPU count when
+// availableParallelism() is limited by CPU affinity or a cgroup quota.
+export function effectiveIdleFraction(sampledIdle, load1, cpu, loadCpu = cpu) {
   if (!Number.isFinite(sampledIdle)) return null;
   const idle = Math.min(1, Math.max(0, sampledIdle));
-  if (!Number.isFinite(load1) || !Number.isFinite(cpu) || cpu <= 0 || load1 <= 0)
+  if (
+    !Number.isFinite(load1) ||
+    !Number.isFinite(loadCpu) ||
+    loadCpu <= 0 ||
+    load1 <= 0
+  )
     return idle;
-  return Math.min(idle, Math.max(0, 1 - load1 / cpu));
+  return Math.min(idle, Math.max(0, 1 - load1 / loadCpu));
 }
 
 async function probe() {
@@ -149,6 +156,9 @@ async function probe() {
   const disk = statfsSync(".");
   const gib = (bytes) => Math.floor(bytes / 2 ** 20) / 1024;
   const cpu = availableParallelism();
+  // os.cpus() lists the host CPUs in the load average's scope even when this
+  // process is restricted to fewer CPUs by affinity or a cgroup quota.
+  const loadCpu = cpus().length || cpu;
   const sampledIdle = elapsed > 0 ? (after.idle - before.idle) / elapsed : null;
   const load1 = loadavg()[0];
   return {
@@ -156,7 +166,7 @@ async function probe() {
     platform: platform(),
     arch: arch(),
     cpu,
-    idleFraction: effectiveIdleFraction(sampledIdle, load1, cpu),
+    idleFraction: effectiveIdleFraction(sampledIdle, load1, cpu, loadCpu),
     load1: Number.isFinite(load1) ? Math.round(load1 * 100) / 100 : null,
     totalGiB: gib(totalmem()),
     freeGiB: gib(availableMemoryBytes()),
