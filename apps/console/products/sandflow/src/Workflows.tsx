@@ -213,6 +213,12 @@ export function Workflows({
     }
   }
   const [creating, setCreating] = useState(false);
+  // Whether the editor of a new workflow holds edits that starting another New
+  // would discard.
+  const [newDraftDirty, setNewDraftDirty] = useState(false);
+  const [confirmDiscardNew, setConfirmDiscardNew] = useState(false);
+  // Remounts the new-workflow editor to start a clean draft.
+  const [newDraftRevision, setNewDraftRevision] = useState(0);
   const [view, setView] = useState(View.Runs);
   const viewTabs = useRef<Partial<Record<View, HTMLButtonElement | null>>>({});
   const latestView = useRef(view);
@@ -231,6 +237,7 @@ export function Workflows({
   const [newWorkflowOpened, setNewWorkflowOpened] = useState(0);
   function open(workflow?: Workflow) {
     setUnrevealed(undefined);
+    setNewDraftDirty(false);
     // A failed list refresh leaves the library row at its older revision. Keep
     // the newest revision that a save confirmed for the open workflow.
     select((current) =>
@@ -243,6 +250,11 @@ export function Workflows({
     setCreating(!workflow);
     setView(workflow ? View.Runs : View.Edit);
     if (!workflow) setNewWorkflowOpened((count) => count + 1);
+  }
+  function resetNewDraft() {
+    setNewDraftDirty(false);
+    setNewDraftRevision((revision) => revision + 1);
+    setNewWorkflowOpened((count) => count + 1);
   }
   // The compact drawer closes and the editor replaces the previous view, which
   // kept the document scroll position. Bring the heading and the first field
@@ -316,10 +328,23 @@ export function Workflows({
             item.revision >= selected.revision,
         ) ?? selected)
       : items[0];
-  // The editor of a new workflow is showing. Another New would keep its draft
-  // without a sign, so the button stays disabled until the owner opens a
-  // workflow or saves the draft.
   const newWorkflowShown = !active && (creating || Boolean(list.data));
+  // New starts a clean draft. When the new-workflow editor holds edits, ask
+  // before discarding them instead of keeping the old draft or losing it.
+  function chooseNew() {
+    // The compact drawer closes itself only for choices in its list, not for
+    // actions in its header.
+    nav?.setOpen(false);
+    if (newWorkflowShown) {
+      if (newDraftDirty) {
+        setConfirmDiscardNew(true);
+        return;
+      }
+      resetNewDraft();
+      return;
+    }
+    open();
+  }
   // The content area carries the read failure only when nothing else replaces
   // it. While the editor of a new workflow or a workflow is showing, the
   // sidebar keeps the error and its retry action.
@@ -359,13 +384,7 @@ export function Workflows({
                   <Button
                     variant={ButtonVariant.Secondary}
                     size={ButtonSize.Small}
-                    disabled={newWorkflowShown}
-                    onClick={() => {
-                      // The compact drawer closes itself only for choices in
-                      // its list, not for actions in its header.
-                      nav?.setOpen(false);
-                      open();
-                    }}
+                    onClick={chooseNew}
                   >
                     + {t("new")}
                   </Button>
@@ -463,7 +482,7 @@ export function Workflows({
                       variant={ButtonVariant.Secondary}
                       size={ButtonSize.Small}
                       className="mobile-new-workflow"
-                      onClick={() => open()}
+                      onClick={chooseNew}
                     >
                       + {t("new")}
                     </Button>
@@ -518,6 +537,7 @@ export function Workflows({
               />
               <Card className="sandflow-panel">
                 <Editor
+                  key={newDraftRevision}
                   saved={created}
                   reload={refreshSelected}
                   // Keep this editor, its draft and its messages if a later read
@@ -527,6 +547,7 @@ export function Workflows({
                   organizationId={organizationId}
                   uncertain={uncertainCreate}
                   setUncertain={setUncertainCreate}
+                  setDirty={setNewDraftDirty}
                 />
               </Card>
             </>
@@ -550,6 +571,34 @@ export function Workflows({
           ) : null}
         </section>
       </AppShell>
+      <AlertDialog
+        open={confirmDiscardNew}
+        onOpenChange={(next) => {
+          if (!next) setConfirmDiscardNew(false);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogTitle>{t("discardNew")}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {t("discardNewConfirm")}
+          </AlertDialogDescription>
+          <AlertDialogActions>
+            <AlertDialogClose variant={ButtonVariant.Secondary}>
+              {t("continueEditing")}
+            </AlertDialogClose>
+            <AlertDialogClose
+              value="confirm"
+              variant={ButtonVariant.Danger}
+              action={() => {
+                setConfirmDiscardNew(false);
+                resetNewDraft();
+              }}
+            >
+              {t("discardNewAction")}
+            </AlertDialogClose>
+          </AlertDialogActions>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
@@ -589,6 +638,7 @@ function Editor({
   visible = true,
   uncertain: retainedUncertain,
   setUncertain: retainUncertain,
+  setDirty,
 }: {
   initial?: Workflow;
   organizationId: string;
@@ -600,6 +650,7 @@ function Editor({
   // so a replacement editor still warns after this one unmounts.
   uncertain?: boolean;
   setUncertain?(uncertain: boolean): void;
+  setDirty?(dirty: boolean): void;
 }) {
   const { t, lang } = useI18n();
   const refresh = useRefresh();
@@ -649,6 +700,9 @@ function Editor({
     setAlternative(undefined);
     setIntervalDraft(undefined);
   }, []);
+  useEffect(() => {
+    setDirty?.(Boolean(edits));
+  }, [edits, setDirty]);
   const goal = draft.mode === Mode.GOAL;
   const sourceTooLong =
     new TextEncoder().encode(draft.source).length > sourceByteLimit;
