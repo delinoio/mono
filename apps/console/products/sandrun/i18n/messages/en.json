@@ -481,6 +481,7 @@
   "profiles.item.maxQueueWait": "queue wait at most {duration}",
   "profiles.item.noMaxTtl": "no maximum lifetime",
   "profiles.item.windowsUnsupported": "Windows runner profiles are not supported yet, so this profile cannot run work. Edit it to use Linux or macOS, or delete it.",
+  "profiles.item.windowsUnsupportedMember": "Windows runner profiles are not supported yet, so this profile cannot run work. Ask an admin to edit it to use Linux or macOS.",
   "profiles.item.runsOnLabel": "runs-on label of {name}",
   "profiles.item.workspace": "Workspace: {path}",
   "profiles.action.copyId": "Copy ID for {name}",

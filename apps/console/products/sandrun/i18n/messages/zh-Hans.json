@@ -476,6 +476,7 @@
   "profiles.item.maxQueueWait": "排队时间最长为 {duration}",
   "profiles.item.noMaxTtl": "无最长存活时间",
   "profiles.item.windowsUnsupported": "暂不支持 Windows 运行器配置，因此此运行器配置无法运行任务。请将其修改为使用 Linux 或 macOS，或将其删除。",
+  "profiles.item.windowsUnsupportedMember": "暂不支持 Windows 运行器配置，因此此运行器配置无法运行任务。请让管理员将其修改为使用 Linux 或 macOS。",
   "profiles.item.runsOnLabel": "runs-on 标签：{name}",
   "profiles.item.workspace": "工作区：{path}",
   "profiles.action.copyId": "复制 {name} 的 ID",
