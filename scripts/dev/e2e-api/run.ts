@@ -75,7 +75,12 @@ async function settings(
   }
 }
 
-async function run(processes: Processes, app: ConsoleName, args: string[]) {
+async function run(
+  processes: Processes,
+  app: ConsoleName,
+  args: string[],
+  waitForPorts: () => Promise<void>,
+) {
   const admin =
     process.env.E2E_TEST_DATABASE_URL ??
     process.env[`${app.toUpperCase()}_TEST_DATABASE_URL`];
@@ -146,6 +151,8 @@ async function run(processes: Processes, app: ConsoleName, args: string[]) {
   };
   const reports = new Set<string>();
   let started = false;
+  await waitForPorts();
+  signal.throwIfAborted();
   await api.release();
   processes.start(join(dir, `${app}-api`), [], {
     mode: "service",
@@ -223,13 +230,17 @@ async function run(processes: Processes, app: ConsoleName, args: string[]) {
   ).closed;
 }
 
-async function suite(app: ConsoleName, args: string[]) {
+async function suite(
+  app: ConsoleName,
+  args: string[],
+  waitForPorts: () => Promise<void>,
+) {
   const processes = new Processes();
   const unlisten = listenForShutdown(processes.controller);
   try {
     try {
       console.log(`Running ${app} against its real API`);
-      await run(processes, app, args);
+      await run(processes, app, args, waitForPorts);
     } catch (error) {
       throw processes.signal.reason ?? error;
     } finally {
@@ -247,4 +258,4 @@ const apps = consoles.filter((app) =>
 );
 if (!apps.length)
   throw new Error(`Expected one of: console, ${consoles.join(", ")}`);
-await runSuites(apps, (app) => suite(app, args));
+await runSuites(apps, (app, waitForPorts) => suite(app, args, waitForPorts));
