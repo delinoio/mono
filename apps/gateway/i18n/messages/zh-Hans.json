@@ -74,6 +74,8 @@
   "form.provideExactlyOneCredentialSource": "请仅提供一种凭据来源。",
   "form.enterFallbacksAsAJson": "请以 JSON 数组格式输入备用路由。",
   "form.check": "请检查“{label}”。",
+  "form.nonexistentLocalTime": "“{label}”中的时间在该日期的本地时区不存在。请选择其他时间。",
+  "form.ambiguousLocalTime": "“{label}”中的时间在该日期的本地时区出现两次。请选择其他时间。",
   "form.enterAWholeNumberFor": "请为“{label}”输入整数。",
   "form.enterAWholeNumberInRange": "请在“{label}”中输入 0 到 {max} 之间的整数。",
   "form.removeEmptyEntriesIn": "请移除“{label}”中的空条目。",
