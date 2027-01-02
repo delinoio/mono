@@ -4178,6 +4178,95 @@ test("closes a delete confirmation after the viewer stops owning the organizatio
   expect(deleted).toHaveLength(0);
 });
 
+test("retires a delete confirmation when the roster shows the viewer became an administrator", async () => {
+  const deleted: unknown[] = [];
+  let transferred = false;
+  let directoryReads = 0;
+  let directorySettled = false;
+  let releaseOrganizations: () => void = () => {};
+  const organizationsHeld = new Promise<void>((resolve) => {
+    releaseOrganizations = resolve;
+  });
+  let memberReads = 0;
+  mount("/orgs/studio/settings/members", {
+    listOrganizations: async () => {
+      directoryReads += 1;
+      if (transferred) await organizationsHeld;
+      const membership = transferred
+        ? { ...owner, role: OrganizationRole.ADMIN }
+        : owner;
+      directorySettled = transferred;
+      return {
+        organizations: [personal, { ...team, membership }],
+      };
+    },
+    listOrganizationMembers: () => {
+      memberReads += 1;
+      return {
+        members: [
+          {
+            ...owner,
+            role: transferred ? OrganizationRole.ADMIN : OrganizationRole.OWNER,
+          },
+          {
+            userId: "alice",
+            membershipId: "alice-member",
+            role: transferred
+              ? OrganizationRole.OWNER
+              : OrganizationRole.MEMBER,
+          },
+        ],
+      };
+    },
+    deleteOrganization: (request) => {
+      deleted.push(request);
+      return {};
+    },
+  });
+  await screen.findByRole("button", { name: messages.deleteOrganization });
+
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.deleteOrganization }),
+  );
+  await screen.findByRole("alertdialog");
+
+  // Another client transfers ownership. A visibility refresh returns the new
+  // roster before the delayed organization directory reports the new role.
+  transferred = true;
+  await act(async () => {
+    window.dispatchEvent(new Event("visibilitychange"));
+  });
+  await waitFor(() => expect(memberReads).toBe(2));
+  await waitFor(() => expect(directoryReads).toBe(2));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(screen.getByText(messages.confirmationClosed)).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: messages.deleteOrganization }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Transfer ownership to viewer" }),
+  ).toBeNull();
+  expect(directorySettled).toBe(false);
+  expect(deleted).toHaveLength(0);
+
+  releaseOrganizations();
+  await waitFor(() => expect(directorySettled).toBe(true));
+  expect(
+    await screen.findByText(messages.membersAdminDescription),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("button", {
+      name: messages.leaveForMember.replace("{user}", "viewer"),
+    }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(screen.getByText(messages.confirmationClosed)).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: messages.deleteOrganization }),
+  ).toBeNull();
+  expect(deleted).toHaveLength(0);
+});
+
 test("does not report a confirmed transfer as a stale confirmation while the directory refreshes", async () => {
   let transferred = false;
   let releaseOrganizations: () => void = () => {};

@@ -749,17 +749,32 @@ export function Settings({
   const roster = members.data;
   const memberList = members.data ?? [];
   const memberCount = new Intl.NumberFormat(lang).format(memberList.length);
+  // The roster can show a role change before the directory read settles. Use
+  // the viewer's row from the same roster that holds the confirmation target
+  // so the dialog retires from the new role instead of the stale directory
+  // membership.
+  const rosterViewer =
+    roster === undefined
+      ? undefined
+      : roster.find(
+          (member) =>
+            member.membershipId === membership?.membershipId &&
+            member.userId === membership?.userId,
+        );
+  const confirmationMembership =
+    roster === undefined ? membership : rosterViewer;
   const confirmationStale =
     confirmation !== null &&
     !confirmationExecuting &&
     roster !== undefined &&
     membership !== undefined &&
-    !confirmationAvailable(
-      confirmation,
-      roster,
-      membership,
-      org.kind === OrganizationKind.TEAM,
-    );
+    (confirmationMembership === undefined ||
+      !confirmationAvailable(
+        confirmation,
+        roster,
+        confirmationMembership,
+        org.kind === OrganizationKind.TEAM,
+      ));
   useEffect(() => {
     if (confirmation === null) return;
     if (confirmationStale) {
@@ -864,25 +879,32 @@ export function Settings({
 
   if (membersAccessLost || (members.isError && isPermissions)) {
     return (
-      <Banner
-        variant={BannerVariant.Danger}
-        role="alert"
-        actions={
-          !membersAccessLost ? (
-            <Button
-              pendingAnnouncement={t("loading")}
-              onClick={() => {
-                focusMembersHeadingAfterRetry.current = true;
-                return members.refetch();
-              }}
-            >
-              {t("retry")}
-            </Button>
-          ) : undefined
-        }
-      >
-        {t("failed")}
-      </Banner>
+      <>
+        {confirmationClosed ? (
+          <Banner variant={BannerVariant.Warning} role="alert">
+            {t("confirmationClosed")}
+          </Banner>
+        ) : null}
+        <Banner
+          variant={BannerVariant.Danger}
+          role="alert"
+          actions={
+            !membersAccessLost ? (
+              <Button
+                pendingAnnouncement={t("loading")}
+                onClick={() => {
+                  focusMembersHeadingAfterRetry.current = true;
+                  return members.refetch();
+                }}
+              >
+                {t("retry")}
+              </Button>
+            ) : undefined
+          }
+        >
+          {t("failed")}
+        </Banner>
+      </>
     );
   }
 
