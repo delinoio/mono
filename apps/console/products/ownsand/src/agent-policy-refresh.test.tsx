@@ -66,6 +66,8 @@ function controlPlane() {
     // that began before a save committed would be.
     staleRead: undefined as GetAgentVersionPolicyResponse | undefined,
     staleReads: 0,
+    // While set, a save request waits before the server applies it.
+    holdBeforeSave: undefined as Promise<void> | undefined,
     // While set, a save response is held after the server applied the save.
     holdSaves: undefined as Promise<void> | undefined,
     saves: [] as UpdateAgentVersionPolicyRequest[],
@@ -84,6 +86,9 @@ function controlPlane() {
         if (state.failSaves) {
           throw new ConnectError("the save failed", Code.Unavailable);
         }
+      }
+      if (method.name === "UpdateAgentVersionPolicy" && state.holdBeforeSave) {
+        await state.holdBeforeSave;
       }
       const response = await mock.unary(method, ...rest);
       if (method.name === "UpdateAgentVersionPolicy" && state.holdSaves) {
@@ -624,5 +629,63 @@ describe("agent version policy across settings sections", () => {
       expect(screen.queryByLabelText("Pinned version")).toBeNull();
     },
     3 * WAIT.timeout + TEST_SETUP_MS,
+  );
+});
+
+describe("agent version policy across navigation", () => {
+  test(
+    "keeps one pending save disabled after leaving Settings and returning",
+    async () => {
+      const { render, serverChange, state } = controlPlane();
+      await serverChange(AgentVersionPolicyMode.PIN, "1.0.0");
+      render();
+      await screen.findByRole("radio", { name: PIN }, WAIT);
+      await waitFor(() => expect(input().value).toBe("1.0.0"), WAIT);
+      await editVersion("1.0.1");
+
+      let release: () => void = () => {};
+      state.holdBeforeSave = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await save();
+      await waitFor(() => expect(state.saves).toHaveLength(1), WAIT);
+
+      // Leave Settings and return in the same organization. The return
+      // discards the draft but keeps the form locked until the save settles.
+      await act(async () => {
+        fireEvent.click(screen.getByRole("link", { name: "Devices" }));
+      });
+      await screen.findByRole("heading", { level: 1, name: "Devices" }, WAIT);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+      });
+      await screen.findByRole("radio", { name: PIN }, WAIT);
+      expect(input().value).toBe("1.0.0");
+      expect(input().disabled).toBe(true);
+      expect(saveButton().disabled).toBe(true);
+
+      // Even a form submission that bypasses the disabled controls sends
+      // nothing while the first save is pending.
+      await act(async () => {
+        fireEvent.submit(input().closest("form")!);
+      });
+      expect(state.saves).toHaveLength(1);
+
+      await act(async () => {
+        release();
+      });
+      await screen.findByText("Agent version policy saved.", {}, WAIT);
+      await waitFor(() => expect(input().value).toBe("1.0.1"), WAIT);
+      await waitFor(() => {
+        expect(input().disabled).toBe(false);
+        expect(saveButton().disabled).toBe(false);
+      }, WAIT);
+      expect(state.saves).toHaveLength(1);
+      expect(state.saves[0]).toMatchObject({
+        mode: AgentVersionPolicyMode.PIN,
+        pinnedVersion: "1.0.1",
+      });
+    },
+    6 * WAIT.timeout + TEST_SETUP_MS,
   );
 });

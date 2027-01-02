@@ -7,6 +7,7 @@ import {
   useTransport,
 } from "@connectrpc/connect-query";
 import {
+  useIsMutating,
   useQuery as useReactQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -279,7 +280,15 @@ function useAgentPolicyForm() {
   const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const transport = useTransport();
+  // Identifies a policy save of one organization in the shared mutation
+  // cache, so the form stays locked when Settings unmounts and mounts again
+  // during the save and its readback.
+  const pendingKey = [
+    DeviceService.method.updateAgentVersionPolicy.name,
+    organizationId,
+  ] as const;
   const update = useMutation(DeviceService.method.updateAgentVersionPolicy, {
+    mutationKey: pendingKey,
     onSuccess: ({ policy }, { organizationId }) => {
       if (policy?.revision !== undefined) {
         // Use the confirmed policy if the readback fails, unless the cache
@@ -304,14 +313,24 @@ function useAgentPolicyForm() {
       return invalidateServices(queryClient, DeviceService);
     },
   });
+  const pendingSave =
+    useIsMutating({
+      mutationKey: pendingKey,
+      exact: true,
+    }) > 0;
   const [draft, setDraft] = useState<PolicyDraft>({});
   const [versionError, setVersionError] = useState<PinnedVersionError | null>(
     null,
   );
   // The mutation stays pending through the readback. The fields stay disabled
-  // until the submitted draft is cleared. The ref guards a second submission
-  // in the same tick, before React disables the button.
+  // until the submitted draft is cleared. `pendingSave` reads the shared
+  // mutation cache, so the same organization stays disabled when Settings
+  // unmounts during the save and mounts again after navigating back. `saving`
+  // and the cache check in `save` are the synchronous guards for a second
+  // submission in the same tick, before React disables the button, and after
+  // a remount during the save.
   const saving = useRef(false);
+  const pending = update.isPending || pendingSave;
   // A save with an invalid pinned version asks the form to focus its invalid
   // field. The ref makes the request one-shot, so a form that mounts later
   // (a switch back to this section) does not take the focus. The counter
@@ -324,7 +343,7 @@ function useAgentPolicyForm() {
   // draft first.
   if (
     !editable &&
-    !update.isPending &&
+    !pending &&
     (versionError !== null ||
       draft.mode !== undefined ||
       draft.version !== undefined)
@@ -337,7 +356,12 @@ function useAgentPolicyForm() {
     mode: AgentVersionPolicyMode,
     pinnedVersion: string,
   ): Promise<void> => {
-    if (saving.current) return;
+    if (
+      saving.current ||
+      queryClient.isMutating({ mutationKey: pendingKey, exact: true }) > 0
+    ) {
+      return;
+    }
     const isPin = mode === AgentVersionPolicyMode.PIN;
     const error = isPin ? pinnedVersionError(pinnedVersion) : null;
     if (error !== null) {
@@ -376,7 +400,7 @@ function useAgentPolicyForm() {
       if (change.version !== undefined) setVersionError(null);
     },
     versionError,
-    pending: update.isPending,
+    pending,
     signInError,
     save,
   };
