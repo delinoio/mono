@@ -6,7 +6,7 @@ import {
   type LinkedOrganization,
   ServiceId,
 } from "@delino/accounts-protos/v1/usage_pb";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   createConnectQueryKey,
   useMutation,
@@ -33,7 +33,7 @@ import {
   RefetchNotice,
 } from "../../components/ui.tsx";
 import { suiteAppUrls } from "../../config.ts";
-import { formatDate, labels, serviceName } from "../../format.ts";
+import { errorMessage, formatDate, labels, serviceName } from "../../format.ts";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import { useAllPages } from "../../paging.ts";
 
@@ -202,6 +202,13 @@ function ProductBilling({ account }: { account: string }) {
   const [slug, setSlug] = useState("");
   const online = useSyncExternalStore(subscribeOnline, isOnline);
   const [slugRejected, setSlugRejected] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const client = useQueryClient();
   const transport = useTransport();
   const failure = useActionFailure();
@@ -252,25 +259,34 @@ function ProductBilling({ account }: { account: string }) {
   const trimmedSlug = slug.trim();
   const slugValid = DIRECTORY_SLUG_PATTERN.test(trimmedSlug);
   const pending = pendingForSlug(trimmedSlug);
-  function submit(action: ProductBillingAction) {
+  async function submit(action: ProductBillingAction) {
     if (!isOnline()) return;
     if (!slugValid) {
       if (trimmedSlug !== "") setSlugRejected(true);
       return;
     }
     if (update.isPending || pending) return;
-    update.mutate(
-      { billingAccountId: account, organizationSlug: trimmedSlug, action },
-      {
-        onSuccess: () => {
-          failure.clear();
-          setSlug("");
-          setSlugRejected(false);
-          toast.success(currentI18n.current.t("products.saved"));
-        },
-        onError: failure.report,
-      },
-    );
+    try {
+      await update.mutateAsync({
+        billingAccountId: account,
+        organizationSlug: trimmedSlug,
+        action,
+      });
+      if (mounted.current) {
+        failure.clear();
+        setSlug("");
+        setSlugRejected(false);
+      }
+      toast.success(currentI18n.current.t("products.saved"));
+    } catch (error) {
+      if (mounted.current) {
+        failure.report(error);
+      } else {
+        // The section is gone, so its inline sign-in notice cannot show the
+        // failure after the user left it.
+        toast.error(errorMessage(error, currentI18n.current));
+      }
+    }
   }
   const disabled = update.isPending || pending || trimmedSlug === "" || !online;
   const error =
