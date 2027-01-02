@@ -20,14 +20,18 @@ import (
 // Billing status rules (docs/protos-accounts-api-contract.md, Billing
 // status):
 //
-//   - A billing account is in good standing while its subscription is ACTIVE
-//     and its balance is greater than zero. billing_accounts.nonpayment_since
-//     records the start of the uninterrupted non-payment otherwise.
+//   - A billing account is in good standing while its subscription is ACTIVE,
+//     its balance is greater than zero, and no recorded purchase has an open
+//     payment dispute. billing_accounts.nonpayment_since records the start of
+//     the uninterrupted non-payment otherwise.
 //   - A current link is ALLOWED in good standing. Otherwise it is BLOCKED
 //     from blocked_since, the later of nonpayment_since and the link time,
-//     and SUSPENDED from suspend_time, blocked_since plus 3 days. A new link
-//     also starts no earlier than its decision time, and a recorded block
-//     keeps its start.
+//     and SUSPENDED from suspend_time, blocked_since plus 3 days, except when
+//     an open dispute on a recorded purchase or non-payment with an unreversed
+//     chargeback on a recorded purchase applies, in which case suspend_time
+//     equals blocked_since and the link transitions to SUSPENDED immediately.
+//     A new link also starts no earlier than its decision time, and a recorded
+//     block keeps its start.
 //   - SyncStatuses recomputes the status of every current link of a billing
 //     account. Every change of the balance or the subscription calls it in
 //     the transaction of the change, and the worker calls it when a
@@ -144,18 +148,30 @@ func collectStatuses(rows pgx.Rows) ([]OrganizationStatus, error) {
 
 // standing is the payment state of a billing account.
 type standing struct {
-	Good   bool
-	Reason StatusReason
+	Good             bool
+	Reason           StatusReason
+	ImmediateSuspend bool
 }
 
-// evaluateStanding requires an active subscription with no effective cancellation
-// and a positive balance. An inactive subscription takes precedence over balance.
-func evaluateStanding(sub Subscription, balance int64, now time.Time) standing {
+// evaluateStanding requires an active subscription with no effective
+// cancellation, a positive balance, and no open payment dispute on a recorded
+// purchase. An inactive subscription takes precedence over balance. An open
+// dispute on a recorded purchase, or non-payment with an unreversed chargeback
+// on a recorded purchase, suspends immediately without the grace period.
+func evaluateStanding(sub Subscription, balance int64, now time.Time, openDispute, unreversedChargeback bool) standing {
+	inactive := sub.Status != SubscriptionActive || sub.cancellationDue(now)
+	if openDispute {
+		reason := ReasonNonPositiveBalance
+		if inactive {
+			reason = ReasonNoActiveSubscription
+		}
+		return standing{Reason: reason, ImmediateSuspend: true}
+	}
 	switch {
-	case sub.Status != SubscriptionActive || sub.cancellationDue(now):
-		return standing{Reason: ReasonNoActiveSubscription}
+	case inactive:
+		return standing{Reason: ReasonNoActiveSubscription, ImmediateSuspend: unreversedChargeback}
 	case balance <= 0:
-		return standing{Reason: ReasonNonPositiveBalance}
+		return standing{Reason: ReasonNonPositiveBalance, ImmediateSuspend: unreversedChargeback}
 	default:
 		return standing{Good: true, Reason: ReasonNone}
 	}
@@ -173,6 +189,9 @@ func desiredStatus(st standing, nonpaymentSince, earliest, now time.Time) (LinkS
 		since = earliest
 	}
 	suspend := since.Add(SuspendAfter)
+	if st.ImmediateSuspend {
+		suspend = since
+	}
 	status := StatusBlocked
 	if !now.Before(suspend) {
 		status = StatusSuspended
@@ -293,7 +312,15 @@ func (s *Service) syncStatuses(ctx context.Context, tx pgx.Tx, observations *TxO
 	}
 	// Credit of grants that expired but that the worker has not removed yet
 	// does not count, like in GetBalance.
-	st := evaluateStanding(sub, balance-due, now)
+	openDispute, err := hasOpenDispute(ctx, tx, accountID)
+	if err != nil {
+		return err
+	}
+	unreversedChargeback, err := hasUnreversedChargeback(ctx, tx, accountID)
+	if err != nil {
+		return err
+	}
+	st := evaluateStanding(sub, balance-due, now, openDispute, unreversedChargeback)
 	switch {
 	case st.Good && nonpayment != nil:
 		nonpayment = nil
@@ -348,13 +375,13 @@ func (s *Service) syncStatuses(ctx context.Context, tx pgx.Tx, observations *TxO
 			return err
 		}
 		observations.pending = append(observations.pending, func() {
-			s.observeStatusChange(ctx, cur.Status, next)
+			s.observeStatusChange(ctx, cur.Status, next, st.ImmediateSuspend)
 		})
 	}
 	return nil
 }
 
-func (s *Service) observeStatusChange(ctx context.Context, from LinkStatus, to OrganizationStatus) {
+func (s *Service) observeStatusChange(ctx context.Context, from LinkStatus, to OrganizationStatus, immediateSuspend bool) {
 	attrs := []slog.Attr{
 		slog.String("billing_account_id", to.BillingAccountID),
 		slog.String("service", to.Service),
@@ -366,6 +393,9 @@ func (s *Service) observeStatusChange(ctx context.Context, from LinkStatus, to O
 	}
 	if to.BlockedSince != nil {
 		attrs = append(attrs, slog.Time("blocked_since", *to.BlockedSince), slog.Time("suspend_time", *to.SuspendTime))
+	}
+	if immediateSuspend {
+		attrs = append(attrs, slog.Bool("immediate_suspend", true))
 	}
 	msg := "billing_status_changed"
 	switch {
@@ -813,7 +843,16 @@ func (s *Service) ReadOrganizationBilling(ctx context.Context, service, organiza
 			if err != nil {
 				return err
 			}
-			standingChanged := status.Reason != evaluateStanding(sub, balance, now).Reason
+			openDispute, err := hasOpenDispute(ctx, tx, account.ID)
+			if err != nil {
+				return err
+			}
+			unreversedChargeback, err := hasUnreversedChargeback(ctx, tx, account.ID)
+			if err != nil {
+				return err
+			}
+			st := evaluateStanding(sub, balance, now, openDispute, unreversedChargeback)
+			standingChanged := status.Reason != st.Reason || (st.ImmediateSuspend && status.Status != StatusSuspended)
 			suspendDue := status.Status == StatusBlocked && status.SuspendTime != nil && !now.Before(*status.SuspendTime)
 			if standingChanged || suspendDue {
 				if err := s.syncStatuses(ctx, tx, observations, account.ID, now); err != nil {
