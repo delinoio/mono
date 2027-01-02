@@ -133,6 +133,19 @@
     monospace;
   tab-size: 2;
 }
+.sandflow-root .command-output {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.sandflow-root .command-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sandflow-root .command-stream > small {
+  font-weight: 600;
+}
 .sandflow-root pre {
   background: var(--dui-color-canvas);
   padding: 14px;
