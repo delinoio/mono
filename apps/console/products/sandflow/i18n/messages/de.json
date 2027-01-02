@@ -116,5 +116,7 @@
   "discardNewAction": "Verwerfen und neu starten",
   "continueEditing": "Weiter bearbeiten",
   "requestQueued": "Offline. Die Anfrage bleibt bis zur erneuten Verbindung in der Warteschlange.",
-  "decisionChanged": "Die Ausführung hat sich geändert. Prüfen Sie sie erneut. Die Anfrage in der Warteschlange wurde nicht gesendet."
+  "decisionChanged": "Die Ausführung hat sich geändert. Prüfen Sie sie erneut. Die Anfrage in der Warteschlange wurde nicht gesendet.",
+  "runStatusChanged": "Ausführungsstatus: {status}.",
+  "approvalNeeded": "Genehmigung erforderlich für {step}."
 }

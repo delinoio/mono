@@ -3738,6 +3738,112 @@ test("updates an open attempt duration while unchanged polls keep the run waitin
   }
 });
 
+test("announces run state changes and newly available approvals during polling without moving focus", async () => {
+  rs.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    let reads = 0;
+    let phase = 0;
+    const run = () => {
+      if (phase === 0)
+        return {
+          organizationId: "studio",
+          runId: "run",
+          status: Status.RUNNING,
+          steps: [
+            {
+              stepId: "work",
+              kind: Kind.COMMAND,
+              name: "Work",
+              status: Status.RUNNING,
+            },
+          ],
+        };
+      if (phase === 1)
+        return {
+          organizationId: "studio",
+          runId: "run",
+          status: Status.WAITING,
+          steps: [
+            {
+              stepId: "review",
+              kind: Kind.APPROVAL,
+              name: "Review",
+              status: Status.WAITING,
+            },
+          ],
+        };
+      return {
+        organizationId: "studio",
+        runId: "run",
+        status: Status.SUCCEEDED,
+        steps: [
+          {
+            stepId: "review",
+            kind: Kind.APPROVAL,
+            name: "Review",
+            status: Status.SUCCEEDED,
+          },
+        ],
+      };
+    };
+    mount(<Runs workflow={savedWorkflow("one", "Check")} />, {
+      listRuns: () => ({ runs: [{ runId: "run", status: Status.RUNNING }] }),
+      getRun: () => {
+        reads += 1;
+        return { run: run() };
+      },
+    });
+    await screen.findByText("Work");
+    await waitFor(() => expect(reads).toBe(1));
+    const input = screen.getByLabelText(messages.runInput) as HTMLInputElement;
+    input.focus();
+    fireEvent.change(input, { target: { value: '{"note":"draft"}' } });
+    expect(document.activeElement).toBe(input);
+    const statusRegion = screen.getByRole("status");
+    expect(statusRegion.getAttribute("aria-live")).toBe("polite");
+    expect(statusRegion.getAttribute("aria-atomic")).toBe("true");
+    expect(statusRegion.textContent).toBe("");
+    const statusText = (status: string) =>
+      messages.runStatusChanged.replace("{status}", status);
+    const approvalText = messages.approvalNeeded.replace("{step}", "Review");
+
+    phase = 1;
+    await act(async () => {
+      rs.advanceTimersByTime(2500);
+    });
+    await waitFor(() => expect(reads).toBe(2));
+    expect(
+      screen.getByRole("button", {
+        name: /^Approve 1 Review Approval Waiting$/,
+      }),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe(
+        `${statusText(messages.waiting)} ${approvalText}`,
+      ),
+    );
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe('{"note":"draft"}');
+
+    phase = 2;
+    await act(async () => {
+      rs.advanceTimersByTime(2500);
+    });
+    await waitFor(() => expect(reads).toBe(3));
+    expect(screen.queryByRole("button", { name: /^Approve/ })).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe(
+        statusText(messages.succeeded),
+      ),
+    );
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe('{"note":"draft"}');
+  } finally {
+    cleanup();
+    rs.useRealTimers();
+  }
+});
+
 test("distinguishes step times in the repeated hour at daylight saving rollback", async () => {
   const previousTimeZone = process.env.TZ;
   const wakeEdt = timestampFromMs(Date.parse("2026-11-01T05:35:00Z"));
@@ -5832,6 +5938,8 @@ test("returns focus to the compact run picker and announces the run count after 
   await screen.findByText('"result of run-first-000000001"');
   const picker = screen.getByLabelText(messages.runs) as HTMLSelectElement;
   expect(picker.options).toHaveLength(20);
+  const pickerStatus = () =>
+    document.getElementById(picker.getAttribute("aria-describedby")!)!;
   const more = screen.getByRole("button", { name: messages.more });
   more.focus();
   expect(document.activeElement).toBe(more);
@@ -5842,13 +5950,13 @@ test("returns focus to the compact run picker and announces the run count after 
   expect(document.activeElement).toBe(more);
   expect(more.getAttribute("aria-disabled")).toBe("true");
   expect(picker.getAttribute("aria-busy")).toBe("true");
-  expect(screen.getByRole("status").textContent).toBe(messages.loadingMoreRuns);
+  expect(pickerStatus().textContent).toBe(messages.loadingMoreRuns);
 
   await act(async () => release?.());
   await waitFor(() => expect(picker.options).toHaveLength(23));
   expect(screen.queryByRole("button", { name: messages.more })).toBeNull();
   await waitFor(() => expect(document.activeElement).toBe(picker));
-  const status = screen.getByRole("status");
+  const status = pickerStatus();
   expect(status.textContent).toBe(
     messages["runsAvailable.other"].replace("{count}", "23"),
   );

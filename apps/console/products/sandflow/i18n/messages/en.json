@@ -116,5 +116,7 @@
   "discardNewAction": "Discard and start new",
   "continueEditing": "Continue editing",
   "requestQueued": "Offline. Request queued until you reconnect.",
-  "decisionChanged": "The run changed. Review it again. The queued request was not sent."
+  "decisionChanged": "The run changed. Review it again. The queued request was not sent.",
+  "runStatusChanged": "Run status: {status}.",
+  "approvalNeeded": "Approval needed for {step}."
 }

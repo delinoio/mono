@@ -116,5 +116,7 @@
   "discardNewAction": "버리고 새로 시작",
   "continueEditing": "계속 편집",
   "requestQueued": "오프라인입니다. 다시 연결될 때까지 요청이 대기열에 있습니다.",
-  "decisionChanged": "실행이 변경되었습니다. 다시 검토해 주세요. 대기 중인 요청은 전송되지 않았습니다."
+  "decisionChanged": "실행이 변경되었습니다. 다시 검토해 주세요. 대기 중인 요청은 전송되지 않았습니다.",
+  "runStatusChanged": "실행 상태: {status}.",
+  "approvalNeeded": "{step} 승인이 필요합니다."
 }

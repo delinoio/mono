@@ -117,7 +117,9 @@
     "messages/discardNewAction": "d5214a8f2d7767957c64341bc030dea79c29d0455eab26df2e3241965104fa4e",
     "messages/continueEditing": "422f24539e152077a9f7522d7037f5c7b7385cb7da911778afcaaec2a453bee7",
     "messages/requestQueued": "70c9c5a25fc9ebc46910331615343e8e216da3c85125bf5270e18bf7eeb53996",
-    "messages/decisionChanged": "9e7ed6a9d685e62c673d5315fbacb328b50867ef9e9aef4bf66b99a95880840c"
+    "messages/decisionChanged": "9e7ed6a9d685e62c673d5315fbacb328b50867ef9e9aef4bf66b99a95880840c",
+    "messages/runStatusChanged": "35cea1c18c1e27c5290678e1304c4f1420c8bad8f9c443d4e930a6b7a739c7a2",
+    "messages/approvalNeeded": "e81c3a9d96548220e80ed25ab75863e22e2c1ee081675dc2f76b97bd2dbc330f"
   },
   "ja": {
     "messages/workflows": "e2073645cb0dbbddb2464dacc4ed2a03923b8e4a4b680245c36c69763766fb40",
@@ -237,7 +239,9 @@
     "messages/discardNewAction": "d5214a8f2d7767957c64341bc030dea79c29d0455eab26df2e3241965104fa4e",
     "messages/continueEditing": "422f24539e152077a9f7522d7037f5c7b7385cb7da911778afcaaec2a453bee7",
     "messages/requestQueued": "70c9c5a25fc9ebc46910331615343e8e216da3c85125bf5270e18bf7eeb53996",
-    "messages/decisionChanged": "9e7ed6a9d685e62c673d5315fbacb328b50867ef9e9aef4bf66b99a95880840c"
+    "messages/decisionChanged": "9e7ed6a9d685e62c673d5315fbacb328b50867ef9e9aef4bf66b99a95880840c",
+    "messages/runStatusChanged": "35cea1c18c1e27c5290678e1304c4f1420c8bad8f9c443d4e930a6b7a739c7a2",
+    "messages/approvalNeeded": "e81c3a9d96548220e80ed25ab75863e22e2c1ee081675dc2f76b97bd2dbc330f"
   },
   "zh-Hans": {
     "messages/workflows": "e2073645cb0dbbddb2464dacc4ed2a03923b8e4a4b680245c36c69763766fb40",
@@ -357,7 +361,9 @@
     "messages/discardNewAction": "d5214a8f2d7767957c64341bc030dea79c29d0455eab26df2e3241965104fa4e",
     "messages/continueEditing": "422f24539e152077a9f7522d7037f5c7b7385cb7da911778afcaaec2a453bee7",
     "messages/requestQueued": "70c9c5a25fc9ebc46910331615343e8e216da3c85125bf5270e18bf7eeb53996",
-    "messages/decisionChanged": "9e7ed6a9d685e62c673d5315fbacb328b50867ef9e9aef4bf66b99a95880840c"
+    "messages/decisionChanged": "9e7ed6a9d685e62c673d5315fbacb328b50867ef9e9aef4bf66b99a95880840c",
+    "messages/runStatusChanged": "35cea1c18c1e27c5290678e1304c4f1420c8bad8f9c443d4e930a6b7a739c7a2",
+    "messages/approvalNeeded": "e81c3a9d96548220e80ed25ab75863e22e2c1ee081675dc2f76b97bd2dbc330f"
   },
   "es": {
     "messages/workflows": "e2073645cb0dbbddb2464dacc4ed2a03923b8e4a4b680245c36c69763766fb40",
@@ -477,7 +483,9 @@
     "messages/discardNewAction": "d5214a8f2d7767957c64341bc030dea79c29d0455eab26df2e3241965104fa4e",
     "messages/continueEditing": "422f24539e152077a9f7522d7037f5c7b7385cb7da911778afcaaec2a453bee7",
     "messages/requestQueued": "70c9c5a25fc9ebc46910331615343e8e216da3c85125bf5270e18bf7eeb53996",
-    "messages/decisionChanged": "9e7ed6a9d685e62c673d5315fbacb328b50867ef9e9aef4bf66b99a95880840c"
+    "messages/decisionChanged": "9e7ed6a9d685e62c673d5315fbacb328b50867ef9e9aef4bf66b99a95880840c",
+    "messages/runStatusChanged": "35cea1c18c1e27c5290678e1304c4f1420c8bad8f9c443d4e930a6b7a739c7a2",
+    "messages/approvalNeeded": "e81c3a9d96548220e80ed25ab75863e22e2c1ee081675dc2f76b97bd2dbc330f"
   },
   "fr": {
     "messages/workflows": "e2073645cb0dbbddb2464dacc4ed2a03923b8e4a4b680245c36c69763766fb40",
@@ -597,7 +605,9 @@
     "messages/discardNewAction": "d5214a8f2d7767957c64341bc030dea79c29d0455eab26df2e3241965104fa4e",
     "messages/continueEditing": "422f24539e152077a9f7522d7037f5c7b7385cb7da911778afcaaec2a453bee7",
     "messages/requestQueued": "70c9c5a25fc9ebc46910331615343e8e216da3c85125bf5270e18bf7eeb53996",
-    "messages/decisionChanged": "9e7ed6a9d685e62c673d5315fbacb328b50867ef9e9aef4bf66b99a95880840c"
+    "messages/decisionChanged": "9e7ed6a9d685e62c673d5315fbacb328b50867ef9e9aef4bf66b99a95880840c",
+    "messages/runStatusChanged": "35cea1c18c1e27c5290678e1304c4f1420c8bad8f9c443d4e930a6b7a739c7a2",
+    "messages/approvalNeeded": "e81c3a9d96548220e80ed25ab75863e22e2c1ee081675dc2f76b97bd2dbc330f"
   },
   "de": {
     "messages/workflows": "e2073645cb0dbbddb2464dacc4ed2a03923b8e4a4b680245c36c69763766fb40",
@@ -717,7 +727,9 @@
     "messages/discardNewAction": "d5214a8f2d7767957c64341bc030dea79c29d0455eab26df2e3241965104fa4e",
     "messages/continueEditing": "422f24539e152077a9f7522d7037f5c7b7385cb7da911778afcaaec2a453bee7",
     "messages/requestQueued": "70c9c5a25fc9ebc46910331615343e8e216da3c85125bf5270e18bf7eeb53996",
-    "messages/decisionChanged": "9e7ed6a9d685e62c673d5315fbacb328b50867ef9e9aef4bf66b99a95880840c"
+    "messages/decisionChanged": "9e7ed6a9d685e62c673d5315fbacb328b50867ef9e9aef4bf66b99a95880840c",
+    "messages/runStatusChanged": "35cea1c18c1e27c5290678e1304c4f1420c8bad8f9c443d4e930a6b7a739c7a2",
+    "messages/approvalNeeded": "e81c3a9d96548220e80ed25ab75863e22e2c1ee081675dc2f76b97bd2dbc330f"
   },
   "pt-BR": {
     "messages/workflows": "e2073645cb0dbbddb2464dacc4ed2a03923b8e4a4b680245c36c69763766fb40",
@@ -837,6 +849,8 @@
     "messages/discardNewAction": "d5214a8f2d7767957c64341bc030dea79c29d0455eab26df2e3241965104fa4e",
     "messages/continueEditing": "422f24539e152077a9f7522d7037f5c7b7385cb7da911778afcaaec2a453bee7",
     "messages/requestQueued": "70c9c5a25fc9ebc46910331615343e8e216da3c85125bf5270e18bf7eeb53996",
-    "messages/decisionChanged": "9e7ed6a9d685e62c673d5315fbacb328b50867ef9e9aef4bf66b99a95880840c"
+    "messages/decisionChanged": "9e7ed6a9d685e62c673d5315fbacb328b50867ef9e9aef4bf66b99a95880840c",
+    "messages/runStatusChanged": "35cea1c18c1e27c5290678e1304c4f1420c8bad8f9c443d4e930a6b7a739c7a2",
+    "messages/approvalNeeded": "e81c3a9d96548220e80ed25ab75863e22e2c1ee081675dc2f76b97bd2dbc330f"
   }
 }
