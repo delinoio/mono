@@ -13,6 +13,10 @@ import { uuidV7 } from "./api.ts";
 export function useCreationRequestIds() {
   const ids = useRef(new Map<string, string>());
   return {
+    /** Restore the ID of a restart that failed after this form reopened. */
+    remember(request: object, id: string) {
+      ids.current.set(JSON.stringify(request), id);
+    },
     /** The ID to send with `request`, which holds every field but the ID. */
     idFor(request: object): string {
       const key = JSON.stringify(request);

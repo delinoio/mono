@@ -614,7 +614,11 @@ export function AccessPage({
             </article>
 
             <article className="surface-card">
-              <h2>{t("access.workspaces", { count: workspaces.length })}</h2>
+              <h2>
+                {t("access.workspaces", {
+                  count: formatNumber(workspaces.length),
+                })}
+              </h2>
               {workspaces.length === 0 ? (
                 <p className="caption mt-sm">
                   {t(

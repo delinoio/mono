@@ -2745,6 +2745,14 @@ strong.value {
   white-space: normal;
 }
 
+/* The decision preview shows a request ID badge whose identifier can exceed
+   the card width. Wrap it inside the card at compact and desktop widths. */
+.decision-preview .card-header .badge {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .compare-output {
   font-size: 0.875rem;
   line-height: 1.55;

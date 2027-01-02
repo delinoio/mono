@@ -840,9 +840,18 @@ function Invitations() {
       const filters = invitationListFilters(transport, invitedAccountId);
       // A failed request can leave a saved invitation, for example when the
       // server cannot confirm the email send, and only the list offers to
-      // revoke it. A failure changes nothing else.
+      // revoke it. A failure changes nothing else. Read the first page again
+      // even when Members is closed, because a cached failed continuation
+      // otherwise waits for a retry that resumes the old cursor and skips the
+      // saved invitation ahead of it.
       const reread =
-        error === null ? refresh : () => queryClient.invalidateQueries(filters);
+        error === null
+          ? refresh
+          : () =>
+              queryClient.invalidateQueries({
+                ...filters,
+                refetchType: "all",
+              });
       const cancellation = cancelPendingFirstRead(queryClient, filters);
       void (cancellation ? cancellation.then(reread) : reread());
     },
