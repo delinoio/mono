@@ -553,6 +553,10 @@ test.each([
     const alert = await dialog.findByRole("alert");
     expect(alert.textContent).toContain(reason);
     expect(alert.textContent).toContain("team-request-1");
+    expect(alert.textContent).not.toContain("Team created");
+    expect(
+      calls.filter(({ action }) => action === "identity.list"),
+    ).toHaveLength(1);
     expect(name).toHaveProperty("value", "New team");
     expect(create).toHaveProperty("disabled", false);
     expect(calls.filter(({ action }) => action === "team.create")).toHaveLength(
@@ -713,6 +717,96 @@ test("a rejected Access name marks the field invalid and associates its explanat
   expect(name.getAttribute("aria-errormessage")).toBeNull();
 });
 
+test.each([
+  { action: "team.create", submit: "Create team", title: "Team created" },
+  {
+    action: "workspace.create",
+    submit: "Create workspace",
+    title: "Workspace created",
+  },
+])(
+  "$action stays confirmed when the Access directory refresh fails",
+  async ({ action, submit, title }) => {
+    setHost({ ...getHost()!, organizationId: "org-1" });
+    open("#!/access/scopes");
+    fireEvent.click(await screen.findByRole("button", { name: "+ " + submit }));
+    const form = within(screen.getByRole("dialog", { name: submit }));
+    const record = { ID: "study-id", Name: "Study" };
+    results[action] = Response.json({
+      requestId: "create-request",
+      resultJson: JSON.stringify(record),
+    });
+    results["identity.list"] = Response.json(
+      { code: "unavailable", requestId: "refresh-request" },
+      { status: 503 },
+    );
+    fireEvent.change(form.getByLabelText("Name"), {
+      target: { value: "Study" },
+    });
+    fireEvent.click(form.getByRole("button", { name: submit }));
+
+    await screen.findByText("Request ID create-request");
+    const result = within(screen.getByRole("dialog", { name: title }));
+    expect(result.getByText("Request ID create-request")).toBeTruthy();
+    const warning = await result.findByRole("alert");
+    expect(warning.textContent).toContain("Could not refresh the directory.");
+    expect(warning.textContent).toContain("Request ID refresh-request");
+    expect(warning.textContent).not.toContain("Could not verify the result");
+    const close = result.getByRole("button", { name: "Close" });
+    expect(document.activeElement).toBe(close);
+    fireEvent.click(close);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    const page = screen.getByRole("alert").textContent;
+    expect(page).toContain(title);
+    expect(page).toContain("Could not refresh the directory.");
+    expect(page).toContain("Select Refresh");
+    expect(page).toContain("You do not need to create it again.");
+    expect(page).toContain("Request ID refresh-request");
+    expect(page).not.toContain("create-request");
+    results["identity.list"] = {
+      ...directory,
+      ...(action === "team.create"
+        ? { Teams: [...directory.Teams, { ...record, Organization: "org-1" }] }
+        : {
+            Workspaces: [
+              ...directory.Workspaces,
+              { ...record, Team: "team-1" },
+            ],
+          }),
+    };
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("Study", { selector: "span" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(calls.map((call) => call.action)).toEqual([
+      "identity.list",
+      action,
+      "identity.list",
+      "identity.list",
+    ]);
+  },
+);
+
+test("Access keeps the creation confirmation when the refresh fails after dismissal", async () => {
+  open("#!/access/scopes");
+  fireEvent.click(await screen.findByRole("button", { name: "+ Team" }));
+  const form = within(screen.getByRole("dialog"));
+  let finish!: (response: Response) => void;
+  pendingIdentity = new Promise((resolve) => {
+    finish = resolve;
+  });
+  results["team.create"] = { ID: "study-id", Name: "Study" };
+  fireEvent.change(form.getByLabelText("Name"), { target: { value: "Study" } });
+  fireEvent.click(form.getByRole("button", { name: "Create team" }));
+  const result = await screen.findByRole("dialog", { name: "Team created" });
+  fireEvent.click(within(result).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  finish(Response.json({ code: "unavailable" }, { status: 503 }));
+  const warning = await screen.findByRole("alert");
+  expect(warning.textContent).toContain("Team created");
+  expect(warning.textContent).toContain("Could not refresh the directory.");
+});
+
 test("a failed workspace creation keeps keyboard focus inside the Access dialog", async () => {
   results["identity.list"] = {
     ...directory,
@@ -764,6 +858,8 @@ test("a failed workspace creation keeps keyboard focus inside the Access dialog"
   );
   const alert = await dialog.findByRole("alert");
   expect(alert.textContent).toContain("workspace-request-1");
+  expect(alert.textContent).toContain("Could not verify the result.");
+  expect(alert.textContent).not.toContain("Workspace created");
   expect(create.disabled).toBe(false);
   expect(dialogNode.contains(document.activeElement)).toBe(true);
   expect(document.activeElement).not.toBe(document.body);

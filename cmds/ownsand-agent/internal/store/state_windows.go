@@ -172,7 +172,8 @@ func prepareStateSubdir(path string) error {
 	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	h, info, err := openStateEntry(path, 0)
+	// The child walk repairs empty DACLs after we reject reparse points.
+	h, info, err := openResetEntry(path, 0)
 	if err != nil {
 		return err
 	}

@@ -1125,6 +1125,9 @@
   "messages/result.maximumCost": "e5401cccc3abd65c02f72845d7a0d7e488912c644e511f21c2c55dcd3cacd8b7",
   "messages/result.storeThisTokenSecurelyYou": "47508b44a6d208ab92619a708a06125ece26d181d5daf1ef1d585dcb8ef0c209",
   "messages/result.couldNotCopyAutomaticallySelect": "d8222aad9241de4b8eac064926046d7bebde882187768d46d310b43505f85ce0",
+  "messages/result.pricing": "dfe95783edfef7918760312f94edd764f4ce3ffd38b90c2c955a0cc3b250f040",
+  "messages/result.tiered": "2c736531c9b0380e5c9e6d6db782df372294f7b32eccb6b93ae9f6a218c3db2d",
+  "messages/result.cached1m": "27c92103eb1a37301ab07a44b2db41f3c14cd1739e294007969adc1b72303e67",
   "messages/action.providerSetHostedHelp": "42466716f02bb07c0f55638c66f54ccec872aca91dd64728887ad28db91f2d08",
   "messages/action.credentialSetHostedHelp": "f3043eea6b7a1cfc1aaec6d8569d9a0e24d6c0d35d3551c5fff79feb17d2c4d4",
   "messages/action.providerDelete": "8941320954efb8cd5b64845f64ff34b8c1714c592cb9af757dbb7d7c629d39d5",
@@ -1354,5 +1357,8 @@
   "messages/form.tooManyPasswordAttempts": "e9144269462c592970df22075d3c2a1d9d32b555de6eec9655f1bfabc77a6764",
   "messages/form.replacementMustBeDifferentModel": "c19627b79599e4ac78e5caf123662b32ee1f04095b0dd2ef99b244368545056f",
   "messages/field.outputTokenCap": "8068902c53ed8c8786b29e904d01a78a536ba6586bccac92f099a2b35114735b",
-  "messages/field.task": "4bc74b21357c6cf5cca8f66b4d4ee948be64d0396feb434c9645e168ad61ceaf"
+  "messages/field.task": "4bc74b21357c6cf5cca8f66b4d4ee948be64d0396feb434c9645e168ad61ceaf",
+  "messages/access.teamCreated": "8f77ca90c5224eea83cf225af0821b66c98b49ccfcaaa8e552589586be9e94b3",
+  "messages/access.workspaceCreated": "246b4682bdc1babcabb55aad16ed0bfd2cce489d7c3018e21f17b7d23da4922c",
+  "messages/access.directoryRefreshFailed": "4e39d2d3afed67d9a6c3d08c1b34eaa042ef9f66f3ace798fe423797242f0349"
 }

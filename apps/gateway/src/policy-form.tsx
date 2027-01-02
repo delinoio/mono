@@ -122,13 +122,20 @@ function guidedLimitText(value: unknown): string | undefined {
   return String(value);
 }
 
-/** Rejects limits whose value a guided number field cannot show. */
-function checkGuidedLimits(limits: unknown): void {
+/** The localized error when Guided cannot show a limit of the policy. */
+function guidedLimitError(limits: unknown): string | undefined {
   const record = asRecord(limits);
   for (const field of guidedLimits) {
     if (guidedLimitText(record[field]) === undefined)
-      throw Error(t("policyForm.limitCannotBeDisplayed", { field }));
+      return t("policyForm.limitCannotBeDisplayed", { field });
   }
+  return undefined;
+}
+
+/** Rejects limits whose value a guided number field cannot show. */
+function checkGuidedLimits(limits: unknown): void {
+  const error = guidedLimitError(limits);
+  if (error) throw Error(error);
 }
 
 /**
@@ -416,12 +423,14 @@ export function PolicyForm({
     readPolicy(session, target, controller.signal).then(
       (stored) => {
         if (controller.signal.aborted) return;
-        // Guided shows each list as comma-separated text, so a stored entry
-        // that the input cannot show as one entry keeps the form in JSON.
-        const listError = guidedListError(stored.Access);
-        if (!advanced && listError) {
+        // Guided shows each limit as a number input and each list as
+        // comma-separated text, so a stored value that an input cannot show
+        // keeps the form in JSON.
+        const displayError =
+          guidedLimitError(stored.Limits) ?? guidedListError(stored.Access);
+        if (!advanced && displayError) {
           setAdvanced(true);
-          setModeError(listError);
+          setModeError(displayError);
         }
         setLoaded((current) => ({
           target: id,

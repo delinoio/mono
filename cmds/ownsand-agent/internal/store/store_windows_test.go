@@ -429,7 +429,7 @@ func TestResetChildrenRepairsEmptyDACL(t *testing.T) {
 		t.Fatal(err)
 	}
 	identity := filepath.Join(root, IdentityFile)
-	directory := filepath.Join(root, "directory")
+	directory := filepath.Join(root, SandboxesDir)
 	record := filepath.Join(directory, "record.json")
 	other := filepath.Join(root, "other.json")
 	if err := os.Mkdir(directory, 0o700); err != nil {
@@ -448,6 +448,10 @@ func TestResetChildrenRepairsEmptyDACL(t *testing.T) {
 		t.Fatalf("read with an empty DACL = %v, want access denied", err)
 	}
 
+	// Open checks each required directory before the walk can repair it.
+	if err := prepareStateSubdir(directory); err != nil {
+		t.Errorf("prepare the directory with an empty DACL: %v", err)
+	}
 	if err := resetChildren(root, p); err != nil {
 		t.Fatal(err)
 	}
@@ -474,6 +478,33 @@ func TestResetChildrenRepairsEmptyDACL(t *testing.T) {
 	}
 }
 
+func setReadControlOnlyDACL(t *testing.T, path string, user *windows.SID) {
+	t.Helper()
+	acl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{{
+		AccessPermissions: windows.READ_CONTROL,
+		AccessMode:        windows.GRANT_ACCESS,
+		Inheritance:       windows.NO_INHERITANCE,
+		Trustee:           trustee(user),
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func requireStateEntryDenied(t *testing.T, path string) {
+	t.Helper()
+	if h, _, err := openStateEntry(path, 0); err == nil {
+		windows.CloseHandle(h)
+		t.Skip("an enabled backup privilege bypasses the DACL")
+	} else if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatal(err)
+	}
+}
+
 // The open for an empty DACL does not apply to an entry that denies access
 // through its entries.
 func TestResetChildKeepsAccessDeniedForOtherDACL(t *testing.T) {
@@ -490,29 +521,95 @@ func TestResetChildKeepsAccessDeniedForOtherDACL(t *testing.T) {
 	if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	acl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{{
-		AccessPermissions: windows.READ_CONTROL,
-		AccessMode:        windows.GRANT_ACCESS,
-		Inheritance:       windows.NO_INHERITANCE,
-		Trustee:           trustee(user),
-	}}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
-		t.Fatal(err)
-	}
-	if h, _, err := openStateEntry(path, windows.READ_CONTROL); err == nil {
-		windows.CloseHandle(h)
-		t.Skip("an enabled backup privilege bypasses the DACL")
-	}
+	setReadControlOnlyDACL(t, path, user)
+	requireStateEntryDenied(t, path)
 	before := securityDescriptorString(t, path)
 	if _, err := resetChild(path, p, false); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 		t.Fatalf("resetChild = %v, want access denied", err)
 	}
 	if after := securityDescriptorString(t, path); after != before {
 		t.Fatalf("resetChild changed the security descriptor from %q to %q", before, after)
+	}
+}
+
+func TestOpenRepairsEmptyFixedSubdirectoryDACL(t *testing.T) {
+	t.Parallel()
+	requireTrustedProcess(t)
+	for _, sub := range stateSubdirs {
+		t.Run(sub, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "state")
+			s, err := Open(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := s.Path(sub)
+			record := s.Path(sub, "record.json")
+			if err := os.WriteFile(record, []byte("fixture"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			setEmptyDACL(t, path)
+			requireStateEntryDenied(t, path)
+			if _, err := Open(root); err != nil {
+				t.Fatal(err)
+			}
+			aces, protected := dacl(t, path)
+			assertOnlyTrusted(t, path, aces)
+			assertFullControlMasks(t, path, aces)
+			if protected || !hasInheritedSID(aces, wellKnown(t, windows.WinLocalSystemSid)) ||
+				!hasInheritedSID(aces, wellKnown(t, windows.WinBuiltinAdministratorsSid)) {
+				t.Fatalf("%s: want an unprotected DACL with inherited SYSTEM and Administrators entries", path)
+			}
+			before := securityDescriptorString(t, path)
+			if _, err := Open(root); err != nil {
+				t.Fatal(err)
+			}
+			if after := securityDescriptorString(t, path); after != before {
+				t.Fatalf("second Open changed the security descriptor from %q to %q", before, after)
+			}
+			if b, err := os.ReadFile(record); err != nil || string(b) != "fixture" {
+				t.Fatalf("record after reopening = %q, %v", b, err)
+			}
+		})
+	}
+}
+
+func TestPrepareStateSubdirKeepsAccessDenied(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), SandboxesDir)
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	checkFixedSubdirectoryAccessDenied(t, path, func() error { return prepareStateSubdir(path) })
+}
+
+func TestOpenKeepsAccessDeniedForFixedSubdirectory(t *testing.T) {
+	t.Parallel()
+	requireTrustedProcess(t)
+	root := filepath.Join(t.TempDir(), "state")
+	s, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFixedSubdirectoryAccessDenied(t, s.Path(SandboxesDir), func() error {
+		_, err := Open(root)
+		return err
+	})
+}
+
+func checkFixedSubdirectoryAccessDenied(t *testing.T, path string, open func() error) {
+	t.Helper()
+	user, _, err := processIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	setReadControlOnlyDACL(t, path, user)
+	requireStateEntryDenied(t, path)
+	before := securityDescriptorString(t, path)
+	if err := open(); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("open = %v, want access denied", err)
+	}
+	if after := securityDescriptorString(t, path); after != before {
+		t.Fatalf("open changed the security descriptor from %q to %q", before, after)
 	}
 }
 
@@ -1266,6 +1363,14 @@ func testFixedDirectoryJunctions(t *testing.T, fullOpen bool) {
 			root, target := t.TempDir(), t.TempDir()
 			before := securityDescriptorString(t, target)
 			path := filepath.Join(root, sub)
+			if fullOpen {
+				if _, err := Open(root); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			}
 			junction(t, path, target)
 
 			var err error

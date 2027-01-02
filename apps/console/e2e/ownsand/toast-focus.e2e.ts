@@ -79,6 +79,32 @@ function focusedText(browser: Browser) {
   return browser.evaluate(() => document.activeElement?.textContent ?? "");
 }
 
+// The expanded region's 32px shadow-bleed padding can cover the Outside
+// button. A stationary pointer there keeps the region hovered, so move it to
+// a corner outside the region before checking that focus leaving collapses it.
+async function movePointerOutsideRegion(browser: Browser) {
+  const point = await browser.evaluate(() => {
+    const region = document.querySelector(".dui-toast-region");
+    if (!region) return null;
+    const box = region.getBoundingClientRect();
+    for (const x of [1, window.innerWidth - 1]) {
+      for (const y of [1, window.innerHeight - 1]) {
+        if (
+          x < box.left - 0.5 ||
+          x > box.right + 0.5 ||
+          y < box.top - 0.5 ||
+          y > box.bottom + 0.5
+        ) {
+          return { x, y };
+        }
+      }
+    }
+    return null;
+  });
+  expect(point, "pointer position outside the expanded region").not.toBeNull();
+  await browser.mouse.move(point!.x, point!.y);
+}
+
 describe("notification shortcut in a short viewport", () => {
   test("reveals the focused toast in an expanded region", async ({
     app,
@@ -152,6 +178,9 @@ describe("notification shortcut in a short viewport", () => {
         () => document.documentElement.dataset.regionFocusCount ?? "",
       ),
     ).toBe("1");
+
+    await movePointerOutsideRegion(browser);
+    expect((await view(browser)).expanded).toBe(true);
 
     await browser.keyboard.press("F6");
     expect(await focusedText(browser)).toBe("Outside");
