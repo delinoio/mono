@@ -442,6 +442,7 @@ const invalidLockKeys = [
   ["an empty key", ""],
   ["a NUL byte", "sk\u0000"],
   ["a control character", "sk\nlock"],
+  ["a C1 control character", "sk\u0085lock"],
 ];
 
 function lockWithKey(f, key) {
@@ -547,6 +548,60 @@ test("the command line reports an invalid lock key and --write-manifest exits wi
   assert.equal(write.status, 2, write.stderr);
   assert.match(write.stderr, /^imported_skills_error .*key .* is invalid/u);
   assert.equal(f.read(ManifestFile), before);
+});
+
+test("the command line reports a C1 control character in a lock key", (t) => {
+  const f = fixture(t);
+  const key = "sk\u0085lock";
+  for (const file of ["SKILL.md", "LICENSE"]) {
+    f.write(
+      `${SkillsDirectory}/${key}/${file}`,
+      f.read(`${SkillsDirectory}/licensed/${file}`),
+    );
+  }
+  const lock = JSON.parse(f.read(LockFile));
+  f.write(
+    LockFile,
+    JSON.stringify({
+      ...lock,
+      skills: Object.fromEntries([
+        ...Object.entries(lock.skills),
+        [
+          key,
+          lockEntry({
+            skillPath: "skills/licensed/SKILL.md",
+            computedHash: "c".repeat(64),
+          }),
+        ],
+      ]),
+    }),
+  );
+  const manifest = JSON.parse(f.read(ManifestFile));
+  manifest.skills[key] = manifest.skills.licensed;
+  const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
+  f.write(ManifestFile, manifestText);
+
+  const verify = spawnSync(process.execPath, [script, "--root", f.root], {
+    encoding: "utf8",
+  });
+  assert.equal(verify.status, 1, verify.stderr);
+  assert.match(
+    verify.stderr,
+    /^imported_skills_problem kind=lock-entry-invalid skills-lock\.json key "sk\\x85lock" is invalid/mu,
+  );
+  assert.equal(verify.stderr.includes("\u0085"), false);
+
+  const write = spawnSync(
+    process.execPath,
+    [script, "--root", f.root, "--write-manifest"],
+    { encoding: "utf8" },
+  );
+  assert.equal(write.status, 2, write.stderr);
+  assert.match(
+    write.stderr,
+    /^imported_skills_error .*key "sk\\x85lock" is invalid/u,
+  );
+  assert.equal(f.read(ManifestFile), manifestText);
 });
 
 test("a skill that the manifest lacks, and one that the lock lacks, are reported", (t) => {

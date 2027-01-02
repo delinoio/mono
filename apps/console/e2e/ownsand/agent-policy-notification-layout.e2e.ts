@@ -5,7 +5,7 @@ import { expect } from "e2e";
 const SETTINGS = "/orgs/acme/ownsand/settings";
 const VIEWPORT_HEIGHT = 730;
 const EDGE_OFFSET = 16;
-const PIN_ERROR = "invalid pinned_version: a version is required for PIN";
+const PIN_ERROR = "invalid pinned_version: must not contain a NUL byte";
 
 type NotificationLayout = {
   found: boolean;
@@ -118,7 +118,10 @@ describe("agent policy error notification layout", () => {
       await app.open(SETTINGS);
       await screen.getByRole("radio", "Pin a version").tap();
       const version = screen.getByRole("textbox", "Pinned version");
-      await version.fill("1.4 2");
+      // Client validation rejects blank, overlong and ASCII-whitespace pins
+      // before sending. A NUL byte passes it, so the mock server rejects the
+      // pin and the console shows the server error toast.
+      await version.fill("1.4\u00002");
       const save = screen.getByRole("button", "Save policy");
       await save.hover();
       await save.tap();
