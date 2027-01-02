@@ -345,8 +345,22 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
       ? Boolean(snapshot?.updated)
       : hasSnapshot;
   useEffect(() => {
-    document.getElementById("title")?.focus();
-  }, [page, focusOnLoad]);
+    const title = document.getElementById("title");
+    if (!title) return;
+    const active = document.activeElement;
+    // An embedded host owns controls outside this shell, such as the Console
+    // product switcher menu. Keep keyboard focus there while the page mounts
+    // or finishes loading instead of moving it behind the open menu.
+    if (
+      embedded &&
+      active !== null &&
+      active !== document.body &&
+      !title.closest("#shell")?.contains(active)
+    ) {
+      return;
+    }
+    title.focus();
+  }, [embedded, page, focusOnLoad]);
 
   useEffect(() => {
     document.title = pageLabel(page) + " · Delino Gateway";
