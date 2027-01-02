@@ -801,7 +801,10 @@ export function TranscriptView({
     for (const item of pending) announced.add(item.key);
     const latest = fresh.at(-1);
     if (latest === undefined) return;
-    const subject = latest.toolTitle || t("chat.permission.aToolCall");
+    const subject =
+      latest.toolTitle.trim() !== ""
+        ? latest.toolTitle
+        : t("chat.permission.aToolCall");
     setPermissionAnnouncement((current) => ({
       id: (current?.id ?? 0) + 1,
       text: t("chat.permission.asks", { subject }),

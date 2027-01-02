@@ -269,6 +269,7 @@ function toolStatusTone(status: ToolCallStatus): BadgeVariant {
 
 function ToolCallView({ item }: { item: ToolCallItem }) {
   const { t } = useI18n();
+  const title = item.title.trim() !== "" ? item.title : undefined;
   const keyed = keyedContent(item.content);
   const diffs = keyed.filter((entry) => entry.content.content.case === "diff");
   const others = keyed.filter((entry) => entry.content.content.case !== "diff");
@@ -282,13 +283,11 @@ function ToolCallView({ item }: { item: ToolCallItem }) {
       {...chatRow}
       className="chat-tool"
       aria-label={t("chat.tool.label", {
-        title: item.title || t("chat.tool.untitled"),
+        title: title ?? t("chat.tool.untitled"),
       })}
     >
       <header className="chat-tool-header">
-        <span className="chat-tool-title">
-          {item.title || t("chat.tool.title")}
-        </span>
+        <span className="chat-tool-title">{title ?? t("chat.tool.title")}</span>
         <span className="muted">
           {t(labels.toolKind[item.toolKind] ?? "enum.unknown")}
         </span>
@@ -397,7 +396,10 @@ function PermissionView({
   const { t } = useI18n();
   const { answer, acceptedOption, pendingOption, ended } = actions;
   const accepted = acceptedOption?.(item.permissionRequestId);
-  const subject = item.toolTitle || t("chat.permission.aToolCall");
+  const subject =
+    item.toolTitle.trim() !== ""
+      ? item.toolTitle
+      : t("chat.permission.aToolCall");
   const response = item.response;
   // Only a selection is an answer. A response with an unspecified or unknown
   // outcome closes the request without saying what was decided, so it shows
