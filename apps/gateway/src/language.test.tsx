@@ -177,6 +177,17 @@ test("numbers, amounts and times use the selected language", async () => {
 });
 
 test.each([
+  [-1, "-$0.000001"],
+  [-20, "-$0.00002"],
+  [-500_000, "-$0.50"],
+  [-999_999, "-$0.999999"],
+  [9_007_199_254_740_991, "$9,007,199,254.740991"],
+])("formatMicroUSD formats %d exactly", async (value, expected) => {
+  await open(["en"]);
+  expect(formatMicroUSD(value)).toBe(expected);
+});
+
+test.each([
   ["en", "1,234"],
   ["de", "1.234"],
   ["fr", "1\u202f234"],

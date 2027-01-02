@@ -37,13 +37,17 @@ export function formatUSD(
 
 export function formatExactUSD(whole: string, fraction: string): string {
   const digits = numberFormat({ useGrouping: false });
+  const amount = BigInt(whole);
+  // BigInt has no negative zero, so format -0 as a number to keep the sign of
+  // a negative amount whose whole-dollar part is zero.
+  const value = amount === 0n && whole.startsWith("-") ? -0 : amount;
   return numberFormat({
     style: "currency",
     currency: "USD",
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })
-    .formatToParts(BigInt(whole))
+    .formatToParts(value)
     .map(({ type, value }) =>
       type === "fraction"
         ? fraction
