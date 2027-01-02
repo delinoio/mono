@@ -109,6 +109,7 @@
   "errors.notFound": "O recurso não foi encontrado ou você não tem mais acesso a ele.",
   "errors.alreadyExists": "O recurso já existe.",
   "errors.unavailable": "O OwnSand está indisponível no momento. Tente novamente em instantes.",
+  "errors.snapshotExportHolderOffline": "Um dispositivo com uma cópia deste snapshot precisa se reconectar para que ele possa ser exportado. Reconecte o dispositivo e tente novamente.",
   "errors.noDeviceAvailable": "No momento, nenhum dispositivo pode executar o sandbox, por isso nenhum sandbox foi criado. Mensagem do servidor: {message}",
   "errors.billing": "Um problema de faturamento impede esta ação. Verifique o faturamento em {url}.",
   "errors.billingAccountRequired": "Nenhuma conta de faturamento está vinculada a esta organização. O proprietário da organização deve vincular uma conta no Delino Accounts. Gerencie o faturamento em {url}.",
