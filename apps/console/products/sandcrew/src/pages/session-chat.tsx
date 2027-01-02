@@ -1106,20 +1106,34 @@ function Composer({
     isTurnRunning(transcript) &&
     (session.state === SessionState.RUNNING ||
       session.state === SessionState.WAITING_FOR_INPUT);
-  // Each transcript turn has its own Stop action. A cancellation whose reply
-  // is delayed belongs to the turn that requested it, so it must not disable
-  // Stop after the transcript confirms that turn ended and a new turn starts.
-  // The turn count follows `turn_ended` events because a queued turn can
-  // start directly after one while activity stays WORKING.
-  const turn = transcript.turnEndedCount;
-  const [cancellingTurn, setCancellingTurn] = useState<number>();
+  // Each transcript turn and bridge process has its own Stop action. A
+  // cancellation whose reply is delayed belongs to the turn that requested
+  // it, so it must not disable Stop after the transcript confirms that turn
+  // ended and a new turn starts. The turn count follows `turn_ended` events
+  // because a queued turn can start directly after one while activity stays
+  // WORKING; the bridge generation follows `hello` events because a
+  // replacement bridge can start another turn before `turn_ended` arrives.
+  const turn = `${transcript.bridgeGeneration}:${transcript.turnEndedCount}`;
+  const [cancellingTurn, setCancellingTurn] = useState<string>();
+  // A Button stays pending while its onClick promise runs. Give a new turn a
+  // fresh Stop button when the previous turn's cancellation reply is still
+  // pending, so that reply cannot keep the new turn's Stop disabled. Keep the
+  // same button across ordinary turn changes so a focused Stop keeps focus.
+  const [stopButtonEpoch, setStopButtonEpoch] = useState(0);
+  const stopButtonTurn = useRef(turn);
+  if (stopButtonTurn.current !== turn) {
+    stopButtonTurn.current = turn;
+    if (cancellingTurn !== undefined && cancellingTurn !== turn) {
+      setStopButtonEpoch((epoch) => epoch + 1);
+    }
+  }
   // Retry identity of the cancellation for a turn. Stop repeats the ID and
   // first-attempt session snapshot after an unconfirmed reply, so the API
   // returns the first result instead of queuing a second cancellation and a
   // replayed reply cannot overwrite a newer session update. A new turn gets a
   // new ID and snapshot.
   const cancelAttempt = useRef<{
-    turn: number;
+    turn: string;
     clientMessageId: string;
     since: SessionSnapshot;
   }>(undefined);
@@ -1289,6 +1303,7 @@ function Composer({
       <div className="composer-actions">
         {running ? (
           <Run.CancelButton
+            key={stopButtonEpoch}
             status={
               transcript.activity === AgentActivity.WAITING_FOR_PERMISSION
                 ? RunStatus.WaitingForPermission

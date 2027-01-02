@@ -177,6 +177,12 @@ export interface Transcript {
    * identifies the current transcript turn independently of activity.
    */
   turnEndedCount: number;
+  /**
+   * Number of bridge `hello` events. Each bridge process starts with a
+   * `hello`, and a replacement process can start another turn before the
+   * stopped turn emits `turn_ended`, so this count marks a turn boundary.
+   */
+  bridgeGeneration: number;
 }
 
 const INSTALL_FAILURES: ReadonlySet<BridgeErrorKind> = new Set([
@@ -265,6 +271,7 @@ export function buildTranscript(
     agentInstallFailed: false,
     lastSequence: 0n,
     turnEndedCount: 0,
+    bridgeGeneration: 0,
   };
   // A permission prompt shows the title of its tool call. The agent can send
   // the title with the permission request and change it in a later tool
@@ -592,6 +599,7 @@ export function buildTranscript(
         // Keep old admissions separate from the new process's queue. Its
         // startup idle must not dismiss them, and its Stop only drops the
         // prompts it reports queuing.
+        result.bridgeGeneration += 1;
         admittedInputIds.clear();
         queuedPromptIds.clear();
         hideUncertainReceipts(activeLegacyStart ?? endedLegacyStart);

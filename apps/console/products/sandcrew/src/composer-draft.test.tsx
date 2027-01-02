@@ -1508,11 +1508,52 @@ describe("Stop retry identity", () => {
       // The next queued turn starts without an IDLE activity update.
       publish(userMessage("Queued prompt", "queued-prompt-input"));
     });
-    await waitFor(() => expect(stop.isConnected).toBe(true));
-    await waitFor(() => expect(stop.hasAttribute("disabled")).toBe(false));
+    const nextStop = await screen.findByRole("button", { name: "Stop" });
+    await waitFor(() => expect(nextStop.hasAttribute("disabled")).toBe(false));
 
-    await click(stop);
+    await click(nextStop);
     await waitFor(() => expect(cancels).toHaveLength(2));
     expect(cancels[1]).not.toBe(cancels[0]);
+  });
+
+  test("uses a new cancellation ID and enables Stop after a bridge restart", async () => {
+    const cancels: string[] = [];
+    let releaseFirst!: () => void;
+    const firstCancel = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const { transport, publish } = scriptedChat(
+      AgentActivity.WORKING,
+      undefined,
+      async (request) => {
+        cancels.push(request.clientMessageId);
+        if (cancels.length === 1) await firstCancel;
+      },
+    );
+    await renderChat(transport);
+    const stop = await screen.findByRole("button", { name: "Stop" });
+    await click(stop);
+    await waitFor(() => expect(cancels).toHaveLength(1));
+    expect(stop.hasAttribute("disabled")).toBe(true);
+
+    try {
+      await act(async () => {
+        publish({ case: "hello", value: {} });
+        // The replacement bridge starts its turn without a turnEnded event.
+        publish(
+          userMessage("Replacement bridge prompt", "replacement-prompt-input"),
+        );
+      });
+      const nextStop = await screen.findByRole("button", { name: "Stop" });
+      await waitFor(() =>
+        expect(nextStop.hasAttribute("disabled")).toBe(false),
+      );
+
+      await click(nextStop);
+      await waitFor(() => expect(cancels).toHaveLength(2));
+      expect(cancels[1]).not.toBe(cancels[0]);
+    } finally {
+      await act(async () => releaseFirst());
+    }
   });
 });
