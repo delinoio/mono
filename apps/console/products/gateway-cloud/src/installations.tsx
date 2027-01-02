@@ -1082,18 +1082,19 @@ function Details({ installation }: { installation: Installation }) {
   });
   let report = installation;
   let revoked = known.revoked || installation.revoked;
-  let latest = data?.pages[0];
+  let published = data?.pages[0];
   // Every response includes the installation as of the read, even when the
   // requested usage hours are old. Revocation is independent of report time.
   for (const page of data?.pages ?? []) {
     const detail = page.installation;
     if (!detail) continue;
     if (detail.reportedUnix >= report.reportedUnix) report = detail;
+    // Publishing increments the policy version independently of status reports.
     if (
-      !latest?.installation ||
-      detail.reportedUnix >= latest.installation.reportedUnix
+      !published?.installation ||
+      detail.version > published.installation.version
     )
-      latest = page;
+      published = page;
     revoked ||= detail.revoked;
   }
   // A refresh can replace a page that held a newer report.
@@ -1144,7 +1145,7 @@ function Details({ installation }: { installation: Installation }) {
           </div>
         ))}
       </dl>
-      {latest && (
+      {published && (
         <>
           <h3>{t("cloud.hourlyUsage")}</h3>
           {usage.length === 0 ? (
@@ -1200,15 +1201,15 @@ function Details({ installation }: { installation: Installation }) {
               </button>
             </div>
           )}
-          {latest.configurationJson !== "" && (
+          {published.configurationJson !== "" && (
             <details className="raw-details">
               <summary>
                 {t("cloud.publishedPolicy", {
-                  version: String(latest.installation?.version),
+                  version: String(published.installation?.version),
                 })}
               </summary>
               <pre className="code-block">
-                {formatPolicy(latest.configurationJson)}
+                {formatPolicy(published.configurationJson)}
               </pre>
             </details>
           )}
