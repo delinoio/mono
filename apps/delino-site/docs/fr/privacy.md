@@ -41,5 +41,6 @@ Lorsque vous exécutez un bac à sable sur votre ordinateur, son disque reste en
 
 - [Delino Docs](https://docs.delino.io) propose des guides publics pour Lino et pour les outils Delino destinés aux développeurs.
 - Le code source et les sommes de contrôle des versions publiées (`SHA256SUMS`) sont disponibles sur [GitHub](https://github.com/delinoio/mono).
+- Pour signaler un problème ou poser une question, envoyez un e-mail à [support@delino.io](mailto:support@delino.io).
 
 Apprenez-en plus [sur Delino](/fr/about), découvrez [Lino](/fr/lino) ou consultez les [outils de développement](/fr/developers).

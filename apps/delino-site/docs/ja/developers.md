@@ -91,3 +91,5 @@ OpenAI Codex、Claude Code、Grok Build、Google Antigravity CLI、OpenCode な�
 `FSL-1.1-ALv2` の下でリリースされた各バージョンのライセンスは、リリースから 2 年後に Apache License 2.0 に切り替わります。
 
 日々のメモやリンクの管理、モニタリングに使える個人向け AI アシスタントをお探しですか？ [Lino の紹介](/ja/lino)をご覧ください。データの保存場所については、[プライバシーとハードウェア](/ja/privacy)をご確認ください。
+
+問題の報告やサポートが必要ですか？[support@delino.io](mailto:support@delino.io) までメールでお問い合わせください。

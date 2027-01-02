@@ -100,3 +100,4 @@ Delino 托管控制平面，负责为每个沙箱选择设备并控制访问权�
 ## 后续步骤
 
 - 前往[快速入门](/zh-Hans/guide/getting-started)，选择产品并准备好您的账户。
+- 如需报告问题或寻求帮助，请发送电子邮件至 [support@delino.io](mailto:support@delino.io)，或参阅[获取帮助](/zh-Hans/guide/getting-started#get-help)。

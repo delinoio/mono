@@ -164,4 +164,4 @@ O gateway não consegue usar o banco de dados ou está sendo encerrado. Verifiqu
 
 ## Obtenha ajuda
 
-[Abra uma issue no GitHub](https://github.com/delinoio/mono/issues/new). Inclua a versão, os IDs das solicitações, o resultado esperado, o resultado obtido e um pequeno exemplo com dados fictícios. Não inclua tokens, prompts, chaves de provedor nem uma configuração completa.
+Envie um e-mail para [support@delino.io](mailto:support@delino.io). Inclua a versão, os IDs das solicitações, o resultado esperado, o resultado obtido e um pequeno exemplo com dados fictícios. Não inclua tokens, prompts, chaves de provedor nem uma configuração completa.

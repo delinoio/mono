@@ -72,4 +72,4 @@ SandRun은 사용자의 네트워크에 직접 연결하지 않습니다. OwnSan
 
 ## 보안 문제 신고
 
-공개 이슈를 생성하지 마세요. [GitHub에서 비공개로 신고하세요](https://github.com/delinoio/mono/security/advisories/new).
+보안 문제는 공개적으로 제보하지 마세요. [GitHub에서 비공개로 신고하세요](https://github.com/delinoio/mono/security/advisories/new).

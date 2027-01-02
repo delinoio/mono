@@ -100,3 +100,4 @@ Functional Source License が適用される各バージョンのライセンス
 ## 次のステップ
 
 - [利用を開始する](/ja/guide/getting-started)に進み、製品を選んでアカウントを準備してください。
+- 問題の報告やサポートが必要な場合は、[support@delino.io](mailto:support@delino.io) までメールでお問い合わせいただくか、[ヘルプを利用する](/ja/guide/getting-started#get-help)をご覧ください。

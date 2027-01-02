@@ -172,4 +172,4 @@ Verknüpfen Sie die Organisation in [Delino Accounts](https://accounts.delino.io
 
 ## Hilfe erhalten
 
-Wenn Sie das Problem nicht lösen können, erstellen Sie ein Issue im [GitHub-Repository](https://github.com/delinoio/mono/issues). Geben Sie die Versionen des Agenten und des Betriebssystems, die Meldung und die ID der Sandbox oder des Geräts an. Geben Sie keine API-Schlüssel oder Registrierungstoken an.
+Wenn Sie das Problem nicht lösen können, senden Sie eine E-Mail an [support@delino.io](mailto:support@delino.io). Geben Sie die Versionen des Agenten und des Betriebssystems, die Meldung und die ID der Sandbox oder des Geräts an. Geben Sie keine API-Schlüssel oder Registrierungstoken an.

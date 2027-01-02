@@ -20,3 +20,7 @@ Se o Lino informar que há muitas solicitações, aguarde um momento antes de te
 - [Monitore uma condição](/pt-BR/guide/lino/tasks), examine as evidências e limite o trabalho em segundo plano.
 
 O Lino não pode controlar seu computador, enviar mensagens nem fazer pagamentos por você. Se precisar de um agente de programação que possa alterar arquivos em um sandbox, use o [SandCrew](/pt-BR/guide/sandcrew).
+
+## Obter ajuda
+
+Para relatar um problema, envie um e-mail para [support@delino.io](mailto:support@delino.io). Inclua a plataforma, o que aconteceu e qualquer mensagem de erro. Não inclua notas privadas, arquivos nem credenciais. Consulte [Obtenha ajuda](/pt-BR/guide/getting-started#get-help) para ver as orientações gerais.

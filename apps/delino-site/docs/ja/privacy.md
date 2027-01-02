@@ -41,5 +41,6 @@ outline: false
 
 - [Delino Docs](https://docs.delino.io) では、Lino と Delino の開発者向けツールのガイドを公開しています。
 - ソースコードとリリースのチェックサム（`SHA256SUMS`）は [GitHub](https://github.com/delinoio/mono) で公開しています。
+- 問題の報告やご質問がある場合は、[support@delino.io](mailto:support@delino.io) までメールでお問い合わせください。
 
 [Delino について](/ja/about)詳しく知るには、こちらをご覧ください。[Lino](/ja/lino) や[開発者ツール](/ja/developers)もご覧いただけます。

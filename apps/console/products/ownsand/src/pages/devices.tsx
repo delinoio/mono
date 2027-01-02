@@ -43,6 +43,7 @@ import {
   useState,
 } from "react";
 import { cancelUncachedSandboxLists, invalidateServices } from "../api.ts";
+import { useOpenerRemovalFocus } from "../components/focus.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
@@ -687,6 +688,11 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
   // value, so the effective limit preview must not use that value.
   const [vcpuDraftInvalid, setVcpuDraftInvalid] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  // The Remove device button that opened the confirmation. The response can
+  // arrive after Escape; its refresh removes the button that the focus
+  // returned to, so the page heading takes the focus then.
+  const [removeOpener, setRemoveOpener] = useState<HTMLElement | null>(null);
+  const openerRemovalFocus = useOpenerRemovalFocus(organizationId);
   const device = query.data?.device;
   const showError = query.data === undefined || showsFullError(query);
   const admin =
@@ -1099,7 +1105,10 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
             </div>
             <Button
               variant={ButtonVariant.Danger}
-              onClick={() => setConfirmRemove(true)}
+              onClick={(event) => {
+                setRemoveOpener(event.currentTarget);
+                setConfirmRemove(true);
+              }}
             >
               {t("device.remove.button")}
             </Button>
@@ -1120,6 +1129,7 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
         }
         description={t("device.remove.dialogDescription")}
         confirmLabel={t("device.remove.button")}
+        onClosed={openerRemovalFocus.closed}
         onConfirm={async (opening) => {
           if (!admin) return;
           // The cache can report the device as removed after the last render
@@ -1133,6 +1143,10 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
             }),
           );
           if (cached?.device?.state === DeviceState.REMOVED) return;
+          // Watch before awaiting so Escape while the request runs still
+          // hands the focus to the heading when the late response removes the
+          // opener that the dialog returned the focus to.
+          openerRemovalFocus.watch(removeOpener);
           await remove.mutateAsync({ organizationId, deviceId });
           // Keep the current route if the dialog has closed. The mutation
           // has already started the cache refresh.

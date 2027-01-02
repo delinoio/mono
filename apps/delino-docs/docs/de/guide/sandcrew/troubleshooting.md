@@ -16,3 +16,7 @@
 **In der Warteschlange** bedeutet, dass die Sitzung auf ein passendes Gerät wartet. Bitten Sie das Team, die Kapazität und die [Warteschlangenlimits des Profils](/de/guide/sandrun/queue) zu überprüfen. Wenn die Wartezeit beim ersten Start abläuft, starten Sie eine neue Sitzung. Wenn die Wartezeit beim Fortsetzen abläuft, bleibt die Sitzung pausiert. Wählen Sie **Erneut versuchen, die Sitzung fortzusetzen**, sobald auf dem ursprünglichen Gerät wieder Kapazität verfügbar ist.
 
 Der Status **Getrennt** bedeutet, dass das Gerät vorübergehend offline ist. Warten Sie, bis die Verbindung wiederhergestellt ist. Wenn SandCrew meldet, dass das Gerät verloren gegangen oder die Wiederherstellung fehlgeschlagen ist, ist die Sitzung beendet. [Starten Sie eine neue Sitzung auf Grundlage des Transkripts](/de/guide/sandcrew/sessions) und stellen Sie Ihre Dateien von dem Ort wieder her, an dem Sie sie gespeichert haben.
+
+## Hilfe erhalten
+
+Wenn das Problem weiterhin besteht, senden Sie eine E-Mail an [support@delino.io](mailto:support@delino.io). Geben Sie die Sitzungs-ID, die Fehlermeldung und die Schritte an, die zu dem Problem geführt haben. Fügen Sie keine Zugangsdaten, Secrets oder Prompts bei. Allgemeine Hinweise zur Problemberichterstattung finden Sie unter [Hilfe erhalten](/de/guide/getting-started#get-help).

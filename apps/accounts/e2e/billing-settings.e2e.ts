@@ -145,7 +145,7 @@ describe("low-balance alert settings", () => {
       await screen.getByRole("link", "Settings").click();
       const form = screen.getByRole("form", "Low-balance alert");
       const threshold = form.getByRole("textbox", "Alert threshold (credits)");
-      const save = form.getByRole("button", "Save");
+      const save = form.getByRole("button", "Save Low-balance alert");
       await expect(threshold).toHaveValue("10000");
       const readsBeforeSave = await browser.evaluate(() =>
         window.alertSettingsFixture.holdSaveAndRead(),
@@ -234,7 +234,7 @@ describe("low-balance alert settings", () => {
     await screen.getByRole("link", "Settings").click();
     const form = screen.getByRole("form", "Low-balance alert");
     const threshold = form.getByRole("textbox", "Alert threshold (credits)");
-    const save = form.getByRole("button", "Save");
+    const save = form.getByRole("button", "Save Low-balance alert");
     await expect(threshold).toHaveValue("10000");
     const readsBeforeSave = await browser.evaluate(() =>
       window.alertSettingsFixture.holdSaveAndRead(),
@@ -372,7 +372,7 @@ describe("billing settings after the caller becomes a viewer", () => {
     await expect(alert).toHaveValue("10000");
     await expect(threshold).toBeDisabled();
     await expect(threshold).toHaveValue("");
-    await expect(screen.getByRole("button", "Save")).toBeHidden();
+    await expect(screen.getByRole("button", { name: /^Save / })).toBeHidden();
     await app.screenshot("viewer-sees-saved-settings");
   });
 });
@@ -509,14 +509,14 @@ describe("billing settings language changes", () => {
     const topUp = screen.getByRole("form", "Automatic top-up");
     const alert = screen.getByRole("form", "Low-balance alert");
     await name.getByRole("textbox", "Billing account name").fill("");
-    await name.getByRole("button", "Save").click();
+    await name.getByRole("button", "Save Name").click();
     await topUp.getByRole("switch", "Automatic top-up").click();
     await topUp.getByRole("textbox", "Threshold (credits)").fill("");
     await topUp.getByRole("textbox", "Top-up amount (credits)").fill("1000");
     await topUp.getByRole("textbox", "Monthly cap (credits)").fill("");
-    await topUp.getByRole("button", "Save").click();
+    await topUp.getByRole("button", "Save Automatic top-up").click();
     await alert.getByRole("textbox", "Alert threshold (credits)").fill("-1");
-    await alert.getByRole("button", "Save").click();
+    await alert.getByRole("button", "Save Low-balance alert").click();
     await expect(name.getByText("Enter a name.")).toBeVisible();
     await expect(topUp.getByText("Enter at least 25,000.")).toBeVisible();
     // The threshold and the cap show the same message, so find each one by
@@ -625,7 +625,7 @@ describe("billing settings language changes", () => {
     await browser.evaluate(() =>
       window.alertSettingsFixture.rejectNextNameSave(),
     );
-    await name.getByRole("button", "Save").click();
+    await name.getByRole("button", "Save Name").click();
     const message = screen.getByText("Fixture API validation error.", {
       exact: true,
     });
@@ -653,8 +653,10 @@ describe("billing settings language changes", () => {
     const before = await browser.evaluate(() =>
       window.alertSettingsFixture.holdSaveAndRead(),
     );
-    await alert.getByRole("button", "Save").click();
-    await expect(alert.getByRole("button", "Save")).toBeDisabled();
+    await alert.getByRole("button", "Save Low-balance alert").click();
+    await expect(
+      alert.getByRole("button", "Save Low-balance alert"),
+    ).toBeDisabled();
 
     await screen.getByRole("combobox", "Language").click();
     await screen.getByRole("option", "Español").click();

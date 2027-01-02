@@ -74,7 +74,21 @@ export function usableKeyCount(rows: Values[], now: number): number {
 }
 
 export function useCredentialClock(rows: readonly Values[] = []) {
-  return useRefreshAt(rows.map((row) => deadline(asRecord(row.Block).Until)));
+  return useRefreshAt(
+    rows.flatMap((row) => {
+      const quota = asRecord(row.Quota);
+      return [
+        deadline(asRecord(row.Block).Until),
+        deadline(quota.RequestsReset),
+        deadline(quota.TokensReset),
+      ];
+    }),
+  );
+}
+
+/** A remaining quota counter and its own reset time, or null once it expired. */
+function liveQuotaCounter(value: unknown, reset: unknown, now: number) {
+  return value != null && now < deadline(reset) ? value : null;
 }
 
 function supportedProviders(row: Values): string[] {
@@ -322,8 +336,16 @@ export function ProviderKeysPage({
                       ? blockReasons[String(asRecord(safe.Block).Reason)]
                       : undefined;
 
-                    const reqLeft = quota.Requests;
-                    const tokLeft = quota.Tokens;
+                    const reqLeft = liveQuotaCounter(
+                      quota.Requests,
+                      quota.RequestsReset,
+                      now,
+                    );
+                    const tokLeft = liveQuotaCounter(
+                      quota.Tokens,
+                      quota.TokensReset,
+                      now,
+                    );
                     const models = asArray(safe.Models);
                     const keys = asArray(safe.Keys);
                     const users = asArray(safe.Users);
