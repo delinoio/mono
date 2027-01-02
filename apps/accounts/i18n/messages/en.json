@@ -339,7 +339,7 @@
   "usage.pageDescription": "Monthly metered usage across linked organizations and full balance history.",
   "organizations.openInService": "Open in {service}",
   "organizations.manage": "Manage",
-  "members.pageDescription": "People with access to this billing account, its invoices, and credit settings.",
+  "members.pageDescription": "Owners, admins, and viewers with access to this billing account and its credit settings. Only owners and admins can view its invoices.",
   "settings.description": "Manage the account name, automatic top-up rules, balance alerts, and account deletion.",
   "invitation.signedInAs": "Signed in as {account}.",
   "browser.open": "Open in browser",
