@@ -120,14 +120,16 @@ describe("billing settings header", () => {
         expect(description.classList.contains("dui-page-description")).toBe(
           true,
         );
-        const saveNames = (
-          ["settings.name.title", "autoTopUp.title", "alert.title"] as const
-        ).map((key) => `${messages["common.save"]} ${messages[key]}`);
-        expect(
-          saveNames.flatMap((name) =>
-            screen.queryAllByRole("button", { name }),
-          ),
-        ).toHaveLength(role.saveButtons);
+        const saveNames = [
+          "settings.name.title",
+          "autoTopUp.title",
+          "alert.title",
+        ].map((title) => `${messages["common.save"]} ${messages[title]}`);
+        for (const saveName of saveNames) {
+          expect(
+            screen.queryAllByRole("button", { name: saveName }),
+          ).toHaveLength(role.saveButtons > 0 ? 1 : 0);
+        }
         expect(
           screen.queryAllByText(messages["settings.readOnly"]),
         ).toHaveLength(role.readOnlyNotices);

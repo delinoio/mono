@@ -309,7 +309,7 @@
   "usage.pageDescription": "Monatliche Nutzung der verknüpften Organisationen und vollständiger Kontoverlauf.",
   "organizations.openInService": "In {service} öffnen",
   "organizations.manage": "Verwalten",
-  "members.pageDescription": "Personen mit Zugriff auf dieses Abrechnungskonto, dessen Rechnungen und Guthabeneinstellungen.",
+  "members.pageDescription": "Inhaber, Administratoren und Leseberechtigte mit Zugriff auf dieses Abrechnungskonto und seine Guthabeneinstellungen. Nur Inhaber und Administratoren können seine Rechnungen einsehen.",
   "settings.description.owner": "Kontoname, automatische Aufladung, Guthabenwarnungen und Kontolöschung verwalten.",
   "settings.description.admin": "Kontoname, automatische Aufladung und Guthabenwarnungen verwalten. Nur der Inhaber des Kontos kann das Konto löschen.",
   "settings.description.viewer": "Kontoname, automatische Aufladung und Guthabenwarnungen einsehen. Nur Inhaber und Administratoren können diese Einstellungen ändern.",
