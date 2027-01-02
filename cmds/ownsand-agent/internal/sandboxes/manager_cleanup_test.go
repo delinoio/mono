@@ -260,6 +260,71 @@ func TestRestartPreservesPendingFailedCreateReason(t *testing.T) {
 	}
 }
 
+func TestTickRetriesCallerDeleteOfRetainedFailedCreate(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		advance  time.Duration
+		failSave bool
+	}{
+		{name: "before deadlines"},
+		{name: "past maximum deadline", advance: 3 * time.Hour},
+		{name: "retry terminal save", failSave: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			id, creating, restore := failCreateSave(t, e, func(string) func() { return failRevisions(t, e.st) })
+			restore()
+			restartWithFailedStartupDelete(e, id, 1)
+			if got := persistedRecord(t, e.st, id); got != creating || e.pendingCleanups() != 1 {
+				t.Fatalf("after restart = %+v, want retained CREATING record with pending cleanup", got)
+			}
+
+			// The caller takes over cleanup before Tick can commit CREATE_FAILED.
+			e.failCallerDelete(id, false)
+			const reason = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER
+			if got := persistedRecord(t, e.st, id); got.State != ownsandv1.SandboxState_SANDBOX_STATE_DELETING || got.EndReason != reason {
+				t.Fatalf("after failed caller delete = %+v, want DELETING with %v", got, reason)
+			}
+			var restoreEnd func()
+			if tc.failSave {
+				// Fail the terminal revision only after the retry saved DELETING.
+				e.rt.onDelete = func(string) { restoreEnd = failRevisions(t, e.st) }
+			}
+			e.clk.Advance(tc.advance)
+			e.tickAndWait()
+			if got := e.rt.deleteCallCount(); got != 3 {
+				t.Fatalf("runtime Delete calls = %d, want 3 (startup, caller and tick)", got)
+			}
+			if tc.failSave {
+				e.requireState(id, ownsandv1.SandboxState_SANDBOX_STATE_DELETING)
+				if n := e.ex.endedCalls(id); n != 1 {
+					t.Fatalf("exec tracker notified %d times before save retry, want 1", n)
+				}
+				e.rt.onDelete = nil
+				restoreEnd()
+				e.tickAndWait()
+				if got := e.rt.deleteCallCount(); got != 3 {
+					t.Fatalf("runtime Delete calls after terminal save retry = %d, want 3", got)
+				}
+			}
+			got := persistedRecord(t, e.st, id)
+			if got.State != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || got.EndReason != reason {
+				t.Fatalf("terminal record = %+v, want DELETED with %v", got, reason)
+			}
+			if update := e.out.lastEntry(id); !proto.Equal(update, got.Entry(e.m.Epoch())) {
+				t.Fatalf("tick update = %v, want saved record %v", update, got.Entry(e.m.Epoch()))
+			}
+			if n := e.ex.endedCalls(id); n != 1 {
+				t.Fatalf("exec tracker notified %d times, want 1", n)
+			}
+			if e.rt.hasFiles(id) || e.pendingCleanups() != 0 {
+				t.Fatal("successful delete left runtime files or a pending cleanup")
+			}
+		})
+	}
+}
+
 func TestRestartReusesSuccessfulDeleteForFailedCreateMarker(t *testing.T) {
 	t.Parallel()
 	for _, live := range []bool{false, true} {

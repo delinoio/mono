@@ -1266,6 +1266,8 @@
   "field.modelAlias": "模型别名",
   "field.requestCap": "请求上限",
   "field.tokenCap": "Token 上限",
+  "field.outputTokenCap": "输出 Token 上限",
+  "field.task": "任务",
   "field.budgetInMicroUsd": "预算（micro-USD）",
   "field.modelsCommaSeparated": "模型，以逗号分隔；不授予任何权限则填 []",
   "field.providersCommaSeparated": "提供商，以逗号分隔；不授予任何权限则填 []",

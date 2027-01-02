@@ -503,6 +503,59 @@ export function useDialogSubmission(
 }
 
 /**
+ * Keeps keyboard focus inside a modal dialog after a rejected submission.
+ * The submit action stays focusable while pending, so focus normally stays
+ * on it; a browser can still drop focus when the field that submitted the
+ * form becomes disabled. Restore focus to the submit action after a failure
+ * only when focus left the dialog, so a control the user chose keeps focus.
+ */
+function useDialogFocusAfterFailure(
+  open: boolean,
+  pending: boolean,
+  failed: boolean,
+) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const actionRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!open) restoreFocus.current = false;
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (!open || pending || !failed || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    const panel = panelRef.current;
+    const action = actionRef.current;
+    if (panel === null || action === null) return;
+    const active = document.activeElement;
+    if (
+      active !== null &&
+      active !== document.body &&
+      active !== document.documentElement &&
+      active.isConnected &&
+      panel.contains(active)
+    ) {
+      return;
+    }
+    action.focus({ preventScroll: true });
+  }, [open, pending, failed]);
+
+  const rememberFocus = useCallback(() => {
+    const panel = panelRef.current;
+    const active = document.activeElement;
+    restoreFocus.current =
+      panel !== null &&
+      active !== null &&
+      active !== document.body &&
+      active !== document.documentElement &&
+      panel.contains(active);
+  }, []);
+
+  return { panelRef, actionRef, rememberFocus };
+}
+
+/**
  * An explicit confirmation step for a destructive action. The cancel
  * button comes first and gets the focus; Escape closes the dialog.
  */
@@ -538,6 +591,7 @@ export function ConfirmDialog({
     keepPendingOnClose: true,
     target,
   });
+  const focus = useDialogFocusAfterFailure(open, pending, error !== undefined);
   const { t } = useI18n();
   return (
     <AlertDialog
@@ -547,17 +601,22 @@ export function ConfirmDialog({
         onOpenChange(next);
       }}
     >
-      <AlertDialogContent finalFocus={finalFocus}>
+      <AlertDialogContent ref={focus.panelRef} finalFocus={finalFocus}>
         <AlertDialogTitle>{title}</AlertDialogTitle>
         <AlertDialogDescription>{description}</AlertDialogDescription>
         {error !== undefined ? <ErrorNotice error={error} /> : null}
         <AlertDialogActions>
           <AlertDialogClose>{t("common.cancel")}</AlertDialogClose>
           <Button
+            ref={focus.actionRef}
             variant={ButtonVariant.Danger}
             disabled={pending}
+            focusableWhenDisabled={pending}
             pendingAnnouncement={t("common.loading")}
-            onClick={() => submit(onConfirm, () => onOpenChange(false))}
+            onClick={() => {
+              focus.rememberFocus();
+              return submit(onConfirm, () => onOpenChange(false));
+            }}
           >
             {confirmLabel}
           </Button>
@@ -624,9 +683,11 @@ export function FormDialog({
   errorText?: (error: unknown) => string | undefined;
 }) {
   const { error, pending, clearError, submit } = useDialogSubmission(open);
+  const focus = useDialogFocusAfterFailure(open, pending, error !== undefined);
   const { t } = useI18n();
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
+    focus.rememberFocus();
     return submit(onSubmit, (submission) => {
       if (submission.outcome === FormSubmitOutcome.Submitted) {
         submission.onSucceeded?.();
@@ -641,7 +702,11 @@ export function FormDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent wide={wide} className={wide ? "dialog-wide" : undefined}>
+      <DialogContent
+        ref={focus.panelRef}
+        wide={wide}
+        className={wide ? "dialog-wide" : undefined}
+      >
         <DialogTitle>{title}</DialogTitle>
         {description ? (
           <DialogDescription>{description}</DialogDescription>
@@ -653,7 +718,12 @@ export function FormDialog({
           ) : null}
           <DialogActions>
             <DialogClose>{t("common.cancel")}</DialogClose>
-            <Button type="submit" disabled={pending}>
+            <Button
+              ref={focus.actionRef}
+              type="submit"
+              disabled={pending}
+              focusableWhenDisabled={pending}
+            >
               {submitLabel}
             </Button>
           </DialogActions>
