@@ -8776,6 +8776,98 @@ test.each(["processed update", ""])(
   },
 );
 
+test.each([
+  ["memory", "wide"],
+  ["memory", "compact"],
+  ["runs", "wide"],
+  ["runs", "compact"],
+  ["another workflow", "wide"],
+  ["another workflow", "compact"],
+] as const)(
+  "keeps the saved memory confirmation and retry when the save finishes on %s on a %s viewport",
+  async (leave, viewport) => {
+    if (viewport === "compact")
+      stubMatchMedia((query) => query.includes("max-width: 900px"));
+    let memories = [{ revision: 1, markdown: "Original notes" }];
+    let failReads = false;
+    const saved: SaveMemoryRequest[] = [];
+    let finishSave: (() => void) | undefined;
+    const client = mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({
+        workflows: [
+          savedWorkflow("one", "First"),
+          savedWorkflow("two", "Second"),
+        ],
+      }),
+      listRuns: () => ({ runs: [] }),
+      listMemory: ({ workflowId }) => {
+        if (workflowId !== "one") return { memories: [] };
+        if (failReads)
+          throw new ConnectError("history offline", Code.Unavailable);
+        return { memories };
+      },
+      saveMemory: async (request) => {
+        saved.push(request);
+        await new Promise<void>((resolve) => {
+          finishSave = resolve;
+        });
+        const memory = { revision: 2, markdown: request.markdown };
+        memories = [memory, ...memories];
+        return { memory };
+      },
+    });
+    await screen.findByRole("heading", { name: "First" });
+    tab(messages.memory);
+    await screen.findByDisplayValue("Original notes");
+    enter("Markdown", "Saved notes");
+    fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    await waitFor(() => expect(finishSave).toBeDefined());
+    if (leave === "runs") {
+      tab(messages.runs);
+    } else if (leave === "another workflow") {
+      fireEvent.click(screen.getByRole("button", { name: /^Second/ }));
+      await screen.findByRole("heading", { name: "Second" });
+    }
+    failReads = true;
+    await act(async () => finishSave?.());
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    if (leave === "another workflow") {
+      fireEvent.click(screen.getByRole("button", { name: /^First/ }));
+      await screen.findByRole("heading", { name: "First" });
+      tab(messages.memory);
+    } else if (leave === "runs") {
+      tab(messages.memory);
+    }
+    const editor = (await screen.findByDisplayValue(
+      "Saved notes",
+    )) as HTMLTextAreaElement;
+    await screen.findByText(messages.savedNotRefreshed);
+    expect(screen.queryByText(/history offline/)).toBeNull();
+    expect(
+      screen.getAllByRole("button", { name: messages.retry }),
+    ).toHaveLength(1);
+    expect(editor.value).toBe("Saved notes");
+    expect(saved).toEqual([
+      expect.objectContaining({
+        workflowId: "one",
+        revision: 1,
+        markdown: "Saved notes",
+      }),
+    ]);
+    failReads = false;
+    fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+    await waitFor(() =>
+      expect(screen.queryByText(messages.savedNotRefreshed)).toBeNull(),
+    );
+    expect(editor.value).toBe("Saved notes");
+    await screen.findByText("Saved notes", { selector: "pre" });
+    expect(
+      screen.getByText("Original notes", { selector: "pre" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+
 test("reports a failed background memory read without claiming an unsaved draft was saved", async () => {
   let head = { revision: 1, markdown: "Original notes" };
   let offline = false;

@@ -29,6 +29,7 @@ import {
   useInfiniteQuery as useInfiniteQueryWithOptions,
   useQueryClient,
   type InfiniteData,
+  type QueryClient,
 } from "@tanstack/react-query";
 import {
   useCallback,
@@ -59,6 +60,31 @@ const documentByteLimit = 64 * 1024;
 // original error for the query client's retry policy and identify its page.
 const historyErrors = new WeakSet<Error>();
 
+// A confirmed save can finish after its editor unmounts, such as when the owner
+// switched workflows. Remember the workflow until a history read succeeds, so
+// a failed refresh still reports that the save succeeded and offers Retry.
+const confirmedSaves = new WeakMap<QueryClient, Set<string>>();
+
+function rememberConfirmedSave(client: QueryClient, workflowId: string) {
+  let workflows = confirmedSaves.get(client);
+  if (!workflows) {
+    workflows = new Set();
+    confirmedSaves.set(client, workflows);
+  }
+  workflows.add(workflowId);
+}
+
+function forgetConfirmedSave(client: QueryClient, workflowId: string) {
+  const workflows = confirmedSaves.get(client);
+  if (!workflows) return;
+  workflows.delete(workflowId);
+  if (!workflows.size) confirmedSaves.delete(client);
+}
+
+function hasConfirmedSave(client: QueryClient, workflowId: string) {
+  return confirmedSaves.get(client)?.has(workflowId) ?? false;
+}
+
 function useCurrentMemory(workflowId: string) {
   const transport = useTransport();
   const options = createInfiniteQueryOptions(
@@ -82,6 +108,7 @@ function useCurrentMemory(workflowId: string) {
       // Publish a new head immediately. The old pages belong to the previous
       // continuation chain, so only the ongoing refresh can put them back.
       if (!context.signal.aborted) {
+        forgetConfirmedSave(context.client, workflowId);
         context.client.setQueryData<InfiniteData<ListMemoryResponse>>(
           context.queryKey,
           (data) => {
@@ -319,6 +346,7 @@ export function MemoryPanel({
       // Show the confirmed revision even if the following read fails.
       await client.cancelQueries();
       if (memory) {
+        rememberConfirmedSave(client, workflowId);
         client.setQueryData<InfiniteData<ListMemoryResponse>>(
           queryKey,
           (data) => data && withRevision(data, memory),
@@ -410,8 +438,10 @@ export function MemoryPanel({
     editor.current?.focus();
   }, [visible, save.isSuccess, save.isPending, save.data, save.variables]);
   function submit(markdown: string, baseRevision = revision) {
-    if (!save.isPending)
+    if (!save.isPending) {
+      forgetConfirmedSave(client, workflowId);
       save.mutate({ workflowId, revision: baseRevision, markdown });
+    }
   }
   function clearDraft() {
     edit(undefined);
@@ -432,7 +462,9 @@ export function MemoryPanel({
   const deletionSearchFailed =
     save.data?.memory?.markdown === "" && searchActive && matches.isError;
   const savedNotRefreshed =
-    save.isSuccess && !draft && (headRefreshFailed || deletionSearchFailed);
+    (save.isSuccess || hasConfirmedSave(client, workflowId)) &&
+    !draft &&
+    (headRefreshFailed || deletionSearchFailed);
   // A failed read hides the newer revision of a rejected save conflict too.
   const conflictNotRefreshed =
     headRefreshFailed && save.error?.code === Code.Aborted;
