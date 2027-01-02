@@ -386,7 +386,7 @@
   "accounts.readTheTermsOf": "阅读 {name} 的条款",
   "accounts.connectAccount": "连接账号",
   "accounts.orderOfTheAccounts": "账号顺序",
-  "accounts.anAccountOfAHigher": "仅当较低层级的账号都无法处理请求时，较高层级的账号才会启用。",
+  "accounts.anAccountOfAHigher": "层级编号较大的账号仅在编号更小的层级均无法处理请求时才会处理请求。",
   "accounts.youHaveNoAccountsTo": "您没有可添加的账号。",
   "accounts.tier": "层级",
   "accounts.tierOf": "{key} 的层级",

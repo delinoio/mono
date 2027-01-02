@@ -387,7 +387,7 @@
   "accounts.readTheTermsOf": "Read the terms of {name}",
   "accounts.connectAccount": "Connect account",
   "accounts.orderOfTheAccounts": "Order of the accounts",
-  "accounts.anAccountOfAHigher": "Higher-tier accounts serve requests only when no lower-tier account can.",
+  "accounts.anAccountOfAHigher": "Accounts with a higher tier number serve requests only when no lower-numbered tier can.",
   "accounts.youHaveNoAccountsTo": "You have no accounts to add.",
   "accounts.tier": "Tier",
   "accounts.tierOf": "Tier of {key}",

@@ -386,7 +386,7 @@
   "accounts.readTheTermsOf": "Leer los términos de {name}",
   "accounts.connectAccount": "Conectar cuenta",
   "accounts.orderOfTheAccounts": "Orden de las cuentas",
-  "accounts.anAccountOfAHigher": "Una cuenta de un nivel superior solo atiende cuando ninguna cuenta de un nivel inferior puede hacerlo.",
+  "accounts.anAccountOfAHigher": "Las cuentas con un número de nivel mayor solo atienden solicitudes cuando ningún nivel con un número menor puede hacerlo.",
   "accounts.youHaveNoAccountsTo": "No tiene cuentas que añadir.",
   "accounts.tier": "Nivel",
   "accounts.tierOf": "Nivel de {key}",

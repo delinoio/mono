@@ -386,7 +386,7 @@
   "accounts.readTheTermsOf": "Bedingungen von {name} lesen",
   "accounts.connectAccount": "Konto verbinden",
   "accounts.orderOfTheAccounts": "Reihenfolge der Konten",
-  "accounts.anAccountOfAHigher": "Ein Konto einer höheren Stufe bedient nur dann Anfragen, wenn kein Konto einer niedrigeren Stufe das kann.",
+  "accounts.anAccountOfAHigher": "Konten mit einer höheren Stufennummer bedienen Anfragen nur dann, wenn keine Stufe mit einer niedrigeren Nummer dies kann.",
   "accounts.youHaveNoAccountsTo": "Sie haben keine Konten zum Hinzufügen.",
   "accounts.tier": "Stufe",
   "accounts.tierOf": "Stufe von {key}",
