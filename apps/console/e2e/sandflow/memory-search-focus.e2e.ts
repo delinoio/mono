@@ -56,6 +56,8 @@ const viewports = [
   { width: 390, height: 640 },
   { width: 520, height: 670 },
   { width: 390, height: 900 },
+  { width: 960, height: 800 },
+  { width: 1280, height: 800 },
 ] as const;
 
 describe("SandFlow memory search focus", () => {

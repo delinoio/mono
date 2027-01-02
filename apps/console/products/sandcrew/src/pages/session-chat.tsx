@@ -10,6 +10,8 @@ import {
   AgentActivity,
   ConfigOptionCategory,
   type ConfigOption,
+  PermissionOutcome,
+  StopReason,
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   PermissionMode,
@@ -57,7 +59,10 @@ import { validChoiceId } from "../agent-choice-id.ts";
 import { agentChoiceLabels } from "../agent-choice-labels.ts";
 import { invalidateServices, uuidV7 } from "../api.ts";
 import { useChatSubmissions, useSubmission } from "../chat-submission.tsx";
-import { ChatItemView } from "../components/chat-items.tsx";
+import {
+  ChatItemView,
+  type PermissionAnswerLabels,
+} from "../components/chat-items.tsx";
 import { useRemovedControlFocus } from "../components/focus.ts";
 import {
   scheduledDeletionText,
@@ -65,6 +70,7 @@ import {
 } from "../components/session-state.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
+  type ActionFailureContext,
   ConfirmDialog,
   Detail,
   ErrorNotice,
@@ -229,6 +235,10 @@ function OwnerChat({ session }: { session: Session }) {
     () => buildTranscript(transcriptState.events),
     [transcriptState.events],
   );
+  // Pending actions read the transcript of the latest render, not the one of
+  // the render that started them.
+  const latestTranscript = useRef(transcript);
+  latestTranscript.current = transcript;
   const compact = useMediaQuery(COMPACT_VIEWPORT_QUERY);
   const ended = session.state === SessionState.ENDED;
   const { loaded: historyLoaded } = transcriptState;
@@ -290,8 +300,19 @@ function OwnerChat({ session }: { session: Session }) {
   // open: show a lasting sign-in notice instead of a toast.
   const { signInError, runAction } = useActionSignInNotice();
   const { runSessionAction } = transcriptState;
-  const runDirectAction = (action: SessionAction, since?: SessionSnapshot) =>
-    runAction(() => runSessionAction(action, since));
+  const runDirectAction = (
+    action: SessionAction,
+    since?: SessionSnapshot,
+    confirmed?: (transcript: Transcript) => boolean,
+    failure?: ActionFailureContext,
+  ) =>
+    runAction(
+      () => runSessionAction(action, since),
+      confirmed === undefined
+        ? undefined
+        : () => confirmed(latestTranscript.current),
+      failure,
+    );
 
   const answer = useMutation(SessionService.method.answerPermission);
   // The retry identity of the answers that no reply confirmed yet, keyed by
@@ -531,7 +552,7 @@ function OwnerChat({ session }: { session: Session }) {
         answer={
           !canConfigure
             ? undefined
-            : (permissionRequestId, optionId) => {
+            : (permissionRequestId, optionId, labels) => {
                 if (
                   !answerRetry.beginAnswer(
                     organizationId,
@@ -549,30 +570,46 @@ function OwnerChat({ session }: { session: Session }) {
                   optionId,
                   transcriptState.snapshotSession,
                 );
-                return runDirectAction(async () => {
-                  try {
-                    const reply = await answer.mutateAsync({
-                      organizationId,
-                      sessionId,
+                return runDirectAction(
+                  async () => {
+                    try {
+                      const reply = await answer.mutateAsync({
+                        organizationId,
+                        sessionId,
+                        permissionRequestId,
+                        optionId,
+                        clientMessageId,
+                      });
+                      answerRetry.confirm(
+                        organizationId,
+                        sessionId,
+                        permissionRequestId,
+                        optionId,
+                      );
+                      return reply;
+                    } finally {
+                      answerRetry.endAnswer(
+                        organizationId,
+                        sessionId,
+                        permissionRequestId,
+                      );
+                    }
+                  },
+                  since,
+                  (current) =>
+                    permissionAnswerConfirmed(
+                      current,
                       permissionRequestId,
                       optionId,
-                      clientMessageId,
-                    });
-                    answerRetry.confirm(
-                      organizationId,
-                      sessionId,
-                      permissionRequestId,
-                      optionId,
-                    );
-                    return reply;
-                  } finally {
-                    answerRetry.endAnswer(
-                      organizationId,
-                      sessionId,
-                      permissionRequestId,
-                    );
-                  }
-                }, since);
+                    ),
+                  {
+                    key: "chat.permission.failed",
+                    values: {
+                      subject: labels.subject,
+                      option: labels.option,
+                    },
+                  },
+                );
               }
         }
       />
@@ -792,7 +829,11 @@ export function TranscriptView({
    * ended session can keep the position of a reader who scrolled back.
    */
   followingRef?: RefObject<boolean>;
-  answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
+  answer?: (
+    permissionRequestId: string,
+    optionId: string,
+    labels: PermissionAnswerLabels,
+  ) => Promise<unknown>;
   acceptedOption?: (permissionRequestId: string) => string | undefined;
   pendingOption?: (permissionRequestId: string) => string | undefined;
   /** Whether the session ended, so an unanswered permission request is interrupted. */
@@ -1146,6 +1187,42 @@ function submittedTurnCompleted(
   return false;
 }
 
+/** Whether the transcript already records the requested permission answer. */
+function permissionAnswerConfirmed(
+  transcript: Transcript,
+  permissionRequestId: string,
+  optionId: string,
+): boolean {
+  // A replacement bridge can reuse a request ID, so only its latest request
+  // decides whether the answer is recorded.
+  const request = transcript.items
+    .filter(
+      (item): item is PermissionItem =>
+        item.kind === ChatItemKind.Permission &&
+        item.permissionRequestId === permissionRequestId,
+    )
+    .at(-1);
+  return (
+    request !== undefined &&
+    request.response?.outcome === PermissionOutcome.SELECTED &&
+    request.response.optionId === optionId
+  );
+}
+
+/**
+ * Whether the transcript records the cancellation of the turn that Stop
+ * targeted, counted by the turn ends before it.
+ */
+function turnCancellationConfirmed(
+  transcript: Transcript,
+  endedTurnCount: number,
+): boolean {
+  const endedTurns = transcript.items.filter(
+    (item) => item.kind === ChatItemKind.TurnEnded,
+  );
+  return endedTurns[endedTurnCount]?.stopReason === StopReason.CANCELLED;
+}
+
 function Composer({
   ref,
   session,
@@ -1175,6 +1252,7 @@ function Composer({
   runDirectAction: (
     action: SessionAction,
     since?: SessionSnapshot,
+    confirmed?: (transcript: Transcript) => boolean,
   ) => Promise<void>;
 }) {
   const { organizationId } = useOrg();
@@ -1425,6 +1503,7 @@ function Composer({
   };
   const cancelTurn = async () => {
     const stoppedTurn = turn;
+    const endedTurnCount = transcript.turnEndedCount;
     setCancellingTurn(stoppedTurn);
     const attempt =
       cancelAttempt.current?.turn === stoppedTurn
@@ -1444,6 +1523,7 @@ function Composer({
             clientMessageId: attempt.clientMessageId,
           }),
         attempt.since,
+        (current) => turnCancellationConfirmed(current, endedTurnCount),
       );
     } finally {
       setCancellingTurn((current) =>

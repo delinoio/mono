@@ -257,6 +257,62 @@ test("choosing a workspace before the lost one returns keeps that choice", async
   expect(listed()).toBe("w");
 });
 
+test("the picker distinguishes its unselected prompt from a workspace with that name", async () => {
+  window.history.replaceState(null, "", "#!/access");
+  open();
+  await screen.findByRole("heading", { name: "Access" });
+  await waitFor(() =>
+    expect(
+      calls.filter((call) => call.action === "identity.list").at(-1)?.workspace,
+    ).toBe("w"),
+  );
+
+  // The selected workspace leaves. Another workspace has the same name as the
+  // unselected prompt, and one has an ordinary name.
+  workspaces = [
+    { ID: "w2", Name: "Select a workspace" },
+    { ID: "w3", Name: "Reserve" },
+  ];
+
+  const selectedLabel = () =>
+    picker().options[picker().selectedIndex]?.textContent;
+  const optionLabels = () =>
+    Array.from(picker().options).map((option) => option.textContent);
+  const identityCount = calls.filter(
+    (call) => call.action === "identity.list",
+  ).length;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() =>
+    expect(
+      calls.filter((call) => call.action === "identity.list"),
+    ).toHaveLength(identityCount + 1),
+  );
+  await waitFor(() => expect(picker().options).toHaveLength(3));
+  expect(picker().value).toBe("");
+  expect(optionLabels()).toEqual([
+    "Select a workspace",
+    "Select a workspace · w2",
+    "Reserve",
+  ]);
+  const unselected = selectedLabel();
+  expect(unselected).toBe("Select a workspace");
+
+  fireEvent.change(picker(), { target: { value: "w2" } });
+  await waitFor(() =>
+    expect(
+      calls.filter((call) => call.action === "identity.list").at(-1)?.workspace,
+    ).toBe("w2"),
+  );
+  await waitFor(() =>
+    expect(picker().options[picker().selectedIndex]?.textContent).toBe(
+      "Select a workspace · w2",
+    ),
+  );
+  expect(picker().value).toBe("w2");
+  expect(selectedLabel()).not.toBe(unselected);
+  expect(optionLabels()).toEqual(["Select a workspace · w2", "Reserve"]);
+});
+
 test("a reload after a lost selection waits for an explicit choice", async () => {
   window.history.replaceState(null, "", "#!/providers");
   open();
