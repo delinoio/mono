@@ -1152,6 +1152,91 @@ test.each(["wide", "compact"])(
   },
 );
 
+test.each(["wide", "compact"])(
+  "brings the saved workflow heading and run controls into view after Save leaves a long editor on %s",
+  async (viewport) => {
+    if (viewport === "compact")
+      stubMatchMedia((query) => query === "(max-width: 900px)");
+    let head = create(WorkflowSchema, {
+      ...savedWorkflow("one", "Nightly audit"),
+      mode: Mode.TYPESCRIPT,
+      source: "export default async function workflow() { return 'ok' }",
+    });
+    const longText = "x".repeat(20_000);
+    const run = {
+      runId: "run-long",
+      status: Status.SUCCEEDED,
+      steps: [
+        {
+          stepId: "step-long",
+          kind: Kind.AGENT,
+          name: "Long result",
+          status: Status.SUCCEEDED,
+          resultJson: JSON.stringify({
+            sessionId: "session-long",
+            text: longText,
+          }),
+        },
+      ],
+    };
+    const scrolled: {
+      target: Element;
+      options?: ScrollIntoViewOptions;
+    }[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (
+      options?: ScrollIntoViewOptions,
+    ) {
+      scrolled.push({ target: this, options });
+    };
+    try {
+      mount(<Workflows organizationId="studio" />, {
+        listWorkflows: () => ({ workflows: [head] }),
+        listRunnerProfiles: () => ({
+          profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+        }),
+        listRuns: () => ({ runs: [{ runId: run.runId, status: run.status }] }),
+        getRun: () => ({ run }),
+        saveWorkflow: ({ workflow }) => {
+          if (!workflow) throw new Error("missing workflow");
+          head = create(WorkflowSchema, {
+            ...workflow,
+            workflowId: "one",
+            revision: workflow.revision + 1,
+          });
+          return { workflow: head };
+        },
+      });
+      await screen.findByRole("heading", { name: "Nightly audit" });
+      await screen.findByRole("heading", { name: messages.timeline });
+      tab(messages.edit);
+      await screen.findByText("Linux dev");
+      enter(messages.name, "Renamed audit");
+      fireEvent.click(screen.getByText(messages.sdk));
+      scrolled.length = 0;
+      fireEvent.click(screen.getByRole("button", { name: messages.save }));
+      const heading = await screen.findByRole("heading", {
+        name: "Renamed audit",
+      });
+      await waitFor(() =>
+        expect(scrolled).toContainEqual({
+          target: heading,
+          options: { block: "nearest" },
+        }),
+      );
+      expect(
+        screen.getByRole("button", { name: messages.runs, pressed: true }),
+      ).toBeTruthy();
+      expect(screen.getByRole("button", { name: messages.start })).toBeTruthy();
+      expect(
+        screen.getByRole("heading", { name: messages.timeline }),
+      ).toBeTruthy();
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  },
+);
+
 test("requires a listed profile when the saved profile is no longer available", async () => {
   const saved: string[] = [];
   const workflow = create(WorkflowSchema, {
@@ -1889,44 +1974,234 @@ test.each([
   },
 );
 
-test("keeps a save conflict when editing after a failed refresh", async () => {
-  const tab = (name: string) =>
-    fireEvent.click(screen.getByRole("button", { name }));
-  let reads = 0;
+test.each([
+  ["wide", false],
+  ["compact", true],
+])(
+  "keeps conflict recovery in Edit after a failed refresh (%s)",
+  async (_label, compact) => {
+    if (compact) stubMatchMedia((query) => query === "(max-width: 900px)");
+    let head = create(WorkflowSchema, {
+      workflowId: "one",
+      revision: 1,
+      name: "First",
+      source: "First goal",
+      mode: Mode.GOAL,
+      organizationId: "studio",
+      runnerProfileId: "linux",
+    });
+    let offline = false;
+    const saves: number[] = [];
+    mount(
+      <AppShellNavProvider>
+        <AppTopBar />
+        <Workflows organizationId="studio" />
+      </AppShellNavProvider>,
+      {
+        listWorkflows: () => {
+          if (offline)
+            throw new ConnectError("list unavailable", Code.Unavailable);
+          return { workflows: [head] };
+        },
+        listRunnerProfiles: () => ({
+          profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+        }),
+        listRuns: () => ({ runs: [] }),
+        saveWorkflow: ({ workflow }) => {
+          if (!workflow) throw new Error("missing workflow");
+          saves.push(workflow.revision);
+          if (workflow.revision === 1) {
+            head = create(WorkflowSchema, {
+              ...head,
+              revision: 2,
+              name: "Author B",
+              source: "Updated goal",
+            });
+            offline = true;
+            throw new ConnectError("workflow changed", Code.Aborted);
+          }
+          head = create(WorkflowSchema, {
+            ...workflow,
+            revision: workflow.revision + 1,
+          });
+          return { workflow: head };
+        },
+      },
+    );
+    await screen.findByRole("heading", { name: "First" });
+    fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+    enter(messages.goal, "Stale change");
+    fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    await screen.findByText(messages.saveConflict);
+    await screen.findByText(messages.workflowConflictNotRefreshed);
+    expect(
+      (
+        screen.getByRole("button", {
+          name: messages.save,
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+
+    // Follow the conflict instructions to leave Edit for Runs and then return.
+    fireEvent.click(screen.getByRole("button", { name: messages.runs }));
+    await screen.findByText(messages.noRuns);
+    fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+    expect(
+      screen.getByText(messages.workflowConflictNotRefreshed),
+    ).toBeTruthy();
+    const save = screen.getByRole("button", {
+      name: messages.save,
+    }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(
+      screen.getAllByRole("button", { name: messages.retry }),
+    ).toHaveLength(1);
+    fireEvent.submit(save.closest("form") as HTMLFormElement);
+    await act(async () => {});
+    expect(saves).toEqual([1]);
+
+    offline = false;
+    fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+    await screen.findByDisplayValue("Updated goal");
+    expect(
+      screen.queryByText(messages.workflowConflictNotRefreshed),
+    ).toBeNull();
+    expect(
+      (screen.getByLabelText(messages.name) as HTMLInputElement).value,
+    ).toBe("Author B");
+    const recovered = screen.getByRole("button", {
+      name: messages.save,
+    }) as HTMLButtonElement;
+    expect(recovered.disabled).toBe(false);
+    fireEvent.click(recovered);
+    await waitFor(() => expect(saves).toEqual([1, 2]));
+    await waitFor(() => expect(head.revision).toBe(3));
+  },
+);
+
+test("keeps failed conflict recovery separate for each workflow", async () => {
+  let first = savedWorkflow("one", "First");
+  let second = savedWorkflow("two", "Second");
   let offline = false;
-  const workflow = create(WorkflowSchema, {
-    workflowId: "one",
-    revision: 1,
-    name: "Check",
-    source: "Check the branch",
-    mode: Mode.GOAL,
-    runnerProfileId: "linux",
-  });
+  const saves: string[] = [];
   mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => {
-      reads += 1;
       if (offline) throw new ConnectError("list unavailable", Code.Unavailable);
-      return { workflows: [workflow] };
+      return { workflows: [first, second] };
     },
     listRunnerProfiles: () => ({
       profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
     }),
     listRuns: () => ({ runs: [] }),
-    saveWorkflow: () => {
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      saves.push(workflow.workflowId);
       offline = true;
       throw new ConnectError("workflow changed", Code.Aborted);
     },
   });
-  await screen.findByRole("heading", { name: "Check" });
-  tab(messages.edit);
-  enter(messages.goal, "Stale change");
-  tab(messages.save);
-  await screen.findByText(messages.saveConflict);
-  await waitFor(() => expect(reads).toBeGreaterThanOrEqual(2));
-  await screen.findByText(/list unavailable/);
+  await screen.findByRole("heading", { name: "First" });
+  for (const id of ["one", "two"]) {
+    fireEvent.click(screen.getByTitle(id));
+    tab(messages.edit);
+    tab(messages.save);
+    await screen.findByText(messages.saveConflict);
+    tab(messages.runs);
+    await screen.findByText(/list unavailable/);
+  }
 
-  enter(messages.goal, "Edited again");
-  expect(screen.getByText(messages.saveConflict)).toBeTruthy();
+  const reopenConflict = async (id: string) => {
+    fireEvent.click(screen.getByTitle(id));
+    tab(messages.edit);
+    expect(
+      screen.getByText(messages.workflowConflictNotRefreshed),
+    ).toBeTruthy();
+    const save = screen.getByRole("button", {
+      name: messages.save,
+    }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.submit(save.closest("form") as HTMLFormElement);
+    await act(async () => {});
+    expect(saves).toEqual(["one", "two"]);
+  };
+  await reopenConflict("one");
+
+  // A successful read only recovers workflows with a newer revision.
+  offline = false;
+  first = create(WorkflowSchema, { ...first, revision: 2, name: "First v2" });
+  tab(messages.retry);
+  await screen.findByDisplayValue("First v2");
+  expect(screen.queryByText(messages.workflowConflictNotRefreshed)).toBeNull();
+  await reopenConflict("two");
+  second = create(WorkflowSchema, {
+    ...second,
+    revision: 2,
+    name: "Second v2",
+  });
+  tab(messages.retry);
+  await screen.findByDisplayValue("Second v2");
+  expect(screen.queryByText(messages.workflowConflictNotRefreshed)).toBeNull();
+});
+
+test("blocks a stale save while conflict recovery is still pending", async () => {
+  let head = create(WorkflowSchema, {
+    workflowId: "one",
+    revision: 1,
+    name: "First",
+    source: "First goal",
+    mode: Mode.GOAL,
+    organizationId: "studio",
+    runnerProfileId: "linux",
+  });
+  let offline = false;
+  let failRefresh: (() => void) | undefined;
+  const saves: number[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => {
+      if (offline)
+        return new Promise((_, reject) => {
+          failRefresh = () =>
+            reject(new ConnectError("list unavailable", Code.Unavailable));
+        });
+      return { workflows: [head] };
+    },
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      saves.push(workflow.revision);
+      head = create(WorkflowSchema, {
+        ...head,
+        revision: 2,
+        name: "Author B",
+        source: "Updated goal",
+      });
+      offline = true;
+      throw new ConnectError("workflow changed", Code.Aborted);
+    },
+  });
+  await screen.findByRole("heading", { name: "First" });
+  fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+  enter(messages.goal, "Stale change");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() => expect(failRefresh).toBeDefined());
+
+  // Leave Edit for Runs and return while the recovery read is pending.
+  fireEvent.click(screen.getByRole("button", { name: messages.runs }));
+  await screen.findByText(messages.noRuns);
+  fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  fireEvent.submit(save.closest("form") as HTMLFormElement);
+  await act(async () => {});
+  expect(saves).toEqual([1]);
+
+  failRefresh?.();
+  await screen.findByText(messages.workflowConflictNotRefreshed);
   expect(
     (
       screen.getByRole("button", {
@@ -1934,13 +2209,6 @@ test("keeps a save conflict when editing after a failed refresh", async () => {
       }) as HTMLButtonElement
     ).disabled,
   ).toBe(true);
-
-  tab(messages.runs);
-  tab(messages.edit);
-  expect(screen.queryByText(messages.saveConflict)).toBeNull();
-  expect(
-    (screen.getByLabelText(messages.goal) as HTMLTextAreaElement).value,
-  ).toBe("Check the branch");
 });
 
 test("flags a draft that a newer revision made stale before another save", async () => {
@@ -3876,9 +4144,11 @@ test("retries only the paused instance of a repeated step, retaining its attempt
   expect(screen.getByText("host")).toBeTruthy();
   expect(screen.getByText(/500 ms/)).toBeTruthy();
   expect(screen.getByText(/started/).textContent).toContain("stderr");
-  expect(screen.getByText(/Open conversation/).getAttribute("href")).toBe(
-    "/orgs/org/sandcrew/sessions/session",
-  );
+  expect(
+    screen
+      .getByRole("link", { name: /^Open conversation/ })
+      .getAttribute("href"),
+  ).toBe("/orgs/org/sandcrew/sessions/session");
   fireEvent.click(
     screen.getByRole("button", { name: /^Retry 3 Check Command Paused$/ }),
   );
@@ -4001,6 +4271,67 @@ test("names the run input and repeated event inputs for their control and step",
   });
   expect(new Set([runInput, first, second]).size).toBe(3);
   expect(screen.getAllByRole("textbox")).toHaveLength(3);
+});
+
+test("names historical conversation links by step and attempt", async () => {
+  mount(<Timeline runId="run" />, {
+    getRun: () => ({
+      run: {
+        organizationId: "pinned",
+        runId: "run",
+        status: Status.WAITING,
+        steps: [
+          {
+            stepId: "agent",
+            kind: Kind.AGENT,
+            name: "Inspect",
+            status: Status.SUCCEEDED,
+            attempts: [
+              { attemptId: "first", sessionId: "synthetic-session-031" },
+              { attemptId: "second", sessionId: "synthetic-session-032" },
+            ],
+          },
+          {
+            stepId: "approval",
+            kind: Kind.APPROVAL,
+            name: "Approve release",
+            status: Status.WAITING,
+          },
+          {
+            stepId: "event",
+            kind: Kind.EVENT,
+            name: "Release event",
+            status: Status.WAITING,
+          },
+        ],
+      },
+    }),
+  });
+  const agent = await screen.findByRole("article", {
+    name: /^1 Inspect Agent Succeeded$/,
+  });
+  fireEvent.click(agent.querySelector("summary")!);
+  expect(screen.getAllByRole("link")).toHaveLength(2);
+  const first = screen.getByRole("link", {
+    name: /^Open conversation 1 Inspect Agent Succeeded Attempt 1$/,
+  });
+  const second = screen.getByRole("link", {
+    name: /^Open conversation 1 Inspect Agent Succeeded Attempt 2$/,
+  });
+  expect(first.getAttribute("href")).toBe(
+    "/orgs/pinned/sandcrew/sessions/synthetic-session-031",
+  );
+  expect(second.getAttribute("href")).toBe(
+    "/orgs/pinned/sandcrew/sessions/synthetic-session-032",
+  );
+  expect(
+    within(agent)
+      .getAllByRole("link")
+      .map((link) => link.getAttribute("href")),
+  ).toEqual([
+    "/orgs/pinned/sandcrew/sessions/synthetic-session-031",
+    "/orgs/pinned/sandcrew/sessions/synthetic-session-032",
+  ]);
 });
 
 test("checks a queued approval against its original run after switching workflows", async () => {
@@ -4464,6 +4795,116 @@ test("announces a repeated failure once across the run, steps and attempts", asy
   expect(
     failures.filter((failure) => failure.getAttribute("role") === "alert"),
   ).toHaveLength(1);
+});
+
+test("announces a timed out command once and keeps its resolved history out of alerts", async () => {
+  rs.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    const reason = "command timed out";
+    const resolution = '{"exitCode":0,"stdout":"verified","stderr":""}';
+    let reads = 0;
+    mount(<Timeline runId="run" />, {
+      getRun: () => {
+        reads += 1;
+        if (reads === 1)
+          return {
+            run: {
+              organizationId: "studio",
+              runId: "run",
+              status: Status.RUNNING,
+              steps: [
+                {
+                  stepId: "build",
+                  kind: Kind.COMMAND,
+                  name: "Build",
+                  status: Status.RUNNING,
+                  attempts: [{ attemptId: "build-1" }],
+                },
+              ],
+            },
+          };
+        if (reads === 2)
+          return {
+            run: {
+              organizationId: "studio",
+              runId: "run",
+              status: Status.PAUSED,
+              error: reason,
+              steps: [
+                {
+                  stepId: "build",
+                  kind: Kind.COMMAND,
+                  name: "Build",
+                  status: Status.PAUSED,
+                  error: reason,
+                  attempts: [{ attemptId: "build-1", error: reason }],
+                },
+              ],
+            },
+          };
+        return {
+          run: {
+            organizationId: "studio",
+            runId: "run",
+            status: Status.RUNNING,
+            steps: [
+              {
+                stepId: "build",
+                kind: Kind.COMMAND,
+                name: "Build",
+                status: Status.SUCCEEDED,
+                resultJson: resolution,
+                attempts: [
+                  { attemptId: "build-1", error: reason },
+                  {
+                    attemptId: "build-2",
+                    manual: true,
+                    outputJson: resolution,
+                  },
+                ],
+              },
+            ],
+          },
+        };
+      },
+    });
+    await screen.findByRole("article", {
+      name: /^1 Build Command Running$/,
+    });
+    expect(reads).toBe(1);
+
+    await act(async () => {
+      rs.advanceTimersByTime(2500);
+    });
+    await waitFor(() => expect(reads).toBe(2));
+    await screen.findByRole("article", { name: /^1 Build Command Paused$/ });
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].textContent).toBe(reason);
+    const copies = screen.getAllByText(reason);
+    expect(copies).toHaveLength(3);
+    expect(
+      copies.filter((copy) => copy.getAttribute("role") === "alert"),
+    ).toHaveLength(1);
+
+    await act(async () => {
+      rs.advanceTimersByTime(2500);
+    });
+    await waitFor(() => expect(reads).toBe(3));
+    const article = await screen.findByRole("article", {
+      name: /^1 Build Command Succeeded$/,
+    });
+    const details = article.querySelector("details");
+    expect(details?.open).toBe(false);
+    fireEvent.click(article.querySelector("summary")!);
+    expect(details?.open).toBe(true);
+    expect(screen.queryAllByRole("alert")).toHaveLength(0);
+    const history = within(article).getByText(reason);
+    expect(history.getAttribute("role")).not.toBe("alert");
+  } finally {
+    cleanup();
+    rs.useRealTimers();
+  }
 });
 
 test("shows the entire proposed batch before approval and sends JSON only to the requested event", async () => {
@@ -5299,10 +5740,14 @@ test("an owner can supply an agent result without inventing a session or repeati
     },
   });
   const result = await screen.findByRole("button", { name: messages.resolve });
-  expect(screen.getByText(/Open conversation/).getAttribute("href")).toContain(
-    "/orgs/pinned/",
+  expect(
+    screen
+      .getByRole("link", { name: /^Open conversation/ })
+      .getAttribute("href"),
+  ).toContain("/orgs/pinned/");
+  expect(screen.getByText("Attempt 2").closest("small")?.textContent).toContain(
+    messages.suppliedResult,
   );
-  expect(screen.getByText(/Attempt 2 Owner-supplied result/)).toBeTruthy();
   const textarea = screen.getByLabelText(/Result \(JSON/);
   fireEvent.change(textarea, {
     target: { value: '{"sessionId":"other","text":"reviewed"}' },
@@ -8810,19 +9255,22 @@ test.each([
     enter(messages.name, "Release check");
     enter(messages.goal, "Check the branch");
     enter(messages.profile, "linux");
-    // Opening the New editor scrolled its heading. This test checks the row.
+    // Opening the New editor scrolled its heading. This test checks the row and
+    // the heading of the saved workflow.
     revealed.length = 0;
     library.scrollTop = 200;
     fireEvent.click(screen.getByRole("button", { name: messages.save }));
-    await screen.findByRole("heading", { name: "Release check" });
+    const heading = await screen.findByRole("heading", {
+      name: "Release check",
+    });
 
     const row = within(library).getByRole("button", { name: /Release check/ });
     expect(row.getAttribute("aria-current")).toBe("true");
     if (compact) {
       expect(library.scrollTop).toBe(0);
-      expect(revealed).toEqual([]);
+      expect(revealed).toEqual([heading]);
     } else {
-      expect(revealed).toEqual([row]);
+      expect(revealed).toEqual([row, heading]);
     }
   } finally {
     Element.prototype.scrollIntoView = original;

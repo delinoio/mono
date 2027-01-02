@@ -10,6 +10,8 @@ import {
   AgentActivity,
   ConfigOptionCategory,
   type ConfigOption,
+  PermissionOutcome,
+  StopReason,
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   PermissionMode,
@@ -233,6 +235,10 @@ function OwnerChat({ session }: { session: Session }) {
     () => buildTranscript(transcriptState.events),
     [transcriptState.events],
   );
+  // Pending actions read the transcript of the latest render, not the one of
+  // the render that started them.
+  const latestTranscript = useRef(transcript);
+  latestTranscript.current = transcript;
   const compact = useMediaQuery(COMPACT_VIEWPORT_QUERY);
   const ended = session.state === SessionState.ENDED;
   const { loaded: historyLoaded } = transcriptState;
@@ -297,8 +303,16 @@ function OwnerChat({ session }: { session: Session }) {
   const runDirectAction = (
     action: SessionAction,
     since?: SessionSnapshot,
+    confirmed?: (transcript: Transcript) => boolean,
     failure?: ActionFailureContext,
-  ) => runAction(() => runSessionAction(action, since), failure);
+  ) =>
+    runAction(
+      () => runSessionAction(action, since),
+      confirmed === undefined
+        ? undefined
+        : () => confirmed(latestTranscript.current),
+      failure,
+    );
 
   const answer = useMutation(SessionService.method.answerPermission);
   // The retry identity of the answers that no reply confirmed yet, keyed by
@@ -582,6 +596,12 @@ function OwnerChat({ session }: { session: Session }) {
                     }
                   },
                   since,
+                  (current) =>
+                    permissionAnswerConfirmed(
+                      current,
+                      permissionRequestId,
+                      optionId,
+                    ),
                   {
                     key: "chat.permission.failed",
                     values: {
@@ -1167,6 +1187,42 @@ function submittedTurnCompleted(
   return false;
 }
 
+/** Whether the transcript already records the requested permission answer. */
+function permissionAnswerConfirmed(
+  transcript: Transcript,
+  permissionRequestId: string,
+  optionId: string,
+): boolean {
+  // A replacement bridge can reuse a request ID, so only its latest request
+  // decides whether the answer is recorded.
+  const request = transcript.items
+    .filter(
+      (item): item is PermissionItem =>
+        item.kind === ChatItemKind.Permission &&
+        item.permissionRequestId === permissionRequestId,
+    )
+    .at(-1);
+  return (
+    request !== undefined &&
+    request.response?.outcome === PermissionOutcome.SELECTED &&
+    request.response.optionId === optionId
+  );
+}
+
+/**
+ * Whether the transcript records the cancellation of the turn that Stop
+ * targeted, counted by the turn ends before it.
+ */
+function turnCancellationConfirmed(
+  transcript: Transcript,
+  endedTurnCount: number,
+): boolean {
+  const endedTurns = transcript.items.filter(
+    (item) => item.kind === ChatItemKind.TurnEnded,
+  );
+  return endedTurns[endedTurnCount]?.stopReason === StopReason.CANCELLED;
+}
+
 function Composer({
   ref,
   session,
@@ -1196,6 +1252,7 @@ function Composer({
   runDirectAction: (
     action: SessionAction,
     since?: SessionSnapshot,
+    confirmed?: (transcript: Transcript) => boolean,
   ) => Promise<void>;
 }) {
   const { organizationId } = useOrg();
@@ -1446,6 +1503,7 @@ function Composer({
   };
   const cancelTurn = async () => {
     const stoppedTurn = turn;
+    const endedTurnCount = transcript.turnEndedCount;
     setCancellingTurn(stoppedTurn);
     const attempt =
       cancelAttempt.current?.turn === stoppedTurn
@@ -1465,6 +1523,7 @@ function Composer({
             clientMessageId: attempt.clientMessageId,
           }),
         attempt.since,
+        (current) => turnCancellationConfirmed(current, endedTurnCount),
       );
     } finally {
       setCancellingTurn((current) =>

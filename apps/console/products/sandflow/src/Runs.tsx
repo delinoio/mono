@@ -830,22 +830,28 @@ function attemptAlertKey(step: Step, index: number) {
   return `attempt:${step.stepId}:${index}`;
 }
 
-// A failure can appear on the run, its step and its attempt with the same
-// message. Claim the first occurrence so only one live alert announces it.
+// A failure can appear on the run, its step and its latest attempt with the
+// same message. Only a paused run or step has a current failure to announce,
+// and its first occurrence claims the single live alert. Earlier attempts and
+// resolved failures stay in the history as context without an alert role.
 function alertOwners(run: Run) {
   const seen = new Set<string>();
   const owners = new Set<string>();
+  if (terminal(run.status)) return owners;
   const claim = (key: string, error: string) => {
     if (!error || seen.has(error)) return;
     seen.add(error);
     owners.add(key);
   };
-  claim("run", run.error);
+  if (run.status === Status.PAUSED) claim("run", run.error);
   const visit = (node: Branch) => {
-    claim(stepAlertKey(node.step), node.step.error);
-    node.step.attempts.forEach((attempt, i) =>
-      claim(attemptAlertKey(node.step, i), attempt.error),
-    );
+    const { step } = node;
+    if (step.status === Status.PAUSED) {
+      claim(stepAlertKey(step), step.error);
+      const latest = step.attempts.length - 1;
+      if (latest >= 0)
+        claim(attemptAlertKey(step, latest), step.attempts[latest].error);
+    }
     node.children.forEach(visit);
   };
   for (const node of stepTree(run.steps)) visit(node);
@@ -1333,6 +1339,7 @@ function StepItem({
               attempt={attempt}
               index={i + 1}
               step={step}
+              summaryId={summaryId}
               organizationId={controls.organizationId}
               announce={alerts.has(attemptAlertKey(step, i))}
               live={controls.live}
@@ -1454,6 +1461,7 @@ function AttemptRow({
   step,
   attempt,
   index,
+  summaryId,
   organizationId,
   announce,
   live,
@@ -1461,11 +1469,14 @@ function AttemptRow({
   step: Step;
   attempt: Attempt;
   index: number;
+  summaryId: string;
   organizationId: string;
   announce: boolean;
   live: boolean;
 }) {
   const { t, lang } = useI18n();
+  const conversationLabelId = useId();
+  const attemptLabelId = useId();
   const startedAt = attempt.startedAt
     ? timestampDate(attempt.startedAt).valueOf()
     : undefined;
@@ -1485,7 +1496,9 @@ function AttemptRow({
   return (
     <div className="attempt">
       <small>
-        {t("attempt")} {index.toLocaleString(lang)}{" "}
+        <span id={attemptLabelId}>
+          {t("attempt")} {index.toLocaleString(lang)}
+        </span>{" "}
         {attempt.manual && t("suppliedResult")} ·{" "}
         <DateTime value={attempt.startedAt} />
         {duration !== undefined && (
@@ -1513,10 +1526,11 @@ function AttemptRow({
               "/sandcrew/sessions/" +
               encodeURIComponent(attempt.sessionId)
             }
+            aria-labelledby={`${conversationLabelId} ${summaryId} ${attemptLabelId}`}
             target="_blank"
             rel="noreferrer"
           >
-            {t("conversation")} ↗
+            <span id={conversationLabelId}>{t("conversation")}</span> ↗
           </a>
         ) : (
           <code>{attempt.sessionId}</code>
