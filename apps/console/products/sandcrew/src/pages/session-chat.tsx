@@ -97,6 +97,7 @@ import { StreamStatus } from "../streams.ts";
 import {
   buildTranscript,
   ChatItemKind,
+  type ContentItem,
   isTurnRunning,
   type PermissionItem,
   type Transcript,
@@ -1054,6 +1055,47 @@ function FailedMessageNotice({
   );
 }
 
+function userMessageText(item: ContentItem): string {
+  let text = "";
+  for (const block of item.blocks) {
+    if (block.block.case === "text") text += block.block.value;
+  }
+  return text;
+}
+
+function itemSequence(key: string): bigint | undefined {
+  const match = /^e(\d+)$/.exec(key);
+  return match === null ? undefined : BigInt(match[1]!);
+}
+
+/**
+ * Whether a user message with this exact text that started after the sequence
+ * finished a turn. A turn that was already running at submission does not
+ * confirm the submitted operation.
+ */
+function submittedTurnCompleted(
+  transcript: Transcript,
+  message: string,
+  afterSequence: bigint,
+): boolean {
+  let matching = false;
+  for (const item of transcript.items) {
+    if (item.kind === ChatItemKind.UserMessage) {
+      const sequence = itemSequence(item.key);
+      if (
+        sequence !== undefined &&
+        sequence > afterSequence &&
+        userMessageText(item) === message
+      ) {
+        matching = true;
+      }
+    } else if (item.kind === ChatItemKind.TurnEnded && matching) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function Composer({
   ref,
   session,
@@ -1151,15 +1193,22 @@ function Composer({
   // pending after its send fails, even when another message is sent next. A
   // retry of the same text reuses its ID, so the API deduplicates a message
   // whose response was lost; an interleaved send of another text must not
-  // make this retry start a duplicate. The entry also keeps the session
-  // snapshot of the first attempt: the API answers a retry with the stored
-  // first result, which a session update in between has superseded.
+  // make this retry start a duplicate. Once the transcript shows the
+  // submitted input's own turn finishing, an edited draft with the same text
+  // is a new operation, while an unchanged draft retry and a failed-message
+  // retry action still repeat the original ID. The entry also keeps the
+  // session snapshot of the first attempt: the API answers a retry with the
+  // stored first result, which a session update in between has superseded. It
+  // keeps the transcript sequence at submission so an earlier identical turn
+  // that ends later does not confirm this send.
   const unconfirmed = useRef(
     new Map<
       string,
       {
         clientMessageId: string;
         since: SessionSnapshot;
+        submittedSequence: bigint;
+        submittedRevision: number;
       }
     >(),
   );
@@ -1239,13 +1288,28 @@ function Composer({
     const queuedBehindTurn = running;
     setError(undefined);
     failures.clearDraftError();
-    const attempt = unconfirmed.current.get(message) ?? {
-      clientMessageId: uuidV7(),
-      since: snapshotSession(),
-    };
+    const submittedRevision = draftRevision.current;
+    const previous = unconfirmed.current.get(message);
+    const retyped = previous?.submittedRevision !== submittedRevision;
+    const completed =
+      previous !== undefined &&
+      submittedTurnCompleted(transcript, message, previous.submittedSequence);
+    const attempt =
+      previous !== undefined && (!fromDraft || !retyped || !completed)
+        ? previous
+        : {
+            clientMessageId: uuidV7(),
+            since: snapshotSession(),
+            submittedSequence: transcript.lastSequence,
+            submittedRevision,
+          };
+    if (fromDraft && attempt === previous) {
+      // This draft now belongs to the reused operation, so only an edit after
+      // this submission can mark a later completed-turn submission as new.
+      previous.submittedRevision = submittedRevision;
+    }
     const { clientMessageId, since } = attempt;
     unconfirmed.current.set(message, attempt);
-    const submittedRevision = draftRevision.current;
     try {
       const result = runSessionAction(async () => {
         const response = await send.mutateAsync({
