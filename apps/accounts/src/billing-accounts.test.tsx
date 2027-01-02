@@ -10,6 +10,7 @@ import {
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
+import { formatTime } from "./format.ts";
 import {
   ACCOUNT_PATH,
   BACKGROUND_FAILURE,
@@ -565,7 +566,7 @@ describe("overview", () => {
     const grants = await screen.findByRole("list", { name: "Credit grants" });
     const rows = within(grants).getAllByRole("listitem");
     expect(rows[0]!.textContent).toContain(
-      "Credit added Oct 3, 2026 · Expires Oct 1, 2027",
+      `Credit added ${formatTime(grant!.createTime)} · Expires ${formatTime(grant!.expireTime)}`,
     );
     expect(grants.textContent).not.toContain("Bought");
   });

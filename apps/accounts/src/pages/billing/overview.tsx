@@ -28,7 +28,7 @@ import {
   RefetchNotice,
   Loading,
 } from "../../components/ui.tsx";
-import { formatDate, labels, serviceName } from "../../format.ts";
+import { formatDate, formatTime, labels, serviceName } from "../../format.ts";
 import {
   CreditService,
   type Subscription,
@@ -763,9 +763,15 @@ function CreditGrants() {
                   </span>
                   <span className="muted">
                     {t("credit.dates", {
-                      bought: formatDate(grant.createTime, lang),
-                      expires: formatDate(grant.expireTime, lang),
+                      bought: formatTime(grant.createTime, lang),
+                      expires: formatTime(grant.expireTime, lang),
                     })}
+                    {grant.paddleTransactionId === "" ? null : (
+                      <>
+                        {" · "}
+                        <code>{grant.paddleTransactionId}</code>
+                      </>
+                    )}
                   </span>
                 </div>
                 <div className="grant-progress">

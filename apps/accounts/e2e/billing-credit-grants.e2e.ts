@@ -73,15 +73,25 @@ describe("credit grant amounts and progress", () => {
         await expect(list).toContainText(
           messages["credit.dates"].split("{bought}")[0]!,
         );
+        await expect(rows.nth(0)).toContainText("txn_big_1");
+        await expect(rows.nth(1)).toContainText("txn_big_2");
         if (lang === "en") {
-          // The app shows dates in the browser zone, so format them there.
+          // The app shows times in the browser zone, so format them there.
           const [bought, expires] = await browser.evaluate(
             (times) =>
-              times.map((time) =>
-                new Date(time).toLocaleDateString("en", {
+              times.map((time) => {
+                const date = new Date(time);
+                const text = date.toLocaleString("en", {
                   dateStyle: "medium",
-                }),
-              ),
+                  timeStyle: "short",
+                });
+                const zone = new Intl.DateTimeFormat("en", {
+                  timeZoneName: "short",
+                })
+                  .formatToParts(date)
+                  .find((part) => part.type === "timeZoneName")?.value;
+                return zone === undefined ? text : `${text} ${zone}`;
+              }),
             [GRANT_CREATE_TIME, GRANT_EXPIRE_TIME],
           );
           await expect(list).toContainText(

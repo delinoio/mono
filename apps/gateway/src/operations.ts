@@ -162,6 +162,38 @@ type Kind =
   | "password"
   | "url"
   | string[];
+/**
+ * Builds the input of a routing simulation or cost estimate. A blank model
+ * alias previews the workspace default alias through a native request body
+ * that omits the model.
+ */
+export function previewInput({
+  Key,
+  Model,
+  Text,
+  Task,
+  MaxTokens,
+}: Values): Values {
+  const key = String(Key ?? "").trim();
+  const text = typeof Text === "string" ? Text : "";
+  const model = typeof Model === "string" ? Model.trim() : "";
+  const task = typeof Task === "string" ? Task.trim() : "";
+  const maxTokens = typeof MaxTokens === "number" ? MaxTokens : undefined;
+  const input: Values = model
+    ? { Key: key, Model: model, Text: text }
+    : {
+        Key: key,
+        Path: "/v1/chat/completions",
+        Body: {
+          messages: [{ role: "user", content: text }],
+          ...(maxTokens && maxTokens > 0 ? { max_tokens: maxTokens } : {}),
+        },
+      };
+  if (task) input.Task = task;
+  if (model && maxTokens !== undefined) input.MaxTokens = maxTokens;
+  return input;
+}
+
 /** A field of an operation form. `max` limits a number field to 0 through `max`. */
 export type Field = [
   key: string,
@@ -186,9 +218,9 @@ interface Operation {
 // JSON is a value, never a property path or a template.
 const name: Field = ["Name", "common.name"];
 const key: Field = ["KeyID", "field.virtualKeyId"];
-const model: Field[] = [
+const previewFields: Field[] = [
   ["Key", "field.virtualKeyId"],
-  ["Model", "field.modelAlias"],
+  ["Model?", "field.modelAlias"],
   ["Text", "common.input", "area"],
   ["Task?", "field.task"],
   ["MaxTokens?", "field.outputTokenCap", "number"],
@@ -504,11 +536,18 @@ const definitions = {
   },
   simulate: {
     title: "action.simulate",
-    fields: model,
+    fields: previewFields,
     permission: "use",
     help: "action.simulateHelp",
+    build: previewInput,
   },
-  estimate: { title: "action.estimate", fields: model, permission: "use" },
+  estimate: {
+    title: "action.estimate",
+    fields: previewFields,
+    permission: "use",
+    help: "action.estimateHelp",
+    build: previewInput,
+  },
   playground: {
     title: "action.playground",
     fields: [

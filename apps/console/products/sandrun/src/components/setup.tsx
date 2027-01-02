@@ -18,7 +18,12 @@ import { MAX_PAGE_SIZE } from "../api.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { Link, orgPath, RouteId, useRouter } from "../router.tsx";
 import { useRunnerProfiles } from "../runner-profiles.ts";
-import { Empty, showsFullError, usableQueryData } from "./ui.tsx";
+import {
+  Empty,
+  RefreshFailedNotice,
+  showsFullError,
+  usableQueryData,
+} from "./ui.tsx";
 
 /** The steps of the first setup, in the order of the console contract. */
 export enum SetupStep {
@@ -142,7 +147,12 @@ function useActiveGitHubInstallation(organizationId: string) {
   });
   // A transient refresh error keeps the last complete scan. A terminal error
   // or a first-load error makes the prerequisite unknown.
-  return usableQueryData(query);
+  const data = usableQueryData(query);
+  return {
+    query,
+    data,
+    refreshFailed: query.error != null && data !== undefined,
+  };
 }
 
 function useSetupGuidance(organizationId: string) {
@@ -154,7 +164,8 @@ function useSetupGuidance(organizationId: string) {
     },
     { enabled: !mount },
   );
-  const hasGitHubInstallation = useActiveGitHubInstallation(organizationId);
+  const github = useActiveGitHubInstallation(organizationId);
+  const hasGitHubInstallation = github.data;
   // Read the same cached list as the pages, so retrying a failed profile
   // read clears the checklist together with the page's profile data.
   const profiles = useRunnerProfiles(organizationId);
@@ -176,7 +187,15 @@ function useSetupGuidance(organizationId: string) {
     linkState === OwnSandLinkState.INVALID
       ? INVALID_LINK_TEXT
       : STEP_TEXT[step];
-  return { step, text, steps: setupChecklistSteps(state, mount !== undefined) };
+  return {
+    step,
+    text,
+    steps: setupChecklistSteps(state, mount !== undefined),
+    // The link and shared runner profile list show their own refresh notices
+    // on the pages that guide setup. Only the GitHub installation scan is
+    // read solely by setup, so keep its retry with the checklist.
+    refreshFailure: github.refreshFailed ? github.query : undefined,
+  };
 }
 
 /** The setup checklist of the overview, while a step is not done. */
@@ -184,13 +203,16 @@ export function SetupGuide({ organizationId }: { organizationId: string }) {
   const { t } = useI18n();
   const guidance = useSetupGuidance(organizationId);
   if (guidance === undefined) return null;
-  const { steps } = guidance;
+  const { steps, refreshFailure } = guidance;
   const nextIndex = steps.indexOf(guidance.step);
   return (
     <section className="section setup-card" aria-labelledby="setup-title">
       <div className="section-header">
         <h2 id="setup-title">{t("setup.title")}</h2>
       </div>
+      {refreshFailure !== undefined ? (
+        <RefreshFailedNotice query={refreshFailure} />
+      ) : null}
       <ol className="setup-steps">
         {steps.map((step, index) => {
           const current = index === nextIndex;
@@ -253,24 +275,29 @@ export function SetupEmpty({
   if (guidance === undefined || guidance.step === hiddenStep) {
     return <Empty title={title}>{children}</Empty>;
   }
-  const { text } = guidance;
+  const { text, refreshFailure } = guidance;
   const action = t(text.action ?? text.title);
   return (
-    <div className="empty">
-      <p className="empty-title">{title}</p>
-      <p className="muted">
-        {t(text.next)} {t(text.detail)}
-      </p>
-      {guidance.step === SetupStep.CreateRunnerProfile && onCreateProfile ? (
-        <Button
-          variant={ButtonVariant.Secondary}
-          onClick={(event) => onCreateProfile(event.currentTarget)}
-        >
-          {action}
-        </Button>
-      ) : (
-        <Link to={orgPath(text.route, organizationId)}>{action}</Link>
-      )}
-    </div>
+    <>
+      {refreshFailure !== undefined ? (
+        <RefreshFailedNotice query={refreshFailure} />
+      ) : null}
+      <div className="empty">
+        <p className="empty-title">{title}</p>
+        <p className="muted">
+          {t(text.next)} {t(text.detail)}
+        </p>
+        {guidance.step === SetupStep.CreateRunnerProfile && onCreateProfile ? (
+          <Button
+            variant={ButtonVariant.Secondary}
+            onClick={(event) => onCreateProfile(event.currentTarget)}
+          >
+            {action}
+          </Button>
+        ) : (
+          <Link to={orgPath(text.route, organizationId)}>{action}</Link>
+        )}
+      </div>
+    </>
   );
 }
