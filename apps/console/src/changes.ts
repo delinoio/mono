@@ -9,6 +9,13 @@ import {
 import { useCallback, useId, useMemo, useRef } from "react";
 
 /**
+ * Return this from a directory mutation action when the request completed
+ * without changing data held by directory queries. The mutation still succeeds
+ * without invalidating the directory.
+ */
+export const UnchangedDirectory = Symbol("unchanged-directory");
+
+/**
  * Rejects `mutateAsync` when a change that React Query paused while offline is
  * discarded, so confirmation dialogs close without reporting a failure.
  */
@@ -32,7 +39,10 @@ export function useDirectoryMutation<TVariables>(
   const mutation = useMutation({
     mutationFn,
     mutationKey: key,
-    onSuccess: () => cache.invalidateQueries({ queryKey: ["directory"] }),
+    onSuccess: (result) => {
+      if (result === UnchangedDirectory) return;
+      return cache.invalidateQueries({ queryKey: ["directory"] });
+    },
   });
   const { mutateAsync: runMutation, reset } = mutation;
   const cancelWaiters = useRef(
