@@ -278,6 +278,57 @@ describe("subscription", () => {
 
   test.each([
     {
+      scenario: "an active subscription",
+      status: SubscriptionStatus.ACTIVE,
+      badge: "Active",
+      overdue: false,
+      paidFeaturesEnded: false,
+    },
+    {
+      scenario: "a past-due subscription",
+      status: SubscriptionStatus.PAST_DUE,
+      badge: "Subscription inactive",
+      overdue: true,
+      paidFeaturesEnded: true,
+    },
+  ] as const)(
+    "identifies an elapsed paid period as historical for $scenario",
+    async ({ status, badge, overdue, paidFeaturesEnded }) => {
+      rs.useFakeTimers({
+        toFake: ["Date"],
+        now: new Date("2026-12-16T12:00:00Z"),
+      });
+      const api = createFakeApi();
+      const account = api.accounts.get(ACCOUNT_ID)!;
+      account.linked = [];
+      account.subscription = {
+        status,
+        periodEnd: new Date("2026-12-01T00:00:00Z"),
+        cancelAtPeriodEnd: false,
+      };
+      await renderAccount(OWNER, { api });
+
+      const card = await screen.findByRole("region", { name: "Subscription" });
+      expect(within(card).getByText(badge)).toBeTruthy();
+      expect(
+        within(card).getByText("The paid period ended on Dec 1, 2026."),
+      ).toBeTruthy();
+      expect(within(card).queryByText(/^Renews on /)).toBeNull();
+      expect(
+        within(card).queryByText(
+          "Your subscription is paused or a renewal payment is overdue.",
+        ) !== null,
+      ).toBe(overdue);
+      expect(
+        within(card).queryByText(
+          "Linked organizations can no longer use paid features.",
+        ) !== null,
+      ).toBe(paidFeaturesEnded);
+    },
+  );
+
+  test.each([
+    {
       scenario: "an active subscription with a period end",
       status: SubscriptionStatus.ACTIVE,
       periodEnd: new Date("2026-12-01T00:00:00Z"),
@@ -329,6 +380,7 @@ describe("subscription", () => {
   );
 
   test("a viewer sees the subscription without actions", async () => {
+    rs.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 24, 12) });
     await renderAccount(VIEWER);
     expect(await screen.findByText(/Renews on/)).toBeTruthy();
     expect(
