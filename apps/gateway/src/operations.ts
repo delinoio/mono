@@ -94,6 +94,30 @@ export function teamLabel(directory: Directory, teamID = "") {
     : label;
 }
 
+/**
+ * The shortest trailing part of a team ID, at least 4 characters, that no
+ * other listed team shares. A leading ellipsis marks the omitted prefix.
+ */
+export function teamIdSuffix(directory: Directory, teamID = "") {
+  if (!teamID) return "";
+  const otherIDs = (directory.Teams ?? [])
+    .map((team) => team.ID)
+    .filter((id) => id !== teamID);
+  const minimum = Math.min(4, teamID.length);
+  for (let length = minimum; length < teamID.length; length += 1) {
+    const suffix = teamID.slice(-length);
+    if (otherIDs.every((id) => !id.endsWith(suffix))) return `…${suffix}`;
+  }
+  return teamID;
+}
+
+/** Names a target team with enough of its ID to distinguish it from the others. */
+export function teamTargetLabel(directory: Directory, teamID = "") {
+  const label = teamLabel(directory, teamID);
+  if (!teamID || !label || label.includes(teamID)) return label;
+  return `${label} · ${teamIdSuffix(directory, teamID)}`;
+}
+
 /** The text that HTML renders for a label: NFC, collapsed spaces and trimmed edges. */
 function renderedLabel(label: string): string {
   return label.normalize("NFC").replace(/\s+/g, " ").trim();
