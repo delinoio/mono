@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useInfiniteQuery, useTransport } from "@connectrpc/connect-query";
 import { createClient } from "@connectrpc/connect";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { useLayoutEffect, useMemo, useRef } from "react";
@@ -91,6 +92,10 @@ const invoiceWindow = {
   },
 };
 
+// Invoice requests can outlive this section. Keep only the latest selection
+// token per app so a click after returning also supersedes an earlier request.
+const latestOpen = new WeakMap<QueryClient, symbol>();
+
 /**
  * The invoices tab (owner and admin only): completed Paddle transactions and
  * a short-lived link to each invoice PDF. The link is fetched only when the
@@ -98,6 +103,7 @@ const invoiceWindow = {
  */
 export function InvoicesSection() {
   const { billingAccountId } = useBillingAccount();
+  const queryClient = useQueryClient();
   const transport = useTransport();
   // A direct client instead of a cached query: the link expires soon, so it
   // must not live in the React Query cache.
@@ -124,12 +130,6 @@ export function InvoicesSection() {
     return () => controller.abort();
   }, [billingAccountId]);
 
-  // Orders the opens: only the latest click may fall back to the current tab
-  // when its pop-up is blocked, and only the latest click reports or clears
-  // the sign-in notice. Requests settle in any order, so a slow success or
-  // failure of an older click must not replace or hide the result of a newer
-  // click. An open pop-up still receives its link regardless of click order.
-  const latestOpen = useRef(0);
   const listRef = useRef<HTMLUListElement>(null);
   const footerRef = useRef<HTMLDivElement>(null);
   const pendingLoad = useRef<PendingInvoicePage | null>(null);
@@ -210,7 +210,9 @@ export function InvoicesSection() {
 
   const open = async (invoice: Invoice) => {
     const initiatingView = viewSignal.current;
-    const request = ++latestOpen.current;
+    const request = Symbol();
+    latestOpen.set(queryClient, request);
+    const isLatest = () => latestOpen.get(queryClient) === request;
     const target = invoiceWindow.prepare();
     try {
       const res = await client.getInvoiceUrl({
@@ -219,15 +221,15 @@ export function InvoicesSection() {
       });
       target.navigate(
         res.invoiceUrl,
-        initiatingView?.aborted === false && request === latestOpen.current,
+        initiatingView?.aborted === false && isLatest(),
       );
-      if (request === latestOpen.current) actionFailure.clear();
+      if (isLatest()) actionFailure.clear();
     } catch (error) {
       // The reserved tab of any failed click closes, but only the latest
       // click reports: a stale failure says nothing about the invoice that
       // the user asked for last.
       target.close();
-      if (request === latestOpen.current) actionFailure.report(error);
+      if (isLatest()) actionFailure.report(error);
     }
   };
   return (
