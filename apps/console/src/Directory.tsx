@@ -41,7 +41,7 @@ import {
   productTarget,
   sameOrganizationId,
 } from "./catalog.ts";
-import { useChange } from "./changes.ts";
+import { QueuedChangeCancelled, useChange } from "./changes.ts";
 import { useI18n } from "./i18n.ts";
 import { followConsoleLink } from "./navigation.ts";
 import { Settings } from "./Settings.tsx";
@@ -596,25 +596,36 @@ export function Directory({
                 >
                   {t("changeQueuedOffline")}
                 </Banner>
+              ) : change.isPending ? (
+                <Banner
+                  variant={BannerVariant.Info}
+                  role="status"
+                  className="console-invite-alert"
+                >
+                  {t("inviteAccepting")}
+                </Banner>
               ) : null}
               {invitationUnavailable ? null : (
                 <Button
                   variant={ButtonVariant.Primary}
                   size={ButtonSize.Large}
                   fullWidth
-                  disabled={change.isPending}
-                  data-pending={change.isPending ? "" : undefined}
                   pendingAnnouncement={t("loading")}
                   onClick={() =>
-                    change.mutate(async () =>
-                      openOrganization(
-                        (
-                          await api.acceptOrganizationInvitation({
-                            invitationId: key,
-                          })
-                        ).organization,
-                      ),
-                    )
+                    change
+                      .mutateAsync(async () =>
+                        openOrganization(
+                          (
+                            await api.acceptOrganizationInvitation({
+                              invitationId: key,
+                            })
+                          ).organization,
+                        ),
+                      )
+                      .catch((error) => {
+                        if (!(error instanceof QueuedChangeCancelled))
+                          throw error;
+                      })
                   }
                 >
                   {t("accept")}
