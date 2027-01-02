@@ -1366,6 +1366,52 @@ test("details use a newer installation snapshot returned while loading older usa
   expect(policyText()).not.toContain('"first"');
 });
 
+test.each([
+  ["a newer", now + 1n, "v5"],
+  ["an older", now - 1n, "v4"],
+] as const)(
+  "older usage updates the published policy when it carries %s status report",
+  async (_scenario, reportedUnix, activeVersion) => {
+    open({
+      getInstallation: ({ beforeUnix }) =>
+        beforeUnix === 0n
+          ? {
+              installation: installation(),
+              configurationJson: '{"first":{}}',
+              usage: Array.from({ length: 168 }, (_, index) => ({
+                hourUnix: (1000n - BigInt(index)) * 3600n,
+              })),
+            }
+          : {
+              installation: installation({
+                version: 5n,
+                reportedUnix,
+                status: { ...serving, version: 5n },
+              }),
+              configurationJson: '{"second":{}}',
+              usage: [{ hourUnix: 832n * 3600n, requests: 77n }],
+            },
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Details edge-seoul" }),
+    );
+    const details = within(screen.getByRole("dialog"));
+    await details.findByText("Published policy (v4)");
+    click("Load older usage");
+    await details.findByText("77");
+    const usage = details.getByRole("region", { name: "Hourly usage table" });
+    expect(within(usage).getAllByRole("row")).toHaveLength(1 + 169);
+    expect(
+      details.getByText("Active policy").nextElementSibling?.textContent,
+    ).toBe(activeVersion);
+    const summary = details.getByText("Published policy (v5)");
+    fireEvent.click(summary);
+    expect(summary.closest("details")?.querySelector("pre")?.textContent).toBe(
+      JSON.stringify({ second: {} }, null, 2),
+    );
+  },
+);
+
 test("details distinguish an unreported held-event count from zero", async () => {
   let listed = installation({ status: undefined, reportedUnix: 0n });
   open({
