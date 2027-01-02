@@ -1665,6 +1665,13 @@ strong.value {
   white-space: nowrap;
 }
 
+.price-review-decision-error {
+  margin: 0.5rem 0 0 auto;
+  max-width: min(20rem, 70vw);
+  text-align: start;
+  white-space: normal;
+}
+
 /* Structured non-table cards */
 .section-stack {
   display: grid;

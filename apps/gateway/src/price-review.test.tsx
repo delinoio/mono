@@ -68,6 +68,37 @@ function failure(code: string, status: number) {
   return Response.json({ code }, { status });
 }
 
+function trackScroll() {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "scrollIntoView",
+  );
+  const scrolled: {
+    target: HTMLElement;
+    options?: ScrollIntoViewOptions;
+  }[] = [];
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    configurable: true,
+    value: function (this: HTMLElement, options?: ScrollIntoViewOptions) {
+      scrolled.push({ target: this, options });
+    },
+  });
+  return {
+    scrolled,
+    restore() {
+      if (descriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "scrollIntoView",
+          descriptor,
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+      }
+    },
+  };
+}
+
 function missingReview() {
   return Response.json(
     {
@@ -392,6 +423,70 @@ test("a failed decision error clears when a refresh removes its proposal", async
       name: "Accept new price of other-model from beta",
     }),
   ).toHaveProperty("disabled", false);
+});
+
+test("a failed price decision reveals its error with the affected row", async () => {
+  const proposals = Array.from({ length: 20 }, (_, index) => ({
+    ...review,
+    Model: `model-${index + 1}`,
+    Proposal: `p${index + 1}`,
+  }));
+  const models = proposals.map(({ Provider, Model }) => ({
+    Provider,
+    ID: Model,
+  }));
+  let finishDecision!: (response: Response) => void;
+  const { calls } = openModels({
+    "model.list": models,
+    "model.review": proposals,
+    "model.resolve": new Promise<Response>((resolve) => {
+      finishDecision = resolve;
+    }),
+  });
+  const table = await screen.findByRole("region", {
+    name: "Price changes table",
+  });
+  const accept = await screen.findByRole("button", {
+    name: "Accept new price of model-20 from opencode-go",
+  });
+  await waitFor(() => expect(accept).toHaveProperty("disabled", false));
+  const row = accept.closest("tr");
+  const tracking = trackScroll();
+  try {
+    accept.focus();
+    fireEvent.click(accept);
+    expect(
+      calls.filter((call) => call.action === "model.resolve"),
+    ).toHaveLength(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    finishDecision(
+      Response.json(
+        { code: "internal", requestId: "req-9686" },
+        { status: 500 },
+      ),
+    );
+    const alert = await screen.findByRole("alert");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(table.contains(alert)).toBe(true);
+    expect(alert.textContent).toBe(
+      "Request failed. Check its status before retrying. Request ID req-9686",
+    );
+    expect(alert.closest("tr")).toBe(row);
+    expect(document.activeElement).toBe(accept);
+    expect(tracking.scrolled).toContainEqual({
+      target: alert,
+      options: { block: "nearest" },
+    });
+    expect(accept).toHaveProperty("disabled", false);
+    expect(
+      screen.getByRole("button", {
+        name: "Keep current price of model-20 from opencode-go",
+      }),
+    ).toHaveProperty("disabled", false);
+  } finally {
+    tracking.restore();
+  }
 });
 
 test("other proposals cannot be decided while reviews reload", async () => {
