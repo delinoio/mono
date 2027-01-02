@@ -235,6 +235,8 @@ Each suite runs ten times at the same commit. Go and Rust run on Linux, macOS an
 
 The Linux Go suites and the Console browser suite each use two runners in parallel. The first runs rounds 1 through 5 and the second runs rounds 6 through 10. Each Linux Go runner has its own PostgreSQL service and runs both the Gateway race tests and the full Go suite for its five rounds. Both Linux Go runners restore the module and build caches that the regular CI Gateway race job saves on `main`. The other mock and site browser suites share one more runner, which runs them one at a time for all ten rounds, so that no two browser suites share the CPUs of a runner. Each other suite runs all ten rounds on one runner per platform.
 
+The nightly Rust job restores the Rust build and CEF caches saved by regular CI on `main`. Linux uses the `rust-test` cache. macOS and Windows use the `rust-platforms` cache for their runner. The cache action sets `CARGO_INCREMENTAL=0` as in regular CI. Nightly runs never save a Rust cache.
+
 A Go database test skips when its `*_TEST_DATABASE_URL` variable is empty. Therefore the `go-test`, `flaky-test` and nightly Linux Go jobs set every such variable that the Go sources name (`flaky-test` can leave one empty when it repeats no Go test). `scripts/ci/ci-workflows.test.mjs` checks this.
 
 Each round starts a new process. The step summary records the command, commit and exit status of every completed round. A failed round leaves the step red even if later rounds pass. Other rounds and matrix jobs continue after a test failure. Cancellation or a job timeout can leave an incomplete set of results.
