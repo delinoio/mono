@@ -235,28 +235,41 @@ export function MobileNavTrigger({
   );
 }
 
-/** Publishes the sticky top bar height as `--topbar-height` on `<html>`. */
+/**
+ * Publishes the effective sticky top bar height as `--topbar-height` on
+ * `<html>`, and returns whether the bar is at least as tall as the viewport.
+ * A bar that tall cannot stay sticky because it would cover the whole
+ * scrollport, so `--topbar-height` is `0px` while it scrolls away instead.
+ */
 function useTopBarHeight(ref: RefObject<HTMLElement | null>) {
+  const [overflowsViewport, setOverflowsViewport] = useState(false);
   useLayoutEffect(() => {
     const bar = ref.current;
     if (!bar) return;
     const root = document.documentElement;
-    const publish = () =>
+    const publish = () => {
+      const height = bar.getBoundingClientRect().height;
+      const overflowing = height > 0 && height >= window.innerHeight;
+      setOverflowsViewport(overflowing);
       root.style.setProperty(
         "--topbar-height",
-        `${bar.getBoundingClientRect().height}px`,
+        `${overflowing ? 0 : height}px`,
       );
+    };
     publish();
     const observer =
       typeof ResizeObserver === "undefined"
         ? undefined
         : new ResizeObserver(publish);
     observer?.observe(bar, { box: "border-box" });
+    window.addEventListener("resize", publish);
     return () => {
       observer?.disconnect();
+      window.removeEventListener("resize", publish);
       root.style.removeProperty("--topbar-height");
     };
   }, [ref]);
+  return overflowsViewport;
 }
 
 export interface AppTopBarProps {
@@ -281,6 +294,8 @@ export interface AppTopBarProps {
 /**
  * Unified sticky Delino Suite top bar. Publishes `--topbar-height` so scroll
  * targets stay visible below the bar even when controls wrap on small screens.
+ * A bar at least as tall as the viewport scrolls away with the page instead of
+ * covering all of it.
  */
 export function AppTopBar({
   left,
@@ -295,7 +310,7 @@ export function AppTopBar({
   const barRef = useRef<HTMLElement>(null);
   const nav = useAppShellNav();
   const isCompact = useIsCompactViewport();
-  useTopBarHeight(barRef);
+  const overflowsViewport = useTopBarHeight(barRef);
   const renderTrigger =
     showMobileNavTrigger && !minimal && Boolean(nav?.hasSidebar) && isCompact;
   const baseClass = [
@@ -307,7 +322,11 @@ export function AppTopBar({
     .join(" ");
 
   return (
-    <header ref={barRef} className={joinClassNames(baseClass, className)}>
+    <header
+      ref={barRef}
+      className={joinClassNames(baseClass, className)}
+      data-overflows-viewport={overflowsViewport ? "" : undefined}
+    >
       {renderTrigger || left ? (
         <div className="dui-topbar-left">
           {renderTrigger ? (

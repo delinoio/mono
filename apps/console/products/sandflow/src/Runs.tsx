@@ -1333,6 +1333,7 @@ function StepItem({
               attempt={attempt}
               index={i + 1}
               step={step}
+              summaryId={summaryId}
               organizationId={controls.organizationId}
               announce={alerts.has(attemptAlertKey(step, i))}
               live={controls.live}
@@ -1454,6 +1455,7 @@ function AttemptRow({
   step,
   attempt,
   index,
+  summaryId,
   organizationId,
   announce,
   live,
@@ -1461,11 +1463,14 @@ function AttemptRow({
   step: Step;
   attempt: Attempt;
   index: number;
+  summaryId: string;
   organizationId: string;
   announce: boolean;
   live: boolean;
 }) {
   const { t, lang } = useI18n();
+  const conversationLabelId = useId();
+  const attemptLabelId = useId();
   const startedAt = attempt.startedAt
     ? timestampDate(attempt.startedAt).valueOf()
     : undefined;
@@ -1485,7 +1490,9 @@ function AttemptRow({
   return (
     <div className="attempt">
       <small>
-        {t("attempt")} {index.toLocaleString(lang)}{" "}
+        <span id={attemptLabelId}>
+          {t("attempt")} {index.toLocaleString(lang)}
+        </span>{" "}
         {attempt.manual && t("suppliedResult")} ·{" "}
         <DateTime value={attempt.startedAt} />
         {duration !== undefined && (
@@ -1513,10 +1520,11 @@ function AttemptRow({
               "/sandcrew/sessions/" +
               encodeURIComponent(attempt.sessionId)
             }
+            aria-labelledby={`${conversationLabelId} ${summaryId} ${attemptLabelId}`}
             target="_blank"
             rel="noreferrer"
           >
-            {t("conversation")} ↗
+            <span id={conversationLabelId}>{t("conversation")}</span> ↗
           </a>
         ) : (
           <code>{attempt.sessionId}</code>
