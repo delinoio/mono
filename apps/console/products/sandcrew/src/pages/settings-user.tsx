@@ -84,6 +84,24 @@ const PUSH_OPT_IN_MESSAGES: Record<PushOptInFailure, MessageKey> = {
   [PushOptInFailure.PermissionDenied]: "notifications.blocked",
 };
 
+/**
+ * The opt-in failure that describes the current browser state, or undefined
+ * when notifications can be delivered. A stored registration is not enough:
+ * the current permission decides whether a notification can be delivered.
+ */
+function pushOptInPermissionFailure(
+  env: PushEnvironment,
+): PushOptInFailure | undefined {
+  if (pushSupport(env) === PushSupport.Unsupported) {
+    return PushOptInFailure.Unsupported;
+  }
+  const permission = env.notification?.permission;
+  if (permission === "granted") return undefined;
+  return permission === "denied"
+    ? PushOptInFailure.PermissionDenied
+    : PushOptInFailure.PermissionNotGranted;
+}
+
 /** Whether an opt-in failure notice still describes the current permission. */
 function optInFailureApplies(
   failure: PushOptInFailure,
@@ -252,6 +270,14 @@ function usePushOptIn(
           ...keys,
           label: browserLabel(navigator.userAgent).slice(0, 100),
         });
+        const failure = pushOptInPermissionFailure(env);
+        if (failure !== undefined) {
+          setOptIn({
+            failure,
+            permission: env.notification?.permission,
+          });
+          return;
+        }
         toast.success(latestT("notifications.turnedOn"));
       } catch (e) {
         if (e instanceof PushOptInError) {

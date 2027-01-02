@@ -57,9 +57,19 @@ enum Decision {
   Keep = "keep",
 }
 
+interface PendingDecision {
+  Provider: string;
+  Model: string;
+  Proposal: string;
+  choice: Decision;
+}
+
 const PriceReviewDecisions = createContext<{
-  pending: ReadonlySet<string>;
-  setPending: (workspace: string, active: boolean) => void;
+  pending: ReadonlyMap<string, PendingDecision>;
+  setPending: (
+    workspace: string,
+    decision: PendingDecision | undefined,
+  ) => void;
 } | null>(null);
 
 /** Keeps pending decisions across navigation within the signed-in console. */
@@ -68,14 +78,17 @@ export function PriceReviewDecisionProvider({
 }: {
   children: ReactNode;
 }) {
-  const [pending, setPendingWorkspaces] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const [pending, setPendingDecisions] = useState<
+    ReadonlyMap<string, PendingDecision>
+  >(() => new Map());
 
-  function setPending(workspace: string, active: boolean) {
-    setPendingWorkspaces((current) => {
-      const next = new Set(current);
-      if (active) next.add(workspace);
+  function setPending(
+    workspace: string,
+    decision: PendingDecision | undefined,
+  ) {
+    setPendingDecisions((current) => {
+      const next = new Map(current);
+      if (decision) next.set(workspace, decision);
       else next.delete(workspace);
       return next;
     });
@@ -159,7 +172,10 @@ function rowKey({ Provider, Model }: PriceReview) {
 }
 
 /** Identifies the same proposal even after a reload replaces its row. */
-function sameProposal(left: PriceReview, right: PriceReview) {
+function sameProposal(
+  left: Pick<PriceReview, "Provider" | "Model" | "Proposal">,
+  right: Pick<PriceReview, "Provider" | "Model" | "Proposal">,
+) {
   return (
     left.Provider === right.Provider &&
     left.Model === right.Model &&
@@ -221,7 +237,8 @@ export function PriceReviewCard({
   if (!decisions) throw new Error("Price reviews need a decision provider");
   const { pending, setPending } = decisions;
   const workspace = session.Workspace ?? "";
-  const deciding = pending.has(workspace);
+  const pendingDecision = pending.get(workspace);
+  const deciding = pendingDecision !== undefined;
   const canDecide = canOperate("model.resolve", permissions);
   const loadingReviews =
     lastLoad?.revision !== revision || lastLoad.data !== data;
@@ -253,7 +270,13 @@ export function PriceReviewCard({
   }, [data, revision, loadingReviews, deciding]);
 
   async function decide(review: PriceReview, choice: Decision) {
-    setPending(workspace, true);
+    if (deciding || loadingReviews) return;
+    setPending(workspace, {
+      Provider: review.Provider,
+      Model: review.Model,
+      Proposal: review.Proposal,
+      choice,
+    });
     setProblem(undefined);
     setOutcome(undefined);
     try {
@@ -290,7 +313,7 @@ export function PriceReviewCard({
         setRevision((n) => n + 1);
       }
     } finally {
-      setPending(workspace, false);
+      setPending(workspace, undefined);
     }
   }
 
@@ -306,6 +329,18 @@ export function PriceReviewCard({
           {friendly(problem.error)}
         </p>
       )}
+      <p className="notice notice-info" role="status" hidden={!pendingDecision}>
+        {pendingDecision &&
+          t(
+            pendingDecision.choice === Decision.Accept
+              ? "priceReview.acceptingNewPriceOfFrom"
+              : "priceReview.keepingCurrentPriceOfFrom",
+            {
+              model: pendingDecision.Model,
+              provider: pendingDecision.Provider,
+            },
+          )}
+      </p>
       <p className="notice notice-info" role="status" hidden={!outcome}>
         {outcome &&
           t(
@@ -356,6 +391,7 @@ export function PriceReviewCard({
           tabIndex={0}
           role="region"
           aria-label={t("priceReview.priceChangesTable")}
+          aria-busy={deciding}
         >
           <table>
             <thead>
@@ -371,8 +407,16 @@ export function PriceReviewCard({
             <tbody>
               {reviews.map((review) => {
                 const { Provider, Model, Current, Proposed } = review;
+                const rowPending =
+                  pendingDecision !== undefined &&
+                  sameProposal(pendingDecision, review);
+                const accepting =
+                  rowPending && pendingDecision.choice === Decision.Accept;
+                const keeping =
+                  rowPending && pendingDecision.choice === Decision.Keep;
+                const locked = deciding || loadingReviews;
                 return (
-                  <tr key={rowKey(review)}>
+                  <tr key={rowKey(review)} aria-busy={rowPending || undefined}>
                     <td>
                       <div className="cell-stack">
                         <span className="cell-mono cell-strong">{Model}</span>
@@ -403,25 +447,37 @@ export function PriceReviewCard({
                             type="button"
                             className="small"
                             aria-label={t(
-                              "priceReview.keepCurrentPriceOfFrom",
+                              keeping
+                                ? "priceReview.keepingCurrentPriceOfFrom"
+                                : "priceReview.keepCurrentPriceOfFrom",
                               { model: Model, provider: Provider },
                             )}
-                            disabled={deciding || loadingReviews}
+                            disabled={!keeping && locked}
+                            aria-disabled={keeping || undefined}
+                            aria-busy={keeping || undefined}
                             onClick={() => void decide(review, Decision.Keep)}
                           >
-                            {t("priceReview.keepCurrent")}
+                            {keeping
+                              ? t("priceReview.keeping")
+                              : t("priceReview.keepCurrent")}
                           </button>
                           <button
                             type="button"
                             className="primary small"
-                            aria-label={t("priceReview.acceptNewPriceOfFrom", {
-                              model: Model,
-                              provider: Provider,
-                            })}
-                            disabled={deciding || loadingReviews}
+                            aria-label={t(
+                              accepting
+                                ? "priceReview.acceptingNewPriceOfFrom"
+                                : "priceReview.acceptNewPriceOfFrom",
+                              { model: Model, provider: Provider },
+                            )}
+                            disabled={!accepting && locked}
+                            aria-disabled={accepting || undefined}
+                            aria-busy={accepting || undefined}
                             onClick={() => void decide(review, Decision.Accept)}
                           >
-                            {t("priceReview.accept")}
+                            {accepting
+                              ? t("priceReview.accepting")
+                              : t("priceReview.accept")}
                           </button>
                         </div>
                       </td>
