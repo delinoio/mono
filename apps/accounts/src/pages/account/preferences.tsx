@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  createConnectQueryKey,
-  useMutation,
-  useTransport,
-} from "@connectrpc/connect-query";
+import { useMutation, useTransport } from "@connectrpc/connect-query";
 import {
   AccountAppearance,
   type AccountPreferences,
   AccountService,
   type GetPreferencesResponse,
 } from "@delino/accounts-protos/v1/account_pb";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useIsMutating,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Button } from "delino-ui/button";
 import {
   SegmentedControl,
@@ -37,6 +38,7 @@ import {
   PageHeader,
   RefetchNotice,
 } from "../../components/ui.tsx";
+import { errorMessage } from "../../format.ts";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import {
   appearanceFromValue,
@@ -60,6 +62,11 @@ const COMMON_TIME_ZONES: readonly { value: string; label: string }[] = [
   { value: "America/Sao_Paulo", label: "America/Sao_Paulo (BRT)" },
 ];
 
+const updatePreferencesFilter = {
+  mutationKey: ["accounts", "updatePreferences"],
+  exact: true,
+} as const;
+
 type PreferencesDraft = {
   language?: string;
   timeZone?: string;
@@ -69,6 +76,13 @@ type PreferencesDraft = {
 };
 
 type SavedPreferences = Required<PreferencesDraft>;
+
+/**
+ * A failed save that finished after Preferences unmounted. The query client
+ * keeps it for the app session, so the next Preferences visit shows the error
+ * inline even after the toast is gone.
+ */
+const retainedSubmitErrors = new WeakMap<QueryClient, unknown>();
 
 /** The saved values that an untouched Preferences control falls back to. */
 function savedPreferences(
@@ -113,19 +127,17 @@ export function PreferencesSection() {
   const { lang, locales, setLanguage, t } = i18n;
 
   const transport = useTransport();
-  const query = useQuery(accountPreferencesQueryOptions(transport));
+  const preferencesQuery = accountPreferencesQueryOptions(transport);
+  const query = useQuery(preferencesQuery);
   const update = useMutation(AccountService.method.updatePreferences, {
-    // The response holds the confirmed preferences. Store them before the page
-    // drops the draft, so a failed confirmation read cannot bring back the
-    // values from before the save.
-    onSuccess: (response) => {
+    mutationKey: updatePreferencesFilter.mutationKey,
+    onSuccess: async (response) => {
+      // A read from a later visit can still hold the pre-save values. Cancel
+      // it before publishing the confirmed values and allowing another save.
+      const { queryKey } = preferencesQuery;
+      await queryClient.cancelQueries({ queryKey, exact: true });
       queryClient.setQueryData(
-        createConnectQueryKey({
-          schema: AccountService.method.getPreferences,
-          transport,
-          input: {},
-          cardinality: "finite",
-        }),
+        queryKey,
         (previous: GetPreferencesResponse | undefined) =>
           previous === undefined || response.preferences === undefined
             ? previous
@@ -145,8 +157,20 @@ export function PreferencesSection() {
   // user kept editing.
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
-  const [saving, setSaving] = useState(false);
-  const [submitError, setSubmitError] = useState<unknown>();
+  // A replacement can outlive this visit. Keep the local guard through the
+  // confirmation read and track outstanding writes across visits.
+  const [submitting, setSubmitting] = useState(false);
+  const pendingUpdates = useIsMutating(updatePreferencesFilter);
+  const saving = submitting || pendingUpdates > 0;
+  const [submitError, setSubmitError] = useState<unknown>(() =>
+    retainedSubmitErrors.get(queryClient),
+  );
+
+  // The next visit shows a retained failure once, then forgets it before any
+  // interaction so a later visit without another failure starts clean.
+  useLayoutEffect(() => {
+    retainedSubmitErrors.delete(queryClient);
+  }, [queryClient]);
 
   const setDraftField = <K extends keyof PreferencesDraft>(
     key: K,
@@ -268,13 +292,23 @@ export function PreferencesSection() {
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    // Never send a replacement update without the stored preferences record.
-    if (saving || saved === undefined) return;
+    // Check the cache at submit time in case another submit started before
+    // React rendered the disabled button.
+    if (
+      saving ||
+      saved === undefined ||
+      queryClient.isMutating(updatePreferencesFilter) > 0
+    ) {
+      return;
+    }
     // A save that does not edit the account language field leaves the explicit
     // top-bar selection active instead of switching to the carried saved value.
     const languageEdited = draft.language !== undefined;
-    setSaving(true);
+    setSubmitting(true);
     setSubmitError(undefined);
+    // A new save clears the previous failure, including one retained for a
+    // later visit.
+    retainedSubmitErrors.delete(queryClient);
     try {
       await update.mutateAsync({
         language: submittedLanguage,
@@ -337,9 +371,16 @@ export function PreferencesSection() {
       await invalidateServices(queryClient, AccountService);
       toast.success(currentI18n.current.t("account.preferences.saved"));
     } catch (error) {
-      setSubmitError(error);
+      if (mountedRef.current) {
+        setSubmitError(error);
+      } else {
+        // The form is gone, so its inline notice cannot show the failure.
+        // Show a toast now and keep the error for the next Preferences visit.
+        retainedSubmitErrors.set(queryClient, error);
+        toast.error(errorMessage(error, currentI18n.current));
+      }
     } finally {
-      setSaving(false);
+      setSubmitting(false);
     }
   };
 

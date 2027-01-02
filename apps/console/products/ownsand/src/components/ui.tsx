@@ -684,13 +684,27 @@ export function SecretDialog({
 
 /**
  * Brings a focused control into view inside the scrolling dialog panel. The
- * UI SDK focuses the initial control with `preventScroll: true`, so a tall
- * confirmation on a short viewport would leave the focused Cancel button
- * below the visible part of the panel.
+ * UI SDK focuses the initial control and wraps keyboard focus with
+ * `preventScroll: true`, so a tall dialog on a short viewport would leave the
+ * focused control below the visible part of the panel.
  */
 function revealFocusedControl(event: FocusEvent<HTMLDivElement>) {
-  if (event.target instanceof HTMLElement) {
-    event.target.scrollIntoView({ block: "center" });
+  const target = event.target;
+  // Sequential focus controls have a non-negative tab index. A container
+  // focused with `tabIndex={-1}` has its own reveal rule, such as the sandbox
+  // create explanation that scrolls to the start of the panel.
+  if (!(target instanceof HTMLElement) || target.tabIndex < 0) return;
+  // A control already inside the visible panel needs no scroll. In particular,
+  // a pointer press focuses a visible control before release, and recentering
+  // it here could move it away from the pointer and cancel the click.
+  const panel = event.currentTarget.getBoundingClientRect();
+  const control = target.getBoundingClientRect();
+  const visible =
+    control.height > 0 &&
+    control.top >= panel.top &&
+    control.bottom <= panel.bottom;
+  if (!visible) {
+    target.scrollIntoView({ block: "center" });
   }
 }
 
@@ -911,7 +925,11 @@ export function FormDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent wide={wide} className={wide ? "dialog-wide" : undefined}>
+      <DialogContent
+        wide={wide}
+        className={wide ? "dialog-wide" : undefined}
+        onFocus={revealFocusedControl}
+      >
         <DialogTitle>{title}</DialogTitle>
         {description ? (
           <DialogDescription>{description}</DialogDescription>
