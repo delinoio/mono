@@ -1588,6 +1588,120 @@ describe("new-session form", () => {
     ).toBeNull();
   });
 
+  test("directs users to open a listed session after an incomplete reply and warns that a restored form can create another session", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const { transport, calls } = recording(
+      withReplySession(base, "CreateSession", undefined),
+    );
+    const sessions = createClient(SessionService, base);
+    const benchmarkSessions = async () =>
+      (
+        await sessions.listSessions({
+          organizationId: ACME,
+          pageSize: 100,
+        })
+      ).sessions.filter((session) => session.label === "Benchmark A");
+    renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Run the benchmark",
+    );
+    await type(
+      screen.getByRole("textbox", { name: "Label (optional)" }),
+      "Benchmark A",
+    );
+    await click(screen.getByRole("button", { name: "Start session" }));
+    const notice = await screen.findByText(INCOMPLETE_REPLY_MESSAGE);
+    expect(notice.textContent).toBe(
+      "The service did not return the new session. If it is listed on the Sessions page, open it there. Starting the restored form again can create another session.",
+    );
+    expect(await benchmarkSessions()).toHaveLength(1);
+
+    // A direct retry in the open form keeps the request ID and creates no duplicate.
+    await click(screen.getByRole("button", { name: "Start session" }));
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.method === "CreateSession"),
+      ).toHaveLength(2),
+    );
+    await settle();
+    const requests = calls
+      .filter((call) => call.method === "CreateSession")
+      .map((call) => call.input as { clientRequestId: string });
+    expect(requests[1]!.clientRequestId).toBe(requests[0]!.clientRequestId);
+    expect(await benchmarkSessions()).toHaveLength(1);
+
+    // Following the notice: open the listed session from the Sessions page.
+    await click(screen.getByRole("link", { name: "Sessions" }));
+    const listed = await screen.findByRole("link", {
+      name: /^Benchmark A · /,
+    });
+    await click(listed);
+    await waitFor(() =>
+      expect(window.location.pathname).toMatch(
+        new RegExp(`^/orgs/${ACME}/sessions/[0-9a-f-]{36}$`),
+      ),
+    );
+  });
+
+  test("creates a second session when the unchanged restored draft is submitted again after an incomplete reply", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const { transport, calls } = recording(
+      withReplySession(base, "CreateSession", undefined),
+    );
+    const sessions = createClient(SessionService, base);
+    const benchmarkSessions = async () =>
+      (
+        await sessions.listSessions({
+          organizationId: ACME,
+          pageSize: 100,
+        })
+      ).sessions.filter((session) => session.label === "Benchmark A");
+    const newSessionPath = `/orgs/${ACME}/sessions/new`;
+    renderConsole(newSessionPath, { transport });
+    await type(
+      await screen.findByRole("textbox", { name: "First message" }),
+      "Run the benchmark",
+    );
+    await type(
+      screen.getByRole("textbox", { name: "Label (optional)" }),
+      "Benchmark A",
+    );
+    await click(screen.getByRole("button", { name: "Start session" }));
+    expect(await screen.findByText(INCOMPLETE_REPLY_MESSAGE)).toBeTruthy();
+    expect(await benchmarkSessions()).toHaveLength(1);
+
+    await click(screen.getByRole("link", { name: "Sessions" }));
+    await screen.findByRole("link", { name: /^Benchmark A · / });
+    await click(screen.getByRole("link", { name: "New session" }));
+    expect(
+      (
+        (await screen.findByRole("textbox", {
+          name: "First message",
+        })) as HTMLInputElement
+      ).value,
+    ).toBe("Run the benchmark");
+    expect(
+      (
+        screen.getByRole("textbox", {
+          name: "Label (optional)",
+        }) as HTMLInputElement
+      ).value,
+    ).toBe("Benchmark A");
+    await click(screen.getByRole("button", { name: "Start session" }));
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.method === "CreateSession"),
+      ).toHaveLength(2),
+    );
+    await settle();
+    const requests = calls
+      .filter((call) => call.method === "CreateSession")
+      .map((call) => call.input as { clientRequestId: string });
+    expect(requests[1]!.clientRequestId).not.toBe(requests[0]!.clientRequestId);
+    expect(await benchmarkSessions()).toHaveLength(2);
+  });
+
   test("clears an incomplete creation reply notice when the agent changes", async () => {
     const transport = withReplySession(
       createMockTransport({ agentStepMs: 5 }),
