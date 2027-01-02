@@ -188,6 +188,7 @@
   "chat.planEntry": "· {status} · 우선순위: {priority}",
   "chat.modeChanged": "모드: {mode} · {permissions}",
   "chat.agentDefaultMode": "에이전트 기본값",
+  "chat.agentDefaultModel": "에이전트 기본 모델",
   "chat.inputRejected": "에이전트가 입력을 수락하지 않았습니다: {reason}",
   "chat.agentExitedSignal": "에이전트가 시그널 {signal}(으)로 종료되었습니다.",
   "chat.agentExitedCode": "에이전트가 종료되었습니다(종료 코드: {code}).",
