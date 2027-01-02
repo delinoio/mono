@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import {
   describe,
   expect,
@@ -22,6 +23,7 @@ import {
 } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { ApiKeyService } from "@delino/sandrun-protos/v1/api_key_pb";
+import { ApiKeyState } from "@delino/sandrun-protos/v1/common_pb";
 import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
@@ -37,7 +39,7 @@ import {
 } from "@delino/sandrun-protos/v1/work_pb";
 import { onlineManager, QueryClient } from "@tanstack/react-query";
 import { runnerGroupFixture } from "../e2e/runner-group-transport.ts";
-import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
+import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
 import {
   afterEach as afterEachConsoleTest,
   beforeEach as beforeEachConsoleTest,
@@ -1344,6 +1346,75 @@ describe("confirmation dialog requests", () => {
     ]);
     await act(async () => calls[1].settle());
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
+
+  test("keeps a reopened API key revocation disabled while the same key is pending", async () => {
+    const now = Date.now();
+    const organizationId = MOCK_IDS.northwind;
+    const mock = createMockTransport({
+      apiKeyFixtures: [
+        {
+          organizationId,
+          userId: MOCK_USER,
+          apiKeyId: "0193b000-0000-7000-8000-0000000000a1",
+          name: "active-key",
+          displayPrefix: "sandrun_act1",
+          state: ApiKeyState.ACTIVE,
+          createdAt: timestampFromMs(now - 60_000),
+          expiresAt: timestampFromMs(now + 86_400_000),
+        },
+        {
+          organizationId,
+          userId: MOCK_USER,
+          apiKeyId: "0193b000-0000-7000-8000-0000000000a2",
+          name: "expired-key",
+          displayPrefix: "sandrun_exp1",
+          state: ApiKeyState.EXPIRED,
+          createdAt: timestampFromMs(now - 120_000),
+          expiresAt: timestampFromMs(now - 60_000),
+        },
+        {
+          organizationId,
+          userId: MOCK_USER,
+          apiKeyId: "0193b000-0000-7000-8000-0000000000a3",
+          name: "revoked-key",
+          displayPrefix: "sandrun_rev1",
+          state: ApiKeyState.REVOKED,
+          createdAt: timestampFromMs(now - 180_000),
+          expiresAt: timestampFromMs(now + 86_400_000),
+        },
+      ],
+    });
+    const { transport, calls } = gatedTransport("RevokeApiKey", mock);
+    renderConsole(`/orgs/${organizationId}/api-keys`, { transport });
+    expect(await screen.findByText("active-key · Active")).toBeTruthy();
+    expect(screen.getByText("expired-key · Expired")).toBeTruthy();
+    expect(screen.getByText("revoked-key · Revoked")).toBeTruthy();
+
+    const action = "Revoke active-key (sandrun_act1…)";
+    await click(screen.getByRole("button", { name: action }));
+    const first = await screen.findByRole("alertdialog", {
+      name: `${action}?`,
+    });
+    await click(confirmButton(first));
+    expect(calls).toHaveLength(1);
+
+    await act(async () => fireEvent.keyDown(first, { key: "Escape" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await click(screen.getByRole("button", { name: action }));
+    const reopened = await screen.findByRole("alertdialog", {
+      name: `${action}?`,
+    });
+    const confirm = confirmButton(reopened);
+    expect(confirm.disabled).toBe(true);
+    await click(confirm);
+    expect(calls).toHaveLength(1);
+
+    await act(async () => calls[0].settle());
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(await screen.findByText("active-key · Revoked")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: action })).toBeNull();
+    expect(calls).toHaveLength(1);
   });
 
   test("a late failure stays hidden after Cancel and reopening the same target", async () => {

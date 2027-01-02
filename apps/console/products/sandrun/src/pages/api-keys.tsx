@@ -4,6 +4,7 @@ import { timestampFromMs, timestampMs } from "@bufbuild/protobuf/wkt";
 import type { Transport } from "@connectrpc/connect";
 import {
   callUnaryMethod,
+  createConnectQueryKey,
   createInfiniteQueryOptions,
   useMutation,
   useTransport,
@@ -12,6 +13,7 @@ import {
   type InfiniteData,
   type QueryClient,
   useInfiniteQuery,
+  useIsMutating,
   useQueryClient,
 } from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
@@ -265,7 +267,26 @@ export function ApiKeysPage() {
       ),
     ]);
   };
+  // Keep only the selected key ID; the latest loaded pages provide its name,
+  // reference and revocability, so a refresh updates or closes an open
+  // confirmation.
+  const [revokingId, setRevokingId] = useState<string>();
+  // The mutation cache survives a closed dialog, so a reopened confirmation of
+  // the same key stays locked while its request runs.
+  const revokeInput =
+    revokingId === undefined
+      ? undefined
+      : { organizationId, apiKeyId: revokingId };
+  const revokeMutationKey = createConnectQueryKey({
+    schema: ApiKeyService.method.revokeApiKey,
+    input: revokeInput,
+    transport,
+    cardinality: "finite",
+  });
+  const revokeFilter = { mutationKey: revokeMutationKey, exact: true };
+  const revokePending = useIsMutating(revokeFilter) > 0;
   const revoke = useMutation(ApiKeyService.method.revokeApiKey, {
+    mutationKey: revokeMutationKey,
     onMutate: () => ({ organizationId, transport }),
     onSuccess: async ({ apiKey }, _request, submitted) => {
       const { queryKey } = apiKeyListOptions(
@@ -304,10 +325,6 @@ export function ApiKeysPage() {
   const [nameError, setNameError] = useState<MessageKey>();
   const [secret, setSecret] = useState<string>();
   const [filter, setFilter] = useState<ApiKeyFilter>(ApiKeyFilter.All);
-  // Keep only the selected key ID; the latest loaded pages provide its name,
-  // reference and revocability, so a refresh updates or closes an open
-  // confirmation.
-  const [revokingId, setRevokingId] = useState<string>();
   const keys = loadedApiKeys(usableQueryData(list));
   const now = useExpiryClock(
     keys.flatMap((k) =>
@@ -561,22 +578,24 @@ export function ApiKeysPage() {
         }
         description={t("apiKeys.revokeDialog.description")}
         confirmLabel={t("apiKeys.revokeDialog.confirm")}
+        confirmDisabled={revokePending}
         onConfirm={async () => {
-          if (revokingId === undefined) return false;
+          if (
+            revokeInput === undefined ||
+            queryClient.isMutating(revokeFilter) > 0
+          )
+            return false;
           const current = cachedApiKey(
             queryClient,
             organizationId,
             transport,
-            revokingId,
+            revokeInput.apiKeyId,
           );
           if (current === undefined || !isRevocableKey(current, now)) {
             setRevokingId(undefined);
             return false;
           }
-          await revoke.mutateAsync({
-            organizationId,
-            apiKeyId: revokingId,
-          });
+          await revoke.mutateAsync(revokeInput);
         }}
       />
     </>
