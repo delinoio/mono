@@ -54,6 +54,9 @@ func TestSnapshotSourceStateAfterFailedResume(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, v, calls := newPauseTestRuntime(t, tc.wasPaused, func(context.Context, *vm) error { return nil })
+			if tc.wasPaused {
+				v.freeze = diskFreeze{Generation: 1, Pending: true, Held: true}
+			}
 			v.dir = t.TempDir()
 			if !tc.captureFails {
 				if err := os.WriteFile(filepath.Join(v.dir, diskFile), []byte("disk"), 0o600); err != nil {
@@ -190,6 +193,7 @@ func TestSnapshotReconcilesLiveStateBeforeReadingThePausedRecord(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(v.dir, diskFile), []byte("disk"), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			v.freeze = diskFreeze{Generation: 1, Pending: true, Held: true}
 			v.stateUncertain = true
 			liveState(v, tc.live, nil)
 			if _, err := r.Snapshot(t.Context(), v, filepath.Join(t.TempDir(), "snap")); err != nil {

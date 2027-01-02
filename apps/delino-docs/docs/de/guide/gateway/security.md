@@ -84,7 +84,7 @@ Wenn `MASTER_KEY` und eine Kopie der Datenbank zusammen offengelegt werden, kön
 
 ## Ein Sicherheitsproblem melden
 
-Erstellen Sie kein öffentliches Issue. [Senden Sie einen privaten Bericht auf GitHub](https://github.com/delinoio/mono/security/advisories/new).
+Melden Sie ein Sicherheitsproblem nicht öffentlich. [Senden Sie einen privaten Bericht auf GitHub](https://github.com/delinoio/mono/security/advisories/new).
 
 ## Nächste Schritte
 

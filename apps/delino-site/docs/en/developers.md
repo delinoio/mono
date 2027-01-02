@@ -91,3 +91,5 @@ All source code lives in [delinoio/mono](https://github.com/delinoio/mono).
 Each version released under `FSL-1.1-ALv2` converts to Apache License 2.0 two years after release.
 
 Looking for a personal AI assistant for everyday notes, links, and monitoring? [Meet Lino](/lino), or review [Privacy and hardware](/privacy) to see where data stays.
+
+Need to report an issue or ask for help? Email [support@delino.io](mailto:support@delino.io).

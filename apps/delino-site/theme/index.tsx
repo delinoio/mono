@@ -206,7 +206,7 @@ function HomeLayoutMarkdown() {
     `- **${t("home.why.boundaries.title")}**: ${t("home.why.boundaries.body")}`,
     `- **${t("home.why.open.title")}**: ${t("home.why.open.body")}`,
     "",
-    `[${t("home.why.privacyCta")}](${localizeInternalHref("/privacy", lang)}) | [${t("home.why.aboutCta")}](${localizeInternalHref("/about", lang)}) | [${t("nav.docs")}](${localizeCrossSiteHref("https://docs.delino.io", lang)})`,
+    `[${t("home.why.privacyCta")}](${localizeInternalHref("/privacy", lang)}) | [${t("home.why.aboutCta")}](${localizeInternalHref("/about", lang)}) | [${t("nav.docs")}](${localizeCrossSiteHref("https://docs.delino.io", lang)}) | [${t("footer.support")}](mailto:support@delino.io)`,
     "",
   );
   return <>{lines.join("\n")}</>;

@@ -79,7 +79,7 @@ OwnSand 组织从一开始就需要结算账户。如果没有结算账户，Own
 
 ## 获取帮助 {#get-help}
 
-如需报告问题，请[在 GitHub 上提交议题](https://github.com/delinoio/mono/issues/new)。GitHub 议题是公开的。请提供以下信息：
+如需报告问题或寻求帮助，请发送电子邮件至 [support@delino.io](mailto:support@delino.io)。请提供以下信息：
 
 - 产品名称及版本，或控制台名称。
 - 如果您使用命令行工具或代理程序，请提供操作系统和处理器架构。
@@ -88,4 +88,4 @@ OwnSand 组织从一开始就需要结算账户。如果没有结算账户，Own
 
 请勿包含 API 密钥、令牌、邀请链接、发票或其他私密数据。
 
-请勿针对安全问题提交公开议题。请改为[在 GitHub 上提交私密报告](https://github.com/delinoio/mono/security/advisories/new)。
+请勿通过公开渠道或普通支持邮件报告安全问题。请改为[在 GitHub 上提交私密报告](https://github.com/delinoio/mono/security/advisories/new)。

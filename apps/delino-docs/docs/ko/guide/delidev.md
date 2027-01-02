@@ -14,3 +14,7 @@ DeliDev는 [SandCrew](/ko/guide/sandcrew), [SandRun](/ko/guide/sandrun), [OwnSan
 ## 환경설정
 
 DeliDev를 처음 실행하면 제품 분석과 오류 보고서를 보내도 되는지 묻습니다. 둘 다 선택하지 않고 계속할 수 있습니다. **설정**에서 언어와 테마를 선택하고, 개인정보 보호 설정을 변경하고, 앱 버전을 확인하세요. **설정**은 로그아웃한 상태에서도 사용할 수 있습니다.
+
+## 도움 받기
+
+문제를 제보하려면 [support@delino.io](mailto:support@delino.io)로 이메일을 보내세요. **설정**에서 확인한 앱 버전, 운영 체제, 오류 메시지를 포함하세요. API 키, 토큰 또는 비공개 데이터는 포함하지 마세요. 일반적인 제보 안내는 [도움 받기](/ko/guide/getting-started#get-help)를 참고하세요.

@@ -373,6 +373,9 @@ func checkLogSetupError(t *testing.T, err error, operation logSetupOperation, pa
 	}
 }
 
+// Windows replaces this with the service's state directory preparation.
+var openStartupTestLog = openLogFile
+
 // TestRunReportsFailedLogRotationInTheActiveLog runs the helper over a log
 // that cannot rotate: it starts, serves, and writes one rotation warning
 // into the active log.
@@ -392,7 +395,12 @@ func TestRunReportsFailedLogRotationInTheActiveLog(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(envLogLevel, tc.envLevel)
 			processor := &guestLogProcessor{}
-			stateDir := t.TempDir()
+			// Service startup resolves the state directory, including the
+			// on-disk spelling of Windows short names and path components.
+			stateDir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
 			path := filepath.Join(stateDir, logFile)
 			const oldLog = "old log line\n"
 			writeFile(t, path, oldLog)
@@ -408,7 +416,7 @@ func TestRunReportsFailedLogRotationInTheActiveLog(t *testing.T) {
 			code := make(chan int, 1)
 			go func() {
 				code <- run(ctx, args, func(dir string) (logOutput, error) {
-					return openLogFile(dir, smallLogLimit)
+					return openStartupTestLog(dir, smallLogLimit)
 				}, processor)
 			}()
 			waitServing(t, sock, code, nil)

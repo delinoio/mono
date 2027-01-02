@@ -204,7 +204,12 @@ function SettingsForm({
         {editable && error !== undefined ? <ErrorNotice error={error} /> : null}
         {editable ? (
           <div className="actions">
-            <Button type="submit" disabled={busy}>
+            <Button
+              id={`${id}-save`}
+              type="submit"
+              disabled={busy}
+              aria-labelledby={`${id}-save ${id}`}
+            >
               {t("common.save")}
             </Button>
           </div>

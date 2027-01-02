@@ -91,3 +91,5 @@ Todo el código fuente se encuentra en [delinoio/mono](https://github.com/delino
 Cada versión publicada bajo `FSL-1.1-ALv2` pasa a regirse por la licencia Apache 2.0 dos años después de su publicación.
 
 ¿Busca un asistente personal de IA para sus notas, enlaces y tareas de supervisión del día a día? [Conozca Lino](/es/lino) o consulte [Privacidad y hardware](/es/privacy) para saber dónde se almacenan los datos.
+
+¿Necesita informar de un problema o solicitar ayuda? Envíe un correo electrónico a [support@delino.io](mailto:support@delino.io).

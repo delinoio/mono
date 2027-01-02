@@ -56,6 +56,10 @@ func TestReadSavedStateAcceptsOnlyACompleteState(t *testing.T) {
 				t.Fatalf("the reserve file remains: %v", err)
 			}
 		}, true},
+		{"missing thaw flag", func(t *testing.T, dir string) {
+			record(func(*savedState) {})(t, dir)
+			writeTestFile(t, filepath.Join(dir, "memory-1.vmrs.freeze"), `{"generation":1,"held":false}`)
+		}, false},
 		{"no record", func(*testing.T, string) {}, false},
 		{"reserved only", func(t *testing.T, dir string) {
 			if err := reserveSavedState(dir, testSavedState()); err != nil {
@@ -83,6 +87,7 @@ func TestReadSavedStateAcceptsOnlyACompleteState(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			writeTestFile(t, filepath.Join(dir, "memory-1.vmrs"), "memory")
+			writeTestFile(t, filepath.Join(dir, "memory-1.vmrs.freeze"), `{"generation":0,"pending":false,"held":false}`)
 			tc.setup(t, dir)
 			got, size, err := readSavedState(dir)
 			if !tc.want {

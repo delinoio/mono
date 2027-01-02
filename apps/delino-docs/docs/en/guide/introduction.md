@@ -100,3 +100,4 @@ Each version under the Functional Source License changes to the Apache License 2
 ## Next steps
 
 - Go to [Getting started](/guide/getting-started) to select a product and prepare your account.
+- To report a problem or ask for help, email [support@delino.io](mailto:support@delino.io) or see [Get help](/guide/getting-started#get-help).

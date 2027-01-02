@@ -132,6 +132,9 @@ func (r *Runtime) pauseToMemoryState(ctx context.Context, m vmruntime.VM, stateD
 		err = sys.save(path, savedStateTimeout(v.memoryMiB))
 	}
 	if err == nil {
+		err = v.freeze.save(stateDir, state)
+	}
+	if err == nil {
 		err = reserveSavedState(stateDir, state)
 	}
 	if err != nil {
@@ -256,6 +259,21 @@ func checkRestoreStateRead(path string) error {
 	return windows.CloseHandle(handle)
 }
 
+func (s savedState) checkRestoreFiles(dir string) error {
+	// A backup-intent read can succeed despite a sharing restriction.
+	// Check every required file again before touching the stopped VM.
+	files := []string{savedStateRecordFile, s.StateFile}
+	if s.Version == savedStateVersion || s.freeze.Generation != 0 {
+		files = append(files, s.StateFile+".freeze")
+	}
+	for _, name := range files {
+		if err := checkRestoreStateRead(filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // isRestoreSharingViolation also recognizes HRESULT_FROM_WIN32 for a
 // sharing violation reported by HCS.
 func isRestoreSharingViolation(err error) bool {
@@ -293,6 +311,7 @@ func (r *Runtime) restoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 		return nil, err
 	}
 	v := newVM(spec)
+	v.freeze = saved.freeze
 	if v.gatewayMAC, err = saved.gatewayMAC(); err != nil {
 		return nil, err
 	}
@@ -300,10 +319,8 @@ func (r *Runtime) restoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 	if !fileExists(vs.Disk) {
 		return nil, fmt.Errorf("hcsrt: the disk of the paused sandbox %s is missing", v.id)
 	}
-	for _, path := range []string{filepath.Join(stateDir, savedStateRecordFile), vs.SavedState} {
-		if err := checkRestoreStateRead(path); err != nil {
-			return nil, err
-		}
+	if err := saved.checkRestoreFiles(stateDir); err != nil {
+		return nil, err
 	}
 	// The VM of the pause has a confirmed exit. A system with its ID would
 	// share the disk with the restored VM, so only a confirmed stop goes on.
@@ -340,7 +357,12 @@ func (r *Runtime) restoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 			startAllowed = true
 			return nil
 		},
-		started: func(sys *system) error { return r.continueRestored(ctx, v, sys, ops) },
+		started: func(sys *system) error {
+			if err := r.continueRestored(ctx, v, sys, ops); err != nil {
+				return err
+			}
+			return r.thawRestored(ctx, v)
+		},
 	}, func() error {
 		if stopErr = r.stopVM(v); stopErr != nil {
 			r.logger.Error("failed restore keeps the VM registration because the stop is not confirmed", "sandbox_id", v.id, "error", stopErr)
@@ -401,19 +423,21 @@ func (r *Runtime) stoppedSavedState(spec vmruntime.Spec, stateDir string) (saved
 }
 
 // SnapshotFromSavedState implements vmruntime.MemoryStatePauser. Like every
-// Hyper-V snapshot it holds the disk only. The pause flushed the guest before
-// it saved the state, and no VM runs, so the disk is copied as it is.
+// Hyper-V snapshot it holds the disk only. The stopped VM must have a confirmed freeze.
 func (r *Runtime) SnapshotFromSavedState(ctx context.Context, spec vmruntime.Spec, stateDir, dstDir string) (vmruntime.SnapshotInfo, error) {
 	ctx, release, err := r.creates.Admit(ctx, spec.SandboxID, errRuntimeClosed)
 	if err != nil {
 		return vmruntime.SnapshotInfo{}, err
 	}
 	defer release()
-	if _, _, err := r.stoppedSavedState(spec, stateDir); err != nil {
+	saved, _, err := r.stoppedSavedState(spec, stateDir)
+	if err != nil {
 		return vmruntime.SnapshotInfo{}, err
 	}
 	if err := os.MkdirAll(dstDir, 0o700); err != nil {
 		return vmruntime.SnapshotInfo{}, err
 	}
-	return r.captureDisk(ctx, newVM(spec), dstDir)
+	v := newVM(spec)
+	v.freeze = saved.freeze
+	return r.captureDisk(ctx, v, dstDir)
 }

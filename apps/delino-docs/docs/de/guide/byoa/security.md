@@ -85,4 +85,4 @@ Die npm-Pakete enthalten Herkunftsnachweise, die Sie mit `npm audit signatures` 
 
 ## Ein Sicherheitsproblem melden
 
-Erstellen Sie kein öffentliches Issue. [Senden Sie eine private Meldung über GitHub](https://github.com/delinoio/mono/security/advisories/new).
+Melden Sie ein Sicherheitsproblem nicht öffentlich. [Senden Sie eine private Meldung über GitHub](https://github.com/delinoio/mono/security/advisories/new).
