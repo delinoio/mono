@@ -6523,6 +6523,100 @@ test("shows the heading and name field of the new workflow editor from a scrolle
   }
 });
 
+test("brings each opened workflow heading into view after a compact drawer selection", async () => {
+  stubMatchMedia((query) => query === "(max-width: 900px)");
+  const run = {
+    runId: "run-waiting",
+    status: Status.WAITING,
+    steps: Array.from({ length: 15 }, (_, index) => ({
+      stepId: `wait-${index + 1}`,
+      name: `Wait ${index + 1}`,
+      kind: Kind.EVENT,
+      status: Status.WAITING,
+      payloadJson: '{"event":"build"}',
+    })),
+  };
+  const scrolled: {
+    target: Element;
+    options?: ScrollIntoViewOptions;
+  }[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (
+    options?: ScrollIntoViewOptions,
+  ) {
+    scrolled.push({ target: this, options });
+  };
+  try {
+    mount(
+      <AppShellNavProvider>
+        <AppTopBar />
+        <Workflows organizationId="studio" />
+      </AppShellNavProvider>,
+      {
+        listWorkflows: () => ({
+          workflows: [savedWorkflow("old", "Old check")],
+        }),
+        listRunnerProfiles: () => ({ profiles: [] }),
+        listRuns: () => ({ runs: [{ runId: run.runId, status: run.status }] }),
+        getRun: () => ({ run }),
+      },
+    );
+    await screen.findByRole("article", {
+      name: /^15 Wait 15 Event Waiting$/,
+    });
+    const trigger = screen.getByRole("button", {
+      name: "Open navigation menu",
+    });
+    const openDrawer = async () => {
+      fireEvent.click(trigger);
+      return within(
+        await screen.findByRole("dialog", { name: messages.workflows }),
+      );
+    };
+    const closed = async () => {
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+
+    fireEvent.click(
+      (await openDrawer()).getByRole("button", { name: `+ ${messages.new}` }),
+    );
+    await closed();
+    const newHeading = await screen.findByRole("heading", {
+      name: messages.newWorkflow,
+    });
+    await waitFor(() =>
+      expect(scrolled).toContainEqual({
+        target: newHeading,
+        options: { block: "nearest" },
+      }),
+    );
+    expect(screen.getByLabelText(messages.name)).toBeTruthy();
+
+    scrolled.length = 0;
+    fireEvent.click(
+      (await openDrawer()).getByRole("button", { name: /Old check/ }),
+    );
+    await closed();
+    const workflowHeading = await screen.findByRole("heading", {
+      name: "Old check",
+    });
+    await waitFor(() =>
+      expect(scrolled).toContainEqual({
+        target: workflowHeading,
+        options: { block: "nearest" },
+      }),
+    );
+    expect(
+      screen.getByRole("button", { name: messages.runs, pressed: true }),
+    ).toBeTruthy();
+    await screen.findByRole("article", {
+      name: /^15 Wait 15 Event Waiting$/,
+    });
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+});
+
 test("keeps the compact navigation drawer open when loading another page of workflows", async () => {
   stubMatchMedia((query) => query === "(max-width: 900px)");
   const firstPage = Array.from({ length: 20 }, (_, index) =>

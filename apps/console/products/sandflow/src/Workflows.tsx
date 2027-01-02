@@ -140,11 +140,11 @@ export function Workflows({
   // warning after the owner opens a workflow and returns to New, so another
   // create still needs confirmation.
   const [uncertainCreate, setUncertainCreate] = useState(false);
-  const newWorkflowHeading = useRef<HTMLHeadingElement>(null);
-  // Counts each request for the editor of a new workflow, so that drafting in
-  // an already shown editor does not scroll it again.
-  const [newWorkflowOpened, setNewWorkflowOpened] = useState(0);
-  function open(workflow?: Workflow) {
+  const openedHeading = useRef<HTMLHeadingElement>(null);
+  // Counts each request to open a workflow view, so that drafting in an
+  // already shown editor does not scroll it again.
+  const [openedView, setOpenedView] = useState(0);
+  function open(workflow?: Workflow, revealHeading = false) {
     setUnrevealed(undefined);
     setNewDraftDirty(false);
     // A failed list refresh leaves the library row at its older revision. Keep
@@ -158,20 +158,20 @@ export function Workflows({
     );
     setCreating(!workflow);
     setView(workflow ? View.Runs : View.Edit);
-    if (!workflow) setNewWorkflowOpened((count) => count + 1);
+    if (revealHeading) setOpenedView((count) => count + 1);
   }
   function resetNewDraft() {
     setNewDraftDirty(false);
     setNewDraftRevision((revision) => revision + 1);
-    setNewWorkflowOpened((count) => count + 1);
+    setOpenedView((count) => count + 1);
   }
-  // The compact drawer closes and the editor replaces the previous view, which
-  // kept the document scroll position. Bring the heading and the first field
-  // of the new workflow editor into view once it renders.
+  // The compact drawer closes and the selected view replaces the previous one,
+  // which kept the document scroll position. Bring the heading and first
+  // controls of the opened view into view once it renders.
   useLayoutEffect(() => {
-    if (!newWorkflowOpened) return;
-    newWorkflowHeading.current?.scrollIntoView({ block: "nearest" });
-  }, [newWorkflowOpened]);
+    if (!openedView) return;
+    openedHeading.current?.scrollIntoView({ block: "nearest" });
+  }, [openedView]);
   // Track the committed view and move focus after a successful save hides the
   // editor, so the next Tab starts in the visible workspace.
   useLayoutEffect(() => {
@@ -257,7 +257,7 @@ export function Workflows({
       resetNewDraft();
       return;
     }
-    open();
+    open(undefined, true);
   }
   // The content area carries the read failure only when nothing else replaces
   // it. While the editor of a new workflow or a workflow is showing, the
@@ -341,7 +341,7 @@ export function Workflows({
                           type="button"
                           title={w.workflowId}
                           aria-current={active?.workflowId === w.workflowId}
-                          onClick={() => open(w)}
+                          onClick={() => open(w, true)}
                         >
                           <span className="dui-sidebar-item-stack">
                             <strong>{w.name}</strong>
@@ -372,6 +372,7 @@ export function Workflows({
           {active ? (
             <>
               <PageHeader
+                headingRef={openedHeading}
                 className="main-header"
                 title={active.name}
                 meta={
@@ -446,7 +447,7 @@ export function Workflows({
           ) : newWorkflowShown ? (
             <>
               <PageHeader
-                headingRef={newWorkflowHeading}
+                headingRef={openedHeading}
                 className="main-header"
                 title={t("newWorkflow")}
               />
