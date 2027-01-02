@@ -749,7 +749,10 @@ function displayWhitespace(text: string): string {
  * approximates Unicode case folding, so `Straße` matches `STRASSE` and
  * `Fußball` matches `FUSSBALL`, including the uppercase `ẞ`. The dotless `ı`
  * stays out of the conversion because it uppercases to `I` and would then
- * match an ASCII `i`, which Unicode case folding keeps distinct.
+ * match an ASCII `i`, which Unicode case folding keeps distinct. Lowercasing
+ * maps a Greek final sigma (`ς`) and a medial sigma (`σ`) to different
+ * characters, but uppercasing maps both to `Σ`, so `ΤΕΣ` and `τεσ` match
+ * inside `ΤΕΣΤ`.
  */
 function foldCase(text: string): string {
   if (!text.includes("\u0131")) return text.toLowerCase().toUpperCase();

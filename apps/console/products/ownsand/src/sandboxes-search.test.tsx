@@ -109,6 +109,60 @@ function transportWithSandboxLabels(
   };
 }
 
+function transportWithGreekPrefixDevicesAndLabels(): Transport {
+  const mock = createMockTransport();
+  return {
+    ...mock,
+    async unary(method, ...args) {
+      const response = await mock.unary(method, ...args);
+      if (method.name === "ListDevices") {
+        const { devices } = response.message as ListDevicesResponse;
+        const worker = devices.find(
+          (device) => device.deviceId === MOCK_IDS.buildBox,
+        );
+        const greek = devices.find(
+          (device) => device.deviceId === MOCK_IDS.studioMac,
+        );
+        if (!worker || !greek) return response;
+        const renamed = (device: typeof worker, name: string) => {
+          const copy = clone(DeviceSchema, device);
+          copy.name = name;
+          return copy;
+        };
+        return {
+          ...response,
+          message: {
+            ...response.message,
+            devices: [renamed(worker, "Worker"), renamed(greek, "ΤΕΣΤ")],
+          },
+        } as typeof response;
+      }
+      if (method.name !== "ListSandboxes") return response;
+
+      const { sandboxes } = response.message as ListSandboxesResponse;
+      const labeled = sandboxes.find(
+        (sandbox) => sandbox.sandboxId === MOCK_IDS.runningSandbox,
+      );
+      const onGreekDevice = sandboxes.find(
+        (sandbox) => sandbox.sandboxId === MOCK_IDS.pausedSandbox,
+      );
+      if (!labeled || !onGreekDevice) return response;
+      const first = clone(SandboxSchema, labeled);
+      first.labels = { region: "ΤΕΣΤ" };
+      const second = clone(SandboxSchema, onGreekDevice);
+      second.deviceId = MOCK_IDS.studioMac;
+      second.labels = {};
+      return {
+        ...response,
+        message: {
+          ...response.message,
+          sandboxes: [first, second],
+        },
+      } as typeof response;
+    },
+  };
+}
+
 function transportWithGermanDevicesAndLabels(): Transport {
   const mock = createMockTransport();
   return {
@@ -274,6 +328,35 @@ describe("sandbox search", () => {
       WAIT,
     );
     expect(screen.queryByText("No sandboxes match")).toBeNull();
+  });
+
+  test("matches Greek prefixes of device names and label values regardless of case", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
+      transport: transportWithGreekPrefixDevicesAndLabels(),
+    });
+
+    await screen.findByRole("table", {}, WAIT);
+    await waitFor(() => {
+      expect(document.querySelectorAll("tbody tr")).toHaveLength(2);
+      const text = screen.getByRole("table").textContent;
+      expect(text).toContain("region=ΤΕΣΤ");
+      expect(text).toContain("ΤΕΣΤ");
+    }, WAIT);
+
+    const search = await screen.findByRole(
+      "searchbox",
+      { name: "Search sandboxes" },
+      WAIT,
+    );
+    for (const query of ["ΤΕ", "ΤΕΣ", "ΤΕΣΤ", "τεσ"]) {
+      await act(async () => {
+        fireEvent.input(search, { target: { value: query } });
+      });
+      await waitFor(() => {
+        expect(document.querySelectorAll("tbody tr")).toHaveLength(2);
+        expect(screen.queryByText("No sandboxes match")).toBeNull();
+      }, WAIT);
+    }
   });
 
   test("matches uppercase German device names and label values", async () => {
