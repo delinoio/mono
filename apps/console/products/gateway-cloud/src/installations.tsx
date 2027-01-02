@@ -567,6 +567,7 @@ function InstallationDialog({
   const client = createClient(CloudService, useTransport());
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+  const [publishing, setPublishing] = useState(false);
   const initialFocus = useRef<HTMLElement | null>(null);
   const focusIfUntouched = useCallback((target: HTMLElement | null) => {
     if (target && document.activeElement === initialFocus.current) {
@@ -585,6 +586,14 @@ function InstallationDialog({
     return () => node.close();
   }, []);
   const close = () => dialog.current?.close();
+
+  // Repeated Escape can bypass a canceled native dismissal. Until browsers
+  // respect cancel consistently, restore the editor even if the request
+  // fails before the browser delivers the close event.
+  function restorePolicyDialog() {
+    const node = dialog.current;
+    if (node && !node.open) node.showModal();
+  }
 
   function body() {
     switch (state.kind) {
@@ -687,13 +696,20 @@ function InstallationDialog({
             onCancel={close}
             onEditorReady={focusIfUntouched}
             onPublish={async (configurationJson, expectedVersion) => {
-              await client.publishPolicy({
-                installationId: state.installation.installationId,
-                configurationJson,
-                expectedVersion,
-              });
+              setPublishing(true);
+              try {
+                await client.publishPolicy({
+                  installationId: state.installation.installationId,
+                  configurationJson,
+                  expectedVersion,
+                });
+              } catch (error) {
+                restorePolicyDialog();
+                setPublishing(false);
+                throw error;
+              }
               onChanged();
-              close();
+              onClose();
             }}
           />
         );
@@ -719,7 +735,14 @@ function InstallationDialog({
       ref={dialog}
       className={wide ? "dialog-wide" : undefined}
       aria-labelledby="modal-title"
-      onClose={onClose}
+      onCancel={(event) => {
+        if (publishing) event.preventDefault();
+      }}
+      onClose={(event) => {
+        if (event.currentTarget.open) return;
+        if (publishing) restorePolicyDialog();
+        else onClose();
+      }}
     >
       <div className="dialog-header">
         <h2 id="modal-title">{dialogTitle(state, t)}</h2>
@@ -728,6 +751,7 @@ function InstallationDialog({
           type="button"
           className="ghost small"
           aria-label={t("dialog.close")}
+          disabled={publishing}
           onClick={close}
         >
           <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">

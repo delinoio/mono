@@ -566,6 +566,63 @@ test("registration trims a name surrounded by Unicode line separators", async ()
   expect(names).toEqual(["qa-edge", "qa-edge"]);
 });
 
+test.each(["Escape", "Close"])(
+  "%s cannot dismiss a pending publication and hide a version conflict",
+  async (action) => {
+    let reject!: (error: unknown) => void;
+    const publishPolicy = rs.fn(
+      () =>
+        new Promise<never>((_, fail) => {
+          reject = fail;
+        }),
+    );
+    open({
+      getInstallation: () => ({
+        installation: installation(),
+        configurationJson: "{}",
+      }),
+      publishPolicy,
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Publish policy edge-seoul" }),
+    );
+    const dialog = screen.getByRole<HTMLDialogElement>("dialog");
+    const close = within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: "Close",
+    });
+    const editor =
+      await screen.findByLabelText<HTMLTextAreaElement>(/replaces v4/);
+    const draft = '{"w":{}}';
+    fireEvent.change(editor, { target: { value: draft } });
+    fireEvent.click(screen.getByLabelText(/Replace the policy/));
+    click("Publish policy");
+    await waitFor(() => expect(publishPolicy).toHaveBeenCalledTimes(1));
+
+    if (action === "Escape") {
+      // Escape requests dismissal through the native dialog cancel event.
+      expect(fireEvent(dialog, new Event("cancel", { cancelable: true }))).toBe(
+        false,
+      );
+    } else {
+      fireEvent.click(close);
+      expect(close.disabled).toBe(true);
+    }
+    expect(dialog.open).toBe(true);
+    reject(new ConnectError("stale", Code.FailedPrecondition));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "The installation changed",
+    );
+    expect(editor.value).toBe(draft);
+    expect(editor.disabled).toBe(false);
+    expect(close.disabled).toBe(false);
+    expect(fireEvent(dialog, new Event("cancel", { cancelable: true }))).toBe(
+      true,
+    );
+    click("Close");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  },
+);
+
 test("publication locks the draft until the reply and a failed draft can be edited and retried", async () => {
   const published: unknown[] = [];
   let sendReply!: () => void;
@@ -627,6 +684,10 @@ test("publication locks the draft until the reply and a failed draft can be edit
     { installationId: ID, expectedVersion: 5n, configurationJson: draft },
   ]);
 
+  // Repeated Escape can close the native dialog despite a canceled dismissal.
+  const dialog = screen.getByRole<HTMLDialogElement>("dialog");
+  dialog.close();
+  await waitFor(() => expect(dialog.open).toBe(true));
   sendReply();
   await screen.findByText(/The installation changed/);
   expect(editor.value).toBe(draft);
