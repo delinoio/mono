@@ -1064,7 +1064,11 @@ approval(name, prompt, options?)
 sleep(ms, options?)
 waitForEvent(name, options?)
 
-options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
+options = { retries: 1, group: 'parallel' }
+
+// parent refers to the one-based ordinal of an earlier operation.
+const files = await command('List files', ['ls', '-la'])
+await agent('Analyze', 'Summarize: ' + files.stdout, { parent: 1 })`}</pre>
           </details>
         )}
         <hr />
