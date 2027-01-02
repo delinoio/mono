@@ -6,12 +6,19 @@ import {
   type Transport,
 } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
-import { GuestOs } from "@delino/sandcrew-protos/v1/common_pb";
+import {
+  AgentVendor,
+  CredentialScope,
+  CredentialUpdateSource,
+  GuestOs,
+  VendorCredentialKind,
+} from "@delino/sandcrew-protos/v1/common_pb";
 import {
   CredentialService,
   ListSessionSecretsResponseSchema,
   ListVendorCredentialsResponseSchema,
   SessionSecretSchema,
+  VendorCredentialSchema,
 } from "@delino/sandcrew-protos/v1/credential_pb";
 import {
   GetOrganizationSettingsResponseSchema,
@@ -35,7 +42,7 @@ import {
 } from "@testing-library/react";
 import { invalidateServices } from "./api.ts";
 import { MAX_AUTH_JSON_BYTES } from "./components/credentials.tsx";
-import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
+import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
 import {
   afterEach as afterEachConsoleTest,
   beforeEach as beforeEachConsoleTest,
@@ -373,6 +380,101 @@ describe("settings", () => {
     }
   });
 
+  test("starts credential replacement with the stored kind and lets the user choose another", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "ListVendorCredentials") {
+          return {
+            ...response,
+            message: create(ListVendorCredentialsResponseSchema, {
+              credentials: [
+                create(VendorCredentialSchema, {
+                  vendorCredentialId: "claude-token",
+                  scope: CredentialScope.USER,
+                  vendor: AgentVendor.CLAUDE_CODE,
+                  kind: VendorCredentialKind.CLAUDE_OAUTH_TOKEN,
+                  ownerUserId: MOCK_USER,
+                  updatedBy: CredentialUpdateSource.USER,
+                }),
+                create(VendorCredentialSchema, {
+                  vendorCredentialId: "codex-auth-json",
+                  scope: CredentialScope.USER,
+                  vendor: AgentVendor.OPENAI_CODEX,
+                  kind: VendorCredentialKind.CODEX_AUTH_JSON,
+                  ownerUserId: MOCK_USER,
+                  updatedBy: CredentialUpdateSource.USER,
+                }),
+              ],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        return response;
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    renderConsole(`/orgs/${ACME}/settings`, { transport: recorded });
+    const list = await screen.findByRole("list", {
+      name: "Your vendor credentials",
+    });
+    await waitFor(() =>
+      expect(within(list).getByText(/Claude Code token · set/)).toBeTruthy(),
+    );
+    await waitFor(() =>
+      expect(within(list).getByText(/Codex auth\.json · set/)).toBeTruthy(),
+    );
+
+    const openReplace = async (vendor: string) => {
+      await click(
+        screen.getByRole("button", {
+          name: `Replace the ${vendor} credential`,
+        }),
+      );
+      return screen.findByRole("dialog");
+    };
+    const close = async (dialog: HTMLElement) => {
+      await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+
+    let dialog = await openReplace("Claude Code");
+    let form = within(dialog);
+    expect(form.getByRole("combobox", { name: "Kind" }).textContent).toBe(
+      "Claude Code token",
+    );
+    expect(
+      (form.getByLabelText("Claude Code token") as HTMLInputElement).type,
+    ).toBe("password");
+    expect(form.queryByLabelText("API key")).toBeNull();
+    await choose(form.getByRole("combobox", { name: "Kind" }), "API key");
+    expect((form.getByLabelText("API key") as HTMLInputElement).type).toBe(
+      "password",
+    );
+    expect(form.queryByLabelText("Claude Code token")).toBeNull();
+    await close(dialog);
+
+    dialog = await openReplace("OpenAI Codex");
+    form = within(dialog);
+    expect(form.getByRole("combobox", { name: "Kind" }).textContent).toBe(
+      "Codex auth.json",
+    );
+    expect(
+      (form.getByLabelText("auth.json file") as HTMLInputElement).type,
+    ).toBe("file");
+    expect(form.queryByLabelText("API key")).toBeNull();
+    await choose(form.getByRole("combobox", { name: "Kind" }), "API key");
+    expect((form.getByLabelText("API key") as HTMLInputElement).type).toBe(
+      "password",
+    );
+    expect(form.queryByLabelText("auth.json file")).toBeNull();
+    await close(dialog);
+
+    expect(calls.some((c) => c.method === "SetVendorCredential")).toBe(false);
+  });
+
   test.each([
     ["personal", "API key", `/orgs/${ACME}/settings`],
     ["personal", "auth.json", `/orgs/${ACME}/settings`],
@@ -443,12 +545,24 @@ describe("settings", () => {
       expect(sent).toBe(
         flow === "API key" ? "first-value" : '{"OPENAI_API_KEY":"first"}',
       );
-      // The saved value is gone: the next opening starts empty and editable.
+      // The saved value is gone: the next opening starts with the stored kind
+      // selected and an empty, editable input.
       dialog = await open();
       form = within(dialog);
-      const reopened = form.getByLabelText("API key") as HTMLInputElement;
-      expect(reopened.value).toBe("");
-      expect(isDisabled(reopened)).toBe(false);
+      if (flow === "auth.json") {
+        expect(form.getByRole("combobox", { name: "Kind" }).textContent).toBe(
+          "Codex auth.json",
+        );
+        const reopened = form.getByLabelText(
+          "auth.json file",
+        ) as HTMLInputElement;
+        expect(reopened.value).toBe("");
+        expect(isDisabled(reopened)).toBe(false);
+      } else {
+        const reopened = form.getByLabelText("API key") as HTMLInputElement;
+        expect(reopened.value).toBe("");
+        expect(isDisabled(reopened)).toBe(false);
+      }
       expect(form.queryByText("Selected: auth.json")).toBeNull();
     },
   );
