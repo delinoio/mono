@@ -6,7 +6,13 @@ import {
   useState,
   type SubmitEvent,
 } from "react";
-import { asArray, asRecord, BadgeTone, sameValue } from "./format";
+import {
+  asArray,
+  asRecord,
+  BadgeTone,
+  formatNumber,
+  sameValue,
+} from "./format";
 import { attemptOrder, candidateWeight } from "./alias-route-order";
 import { type Values } from "./operations";
 import { t } from "./i18n";
@@ -595,7 +601,11 @@ export function AliasRouteBuilder({
               key={route.id}
               aria-label={
                 weightedCandidate
-                  ? t("aliasForm.weightedCandidate", weightedCandidate)
+                  ? t("aliasForm.weightedCandidate", {
+                      tier: formatNumber(weightedCandidate.tier),
+                      candidate: formatNumber(weightedCandidate.candidate),
+                      weight: formatNumber(weightedCandidate.weight),
+                    })
                   : rank === 0
                     ? t("common.n1Primary")
                     : t("aliasForm.fallback", { number: rank + 1 })
@@ -612,7 +622,7 @@ export function AliasRouteBuilder({
                   >
                     {weightedCandidate !== undefined
                       ? t("aliases.weight", {
-                          weight: weightedCandidate.weight,
+                          weight: formatNumber(weightedCandidate.weight),
                         })
                       : rank === 0
                         ? t("common.n1Primary")

@@ -621,12 +621,18 @@ export function profileErrors(
     values.workloadKind === WorkloadKind.DEV_SESSION
   ) {
     if (errors.idleTtlMinutes === undefined && idleTtlMs > MAX_TTL_MS) {
-      errors.idleTtlMinutes = [IDLE_TTL_TOO_LONG_WITHOUT_MAX_TTL];
+      errors.idleTtlMinutes = [
+        IDLE_TTL_TOO_LONG_WITHOUT_MAX_TTL,
+        { max: MAX_TTL_MS / MINUTE_MS },
+      ];
     }
   } else if (!positive(values.maxTtlHours)) {
     errors.maxTtlHours = ["profiles.form.maxTtlRequired"];
   } else if (maxTtlMs > MAX_TTL_MS) {
-    errors.maxTtlHours = ["profiles.form.maxTtlTooLong"];
+    errors.maxTtlHours = [
+      "profiles.form.maxTtlTooLong",
+      { max: MAX_TTL_MS / HOUR_MS },
+    ];
   } else if (!Number.isInteger(maxTtlMs)) {
     errors.maxTtlHours = WHOLE_MILLISECONDS;
   } else if (errors.idleTtlMinutes === undefined && idleTtlMs > maxTtlMs) {
@@ -635,7 +641,10 @@ export function profileErrors(
   if (!positive(values.maxQueueWaitMinutes)) {
     errors.maxQueueWaitMinutes = ["profiles.form.maxQueueWaitRequired"];
   } else if (maxQueueWaitMs > MAX_QUEUE_WAIT_MS) {
-    errors.maxQueueWaitMinutes = ["profiles.form.maxQueueWaitTooLong"];
+    errors.maxQueueWaitMinutes = [
+      "profiles.form.maxQueueWaitTooLong",
+      { max: MAX_QUEUE_WAIT_MS / MINUTE_MS },
+    ];
   } else if (!Number.isInteger(maxQueueWaitMs)) {
     errors.maxQueueWaitMinutes = WHOLE_MILLISECONDS;
   }
@@ -666,7 +675,8 @@ export function profileErrors(
 /**
  * Translates the errors of a runner profile form into the selected language.
  * The catalog interpolation does not format numbers, so this formats the
- * numeric limits (for example the resource maxima) for the selected language.
+ * numeric limits (the resource maxima and duration bounds) for the selected
+ * language.
  */
 export function localizeProfileErrors(
   errors: ProfileErrors,

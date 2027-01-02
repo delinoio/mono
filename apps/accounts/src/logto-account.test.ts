@@ -442,6 +442,99 @@ describe("createLogtoAccountClient", () => {
     ]);
   });
 
+  test("getSessions leaves an unnamed grant without a fabricated name", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/my-account/sessions")) {
+        return new Response(JSON.stringify({ sessions: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/my-account/grants")) {
+        return new Response(
+          JSON.stringify({
+            grants: [
+              {
+                id: "grant-unnamed",
+                payload: {
+                  jti: "grant-unnamed",
+                  openid: { scope: "openid profile" },
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const client = createLogtoAccountClient(
+      "https://auth.delino.test",
+      async () => "account-token",
+    );
+    const result = await client.getSessions();
+
+    expect(result.authorizedApps).toHaveLength(1);
+    expect(result.authorizedApps[0]?.name).toBeUndefined();
+    expect(result.authorizedApps[0]?.scopes).toBe("openid profile");
+  });
+
+  test("getSecurity keeps a supplied passkey name and leaves an unnamed passkey without a fabricated name", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/my-account")) {
+        return new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/my-account/mfa-verifications")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: "passkey-unnamed",
+              type: "WebAuthn",
+              createdAt: "2026-01-14T00:00:00Z",
+            },
+            {
+              id: "passkey-named",
+              type: "WebAuthn",
+              name: "Sample Passkey",
+              createdAt: "2026-01-15T00:00:00Z",
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/my-account/mfa-settings")) {
+        return new Response(
+          JSON.stringify({
+            skipMfaOnSignIn: false,
+            enabled: true,
+            required: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const client = createLogtoAccountClient(
+      "https://auth.delino.test",
+      async () => "account-token",
+    );
+    const result = await client.getSecurity();
+
+    expect(result.passkeys.map((passkey) => passkey.id)).toEqual([
+      "passkey-unnamed",
+      "passkey-named",
+    ]);
+    expect(result.passkeys[0]?.name).toBeUndefined();
+    expect(result.passkeys[1]?.name).toBe("Sample Passkey");
+  });
+
   test.each([
     ["sessions", 403],
     ["sessions", 500],
