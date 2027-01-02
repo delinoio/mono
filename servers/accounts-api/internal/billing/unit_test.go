@@ -262,30 +262,61 @@ func TestServiceAndMeterKeys(t *testing.T) {
 func TestDesiredStatus(t *testing.T) {
 	t.Parallel()
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 1, t0); !s.Good || s.Reason != ReasonNone {
+	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 1, t0, false, false); !s.Good || s.Reason != ReasonNone || s.ImmediateSuspend || s.SuspensionCause != SuspensionCauseNone {
 		t.Fatalf("active with credit = %+v", s)
 	}
-	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 0, t0); s.Good || s.Reason != ReasonNonPositiveBalance {
+	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 1, t0, false, true); !s.Good || s.Reason != ReasonNone || s.ImmediateSuspend || s.SuspensionCause != SuspensionCauseNone {
+		t.Fatalf("active with credit and unreversed chargeback = %+v", s)
+	}
+	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 1, t0, true, false); s.Good || s.Reason != ReasonNonPositiveBalance || !s.ImmediateSuspend || s.SuspensionCause != SuspensionCauseOpenDispute {
+		t.Fatalf("active with credit and open dispute = %+v", s)
+	}
+	if s := evaluateStanding(Subscription{Status: SubscriptionCanceled}, 1, t0, true, false); s.Good || s.Reason != ReasonNoActiveSubscription || !s.ImmediateSuspend || s.SuspensionCause != SuspensionCauseOpenDispute {
+		t.Fatalf("canceled with open dispute = %+v", s)
+	}
+	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 0, t0, false, false); s.Good || s.Reason != ReasonNonPositiveBalance || s.ImmediateSuspend || s.SuspensionCause != SuspensionCauseNone {
 		t.Fatalf("active without credit = %+v", s)
 	}
+	if s := evaluateStanding(Subscription{Status: SubscriptionActive}, 0, t0, false, true); s.Good || s.Reason != ReasonNonPositiveBalance || !s.ImmediateSuspend || s.SuspensionCause != SuspensionCauseUnreversedChargeback {
+		t.Fatalf("active without credit and unreversed chargeback = %+v", s)
+	}
 	for _, sub := range []SubscriptionStatus{SubscriptionNone, SubscriptionPending, SubscriptionPastDue, SubscriptionCanceled} {
-		if s := evaluateStanding(Subscription{Status: sub}, -5, t0); s.Good || s.Reason != ReasonNoActiveSubscription {
+		if s := evaluateStanding(Subscription{Status: sub}, -5, t0, false, false); s.Good || s.Reason != ReasonNoActiveSubscription || s.ImmediateSuspend || s.SuspensionCause != SuspensionCauseNone {
 			t.Fatalf("%s = %+v", sub, s)
+		}
+		if s := evaluateStanding(Subscription{Status: sub}, -5, t0, false, true); s.Good || s.Reason != ReasonNoActiveSubscription || !s.ImmediateSuspend || s.SuspensionCause != SuspensionCauseUnreversedChargeback {
+			t.Fatalf("%s with unreversed chargeback = %+v", sub, s)
 		}
 	}
 	bad := standing{Reason: ReasonNonPositiveBalance}
 	// The later of the non-payment start and the link time starts the block.
-	status, _, since, suspend := desiredStatus(bad, t0, t0.Add(time.Hour), t0.Add(2*time.Hour))
+	status, _, since, suspend := desiredStatus(bad, t0, t0.Add(time.Hour), nil, t0.Add(2*time.Hour))
 	if status != StatusBlocked || !since.Equal(t0.Add(time.Hour)) || !suspend.Equal(t0.Add(time.Hour+SuspendAfter)) {
 		t.Fatalf("blocked = %s %v %v", status, since, suspend)
 	}
-	if status, _, _, _ := desiredStatus(bad, t0, t0.Add(-time.Hour), t0.Add(SuspendAfter-time.Microsecond)); status != StatusBlocked {
+	if status, _, _, _ := desiredStatus(bad, t0, t0.Add(-time.Hour), nil, t0.Add(SuspendAfter-time.Microsecond)); status != StatusBlocked {
 		t.Fatalf("before the suspension time: %s", status)
 	}
-	if status, _, _, _ := desiredStatus(bad, t0, t0.Add(-time.Hour), t0.Add(SuspendAfter)); status != StatusSuspended {
+	if status, _, _, _ := desiredStatus(bad, t0, t0.Add(-time.Hour), nil, t0.Add(SuspendAfter)); status != StatusSuspended {
 		t.Fatalf("at the suspension time: %s", status)
 	}
-	if status, reason, since, suspend := desiredStatus(standing{Good: true, Reason: ReasonNone}, t0, t0, t0.Add(SuspendAfter*2)); status != StatusAllowed ||
+	immediate := standing{Reason: ReasonNonPositiveBalance, ImmediateSuspend: true}
+	status, reason, since, suspend := desiredStatus(immediate, t0, t0, nil, t0)
+	if status != StatusSuspended || reason != ReasonNonPositiveBalance || !since.Equal(t0) || !suspend.Equal(t0) {
+		t.Fatalf("immediate suspend at start = %s %s %v %v", status, reason, since, suspend)
+	}
+	status, reason, since, suspend = desiredStatus(immediate, t0, t0, nil, t0.Add(time.Hour))
+	if status != StatusSuspended || reason != ReasonNonPositiveBalance || !since.Equal(t0) || !suspend.Equal(t0) {
+		t.Fatalf("immediate suspend during grace period = %s %s %v %v", status, reason, since, suspend)
+	}
+	// A recorded immediate suspension deadline stays pinned while non-payment
+	// continues, even after ImmediateSuspend becomes false.
+	recordedImmediate := t0
+	status, reason, since, suspend = desiredStatus(bad, t0, t0, &recordedImmediate, t0.Add(time.Hour))
+	if status != StatusSuspended || reason != ReasonNonPositiveBalance || !since.Equal(t0) || !suspend.Equal(t0) {
+		t.Fatalf("preserved immediate suspend = %s %s %v %v", status, reason, since, suspend)
+	}
+	if status, reason, since, suspend := desiredStatus(standing{Good: true, Reason: ReasonNone}, t0, t0, &recordedImmediate, t0.Add(time.Hour)); status != StatusAllowed ||
 		reason != ReasonNone || since != nil || suspend != nil {
 		t.Fatalf("good standing = %s %s %v %v", status, reason, since, suspend)
 	}
