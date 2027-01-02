@@ -54,22 +54,38 @@ const LOCALES = [
   {
     label: "English",
     requested: ["en-US"],
-    warm: ["0 warm", "1 warm", "2 warm"],
+    warm: [
+      "0 warm per active GitHub installation",
+      "1 warm per active GitHub installation",
+      "2 warm per active GitHub installation",
+    ],
   },
   {
     label: "Spanish",
     requested: ["es-ES"],
-    warm: ["0 precalentados", "1 precalentado", "2 precalentados"],
+    warm: [
+      "0 precalentados por instalación activa de GitHub",
+      "1 precalentado por instalación activa de GitHub",
+      "2 precalentados por instalación activa de GitHub",
+    ],
   },
   {
     label: "French",
     requested: ["fr-FR"],
-    warm: ["0 préchauffé", "1 préchauffé", "2 préchauffés"],
+    warm: [
+      "0 préchauffé par installation GitHub active",
+      "1 préchauffé par installation GitHub active",
+      "2 préchauffés par installation GitHub active",
+    ],
   },
   {
     label: "Brazilian Portuguese",
     requested: ["pt-BR"],
-    warm: ["0 pré-aquecido", "1 pré-aquecido", "2 pré-aquecidos"],
+    warm: [
+      "0 pré-aquecido por instalação ativa do GitHub",
+      "1 pré-aquecido por instalação ativa do GitHub",
+      "2 pré-aquecidos por instalação ativa do GitHub",
+    ],
   },
 ] as const;
 

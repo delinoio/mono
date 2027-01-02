@@ -375,6 +375,15 @@ describe("runner profiles", () => {
         await create.getByRole("button", "Create profile").tap();
         await expect(create).toBeHidden();
         await waitForDialogExit(browser);
+        // At 320 px the success toast covers the card actions at the bottom of
+        // the taller GitHub job profile card. Dismiss it like a keyboard user.
+        const toast = screen
+          .getByRole("region", { name: "Notifications" })
+          .getByText(`Runner profile ${name} created.`);
+        await expect(toast).toBeVisible();
+        await browser.keyboard.press("F6");
+        await browser.keyboard.press("Escape");
+        await expect(toast).toBeHidden();
       }
 
       const row = screen
@@ -1044,7 +1053,9 @@ describe("runner profiles", () => {
 
       await submit.tap();
       await expect(dialog).toBeHidden();
-      await expect(row).toContainText(`· ${boundary} warm ·`);
+      await expect(row).toContainText(
+        `· ${boundary} warm per active GitHub installation ·`,
+      );
     });
 
     test(`rejects invalid resources and saves corrected values in ${mode} mode`, async ({
