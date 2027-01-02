@@ -6,7 +6,11 @@ import {
   useMutation,
   useTransport,
 } from "@connectrpc/connect-query";
-import { useIsMutating, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useIsMutating,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { toast } from "delino-ui/toast";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { NumberInput, type NumberInputDraft } from "delino-ui/number-input";
@@ -14,7 +18,13 @@ import { Select, SelectOption } from "delino-ui/select";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
 import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { invalidateServices, refreshAuditEventsAfterWrite } from "../api.ts";
 import { MemberListStatus } from "../components/member-list-status.tsx";
 import { useOrg } from "../components/shell.tsx";
@@ -30,6 +40,7 @@ import {
   devSessionLimitError,
   localizeDevSessionLimitError,
 } from "../forms.ts";
+import { errorMessage } from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
 import { currentRoster, memberIdentity, useMembers } from "../members.ts";
 import { can, Permission } from "../roles.ts";
@@ -55,6 +66,45 @@ export function SettingsPage() {
   );
 }
 
+/**
+ * A rejected dev session limit save whose edit the user can recover. The query
+ * client keeps it until a Settings page shows it, so a failure that arrives
+ * on another page is not lost.
+ */
+interface FailedDevSessionLimitSave {
+  generation: number;
+  value: number | null;
+  error: unknown;
+}
+
+interface FailedDevSessionLimitStore {
+  failures: Map<string, FailedDevSessionLimitSave>;
+  listeners: Map<string, Set<() => void>>;
+  generations: Map<string, number>;
+  succeeded: Map<string, number>;
+}
+
+const failedDevSessionLimitStores = new WeakMap<
+  QueryClient,
+  FailedDevSessionLimitStore
+>();
+
+function failedDevSessionLimitStore(
+  queryClient: QueryClient,
+): FailedDevSessionLimitStore {
+  let store = failedDevSessionLimitStores.get(queryClient);
+  if (store === undefined) {
+    store = {
+      failures: new Map(),
+      listeners: new Map(),
+      generations: new Map(),
+      succeeded: new Map(),
+    };
+    failedDevSessionLimitStores.set(queryClient, store);
+  }
+  return store;
+}
+
 function DevSessionLimit() {
   const i18n = useI18n();
   const { lang, t } = i18n;
@@ -66,13 +116,56 @@ function DevSessionLimit() {
   const transport = useTransport();
   const stored = organization.settings?.maxDevSessionsPerUser ?? null;
   const inputDraft = useRef<NumberInputDraft>(null);
-  const [draft, setDraft] = useState<{
-    value: number | null;
-    invalid: boolean;
-  }>();
+  const [retainedFailure] = useState(() =>
+    failedDevSessionLimitStore(queryClient).failures.get(organizationId),
+  );
+  const [draft, setDraft] = useState<
+    { value: number | null; invalid: boolean } | undefined
+  >(
+    retainedFailure === undefined
+      ? undefined
+      : { value: retainedFailure.value, invalid: false },
+  );
   const value = draft ? draft.value : stored;
   const hasChanges = draft !== undefined && (draft.invalid || value !== stored);
   const [error, setError] = useState<DevSessionLimitError>();
+  const [failure, setFailure] = useState<unknown>(retainedFailure?.error);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // A save that failed on another page is shown eagerly when Settings opens
+  // or reopens, and only restores the edit while the field is untouched.
+  useLayoutEffect(() => {
+    const store = failedDevSessionLimitStore(queryClient);
+    const showFailure = () => {
+      const failed = store.failures.get(organizationId);
+      if (failed === undefined) return;
+      store.failures.delete(organizationId);
+      setDraft((current) =>
+        current === undefined
+          ? { value: failed.value, invalid: false }
+          : current,
+      );
+      setFailure(failed.error);
+    };
+    let listeners = store.listeners.get(organizationId);
+    if (listeners === undefined) {
+      listeners = new Set();
+      store.listeners.set(organizationId, listeners);
+    }
+    listeners.add(showFailure);
+    // A retained failure shown by the initial state is consumed by this visit.
+    store.failures.delete(organizationId);
+    showFailure();
+    return () => {
+      listeners.delete(showFailure);
+      if (listeners.size === 0) store.listeners.delete(organizationId);
+    };
+  }, [queryClient, organizationId]);
   const organizationQueryKey = () =>
     createConnectQueryKey({
       schema: OrganizationService.method.getOrganization,
@@ -177,6 +270,11 @@ function DevSessionLimit() {
       return;
     }
     if (submitted === stored) return;
+    const store = failedDevSessionLimitStore(queryClient);
+    setFailure(undefined);
+    store.failures.delete(organizationId);
+    const generation = (store.generations.get(organizationId) ?? 0) + 1;
+    store.generations.set(organizationId, generation);
     try {
       await update.mutateAsync({
         organizationId,
@@ -186,9 +284,18 @@ function DevSessionLimit() {
           paths: ["max_dev_sessions_per_user"],
         }),
       });
+      const succeeded = store.succeeded.get(organizationId) ?? 0;
+      if (generation > succeeded) {
+        store.succeeded.set(organizationId, generation);
+      }
+      const failed = store.failures.get(organizationId);
+      if (failed !== undefined && failed.generation < generation) {
+        store.failures.delete(organizationId);
+      }
       // Each edit creates a new draft, even if it returns to the submitted value.
       setDraft((current) => (current === draft ? undefined : current));
       setError(undefined);
+      setFailure(undefined);
       toast.success(
         translateOnCompletion(
           submitted === null
@@ -196,8 +303,24 @@ function DevSessionLimit() {
             : "settings.devSessionLimit.saved",
         ),
       );
-    } catch {
-      // The notice below shows the error.
+    } catch (saveError) {
+      if ((store.succeeded.get(organizationId) ?? 0) > generation) return;
+      if (mounted.current) {
+        setFailure(saveError);
+        return;
+      }
+      store.failures.set(organizationId, {
+        generation,
+        value: submitted,
+        error: saveError,
+      });
+      const listeners = [...(store.listeners.get(organizationId) ?? [])];
+      // A page that is not Settings needs a toast; a mounted Settings page
+      // shows the inline notice and restored edit below.
+      if (listeners.length === 0) {
+        toast.error(errorMessage(saveError, translateOnCompletion));
+      }
+      for (const listener of listeners) listener();
     }
   };
   return (
@@ -235,7 +358,7 @@ function DevSessionLimit() {
           {t("settings.devSessionLimit.save")}
         </Button>
       </form>
-      {update.error ? <ErrorNotice error={update.error} /> : null}
+      {failure !== undefined ? <ErrorNotice error={failure} /> : null}
     </section>
   );
 }

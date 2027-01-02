@@ -140,6 +140,13 @@ export interface Transcript {
   items: ChatItem[];
   /** Inbox IDs whose local receipt can be dismissed. */
   settledInputIds: ReadonlySet<string>;
+  /** Inbox IDs of prompts that the bridge reports queued and has not started or settled. */
+  queuedInputIds: ReadonlySet<string>;
+  /**
+   * Counts prompt starts, turn ends and bridge process starts. A confirmation
+   * for one active turn is dismissed when this boundary advances.
+   */
+  turnBoundary: number;
   /** Inbox IDs whose old receipt is hidden until a bridge reports it queued again. */
   uncertainReceiptInputIds: ReadonlySet<string>;
   /** The latest activity that the bridge reported. */
@@ -256,9 +263,12 @@ export function buildTranscript(
       admissionSequences.delete(id);
     }
   };
+  let turnBoundary = 0;
   const result: Transcript = {
     items,
     settledInputIds,
+    queuedInputIds: queuedPromptIds,
+    turnBoundary,
     uncertainReceiptInputIds,
     activity: AgentActivity.UNSPECIFIED,
     currentModeId: "",
@@ -345,6 +355,7 @@ export function buildTranscript(
       case "agentThoughtChunk": {
         if (e.case === "userMessageChunk") {
           if (e.value.promptInputId) {
+            turnBoundary += 1;
             possibleLegacyStart = undefined;
             activeLegacyStart = undefined;
             settleInput(e.value.promptInputId);
@@ -469,6 +480,7 @@ export function buildTranscript(
         break;
       }
       case "turnEnded":
+        turnBoundary += 1;
         endedLegacyStart =
           activeLegacyStart ?? possibleLegacyStart ?? endedLegacyStart;
         possibleLegacyStart = undefined;
@@ -596,6 +608,8 @@ export function buildTranscript(
         });
         break;
       case "hello":
+        // A new bridge process cannot cancel a turn of the previous process.
+        turnBoundary += 1;
         // Keep old admissions separate from the new process's queue. Its
         // startup idle must not dismiss them, and its Stop only drops the
         // prompts it reports queuing.
@@ -634,7 +648,12 @@ export function buildTranscript(
         break;
       case "inputAccepted":
         if (e.value.droppedQueuedPrompts) {
-          for (const id of queuedPromptIds) settleInput(id);
+          // An accepted cancellation drops every prompt waiting behind the
+          // active turn. Older bridges report only admission, so settle the
+          // admitted inputs as well as the explicitly queued prompts.
+          for (const id of new Set([...queuedPromptIds, ...admittedInputIds])) {
+            settleInput(id);
+          }
         } else {
           recordAdmission(e.value.inputId, event.sequence);
         }
@@ -652,6 +671,7 @@ export function buildTranscript(
   result.pendingPermissionIds = [...permissions.values()]
     .filter((p) => p.response === undefined)
     .map((p) => p.permissionRequestId);
+  result.turnBoundary = turnBoundary;
   return result;
 }
 
