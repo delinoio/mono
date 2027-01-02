@@ -74,9 +74,8 @@ const billingAccountsURL = "https://accounts.delino.io"
 const genericBillingMessage = "the organization is blocked for billing; manage billing at " + billingAccountsURL
 
 // billingMessageFor returns the message that billing enforcement of the
-// control plane sends for the reason. The literals copy
-// servers/ownsand-api/internal/api/billing.go because that package is
-// internal and cannot be imported. Each reason has distinct text, so a
+// control plane sends for the reason. The literals repeat
+// the wire messages of the API. Each reason has distinct text, so a
 // dropped or rewritten message fails checkBillingErr.
 func billingMessageFor(reason ownsandv1.BillingReason) string {
 	switch reason {

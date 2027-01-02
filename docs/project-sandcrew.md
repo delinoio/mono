@@ -20,16 +20,14 @@ Success criterion (feature completion): an organization member creates a Claude 
 
 A `planned` path changes to an actual path in the change that creates it, together with its workspace membership and its validation scripts.
 
-- `servers/sandcrew-api/`: Go control plane on Fly.io in Ashburn, served at `https://sandcrew.api.delino.io`. It owns sessions, transcripts, vendor credentials, session secrets, the organization settings of SandCrew, the event collector and Web Push notifications.
 - `apps/console/products/sandcrew/`: private React module for [Console](project-console.md) (workspace package `@apps/console`) served at `https://console.delino.io/orgs/{slug}/sandcrew`. The chat uses [BYOA React](packages-byoa-react-foundation.md) for permission choices, the Stop button and tool diffs.
 - `cmds/sandcrew-bridge/`: Go guest program (the bridge) that SandCrew copies into each session sandbox. It starts the vendor agent, speaks ACP with it over local stdio, reads input from an inbox directory and writes normalized events.
 - `protos/delino/sandcrew/`: the workspace package `@delino/sandcrew-protos` with the Connect RPC schemas and the bridge event schema in `v1/`, the committed Go bindings and the committed TypeScript bindings.
 
-The project has one hosted server deployable (the control plane), one module in Delino Console and one distributed program (the bridge, which SandCrew distributes itself into session sandboxes). The project has no `crates` or `packages` paths.
+The hosted control plane `sandcrew-api` serves the public API at `https://sandcrew.api.delino.io`. This repository holds its schemas, one module in Delino Console and one distributed program (the bridge, which SandCrew distributes itself into session sandboxes). The project has no `crates` or `packages` paths.
 
 ## Domain Contract Documents
 
-- [servers-sandcrew-api-foundation.md](servers-sandcrew-api-foundation.md): control plane, storage, event collector, transcripts, retention, membership reconciliation, credentials, notifications and observability.
 - [apps-sandcrew-console-foundation.md](apps-sandcrew-console-foundation.md): web console.
 - [cmds-sandcrew-bridge-foundation.md](cmds-sandcrew-bridge-foundation.md): guest bridge, inbox, event log, auto-approval, pinned agent installation and protocol versions.
 - [protos-sandcrew-api-contract.md](protos-sandcrew-api-contract.md): Connect RPC services, the bridge event and input schema, and the enums.
@@ -40,7 +38,7 @@ The project has one hosted server deployable (the control plane), one module in 
 
 | Component ID       | Path                              | Kind                 | Production origin or distribution                        |
 | ------------------ | --------------------------------- | -------------------- | -------------------------------------------------------- |
-| `sandcrew-api`     | `servers/sandcrew-api/`           | Fly Machine          | `https://sandcrew.api.delino.io`                         |
+| `sandcrew-api`     | -                                 | Hosted API           | `https://sandcrew.api.delino.io`                         |
 | `sandcrew-console` | `apps/console/products/sandcrew/` | Console module       | `https://console.delino.io/orgs/{slug}/sandcrew`         |
 | `sandcrew-bridge`  | `cmds/sandcrew-bridge/`           | Guest program binary | Embedded in `sandcrew-api`, copied into each session     |
 | `sandcrew-protos`  | `protos/delino/sandcrew/v1/`      | Schemas and bindings | Root Go module and the `@delino/sandcrew-protos` package |
@@ -53,11 +51,11 @@ SandRun  : queue, scheduling, CI jobs, dev sessions (knows nothing about ACP or 
 SandCrew : ACP sessions, transcripts, chat UI
 ```
 
-- SandCrew uses the [BYOA Go packages](cmds-byoa-foundation.md) for the ACP client in the guest, the choice of an automatic permission answer and the diffs in a restart transcript. The control plane embeds the bridge with these packages. Only the guest starts agents.
-- SandCrew calls the public SandRun API or the public OwnSand API through its Go SDK. It never imports code from `servers/sandrun-api/` or `servers/ownsand-api/`.
+- SandCrew uses the [BYOA Go packages](cmds-byoa-foundation.md) for the ACP client in the guest, the choice of an automatic permission answer and the diffs in a restart transcript. Only the guest starts agents.
+- SandCrew calls the public SandRun API or the public OwnSand API through its Go SDK.
 - With a runner profile, SandCrew runs each agent session in one SandRun `DEV_SESSION`. These sessions use the same SandRun queue and the same devices as CI jobs and other sessions. SandRun gets no ACP, transcript or chat behavior.
-- A SandRun capability that SandCrew needs is added to the SandRun contracts as a general dev session capability. The capabilities that SandCrew needs are delegated authentication with the scope `sandrun:act-for-user`, [dev session pause and resume](servers-sandrun-api-foundation.md#dev-session-pause-and-resume) and [dev sessions without a maximum lifetime](servers-sandrun-api-foundation.md#runner-profiles).
-- SandRun in turn needs these general OwnSand capabilities: a [memory-state pause that releases vCPU and memory](servers-ownsand-api-foundation.md#memory-state-pause), [paused sandboxes that survive agent restarts](cmds-ownsand-agent-foundation.md#memory-state-pause) and an [optional `max_ttl`](servers-ownsand-api-foundation.md#ttl). Windows guests also need the `OUTBOUND` network mode, because every agent calls its model API.
+- A SandRun capability that SandCrew needs is added to the SandRun contracts as a general dev session capability. The capabilities that SandCrew needs are delegated authentication with the scope `sandrun:act-for-user`, dev session pause and resume and dev sessions without a maximum lifetime.
+- SandRun in turn needs these general OwnSand capabilities: a memory-state pause that releases vCPU and memory, [paused sandboxes that survive agent restarts](cmds-ownsand-agent-foundation.md#memory-state-pause) and an optional `max_ttl`. Windows guests also need the `OUTBOUND` network mode, because every agent calls its model API.
 - SandRun's rule that it distributes no device program stays unchanged. SandCrew owns, builds, distributes and copies the bridge.
 
 ### Executor mapping
@@ -79,7 +77,7 @@ Each session selects one executor. A runner profile uses the SandRun mapping bel
 - A runner profile session starts with an empty workspace (the `workspace_path` of its runner profile). The agent clones repositories and does other work only when the prompt tells it to. SandCrew has no pull request flow and no GitHub integration in the MVP.
 - SandRun sessions have no maximum lifetime. Direct sessions can set a maximum lifetime. Attachments and restored images can contain existing files. A session continues until its owner deletes it, or until it ends with one of the reasons below.
 - Session states use the enum `SessionState`: `QUEUED`, `STARTING`, `RUNNING`, `WAITING_FOR_INPUT`, `PAUSING`, `PAUSED`, `RESUME_QUEUED`, `RESUMING`, `DISCONNECTED` and `ENDED`. Only `ENDED` is terminal. A deleted session is removed, so it has no state.
-- End reasons use the enum `SessionEndReason`: `START_FAILED`, `QUEUE_EXPIRED`, `AGENT_EXITED`, `DEVICE_LOST`, `RESTORE_FAILED`, `PAUSED_RETENTION_EXPIRED`, `BRIDGE_UNSUPPORTED` and `EXECUTOR_ENDED`. The [control plane contract](servers-sandcrew-api-foundation.md#session-lifecycle) owns the mapping from SandRun states and end reasons.
+- End reasons use the enum `SessionEndReason`: `START_FAILED`, `QUEUE_EXPIRED`, `AGENT_EXITED`, `DEVICE_LOST`, `RESTORE_FAILED`, `PAUSED_RETENTION_EXPIRED`, `BRIDGE_UNSUPPORTED` and `EXECUTOR_ENDED`. The control plane owns the mapping from SandRun states and end reasons.
 - A session can request a JSON response by including a JSON Schema in the first prompt. Its owner can specify ordered fallback vendors with available credentials for caller-managed failover.
 - The transcript of an ended session stays readable. Its owner can start a new session from it ("Start new session from transcript"): SandCrew writes the previous transcript as a readable file `previous-session.md` in the bridge state directory in the new workspace, and the first prompt says where the file is and, for a runner profile, that the workspace is empty, followed by the user's message. SandCrew has no summarization logic.
 - Chat input and turn controls are available only after the full stored transcript has loaded. If a history page fails, keep those controls unavailable until retry completes so a partial transcript cannot enable a stale Stop action.
@@ -87,7 +85,7 @@ Each session selects one executor. A runner profile uses the SandRun mapping bel
 ### Pause and resume
 
 - For owned sandboxes the owner can call `PauseSession` immediately while the agent waits for input. SandFlow can pause or delete sessions it created for the acting owner. It can bind that owner’s selected secret IDs when creating a session that permits secrets. Lino keeps its read-only scope.
-- When the agent waits for user input in an owned sandbox, SandCrew pauses the session after the organization's pause delay (default 10 minutes). On a device that offers the [memory-state pause](servers-sandrun-api-foundation.md#dev-session-pause-and-resume), a paused session holds no vCPU or memory, only disk. On another device OwnSand keeps the paused VM in memory, and the pause frees no capacity. The agent process continues with its state after the resume.
+- When the agent waits for user input in an owned sandbox, SandCrew pauses the session after the organization's pause delay (default 10 minutes). On a device that offers the memory-state pause, a paused session holds no vCPU or memory, only disk. On another device OwnSand keeps the paused VM in memory, and the pause frees no capacity. The agent process continues with its state after the resume.
 - A message or a permission answer to a paused session starts the resume. One that arrives while the session is still pausing is saved at once, and the resume starts when the pause completes. For a runner profile, the resume waits in the SandRun queue with the priority of the session's runner profile, for capacity on the device that holds the sandbox.
 - A paused session survives an agent restart, an agent update and a host reboot of its device.
 - Device temporarily offline: the session shows `DISCONNECTED` and waits for the device. Device lost or restore failed: the session ends with `DEVICE_LOST` or `RESTORE_FAILED`.
@@ -103,16 +101,16 @@ Each session selects one executor. A runner profile uses the SandRun mapping bel
 
 ### Identity and access
 
-The [shared directory](servers-sandcrew-api-foundation.md#shared-directory) provides membership for every deployment. Accounts owns the organization and SandCrew grant. SandRun still owns runner profiles and dev sessions. SandCrew stores only the membership ID that separates one period of membership from another, not a roster or roles.
+The shared directory provides membership for every deployment. Accounts owns the organization and SandCrew grant. SandRun still owns runner profiles and dev sessions. SandCrew stores only the membership ID that separates one period of membership from another, not a roster or roles.
 
 - People authenticate with Logto access tokens for the API resource `https://sandcrew.api.delino.io` according to the [authentication contract](repository-auth-contract.md). The Logto user ID (`sub`) is the user ID in every SandCrew table.
-- SandFlow and Lino can act for the owner of a workflow or assistant through the [delegated session RPCs](servers-sandcrew-api-foundation.md#delegated-authentication). Each service can access only the sessions that it created for that user.
+- SandFlow and Lino can act for the owner of a workflow or assistant through the delegated session RPCs. Each service can access only the sessions that it created for that user.
 - Manage memberships in Console. SandCrew stores its own settings per Accounts organization ID.
 - `sandcrew-api` uses its Logto machine client with `ownsand:act-for-user` and the verified `Delino-Acting-User` for direct execution and attachments. OwnSand checks that user's access to the organization and sandbox.
 - `sandcrew-api` calls `sandrun-api` with a Logto machine-to-machine access token with the scope `sandrun:act-for-user` and names the acting user in the request header `Delino-Acting-User`. SandRun authorizes that user as if the user called, records the user as the dev session owner, applies the per-user limits and records the user and the calling service in its audit events. The [authentication contract](repository-auth-contract.md#service-to-service-calls) records the scope and the on-behalf-of rule.
-- Every organizational request checks current access with Accounts. The [reconciliation job](servers-sandcrew-api-foundation.md#membership) cleans up confirmed departures and deletions.
+- Every organizational request checks current access with Accounts.
 - Only the session owner reads a session's transcript and sends input to it. Other members of the organization see only session metadata (state, vendor, label, owner and times), like the SandRun dev session rule. `owner` and `admin` members of the SandRun organization change the SandCrew organization settings and the organization vendor credentials. Every member registers personal vendor credentials and session secrets and runs their own sessions.
-- Programs can use a personal `sandcrew_` bearer key for one membership and organization on session operations and selected metadata reads. Only Logto users manage keys. SandCrew stores SHA-256 digests, checks expiration and revocation, verifies live access and retires keys on departure. See [personal API keys](servers-sandcrew-api-foundation.md#personal-api-keys).
+- Programs can use a personal `sandcrew_` bearer key for one membership and organization on session operations and selected metadata reads. Only Logto users manage keys. SandCrew checks expiration and revocation, verifies live access and retires keys on departure.
 
 ### Permissions and the security boundary
 
@@ -125,7 +123,7 @@ The [shared directory](servers-sandcrew-api-foundation.md#shared-directory) prov
 
 - Vendor credentials exist per organization (registered by `owner` and `admin`) and per user. A user credential takes precedence over an organization credential of the same vendor for that user's sessions. Both scopes allow API keys and the Claude Code token of `claude setup-token`. The OpenAI Codex ChatGPT sign-in file `auth.json` is allowed only per user.
 - Session secrets are secret environment variables that a user stores per organization. The new-session form selects which secrets the session gets; none is preselected.
-- `sandcrew-api` encrypts every credential and secret with AES-256-GCM with keys from `SANDCREW_SECRET_KEYS` (the format and rotation rules of `SANDRUN_SECRET_KEYS`). The API is write-only. Values never appear in logs, events, transcripts or analytics.
+- The credential API is write-only. Values never appear in logs, events, transcripts or analytics.
 - Code in a session sandbox can read every credential and secret that SandCrew gives to that session. SandCrew gives a session only its model credential and its selected secrets, and never a SandCrew, SandRun or OwnSand credential.
 
 ### Identifiers and states
@@ -135,8 +133,8 @@ The [shared directory](servers-sandcrew-api-foundation.md#shared-directory) prov
 
 ### Licensing and code sharing
 
-- `servers/sandcrew-api/` uses `FSL-1.1-ALv2` according to the [license contract](repository-license-contract.md). Every other SandCrew path uses Apache-2.0, including the bridge (`cmds/sandcrew-bridge/` is not an FSL-1.1-ALv2 directory).
-- The bridge and the console must not import code from `servers/`. Code that the control plane shares with the bridge lives in `protos/delino/sandcrew/v1/`, `go/uuidv7/` or a root [shared internal Go package](repository-workflow-contract.md#shared-internal-go-packages).
+- Every SandCrew path in this repository uses Apache-2.0, including the bridge (`cmds/sandcrew-bridge/` is not an FSL-1.1-ALv2 directory), according to the [license contract](repository-license-contract.md).
+- Code that the control plane shares with the bridge lives in `protos/delino/sandcrew/v1/`, `go/uuidv7/` or a root [shared internal Go package](repository-workflow-contract.md#shared-internal-go-packages).
 
 ### Repository rules that apply without change
 
@@ -144,13 +142,11 @@ The [shared directory](servers-sandcrew-api-foundation.md#shared-directory) prov
 - SandCrew does not charge users in the MVP and reports no usage to Delino Accounts. OwnSand already charges the organization for sandbox usage, and vendors charge model usage to the user's credential. A later change that adds charges uses Delino Accounts, USD and `_usd_micros` amounts according to the [billing contract](repository-billing-contract.md).
 - Logs use `log/slog` in Go with OpenTelemetry to self-hosted Grafana. No log record, metric label, audit event or analytics event contains tokens, credentials, secrets, prompts, agent output, tool output or file contents.
 - Console UX follows the Toss Design Guidelines, uses `delino-ui` components with light and dark themes, closes dialogs with `Esc` and focuses the single critical input of a form. Browser end-to-end tests follow the [e2e contract](repository-e2e-contract.md).
-- Product analytics use PostHog Cloud, server-side only ([control plane contract](servers-sandcrew-api-foundation.md#product-analytics)).
 - The MVP had no public user guide. The [SandCrew guide](https://docs.delino.io/guide/sandcrew) now covers setup, credentials, session secrets, session controls and troubleshooting in `apps/delino-docs`.
 - SandCrew needs no feature flag. It is a new product with a new console, so no existing behavior needs protection. The SandRun and OwnSand changes are additive and backward compatible, and only the new scope and new runner profiles use them.
 
 ### Deviations from repository defaults
 
-- Transcript chunks in R2 are read and written only by `sandcrew-api`, without signed URLs. Transcripts are small, and every read needs the owner check of the session.
 - Events travel from the guest through OwnSand to SandCrew, passing through SandRun for runner profile sessions. Transcripts are small, so this is accepted. Large data such as repository checkouts must use `git clone` (or another download) in the guest.
 
 ### Platform and vendor constraints
@@ -167,7 +163,7 @@ Record each decision in the owning domain contract before the implementation tha
 - Per-hypervisor verification of the memory-state save and restore after an agent restart and a host reboot (Firecracker, Virtualization.framework and Hyper-V). The [agent contract](cmds-ownsand-agent-foundation.md#memory-state-pause) records the result.
 - Whether a Codex `auth.json` refresh in one session invalidates the token in other sessions that use the same credential. The [bridge contract](cmds-sandcrew-bridge-foundation.md#credential-updates) records the result.
 - The exact headless fallback commands of a vendor without ACP. The [bridge contract](cmds-sandcrew-bridge-foundation.md#vendors) records them when such a vendor is added; it already records the ACP adapter of each MVP vendor, its guest OSes, its auto-approve and asking modes and its `session/load` and `session/resume` support.
-- Alert thresholds. The [control plane contract](servers-sandcrew-api-foundation.md#metrics-and-alerts) records them after internal usage data exists.
+- Alert thresholds. The control plane records them after internal usage data exists.
 - Every new third-party dependency (for example, a Web Push library or an R2 client). Each needs owner approval and a [dependency security](repository-dependency-security-contract.md) review in the change that adds it.
 
 ## Change Policy
@@ -185,9 +181,7 @@ Record each decision in the owning domain contract before the implementation tha
 
 - [project-sandrun.md](project-sandrun.md)
 - [project-ownsand.md](project-ownsand.md)
-- [servers-sandrun-api-foundation.md](servers-sandrun-api-foundation.md)
 - [protos-sandrun-api-contract.md](protos-sandrun-api-contract.md)
-- [servers-ownsand-api-foundation.md](servers-ownsand-api-foundation.md)
 - [cmds-ownsand-agent-foundation.md](cmds-ownsand-agent-foundation.md)
 - [repository-defaults.md](repository-defaults.md)
 - [repository-auth-contract.md](repository-auth-contract.md)

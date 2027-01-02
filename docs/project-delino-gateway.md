@@ -21,7 +21,7 @@ The [quickstart](../oss-servers/gateway/README.md) and [operator guide](../oss-s
 
 The command uses the shared device authorization client in `internal/logto/`. The root Go module `github.com/delinoio/mono` ties the packages into one deliverable. The self-hosted installation owns its database, identities, provider costs and budgets. It can run without a Delino account or a hosted service. Its optional Hybrid connection uses the versioned API. Any Delino-hosted service and customer billing remain separate from this executable.
 
-All five components use Apache-2.0. Keep the core outside the FSL-licensed `servers/` tree. Hosted code can depend on the gateway. The gateway must build without any hosted code.
+All five components use Apache-2.0. The gateway must build without any hosted code.
 
 ## Domain Contract Documents
 

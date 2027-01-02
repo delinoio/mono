@@ -20,7 +20,6 @@ import {
   checkGoImportBoundaries,
   checkNonEnglishComments,
   goImports,
-  LegacyGooseDownMigrations,
   LfsThresholdBytes,
   main,
   markdownAnchors,
@@ -43,7 +42,6 @@ const baseFiles = {
     "# Docs\n\n## Catalog\n\n- [Demo](project-demo.md)\n- [License](repository-license-contract.md)\n",
   "docs/repository-license-contract.md":
     "# License\n\n`cmds/ownsand-agent/` and `cmds/ownsand-guest/`.\n",
-  "servers/LICENSE": fslText,
   "cmds/ownsand-agent/LICENSE": fslText,
   "cmds/ownsand-guest/LICENSE": fslText,
   "LICENSE-FSL": `SCOPE\n\n${fslText}`,
@@ -160,8 +158,8 @@ test("tracked dist output, nested Go modules and secret files are rejected", (t)
     "cmds/tool/go.mod": "module x\n",
     "go.work": "go 1.25\n",
     ".env.example": "A=\n",
-    "servers/api/.env": "A=1\n",
-    "servers/api/.env.example": "A=\n",
+    "cmds/ownsand-guest/.env": "A=1\n",
+    "cmds/ownsand-guest/.env.example": "A=\n",
     ".infisical.json": "{}\n",
     ".dev-environment/state": "x\n",
   });
@@ -171,15 +169,30 @@ test("tracked dist output, nested Go modules and secret files are rejected", (t)
     `${RuleKind.NestedGoModule} cmds/tool/go.mod`,
     `${RuleKind.NestedGoModule} go.work`,
     `${RuleKind.SecretConfigFile} .env.example`,
-    `${RuleKind.SecretConfigFile} servers/api/.env`,
+    `${RuleKind.SecretConfigFile} cmds/ownsand-guest/.env`,
     `${RuleKind.SecretConfigFile} .infisical.json`,
     `${RuleKind.SecretConfigFile} .dev-environment/state`,
   ]) {
     assert.ok(rules.includes(expected), `${expected} in ${rules.join(", ")}`);
   }
   assert.ok(
-    !rules.includes(`${RuleKind.SecretConfigFile} servers/api/.env.example`),
+    !rules.includes(
+      `${RuleKind.SecretConfigFile} cmds/ownsand-guest/.env.example`,
+    ),
   );
+});
+
+test("only known top-level directories are accepted", (t) => {
+  const root = fixture(t, {
+    "extra/one.txt": "x\n",
+    "extra/nested/two.txt": "x\n",
+    ".hidden/three.txt": "x\n",
+    "root-file.txt": "x\n",
+  });
+  assert.deepEqual(rulesOf(root), [
+    `${RuleKind.TopLevelDirectory} .hidden`,
+    `${RuleKind.TopLevelDirectory} extra`,
+  ]);
 });
 
 test("large files need a Git LFS attribute", (t) => {
@@ -493,18 +506,16 @@ test("catalog membership follows the document that a link reaches", (t) => {
   ]);
 });
 
-test("app and server package names match their workspace paths", (t) => {
+test("app package names match their workspace paths", (t) => {
   const root = fixture(t, {
     "docs/project-demo.md":
-      "Owns `apps/demo/`, `servers/api/`, `packages/ui/` and `internal/util/`.",
+      "Owns `apps/demo/`, `packages/ui/` and `internal/util/`.",
     "apps/demo/package.json": '{"name":"demo"}',
-    "servers/api/package.json": '{"name":"@servers/other"}',
     "packages/ui/package.json": '{"name":"ui"}',
     "apps/demo/testdata/package.json": '{"name":"fixture"}',
   });
   assert.deepEqual(rulesOf(root).sort(), [
     `${RuleKind.WorkspacePackageName} apps/demo/package.json`,
-    `${RuleKind.WorkspacePackageName} servers/api/package.json`,
   ]);
 });
 
@@ -1069,15 +1080,15 @@ test("an invocation policy counts only at its required location", (t) => {
 test("SPDX headers match the license zone", (t) => {
   const root = fixture(t, {
     "apps/demo/main.ts": "export const value = 1;\n",
-    "servers/api/main.go":
+    "cmds/ownsand-guest/main.go":
       "// SPDX-License-Identifier: Apache-2.0\n\npackage main\n",
-    "servers/api/api.pb.go": "package api\n",
+    "cmds/ownsand-guest/api.pb.go": "package api\n",
     "docs/project-demo.md":
-      "# Demo\n\n`apps/demo/`, `internal/util/`, `servers/api/`.\n",
+      "# Demo\n\n`apps/demo/`, `internal/util/`, `cmds/ownsand-guest/`.\n",
   });
   assert.deepEqual(rulesOf(root).sort(), [
     `${RuleKind.SpdxHeader} apps/demo/main.ts`,
-    `${RuleKind.SpdxHeader} servers/api/main.go`,
+    `${RuleKind.SpdxHeader} cmds/ownsand-guest/main.go`,
   ]);
 });
 
@@ -1127,14 +1138,15 @@ test("only a comment in the first five lines is an SPDX header", (t) => {
 });
 
 test("SQL and Python source files carry the license zone header", (t) => {
-  const project = "# Demo\n\n`apps/demo/`, `internal/util/`, `servers/api/`.\n";
+  const project =
+    "# Demo\n\n`apps/demo/`, `internal/util/`, `cmds/ownsand-guest/`.\n";
   const missing = fixture(t, {
     "apps/demo/query.sql": "SELECT 1;\n",
     "apps/demo/tool.py": "print('ok')\n",
     "apps/demo/wrong.sql":
       "-- SPDX-License-Identifier: FSL-1.1-ALv2\nSELECT 1;\n",
     "apps/demo/wrong.py": "# SPDX-License-Identifier: FSL-1.1-ALv2\n",
-    "servers/api/migration.sql": "-- +goose Up\nSELECT 1;\n",
+    "cmds/ownsand-guest/migration.sql": "-- +goose Up\nSELECT 1;\n",
     "docs/project-demo.md": project,
   });
   assert.deepEqual(rulesOf(missing).sort(), [
@@ -1142,7 +1154,7 @@ test("SQL and Python source files carry the license zone header", (t) => {
     `${RuleKind.SpdxHeader} apps/demo/tool.py`,
     `${RuleKind.SpdxHeader} apps/demo/wrong.py`,
     `${RuleKind.SpdxHeader} apps/demo/wrong.sql`,
-    `${RuleKind.SpdxHeader} servers/api/migration.sql`,
+    `${RuleKind.SpdxHeader} cmds/ownsand-guest/migration.sql`,
   ]);
 
   const correct = fixture(t, {
@@ -1151,7 +1163,7 @@ test("SQL and Python source files carry the license zone header", (t) => {
       "/* SPDX-License-Identifier: Apache-2.0 */\nSELECT 1;\n",
     "apps/demo/script.py":
       "#!/usr/bin/env python3\n# SPDX-License-Identifier: Apache-2.0\n",
-    "servers/api/migration.sql":
+    "cmds/ownsand-guest/migration.sql":
       "-- SPDX-License-Identifier: FSL-1.1-ALv2\n-- +goose Up\nSELECT 1;\n",
     "docs/project-demo.md": project,
   });
@@ -1217,20 +1229,19 @@ test("Objective-C and C header files carry the license zone header", (t) => {
   assert.deepEqual(rulesOf(correct), []);
 });
 
-test("FSL license copies equal servers/LICENSE", (t) => {
+test("FSL license copies equal the agent license", (t) => {
   const root = fixture(t, {
-    "cmds/ownsand-agent/LICENSE": "other\n",
-    "LICENSE-FSL": "SCOPE: servers\n\nother\n",
+    "cmds/ownsand-guest/LICENSE": "other\n",
+    "LICENSE-FSL": "SCOPE: guest\n\nother\n",
   });
   assert.deepEqual(rulesOf(root), [
-    `${RuleKind.FslLicenseCopy} cmds/ownsand-agent/LICENSE`,
+    `${RuleKind.FslLicenseCopy} cmds/ownsand-guest/LICENSE`,
     `${RuleKind.FslLicenseCopy} LICENSE-FSL`,
   ]);
 });
 
 test("every required FSL license file is present", (t) => {
   for (const path of [
-    "servers/LICENSE",
     "cmds/ownsand-agent/LICENSE",
     "cmds/ownsand-guest/LICENSE",
     "LICENSE-FSL",
@@ -1251,15 +1262,15 @@ test("Go imports respect license, internal and release-signing boundaries", (t) 
   );
   const header = (license) => `// SPDX-License-Identifier: ${license}\n\n`;
   const root = fixture(t, {
-    "cmds/tool/main.go": `${header("Apache-2.0")}package main\n\nimport "github.com/delinoio/mono/servers/api"\n`,
-    "servers/api/api.go": `${header("FSL-1.1-ALv2")}package api\n\nimport "github.com/delinoio/mono/internal/util"\n`,
+    "cmds/tool/main.go": `${header("Apache-2.0")}package main\n\nimport "github.com/delinoio/mono/cmds/ownsand-guest"\n`,
+    "cmds/ownsand-guest/api.go": `${header("FSL-1.1-ALv2")}package api\n\nimport "github.com/delinoio/mono/internal/util"\n`,
     "internal/util/util.go": `${header("Apache-2.0")}package util\n\nimport "github.com/delinoio/mono/go/sdk"\n`,
     "go/sdk/sdk.go": `${header("Apache-2.0")}package sdk\n`,
     "cmds/ownsand-agent/release-manifest/main.go": `${header("FSL-1.1-ALv2")}package main\n\nimport (\n\t"fmt"\n\t"github.com/delinoio/mono/cmds/ownsand-agent/internal/helper"\n)\n`,
     "cmds/ownsand-agent/internal/helper/helper.go": `${header("FSL-1.1-ALv2")}package helper\n\nimport "golang.org/x/sys/unix"\n`,
     "cmds/ownsand-agent/release-manifest/main_test.go": `${header("FSL-1.1-ALv2")}package main\n\nimport "github.com/stretchr/testify/require"\n`,
     "docs/project-demo.md":
-      "# Demo\n\n`apps/demo/`, `internal/util/`, `cmds/tool/`, `servers/api/`, `go/sdk/`, `cmds/ownsand-agent/`.\n",
+      "# Demo\n\n`apps/demo/`, `internal/util/`, `cmds/tool/`, `cmds/ownsand-guest/`, `go/sdk/`, `cmds/ownsand-agent/`.\n",
   });
   assert.deepEqual(rulesOf(root).sort(), [
     `${RuleKind.GoImportBoundary} cmds/ownsand-agent/internal/helper`,
@@ -1372,88 +1383,64 @@ test("money fields are int64 micro-USD", (t) => {
   const root = fixture(t, {
     "protos/delino/demo/v1/demo.proto":
       "// SPDX-License-Identifier: Apache-2.0\nmessage M {\n  int64 amount_usd_micros = 1;\n  double price_usd = 2;\n  int32 cap_usd_micros = 3;\n}\n",
-    "servers/api/schema.sql":
+    "cmds/ownsand-guest/schema.sql":
       "-- SPDX-License-Identifier: FSL-1.1-ALv2\nCREATE TABLE t (\n  amount_usd_micros bigint NOT NULL,\n  fee_usd numeric(10, 2),\n  CHECK (amount_usd_micros is not null)\n);\n",
     "docs/project-demo.md":
-      "# Demo\n\n`apps/demo/`, `internal/util/`, `protos/delino/demo/`, `servers/api/`.\n",
+      "# Demo\n\n`apps/demo/`, `internal/util/`, `protos/delino/demo/`, `cmds/ownsand-guest/`.\n",
   });
   assert.deepEqual(rulesOf(root).sort(), [
+    `${RuleKind.MoneyField} cmds/ownsand-guest/schema.sql:4`,
     `${RuleKind.MoneyField} protos/delino/demo/v1/demo.proto:4`,
     `${RuleKind.MoneyField} protos/delino/demo/v1/demo.proto:5`,
-    `${RuleKind.MoneyField} servers/api/schema.sql:4`,
   ]);
 });
 
 test("SQL money columns with a string type are reported", (t) => {
   const root = fixture(t, {
-    "servers/api/schema.sql":
+    "cmds/ownsand-guest/schema.sql":
       "-- SPDX-License-Identifier: FSL-1.1-ALv2\nCREATE TABLE t (\n  a_usd_micros TEXT,\n  b_usd_micros varchar(20),\n  c_usd_micros character varying,\n  d_usd_micros CHAR(8),\n  e_usd_micros /* micro-USD */ text,\n  note TEXT, f_usd_micros BIGINT,\n  currency text DEFAULT 'usd'\n);\n",
-    "servers/api/queries.sql":
+    "cmds/ownsand-guest/queries.sql":
       "-- SPDX-License-Identifier: FSL-1.1-ALv2\n-- total_usd text is prose, not a column.\n/* total_usd text\n   total_usd numeric */\nSELECT sum(amount_usd_micros)::text, CAST(fee_usd_micros AS text) FROM t;\nSELECT '--', g_usd_micros text;\n",
     "docs/project-demo.md":
-      "# Demo\n\n`apps/demo/`, `internal/util/`, `servers/api/`.\n",
+      "# Demo\n\n`apps/demo/`, `internal/util/`, `cmds/ownsand-guest/`.\n",
   });
   assert.deepEqual(rulesOf(root).sort(), [
-    `${RuleKind.MoneyField} servers/api/queries.sql:6`,
-    `${RuleKind.MoneyField} servers/api/schema.sql:3`,
-    `${RuleKind.MoneyField} servers/api/schema.sql:4`,
-    `${RuleKind.MoneyField} servers/api/schema.sql:5`,
-    `${RuleKind.MoneyField} servers/api/schema.sql:6`,
-    `${RuleKind.MoneyField} servers/api/schema.sql:7`,
+    `${RuleKind.MoneyField} cmds/ownsand-guest/queries.sql:6`,
+    `${RuleKind.MoneyField} cmds/ownsand-guest/schema.sql:3`,
+    `${RuleKind.MoneyField} cmds/ownsand-guest/schema.sql:4`,
+    `${RuleKind.MoneyField} cmds/ownsand-guest/schema.sql:5`,
+    `${RuleKind.MoneyField} cmds/ownsand-guest/schema.sql:6`,
+    `${RuleKind.MoneyField} cmds/ownsand-guest/schema.sql:7`,
   ]);
 });
 
 test("every SQL money column is checked, whatever the line layout", (t) => {
   const root = fixture(t, {
-    "servers/api/schema.sql":
+    "cmds/ownsand-guest/schema.sql":
       "-- SPDX-License-Identifier: FSL-1.1-ALv2\nCREATE TABLE wallet (balance_usd_micros BIGINT, fee_usd NUMERIC, tax_usd_micros INT);\nCREATE TABLE ok (a_usd_micros BIGINT, b_usd_micros int8);\nCREATE TABLE split (\n  c_usd\n    NUMERIC,\n  d_usd_micros DOUBLE\n    PRECISION\n);\n",
     "docs/project-demo.md":
-      "# Demo\n\n`apps/demo/`, `internal/util/`, `servers/api/`.\n",
+      "# Demo\n\n`apps/demo/`, `internal/util/`, `cmds/ownsand-guest/`.\n",
   });
   assert.deepEqual(
     verifyRepositoryRules(root).map(
       ({ path, message }) => `${path} ${message.split(":")[0]}`,
     ),
     [
-      "servers/api/schema.sql:2 fee_usd",
-      "servers/api/schema.sql:2 tax_usd_micros",
-      "servers/api/schema.sql:5 c_usd",
-      "servers/api/schema.sql:7 d_usd_micros",
+      "cmds/ownsand-guest/schema.sql:2 fee_usd",
+      "cmds/ownsand-guest/schema.sql:2 tax_usd_micros",
+      "cmds/ownsand-guest/schema.sql:5 c_usd",
+      "cmds/ownsand-guest/schema.sql:7 d_usd_micros",
     ],
   );
 });
 
-test("only the legacy server migrations may have a goose down section", (t) => {
-  const migrations = "servers/sandrun-api/internal/db/migrations";
-  const header = "-- SPDX-License-Identifier: FSL-1.1-ALv2\n";
-  const withDown = `${header}-- +goose Up\nSELECT 1;\n\n-- +goose Down\nSELECT 2;\n`;
+test("Apache-2.0 code under oss-servers/ cannot import FSL code", (t) => {
   const root = fixture(t, {
     "docs/project-demo.md":
-      "# Demo\n\nOwns `apps/demo/`, `internal/util/` and `servers/sandrun-api/`.\n",
-    ...Object.fromEntries(
-      LegacyGooseDownMigrations.map((path) => [path, withDown]),
-    ),
-    // Only a whole annotation line starts a down section.
-    [`${migrations}/00090_up_only.sql`]: `${header}-- +goose Up\n-- This file has no +goose Down section.\nSELECT 1;\n`,
-    [`${migrations}/00091_down.sql`]: withDown,
-    // goose also reads these spellings as a down annotation.
-    [`${migrations}/00092_spelling.sql`]: `${header}--+goose Up\r\nSELECT 1;\r\n--+goose  down \r\nSELECT 2;\r\n`,
-    // Outside a migrations directory goose does not read the file.
-    "servers/sandrun-api/internal/db/query.sql": withDown,
-  });
-  assert.deepEqual(rulesOf(root), [
-    `${RuleKind.GooseDownSection} ${migrations}/00091_down.sql:5`,
-    `${RuleKind.GooseDownSection} ${migrations}/00092_spelling.sql:4`,
-  ]);
-});
-
-test("Apache-2.0 code under oss-servers/ cannot import a server", (t) => {
-  const root = fixture(t, {
-    "docs/project-demo.md":
-      "Owns `apps/demo/`, `internal/util/`, `oss-servers/demo/` and `servers/demo/`.",
+      "Owns `apps/demo/`, `internal/util/`, `oss-servers/demo/` and `cmds/ownsand-guest/`.",
     "oss-servers/demo/demo.go":
-      '// SPDX-License-Identifier: Apache-2.0\npackage demo\nimport "github.com/delinoio/mono/servers/demo"\n',
-    "servers/demo/demo.go":
+      '// SPDX-License-Identifier: Apache-2.0\npackage demo\nimport "github.com/delinoio/mono/cmds/ownsand-guest/demo"\n',
+    "cmds/ownsand-guest/demo/demo.go":
       '// SPDX-License-Identifier: FSL-1.1-ALv2\npackage demo\nimport "github.com/delinoio/mono/oss-servers/demo"\n',
   });
   assert.deepEqual(rulesOf(root), [

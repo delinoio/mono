@@ -2,7 +2,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -14,7 +13,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { isolateGitEnvironment } from "../ci/git-fixture-env.mjs";
-import { consoles } from "./e2e-api/issuer.ts";
 import {
   changedGoPackages,
   changedPaths,
@@ -131,7 +129,7 @@ test("documentation-only snapshots run local document checks even with --e2e", (
   mkdirSync(join(root, "docs"));
   mkdirSync(join(root, "apps/console"), { recursive: true });
   for (const path of [
-    "docs/protos-ownsand-api-contract.md",
+    "docs/cmds-ownsand-cli-foundation.md",
     "docs/repository-workflow-contract.md",
     "apps/console/README.md",
     "AGENTS.md",
@@ -254,7 +252,7 @@ test("repository rules always run, other steps follow the planner", () => {
   ]);
 });
 
-test("the UI checks run the integrated Console once and keep separate real API suites", () => {
+test("the UI checks run the integrated Console once and the site suites", () => {
   for (const app of ["accounts", "console", "delino-docs", "delino-site"]) {
     const manifest = new URL(`../../apps/${app}/package.json`, import.meta.url);
     const { scripts } = JSON.parse(readFileSync(manifest, "utf8"));
@@ -263,19 +261,7 @@ test("the UI checks run the integrated Console once and keep separate real API s
       assert.equal(scripts["test:e2e:site"], scripts["test:e2e"]);
     } else {
       assert.equal(scripts["test:e2e:mock"], "e2e run");
-      assert.equal(
-        scripts["test:e2e"],
-        `node ../../scripts/dev/e2e-api/run.ts ${app}`,
-      );
     }
-  }
-  for (const app of consoles) {
-    const directory = app === "accounts" ? app : `console/products/${app}`;
-    const config = new URL(
-      `../../apps/${directory}/e2e-api.config.ts`,
-      import.meta.url,
-    );
-    assert.ok(existsSync(config), directory);
   }
 });
 
@@ -330,8 +316,6 @@ test("other Go inputs and deleted packages select the whole module", () => {
   for (const path of [
     "go.mod",
     "go/ownsand/relaybinding/testdata/request-digest-vectors.json",
-    "servers/sandrun-api/internal/db/migrations/0001_init.sql",
-    "docs/protos-ownsand-api-contract.md",
     "docs/cmds-ownsand-cli-foundation.md",
   ]) {
     assert.deepEqual(
@@ -409,40 +393,6 @@ test("Gateway schema edits also test the console and the embedded build", () => 
       "--filter=@apps/gateway",
     ],
   );
-});
-
-test("shared launcher rules run the tests of every server launcher", () => {
-  assert.deepEqual(
-    workspaceFilter(["servers/internal/devlauncher/env.mjs"], "b"),
-    [
-      "--filter=...[b]",
-      "--filter=@servers/accounts-api",
-      "--filter=@servers/ownsand-api",
-      "--filter=@servers/sandcrew-api",
-      "--filter=@servers/sandrun-api",
-    ],
-  );
-});
-
-test("shared server modules outside packages run the tasks of every package", () => {
-  assert.deepEqual(
-    workspaceFilter(["servers/internal/weborigin/weborigin.go"], "b"),
-    [],
-  );
-  assert.deepEqual(
-    workspaceFilter(
-      ["servers/internal/weborigin/weborigin.go", "apps/x/src/a.ts"],
-      "b",
-    ),
-    [],
-  );
-  assert.deepEqual(
-    workspaceFilter(["servers/internal/dbfixture/dbfixture.go"], "b", true),
-    [],
-  );
-  assert.deepEqual(workspaceFilter(["servers/accounts-api/main.go"], "b"), [
-    "--filter=...[b]",
-  ]);
 });
 
 test("shared workspace inputs run the tasks of every package", () => {

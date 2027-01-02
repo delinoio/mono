@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Fixtures for `scripts/ci/server-notices.sh`, the third-party license bundle
-// of the server container images, against a temporary Go module whose
+// of a Linux executable, against a temporary Go module whose
 // dependencies are local `replace` directories (no network, no module cache).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -24,7 +24,7 @@ const hasTool = (name) =>
   spawnSync("sh", ["-c", `command -v ${name}`]).status === 0;
 const skip =
   process.platform === "win32"
-    ? "the server image scripts run on Linux"
+    ? "the notice scripts run on Linux"
     : !hasTool("go")
       ? "go is not installed"
       : false;
@@ -427,9 +427,7 @@ function stubbedGo(rows) {
 }
 
 const stubSkip =
-  process.platform === "win32"
-    ? "the server image scripts run on Linux"
-    : false;
+  process.platform === "win32" ? "the notice scripts run on Linux" : false;
 
 test(
   "reads the license files of a module with an empty version",

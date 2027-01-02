@@ -22,19 +22,19 @@ Schema files:
 | `usage.proto`           | `UsageService` (for services), `BillingUsageService` (for users), `BillingStatus`, `BillingStatusReason`, `ServiceId`, `Meter`, `OrganizationBillingStatus`, `UsageReport`, `UsageReportResult`, `MeterUsage`, `LinkedOrganization` and `UsageSummaryRow`. |
 | `schema_test.go`        | Schema checks; see [Build and Test](#build-and-test).                                                                                                                                                                                                      |
 
-The schemas are the single source of truth for the API of [`accounts-api`](servers-accounts-api-foundation.md). Their comments carry the exact field rules; this contract records the rules that other components depend on. The API server, the web app and the consuming services, such as [`ownsand-api`](servers-ownsand-api-foundation.md), use them. The schemas and the generated code use Apache-2.0.
+The schemas are the single source of truth for the API of `accounts-api`. Their comments carry the exact field rules; this contract records the rules that other components depend on. The API server, the web app and the consuming services, such as `ownsand-api`, use them. The schemas and the generated code use Apache-2.0.
 
 ## Runtime and Language
 
 - Language: Protocol Buffers (proto3), compiled for Connect RPC.
-- Go bindings: committed to the repository in the root Go module `github.com/delinoio/mono`. Go consumers import them directly and do not run code generation. `servers/accounts-api/` and `servers/ownsand-api/` (both FSL-1.1-ALv2) may import these Apache-2.0 bindings.
+- Go bindings: committed to the repository in the root Go module `github.com/delinoio/mono`. Go consumers import them directly and do not run code generation.
 - TypeScript bindings: generated with `protoc-gen-es` and committed next to the schemas as `protos/delino/accounts/v1/<file>_pb.ts`, which the shared formatter excludes. The workspace package `@delino/accounts-protos` (ES modules, Apache-2.0, `private`) in `protos/delino/accounts/` exports them as `@delino/accounts-protos/v1/<file>_pb` with the conditional `exports` of the OwnSand binding package: the `types`, `browser` and `default` conditions resolve to the TypeScript source, so bundlers and the type checker read the source, and the `node` condition resolves to the compiled `dist/v1/<file>_pb.js`, so plain Node.js 24 loads the bindings (including modules with enums) after `pnpm exec turbo run build --filter=./protos/delino/accounts`. The package has the same package layout, scripts and `publishConfig.exports` as the [OwnSand binding package](protos-ownsand-api-contract.md#runtime-and-language). The [web app](apps-accounts-foundation.md) depends on it with `workspace:*` and does not generate code. The package pins `@bufbuild/protoc-gen-es` at the same exact version as the OwnSand binding package and keeps it equal to its `@bufbuild/protobuf` runtime version.
 - Code generation tools: the buf CLI, `protoc-gen-go` and `protoc-gen-connect-go` at the versions that the [OwnSand protos contract](protos-ownsand-api-contract.md#runtime-and-language) records.
 
 ## Users and Operators
 
 - Signed-in Delino users, through the [web app](apps-accounts-foundation.md): `AccountService`, `BillingAccountService`, `CreditService` and `BillingUsageService`.
-- Delino services, server-to-server with a Logto machine-to-machine access token: `UsageService`. The first consumer is [`ownsand-api`](servers-ownsand-api-foundation.md#billing).
+- Delino services, server-to-server with a Logto machine-to-machine access token: `UsageService`. The first consumer is `ownsand-api`.
 
 ## Interfaces and Contracts
 
@@ -74,7 +74,7 @@ Owners have administrative access to every product. Other roles, including organ
 
 On a delegated operation only, the receiving server may pass the machine client ID it verified in `CheckProductAccess.delegating_client_id`. Accept SandFlow to SandCrew or SandRun, and SandCrew to SandRun. Check the originating product grant. Return at most member access with no owner flag. This does not grant direct access, allow organization discovery or activate the receiving product. A client ID from a browser, command argument or request body cannot establish delegation.
 
-For [managed sandboxes](servers-ownsand-api-foundation.md#managed-sandboxes), only the registered OwnSand server may call `CheckProductAccess` with an empty `user_id` and the verified SandRun machine ID in `delegating_client_id`. Check the product pair and the live organization. Return only the organization creation time. This service operation permits no user grant, discovery or activation. Reject any other pair or a user delegation from SandRun to OwnSand.
+For managed sandboxes, only the registered OwnSand server may call `CheckProductAccess` with an empty `user_id` and the verified SandRun machine ID in `delegating_client_id`. Check the product pair and the live organization. Return only the organization creation time. This service operation permits no user grant, discovery or activation. Reject any other pair or a user delegation from SandRun to OwnSand.
 
 ### Services and scopes
 
@@ -85,8 +85,8 @@ The server is the Logto API resource `https://accounts.api.delino.io`. Each serv
 | `accounts:billing`      | End-user access token; the token's `sub` is the caller     | `AccountService`, `BillingAccountService`, `CreditService` and `BillingUsageService` |
 | `accounts:report-usage` | Machine-to-machine access token (Logto client credentials) | `UsageService`                                                                       |
 
-- A user token on `UsageService` and a machine-to-machine token on a user service fail with `permission_denied`. The [API server contract](servers-accounts-api-foundation.md#authentication) owns the token checks. Roles inside a billing account come from `accounts-api` tables, not from token scopes.
-- `accounts-api` maps each machine-to-machine client to the `ServiceId` values that it may use (the configuration `USAGE_SERVICE_CLIENTS` of the [API server contract](servers-accounts-api-foundation.md#configuration)). A `UsageService` request for another service fails with `permission_denied`, and a client without a mapping may call no `UsageService` RPC.
+- A user token on `UsageService` and a machine-to-machine token on a user service fail with `permission_denied`. The API server owns the token checks. Roles inside a billing account come from `accounts-api` tables, not from token scopes.
+- `accounts-api` maps each machine-to-machine client to the `ServiceId` values that it may use (the configuration `USAGE_SERVICE_CLIENTS` of the API server). A `UsageService` request for another service fails with `permission_denied`, and a client without a mapping may call no `UsageService` RPC.
 - Billing account access: for a request that names a billing account, a caller that is not a member gets `not_found`, also when the account exists, so that callers cannot discover other billing accounts. A member whose role does not allow the action gets `permission_denied`. A deleted billing account is `not_found` for every RPC.
 
 | Service                 | RPC                             | Caller                                                               | Purpose and rules                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -174,7 +174,7 @@ Paddle keeps the payer details supplied at checkout. A membership or ownership c
 - `GetAutoTopUpSettings` reads the settings, failure count and month-to-date cap usage from one database snapshot. An account without saved settings returns the default settings and its current cap usage.
 - `UpdateAutoTopUpSettings` replaces every input field. Whether `enabled` is true or false, the threshold, amount and monthly cap must each be non-negative whole cents; other values fail with `invalid_argument`. With `enabled` true, a threshold below 10,000 credits, an amount below 25,000 or above 10,000,000 credits, or a monthly cap below the amount (including a missing cap) also fails with `invalid_argument`. With `enabled` false, no minimum or maximum applies and the values are kept for a later enable. `consecutive_failures` and `month_to_date_usd_micros` are output only. A successful automatic top-up and enabling a previously disabled setting reset `consecutive_failures` to 0, and a successful manual top-up leaves it unchanged; after 2 failures in a row, `accounts-api` sets `enabled` to false. The `UpdateAutoTopUpSettings` response holds the settings this request saved and the month-to-date total. The server reads both in the update transaction before it commits. It selects the UTC month using the time immediately before it reads the total, while it holds the billing account lock. A failed read rolls the update and its audit event back. If a reservation has no recorded cap month, the server still allows reading the settings and disabling automatic top-ups. Both responses include only the known current-month total. An update with `enabled` true fails until every reservation has a cap month.
 
-- `month_to_date_usd_micros` reports cap usage for the current UTC calendar month. It includes completed, in-flight and timed-out automatic top-ups, including queued entries. A verified payment failure releases the reservation for a timed-out automatic top-up. See the [API server cap-time rules](servers-accounts-api-foundation.md#payments-and-credits) for how the server assigns each top-up to a UTC month.
+- `month_to_date_usd_micros` reports cap usage for the current UTC calendar month. It includes completed, in-flight and timed-out automatic top-ups, including queued entries. A verified payment failure releases the reservation for a timed-out automatic top-up.
 
 ### Usage reports
 
@@ -185,7 +185,7 @@ Paddle keeps the payer details supplied at checkout. A membership or ownership c
 - Idempotency key: (`service`, `organization_id`, `meter`, `window_start`). A repeated key, also within one request, returns the first result with `duplicate` set and deducts nothing again. A repeated key with another quantity or amount keeps the first values, and `accounts-api` logs the mismatch.
 - Attribution: a report is charged to the billing account whose link of the organization overlapped the window `[window_start, window_start + 5 minutes)`. When several links overlapped it, the server picks the nonempty link with the latest link time among them, even when every overlapping link ended before the window end. A link whose unlink time equals its link time covers no time and never counts as overlapping. So the usage of an organization that was unlinked or deleted stays on its former billing account.
 - Without an overlapping link, `accounts-api` stores the report as unattributed usage (kept 7 years), deducts nothing and returns `unattributed` set, so the service marks the usage as reported. Usage is never dropped on either side.
-- The server evaluates the eligible links once, when it first applies a report. A retry with the same key returns the stored result and never attributes the report again. A stored unattributed result stays unattributed: the retry returns `duplicate=true` and `unattributed=true` with an empty `billing_account_id` and `ledger_entry_id`, writes no ledger entry and charges nothing, even when a link that was created later overlaps the window. A first link can take its link time inside the window of a report that was already stored as unattributed, because a window can end up to 1 minute after the server time; see the [accounts-api foundation](servers-accounts-api-foundation.md) for the locking rules.
+- The server evaluates the eligible links once, when it first applies a report. A retry with the same key returns the stored result and never attributes the report again. A stored unattributed result stays unattributed: the retry returns `duplicate=true` and `unattributed=true` with an empty `billing_account_id` and `ledger_entry_id`, writes no ledger entry and charges nothing, even when a link that was created later overlaps the window. A first link can take its link time inside the window of a report that was already stored as unattributed, because a window can end up to 1 minute after the server time; see the accounts-api foundation for the locking rules.
 - `UsageReportResult` echoes the key and returns `duplicate`, `unattributed`, the `billing_account_id` that was charged and the `ledger_entry_id` of the `USAGE` entry (both empty when unattributed). Results are in request order.
 - The response also returns the current `OrganizationBillingStatus` of each linked organization that the request names, one entry per organization, after the deductions.
 - Months: `GetOrganizationBilling` and `ListUsageSummary` count a report in the UTC calendar month in which its window starts. `ListUsageSummary` orders its rows by the stable service identifier, the organization ID and the stable meter identifier, each in byte order.
@@ -248,7 +248,7 @@ Ledger and credit messages:
 
 ## Storage
 
-The schemas define no storage. The [API server contract](servers-accounts-api-foundation.md#storage) owns persisted data.
+The schemas define no storage. The API server owns persisted data.
 
 ## Security
 
@@ -270,11 +270,11 @@ The schemas define no logging. Components log RPC names, identifiers, enum value
 ## Dependencies and Integrations
 
 - Upstream: the generation tools and runtimes that the [OwnSand protos contract](protos-ownsand-api-contract.md#dependencies-and-integrations) records.
-- Downstream: [`accounts-api`](servers-accounts-api-foundation.md), [`accounts-web`](apps-accounts-foundation.md) (through `@delino/accounts-protos`) and [`ownsand-api`](servers-ownsand-api-foundation.md#billing).
+- Downstream: `accounts-api`, [`accounts-web`](apps-accounts-foundation.md) (through `@delino/accounts-protos`) and `ownsand-api`.
 
 ## Change Triggers
 
-- Update the [API server contract](servers-accounts-api-foundation.md), the [web app contract](apps-accounts-foundation.md) and the contracts of the consuming services when an RPC, message or enum that they use changes.
+- Update the API server, the [web app contract](apps-accounts-foundation.md) and the contracts of the consuming services when an RPC, message or enum that they use changes.
 - Update the [OwnSand project index](project-ownsand.md#billing) and this contract together when an OwnSand meter changes.
 - Update [project-accounts.md](project-accounts.md) when the package version or the protos path changes.
 - Update the root `AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
@@ -282,7 +282,6 @@ The schemas define no logging. Components log RPC names, identifiers, enum value
 ## References
 
 - [project-accounts.md](project-accounts.md)
-- [servers-accounts-api-foundation.md](servers-accounts-api-foundation.md)
 - [protos-ownsand-api-contract.md](protos-ownsand-api-contract.md)
 - [repository-defaults.md](repository-defaults.md)
 - [repository-billing-contract.md](repository-billing-contract.md)

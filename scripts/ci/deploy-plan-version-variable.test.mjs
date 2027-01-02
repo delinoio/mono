@@ -42,7 +42,7 @@ const rejection = (name, dir) => (error) =>
 test("a version variable with a path element that is not plain fails the plan", async (t) => {
   const prefix = "github.com/delinoio/mono/cmds/tool/";
   for (const rest of [
-    "../../servers/x/internal.Version",
+    "../../other/x/internal.Version",
     "../x/version.Version",
     // Stays inside the directory, but is not a Go import path.
     "internal/../version.Version",
@@ -83,7 +83,7 @@ test("check and the --check CLI reject a version variable that leaves the packag
       join(workDir, "cmds", "delino", "package.json"),
       JSON.stringify(
         manifest(
-          "github.com/delinoio/mono/cmds/delino/../../servers/x/internal.Version",
+          "github.com/delinoio/mono/cmds/delino/../../other/x/internal.Version",
         ),
       ),
     );

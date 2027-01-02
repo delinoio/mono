@@ -13,11 +13,10 @@ import {
   check,
   plan,
 } from "./deploy-plan.mjs";
-import { pkg, vps, status, githubRelease } from "./deploy-plan-fixtures.mjs";
+import { pkg, pages, status, githubRelease } from "./deploy-plan-fixtures.mjs";
 
 test("a non-string deployable package name fails with the package directory", () => {
   const targets = [
-    ["servers/api", vps("api")],
     ["apps/web", { target: DeployTarget.CloudflarePages, project: "web" }],
   ];
   const names = [undefined, null, 123, true, ["api"]];
@@ -49,9 +48,9 @@ test("string deployable names that fail the pattern still fail", () => {
     assert.throws(
       () =>
         plan(status(), [
-          pkg("servers/api", {
+          pkg("apps/api", {
             name,
-            deploy: vps("api"),
+            deploy: pages("api"),
           }),
         ]),
       /a deployable package name must match/,
@@ -62,10 +61,6 @@ test("string deployable names that fail the pattern still fail", () => {
 
 // A deployable of each kind with the package name, for the name rule tests.
 const namedDeployables = (name) => ({
-  [DeployTarget.VPS]: pkg("servers/api", {
-    name,
-    deploy: vps("api"),
-  }),
   [DeployTarget.CloudflarePages]: pkg("apps/web", {
     name,
     deploy: { target: DeployTarget.CloudflarePages, project: "web" },
@@ -95,21 +90,6 @@ test("a deployable name with consecutive dots fails for every target", () => {
   }
 });
 
-test("a vps deployable name must be a container image repository name", () => {
-  for (const name of ["a.", "a-", "a._b", "a_.b", "a___b"]) {
-    assert.throws(
-      () => plan(status(), [namedDeployables(name)[DeployTarget.VPS]]),
-      (error) => {
-        assert.ok(error instanceof DeployPlanError, name);
-        assert.ok(error.message.startsWith(`${name}: `), name);
-        assert.match(error.message, /container image repository name/, name);
-        return true;
-      },
-      name,
-    );
-  }
-});
-
 test("deployable names with single separators are accepted", () => {
   for (const name of ["a.b", "a_b", "a__b", "a-b", "a--b"]) {
     const targets = namedDeployables(name);
@@ -135,7 +115,6 @@ test("a static-site deployable name keeps the looser separator rule", () => {
 test("check and the --check CLI reject a deployable name with consecutive dots", () => {
   const cli = fileURLToPath(new URL("./deploy-plan.mjs", import.meta.url));
   const cases = [
-    ["servers/a..b", vps("api")],
     ["apps/a..b", { target: DeployTarget.CloudflarePages, project: "web" }],
     // Workspace discovery reads `cmds/` packages only from fixed directories,
     // so the binary package uses one of them and takes the name `a..b`.
@@ -270,7 +249,6 @@ test("a release whose name can form a Git tag keeps the plan fields", () => {
   for (const name of taggableNames) {
     const result = plan(status([name, "1.1.0"]), [pkg("packages/x", { name })]);
     assert.deepEqual(result.releases, [{ name, version: "1.1.0" }], name);
-    assert.deepEqual(result.servers, [], name);
     assert.deepEqual(result.staticSites, [], name);
   }
 });
@@ -373,26 +351,16 @@ test("check and the --check CLI reject a nameless deployable", () => {
   const cli = fileURLToPath(new URL("./deploy-plan.mjs", import.meta.url));
   const cases = [
     [
-      "servers/api",
+      "apps/api",
       {
-        deploy: {
-          target: "vps",
-          service: "api",
-          hostname: "api.example.com",
-          port: 8080,
-        },
+        deploy: { target: "cloudflare-pages", project: "api" },
       },
     ],
     [
-      "servers/api",
+      "apps/api",
       {
         name: null,
-        deploy: {
-          target: "vps",
-          service: "api",
-          hostname: "api.example.com",
-          port: 8080,
-        },
+        deploy: { target: "cloudflare-pages", project: "api" },
       },
     ],
     [
@@ -404,20 +372,15 @@ test("check and the --check CLI reject a nameless deployable", () => {
       { name: true, deploy: { target: "cloudflare-pages", project: "web" } },
     ],
     [
-      "servers/api",
+      "apps/api",
       {
         name: ["api"],
-        deploy: {
-          target: "vps",
-          service: "api",
-          hostname: "api.example.com",
-          port: 8080,
-        },
+        deploy: { target: "cloudflare-pages", project: "api" },
       },
     ],
   ];
   const message =
-    /^(servers\/api|apps\/web): a deployable package name must be a string/;
+    /^(apps\/api|apps\/web): a deployable package name must be a string/;
   for (const [dir, manifest] of cases) {
     const workDir = mkdtempSync(join(tmpdir(), "deploy-plan-name-"));
     const label = JSON.stringify(manifest);

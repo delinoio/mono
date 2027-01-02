@@ -382,15 +382,11 @@ test("deployment builds Lino alongside other builds and uploads that archive onl
     /version: \$\{\{ needs\.plan\.outputs\.lino_version \}\}/,
   );
   assert.doesNotMatch(build, /secrets:|environment:/);
-  for (const name of ["deploy-servers", "deploy-static-sites"]) {
+  for (const name of ["deploy-static-sites"]) {
     assert.doesNotMatch(workflowJob(deploy, name), /\bbuild-lino-ios\b/);
   }
   const release = workflowJob(deploy, "release");
-  for (const name of [
-    "deploy-servers",
-    "deploy-static-sites",
-    "build-lino-ios",
-  ])
+  for (const name of ["deploy-static-sites", "build-lino-ios"])
     assert.match(release, new RegExp(`^        ${name},$`, "m"));
   assert.match(release, /!cancelled\(\) && !failure\(\)/);
   const job = workflowJob(deploy, "upload-lino-testflight");

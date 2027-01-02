@@ -96,11 +96,11 @@ Register `https://console.delino.io/github/setup` as the GitHub App setup URL. S
 
 At cutover, deploy the APIs with shared directory mode, allow the Console origin and validate the new routes before retiring the five former Pages sites and Logto registrations. Removing the deploy manifests does not delete existing hosted resources. Redirect old public entry points to Console without forwarding secrets. Keep product API, relay, webhook and self-hosted Gateway origins unchanged.
 
-The SandFlow route loads `apps/console/products/sandflow/src/embed.tsx` with a separate query cache. It requests `sandflow:use` for `https://sandflow.api.delino.io`, sends the verified directory ID in `Delino-Organization-Id` and never sends the Accounts token to SandFlow. `PUBLIC_SANDFLOW_API_ORIGIN` can override the trusted API origin, not the audience. Use this route with the [shared-directory configuration](servers-sandflow-api-foundation.md#shared-directory). A denied check or an unavailable directory removes the workflow view. A lost start response preserves the pending request ID so a retry cannot duplicate the run.
+The SandFlow route loads `apps/console/products/sandflow/src/embed.tsx` with a separate query cache. It requests `sandflow:use` for `https://sandflow.api.delino.io`, sends the verified directory ID in `Delino-Organization-Id` and never sends the Accounts token to SandFlow. `PUBLIC_SANDFLOW_API_ORIGIN` can override the trusted API origin, not the audience. Use this route with the shared-directory configuration. A denied check or an unavailable directory removes the workflow view. A lost start response preserves the pending request ID so a retry cannot duplicate the run.
 
-Gateway Cloud loads the hosted workspace and Hybrid installation pages at `/orgs/{slug}/gateway`. Request `gateway:manage` for `https://gateway.api.delino.io`. `PUBLIC_GATEWAY_API_ORIGIN` can change the trusted API origin, not the audience. Use [shared directory mode](servers-gateway-api-contract.md#shared-directory) on the receiving API. Keep the Hybrid policy editor open when the policy publication service is unavailable. Hide the product when the organization access check is denied or unavailable. The Access page lets a Gateway administrator create the first team and workspace.
+Gateway Cloud loads the hosted workspace and Hybrid installation pages at `/orgs/{slug}/gateway`. Request `gateway:manage` for `https://gateway.api.delino.io`. `PUBLIC_GATEWAY_API_ORIGIN` can change the trusted API origin, not the audience. Use shared directory mode on the receiving API. Keep the Hybrid policy editor open when the policy publication service is unavailable. Hide the product when the organization access check is denied or unavailable. The Access page lets a Gateway administrator create the first team and workspace.
 
-SandCrew loads `apps/console/products/sandcrew/src/embed.tsx` at `/orgs/{slug}/sandcrew`, using `sandcrew:use` for `https://sandcrew.api.delino.io`. Override the trusted origin with `PUBLIC_SANDCREW_API_ORIGIN`. Enable [shared directory mode](servers-sandcrew-api-foundation.md#shared-directory). The web push worker sends an organization ID and session ID to the shell, which resolves the current slug only after sign-in and an access check.
+SandCrew loads `apps/console/products/sandcrew/src/embed.tsx` at `/orgs/{slug}/sandcrew`, using `sandcrew:use` for `https://sandcrew.api.delino.io`. Override the trusted origin with `PUBLIC_SANDCREW_API_ORIGIN`. Enable shared directory mode. The web push worker sends an organization ID and session ID to the shell, which resolves the current slug only after sign-in and an access check.
 
 ## Change Triggers
 
@@ -110,7 +110,6 @@ Update this contract when routes, module boundaries or shared session behavior c
 
 - [Organization API](protos-accounts-api-contract.md#shared-organizations)
 - [Browser sign-in](repository-auth-contract.md#browser-sign-in-sessions)
-- [Local Console Bug Bash](repository-qa-contract.md)
 
 ## Browser tests
 

@@ -2,8 +2,8 @@
 //
 // Fixtures shared by the deploy script tests (`deploy-guard.test.mjs`,
 // `deploy-artifacts.test.mjs`, `deploy-release.test.mjs`,
-// `deploy-targets.test.mjs`, `deploy-workflow.test.mjs`,
-// `deploy-provider.test.mjs` and `vps-host-scripts.test.mjs`). This module is
+// `deploy-targets.test.mjs`, `deploy-workflow.test.mjs` and
+// `deploy-provider.test.mjs`). This module is
 // not a test file, so `node --test scripts/ci/*.test.mjs` does not collect it.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

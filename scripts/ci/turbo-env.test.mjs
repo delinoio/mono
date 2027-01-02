@@ -63,52 +63,6 @@ const expectedPassThroughEnv = {
     "USAGE_TTL",
     "WEBHOOKS",
   ],
-  "@servers/gateway-api#dev": [
-    "ACCOUNTS_API_URL",
-    "CORS_ORIGINS",
-    "DATABASE_URL",
-    "LOGTO_ISSUER",
-    "LOGTO_M2M_CLIENT_ID",
-    "LOGTO_M2M_CLIENT_SECRET",
-    "MASTER_KEY",
-    "MAX_INSTALLATIONS_PER_USER",
-    "MAX_RECEIPTS_PER_INSTALLATION",
-    "MODELS_DEV_URL",
-    "OTEL_*",
-    "PROVIDER_ORIGINS",
-    "PUBLIC_ORIGIN",
-    "PYROSCOPE_*",
-    "SENTRY_*",
-    "TMPDIR",
-  ],
-  "@servers/accounts-api#dev": [
-    "ADDR",
-    "CORS_ORIGINS",
-    "DATABASE_URL",
-    "DIRECT_DATABASE_URL",
-    "EMAIL_FROM",
-    "LOGTO_AUDIENCE",
-    "LOGTO_ISSUER",
-    "LOGTO_M2M_CLIENT_ID",
-    "LOGTO_M2M_CLIENT_SECRET",
-    "LOGTO_MANAGEMENT_ENDPOINT",
-    "LOGTO_MANAGEMENT_RESOURCE",
-    "LOG_LEVEL",
-    "METRICS_ADDR",
-    "OTEL_*",
-    "PADDLE_API_KEY",
-    "PADDLE_ENVIRONMENT",
-    "PADDLE_SUBSCRIPTION_PRICE_ID",
-    "PADDLE_TOP_UP_PRODUCT_ID",
-    "PADDLE_WEBHOOK_SECRET",
-    "PRODUCT_ACCESS_CLIENTS",
-    "PYROSCOPE_*",
-    "RESEND_API_KEY",
-    "RUN_MIGRATIONS",
-    "SENTRY_*",
-    "USAGE_SERVICE_CLIENTS",
-    "WEB_ORIGIN",
-  ],
   "@apps/accounts#dev": [
     "PORTLESS",
     "PORTLESS_*",
@@ -122,178 +76,7 @@ const expectedPassThroughEnv = {
   // `PORTLESS` and `PORTLESS_*` settings from the shell. portless sets `PORT`
   // for the dev server itself, so `PORT` from the shell must not pass through.
   "@apps/delino-docs#dev": ["PORTLESS", "PORTLESS_*"],
-  // Turbo reports the pass-through list sorted.
-  "@servers/ownsand-api#dev": [
-    "ACCOUNTS_API_ORIGIN",
-    "ACCOUNTS_M2M_CLIENT_ID",
-    "ACCOUNTS_M2M_CLIENT_SECRET",
-    "ACT_FOR_USER_CLIENT_IDS",
-    "ADDR",
-    "ALLOW_DIRECT_CLIENT_ADDRESS",
-    "ALLOW_TEST_RUNTIME_PLACEMENT",
-    "CORS_ORIGINS",
-    "DATABASE_URL",
-    "DIRECT_DATABASE_URL",
-    "LOGTO_AUDIENCE",
-    "LOGTO_ISSUER",
-    "LOGTO_JWKS_FILE",
-    "LOGTO_JWKS_URL",
-    "LOGTO_TOKEN_ENDPOINT",
-    "LOG_LEVEL",
-    "METRICS_ADDR",
-    "NONCE_KEY",
-    "NONCE_KEY_PREVIOUS",
-    "OTEL_*",
-    "PYROSCOPE_*",
-    "R2_ACCESS_KEY_ID",
-    "R2_BUCKET",
-    "R2_ENDPOINT",
-    "R2_SECRET_ACCESS_KEY",
-    "RELAY_ORIGIN",
-    "RUN_MIGRATIONS",
-    "SANDCREW_CLIENT_ID",
-    "SANDFLOW_CLIENT_ID",
-    "SANDRUN_CLIENT_ID",
-    "SENTRY_*",
-    "SNAPSHOT_PART_SIZE_BYTES",
-    "STUN_ADDR",
-    "STUN_RATE_LIMIT_BURST_BYTES",
-    "STUN_RATE_LIMIT_BYTES_PER_SECOND",
-    "STUN_URLS",
-    "TRUST_PROXY_CLIENT_ADDRESS",
-  ],
   "@apps/delino-site#dev": ["PORTLESS", "PORTLESS_*"],
-  "@servers/lino-api#dev": [
-    "ADDR",
-    "DATABASE_URL",
-    "HTTPS_PROXY",
-    "HTTP_PROXY",
-    "LOGTO_ISSUER",
-    "LOGTO_JWKS_URL",
-    "LOGTO_TOKEN_ENDPOINT",
-    "NO_PROXY",
-    "OTEL_*",
-    "PYROSCOPE_*",
-    "RUN_MIGRATIONS",
-    "SANDCREW_API_ORIGIN",
-    "SANDCREW_M2M_CLIENT_ID",
-    "SANDCREW_M2M_CLIENT_SECRET",
-    "SENTRY_*",
-    "SHARE_LOGTO_APP_ID",
-    "SSL_CERT_DIR",
-    "SSL_CERT_FILE",
-    "TMPDIR",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-  ],
-  "@servers/sandflow-api#dev": [
-    "ACCOUNTS_API_URL",
-    "ADDR",
-    "CORS_ORIGINS",
-    "DATABASE_URL",
-    "HTTPS_PROXY",
-    "HTTP_PROXY",
-    "LOGTO_ISSUER",
-    "LOGTO_JWKS_URL",
-    "LOGTO_M2M_CLIENT_ID",
-    "LOGTO_M2M_CLIENT_SECRET",
-    "LOGTO_TOKEN_ENDPOINT",
-    "METRICS_ADDR",
-    "NO_PROXY",
-    "OTEL_*",
-    "OWNSAND_API_URL",
-    "PYROSCOPE_*",
-    "SANDCREW_API_URL",
-    "SANDRUN_API_URL",
-    "SENTRY_*",
-    "SSL_CERT_DIR",
-    "SSL_CERT_FILE",
-    "TMPDIR",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-  ],
-  "@servers/sandcrew-api#dev": [
-    "ACCOUNTS_API_URL",
-    "ADDR",
-    "CORS_ORIGINS",
-    "DATABASE_URL",
-    "ENABLE_OWNSAND_SESSIONS",
-    "HTTPS_PROXY",
-    "HTTP_PROXY",
-    "LOGTO_AUDIENCE",
-    "LOGTO_ISSUER",
-    "LOGTO_JWKS_URL",
-    "LOGTO_TOKEN_ENDPOINT",
-    "LOG_LEVEL",
-    "METRICS_ADDR",
-    "NO_PROXY",
-    "OTEL_*",
-    "OWNSAND_API_URL",
-    "POSTHOG_API_KEY",
-    "POSTHOG_HOST",
-    "R2_ACCESS_KEY_ID",
-    "R2_BUCKET",
-    "R2_ENDPOINT",
-    "R2_SECRET_ACCESS_KEY",
-    "RUN_MIGRATIONS",
-    "SANDCREW_SECRET_KEYS",
-    "SANDRUN_API_ORIGIN",
-    "SANDRUN_M2M_CLIENT_ID",
-    "SANDRUN_M2M_CLIENT_SECRET",
-    "SSL_CERT_DIR",
-    "SSL_CERT_FILE",
-    "TMPDIR",
-    "VAPID_PRIVATE_KEY",
-    "VAPID_PUBLIC_KEY",
-    "VAPID_SUBJECT",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-  ],
-  "@servers/sandrun-api#dev": [
-    "ACCOUNTS_API_URL",
-    "ADDR",
-    "ALLOW_DIRECT_CLIENT_ADDRESS",
-    "CORS_ORIGINS",
-    "DATABASE_URL",
-    "DIRECT_DATABASE_URL",
-    "GITHUB_API_ORIGIN",
-    "GITHUB_APP_CLIENT_ID",
-    "GITHUB_APP_CLIENT_SECRET",
-    "GITHUB_APP_ID",
-    "GITHUB_APP_PRIVATE_KEY",
-    "GITHUB_APP_SLUG",
-    "GITHUB_APP_WEBHOOK_SECRET",
-    "GITHUB_WEB_ORIGIN",
-    "HTTPS_PROXY",
-    "HTTP_PROXY",
-    "LOGTO_AUDIENCE",
-    "LOGTO_ISSUER",
-    "LOGTO_JWKS_FILE",
-    "LOGTO_JWKS_URL",
-    "LOGTO_M2M_CLIENT_ID",
-    "LOGTO_M2M_CLIENT_SECRET",
-    "LOGTO_TOKEN_ENDPOINT",
-    "LOG_LEVEL",
-    "METRICS_ADDR",
-    "NO_PROXY",
-    "OTEL_*",
-    "OWNSAND_API_ORIGIN",
-    "PUBLIC_ORIGIN",
-    "PYROSCOPE_*",
-    "RUN_MIGRATIONS",
-    "SANDCREW_CLIENT_ID",
-    "SANDRUN_SECRET_KEYS",
-    "SENTRY_*",
-    "SSL_CERT_DIR",
-    "SSL_CERT_FILE",
-    "TRUST_PROXY_CLIENT_ADDRESS",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-  ],
   "@apps/console#dev": [
     "PORTLESS",
     "PORTLESS_*",
@@ -307,35 +90,6 @@ const expectedPassThroughEnv = {
     "PUBLIC_SANDRUN_API_ORIGIN",
   ],
 };
-
-// The Go configuration loader of a server declares the variables that it reads
-// as `Env*` constants. Its `dev` task must pass each of them, or a shell value
-// is removed before the server starts. A name that the loader passes to a
-// lookup as a string literal counts too, so that it cannot escape the check.
-const envLoaders = {
-  "@servers/accounts-api#dev": "servers/accounts-api/internal/config",
-  "@servers/ownsand-api#dev": "servers/ownsand-api/internal/config",
-};
-const loaderVariablePatterns = [
-  /^[ \t]*(?:const[ \t]+)?Env\w*[ \t]*=[ \t]*"([^"]+)"/gm,
-  /\b(?:get|lookup|lookupNonEmpty)\((?:lookup,\s*)?"([^"]+)"/g,
-];
-
-function loaderSources(base, directory) {
-  return readdirSync(join(base, directory))
-    .filter((name) => name.endsWith(".go") && !name.endsWith("_test.go"))
-    .map((name) => posix.join(directory, name));
-}
-
-function loaderVariables(base, directory) {
-  const names = loaderSources(base, directory).flatMap((path) => {
-    const source = readFileSync(join(base, path), "utf8");
-    return loaderVariablePatterns.flatMap((pattern) =>
-      [...source.matchAll(pattern)].map(([, name]) => name),
-    );
-  });
-  return [...new Set(names)];
-}
 
 // Workspace directories named explicitly or selected by a single-level
 // workspace glob in the manifest.
@@ -379,11 +133,6 @@ function copyTurboConfiguration(
   for (const directory of workspaceDirectories(root, manifest)) {
     copy(`${directory}/package.json`);
     copy(`${directory}/turbo.json`);
-  }
-  for (const directory of Object.values(envLoaders)) {
-    for (const path of loaderSources(root, directory)) {
-      copy(path);
-    }
   }
   return cwd;
 }
@@ -472,21 +221,6 @@ function devTaskProblems(cwd) {
       problems.push(
         `${taskId} must not declare env, which would enter its hash: ${JSON.stringify(definition.env)}`,
       );
-    }
-  }
-  for (const [taskId, directory] of Object.entries(envLoaders)) {
-    const passed =
-      tasks.get(taskId)?.resolvedTaskDefinition.passThroughEnv ?? [];
-    const variables = loaderVariables(cwd, directory);
-    if (variables.length === 0) {
-      problems.push(`${directory} declares no environment variable`);
-    }
-    for (const name of variables) {
-      if (!passed.some((pattern) => posix.matchesGlob(name, pattern))) {
-        problems.push(
-          `${taskId} does not pass ${name}, which the loader in ${directory} reads`,
-        );
-      }
     }
   }
   for (const taskId of tasks.keys()) {
@@ -660,21 +394,6 @@ test("adding a global env entry fails and names the root setting", (t) => {
 test("removing a pass-through entry fails and names the dev task", async (t) => {
   for (const { path, entry, taskId } of [
     {
-      path: "servers/accounts-api/turbo.json",
-      entry: "ADDR",
-      taskId: "@servers/accounts-api#dev",
-    },
-    {
-      path: "servers/accounts-api/turbo.json",
-      entry: "LOG_LEVEL",
-      taskId: "@servers/accounts-api#dev",
-    },
-    {
-      path: "servers/ownsand-api/turbo.json",
-      entry: "RELAY_ORIGIN",
-      taskId: "@servers/ownsand-api#dev",
-    },
-    {
       path: "apps/accounts/turbo.json",
       entry: "PUBLIC_API_ORIGIN",
       taskId: "@apps/accounts#dev",
@@ -710,59 +429,6 @@ test("removing a pass-through entry fails and names the dev task", async (t) => 
       );
     });
   }
-});
-
-test("a loader variable that a dev task does not pass fails and names both", async (t) => {
-  const directory = "servers/accounts-api/internal/config";
-  const problem = (name) =>
-    `@servers/accounts-api#dev does not pass ${name}, which the loader in ${directory} reads`;
-
-  await t.test("a new variable in the loader", (t) => {
-    const cwd = copyTurboConfiguration(t);
-    writeFileSync(
-      join(cwd, directory, "added.go"),
-      'package config\n\nconst EnvNewSetting = "NEW_SETTING"\n',
-    );
-    assert.deepEqual(devTaskProblems(cwd), [problem("NEW_SETTING")]);
-  });
-
-  await t.test("a new literal read in the loader", (t) => {
-    const cwd = copyTurboConfiguration(t);
-    writeFileSync(
-      join(cwd, directory, "added.go"),
-      'package config\n\nvar value = get("LITERAL_SETTING")\n',
-    );
-    assert.deepEqual(devTaskProblems(cwd), [problem("LITERAL_SETTING")]);
-  });
-
-  await t.test("a variable of the ownsand-api loader", (t) => {
-    const cwd = copyTurboConfiguration(t);
-    const file = join(cwd, "servers/ownsand-api/turbo.json");
-    const config = JSON.parse(readFileSync(file, "utf8"));
-    config.tasks.dev.passThroughEnv = config.tasks.dev.passThroughEnv.filter(
-      (name) => name !== "SANDRUN_CLIENT_ID",
-    );
-    writeFileSync(file, JSON.stringify(config));
-    const missing =
-      "@servers/ownsand-api#dev does not pass SANDRUN_CLIENT_ID, which the loader in servers/ownsand-api/internal/config reads";
-    const problems = devTaskProblems(cwd);
-    assert.ok(problems.includes(missing), JSON.stringify(problems));
-  });
-
-  await t.test("a removed pass-through entry", (t) => {
-    const cwd = copyTurboConfiguration(t);
-    const file = join(cwd, "servers/accounts-api/turbo.json");
-    const config = JSON.parse(readFileSync(file, "utf8"));
-    config.tasks.dev.passThroughEnv = config.tasks.dev.passThroughEnv.filter(
-      (name) => name !== "PRODUCT_ACCESS_CLIENTS",
-    );
-    writeFileSync(file, JSON.stringify(config));
-    const problems = devTaskProblems(cwd);
-    assert.ok(
-      problems.includes(problem("PRODUCT_ACCESS_CLIENTS")),
-      JSON.stringify(problems),
-    );
-  });
 });
 
 // The files outside its package that a cached task reads. Without a declared
@@ -807,71 +473,6 @@ test("cached tasks declare the files that they read outside their package", (t) 
         patterns.some((pattern) => posix.matchesGlob(file, pattern)),
         `${taskId} must declare ${file} as an input`,
       );
-    }
-  }
-});
-
-// The repository-root files that a real API suite of an app imports, directly or
-// through another module. Its `tsconfig.json` compiles the suite, so the
-// TypeScript tasks of the app read them.
-function realApiSuiteImports(directory) {
-  const pending = [
-    `${directory}/e2e-api.config.ts`,
-    ...readdirSync(join(root, directory, "e2e-api"), { recursive: true })
-      .filter((name) => /\.tsx?$/.test(name))
-      .map((name) => posix.join(directory, "e2e-api", name)),
-  ];
-  const seen = new Set();
-  while (pending.length > 0) {
-    const file = pending.pop();
-    if (seen.has(file)) continue;
-    assert.ok(existsSync(join(root, file)), file);
-    seen.add(file);
-    const source = readFileSync(join(root, file), "utf8");
-    for (const [, specifier] of source.matchAll(
-      /(?:from|import)\s*\(?\s*["'](\.\.?\/[^"']+)["']/g,
-    )) {
-      pending.push(posix.join(posix.dirname(file), specifier));
-    }
-  }
-  return [...seen].filter((file) => !file.startsWith(`${directory}/`));
-}
-
-test("TypeScript tasks declare the files that real API suites import from outside their app", (t) => {
-  const manifest = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
-  const suites = workspaceDirectories(root, manifest).flatMap((directory) => {
-    const roots = [directory];
-    if (directory === "apps/console") {
-      for (const name of readdirSync(join(root, directory, "products")))
-        roots.push(`${directory}/products/${name}`);
-    }
-    return roots
-      .filter((suite) => existsSync(join(root, suite, "e2e-api.config.ts")))
-      .map((suite) => ({ directory, suite }));
-  });
-  assert.ok(suites.length > 0, "no app has a real API suite");
-  const dry = dryRun(copyTurboConfiguration(t), ["typecheck", "lint"]);
-  for (const { directory, suite } of suites) {
-    const { name, scripts } = JSON.parse(
-      readFileSync(join(root, directory, "package.json"), "utf8"),
-    );
-    const files = realApiSuiteImports(suite);
-    assert.ok(files.length > 0, `${directory} imports nothing from outside`);
-    for (const script of ["typecheck", "lint"]) {
-      if (!scripts[script]) continue;
-      const taskId = `${name}#${script}`;
-      const task = dry.tasks.find((entry) => entry.taskId === taskId);
-      assert.ok(task, taskId);
-      // Turbo reports each input relative to the package directory.
-      const patterns = (task.resolvedTaskDefinition.inputs ?? []).map((input) =>
-        posix.join(task.directory, input),
-      );
-      for (const file of files) {
-        assert.ok(
-          patterns.some((pattern) => posix.matchesGlob(file, pattern)),
-          `${taskId} must declare ${file} as an input`,
-        );
-      }
     }
   }
 });

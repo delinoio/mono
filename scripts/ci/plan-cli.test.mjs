@@ -287,9 +287,7 @@ test("planner selects formatting for non-UTF-8 names whether or not Rstack exclu
       changesets: false,
       go: false,
       rust: false,
-      sandflowWorker: false,
       e2e: false,
-      e2eApi: false,
       workspace: false,
       workflows: false,
       delidev: false,
@@ -557,7 +555,7 @@ test("planner CLI still exits 0 with one ci_plan record and no error record on s
   assert.match(result.stdout, /"event":"ci_plan"/u);
   assert.equal(
     readFileSync(output, "utf8"),
-    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=false\nlino=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ndelidev=false\nlino=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -683,7 +681,7 @@ test("planner CLI rejects a non-UTF-8 checkout path even when its decoded siblin
 // `isolateGitEnvironment` does not disable.
 function subdirectoryFixture(t, relative) {
   const f = fixture(t);
-  f.write("servers/x/main.go", "package main\n");
+  f.write("internal/x/main.go", "package main\n");
   f.write("crates/foo/src/lib.rs", "// base\n");
   f.write("cmds/tool/main.go", "package main\n");
   f.write(".nvmrc", "20\n");
@@ -692,7 +690,7 @@ function subdirectoryFixture(t, relative) {
   return f;
 }
 
-const startDirectories = ["servers", "crates", "cmds/tool"];
+const startDirectories = ["internal", "crates", "cmds/tool"];
 
 for (const relative of [true, false]) {
   const mode = relative ? "with" : "without";
@@ -701,8 +699,9 @@ for (const relative of [true, false]) {
     const f = subdirectoryFixture(t, relative);
     const comparisons = [
       {
-        name: "go file under servers",
-        change: () => f.write("servers/x/main.go", "package main\n// change\n"),
+        name: "go file under internal",
+        change: () =>
+          f.write("internal/x/main.go", "package main\n// change\n"),
         expected: { go: true, fixtures: false, e2e: false, changesets: false },
       },
       {
@@ -740,7 +739,7 @@ for (const relative of [true, false]) {
   test(`planner CLI publishes the same outputs from a subdirectory ${mode} diff.relative`, (t) => {
     const f = subdirectoryFixture(t, relative);
     f.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
-    f.write("servers/x/main.go", "package main\n// change\n");
+    f.write("internal/x/main.go", "package main\n// change\n");
     const head = f.commit();
     const run = (directory, name) => {
       const output = join(f.cwd, `${name}-output`);
@@ -768,7 +767,7 @@ for (const relative of [true, false]) {
     const fromRoot = run(f.cwd, "root");
     assert.equal(
       fromRoot.output,
-      "format=true\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=false\ne2e=true\ne2eApi=true\nworkspace=true\nworkflows=false\ndelidev=true\nlino=true\nlicenses=true\ngoPlatforms=true\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+      "format=true\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=false\ne2e=true\nworkspace=true\nworkflows=false\ndelidev=true\nlino=true\nlicenses=true\ngoPlatforms=true\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
     );
     for (const directory of startDirectories) {
       assert.deepEqual(
@@ -798,7 +797,7 @@ test("planner main() publishes the same outputs from a subdirectory with diff.re
     return readFileSync(output, "utf8");
   };
   assert.equal(
-    publish(join(f.cwd, "servers"), "subdirectory"),
+    publish(join(f.cwd, "internal"), "subdirectory"),
     publish(f.cwd, "root"),
   );
 });
@@ -828,15 +827,10 @@ test("Lino builds follow the app, shared packaging and shared Rust crates", () =
     "apps/lino/src-tauri/src/share/tests/mod.rs",
     "apps/lino/src-tauri/gen/android/buildSrc/src/test/kotlin/io/delino/lino/kotlin/BuildTaskTest.kt",
     "crates/native-session/src/login/tests.rs",
-    "servers/sandflow-api/worker/src/tests.rs",
-    "servers/lino-api/main.go",
   ]) {
     assert.equal(isLinoBuildInput(path), false, path);
   }
-  for (const path of [
-    "crates/native-session/src/login/tests.rs",
-    "servers/sandflow-api/worker/src/tests.rs",
-  ]) {
+  for (const path of ["crates/native-session/src/login/tests.rs"]) {
     assert.equal(isDelidevBuildInput(path), false, path);
     assert.equal(isRustInput(path), true, path);
   }

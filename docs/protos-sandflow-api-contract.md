@@ -14,7 +14,7 @@ Signed-in users manage their own SandFlow data. The hosted service authenticates
 
 ## Interfaces and Contracts
 
-The package is `delino.sandflow.v1`. The application imports `@delino/sandflow-protos`. Retain existing field numbers and add new fields compatibly. The [service contract](servers-sandflow-api-foundation.md) defines each operation's authorization and state transitions.
+The package is `delino.sandflow.v1`. The application imports `@delino/sandflow-protos`. Retain existing field numbers and add new fields compatibly. The service contract defines each operation's authorization and state transitions.
 
 `Workflow.runner_profile_id` keeps its original wire type. An empty value selects OwnSand. A TypeScript program may omit its default vendor and specify one for each agent instead. Kind values 1–7 retain their meanings. Values 8–17 represent provisioning, exec, file read and write, snapshot, pause, resume, release, device listing and a SandCrew follow-up respectively.
 

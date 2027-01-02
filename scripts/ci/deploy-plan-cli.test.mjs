@@ -27,7 +27,7 @@ test("main writes GitHub outputs and a summary", () => {
     const summaryPath = join(dir, "summary");
     writeFileSync(
       statusPath,
-      JSON.stringify(status(["@servers/accounts-api", "0.1.0"])),
+      JSON.stringify(status(["@apps/accounts", "0.1.0"])),
     );
     writeFileSync(outputPath, "");
     writeFileSync(summaryPath, "");
@@ -52,21 +52,22 @@ test("main writes GitHub outputs and a summary", () => {
       changesets: ["change"],
       consumedChangesets: ["change"],
     });
-    assert.equal(outputs.has_servers, "true");
-    assert.equal(outputs.has_static_sites, "false");
+    assert.equal(outputs.has_static_sites, "true");
     assert.equal(outputs.has_binaries, "false");
     assert.equal(outputs.has_cgo_binaries, "false");
     assert.equal(outputs.has_darwin_binaries, "false");
     assert.deepEqual(JSON.parse(outputs.binaries), []);
     assert.deepEqual(JSON.parse(outputs.releases), [
-      { name: "@servers/accounts-api", version: "0.1.0" },
+      { name: "@apps/accounts", version: "0.1.0" },
     ]);
-    assert.equal(JSON.parse(outputs.servers)[0].imageName, "accounts-api");
-    assert.equal(JSON.parse(outputs.servers)[0].service, "accounts-api");
+    assert.equal(
+      JSON.parse(outputs.static_sites)[0].project,
+      "delino-accounts",
+    );
     const summary = readFileSync(summaryPath, "utf8");
     assert.match(
       summary,
-      /^Planned version bumps and tags: @servers\/accounts-api@0\.1\.0$/m,
+      /^Planned version bumps and tags: @apps\/accounts@0\.1\.0$/m,
     );
     // The plan runs before any deployment, so it must not claim a completed one.
     assert.doesNotMatch(summary, /Versioned and tagged/);
@@ -141,7 +142,6 @@ test(
     const planOutputs = readFileSync(planOutputPath, "utf8");
     for (const output of [
       "has_changesets",
-      "has_servers",
       "has_static_sites",
       "has_binaries",
       "has_npm_packages",

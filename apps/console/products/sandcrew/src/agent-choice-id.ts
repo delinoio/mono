@@ -2,8 +2,7 @@
 
 /**
  * The longest agent choice ID that SandCrew accepts. The control plane counts
- * Unicode code points and rejects control characters in `sessions.ValidText`
- * (servers/sandcrew-api/internal/sessions/create.go), and rejects an empty
+ * Unicode code points and rejects control characters, and rejects an empty
  * configuration option ID or value ID.
  */
 export const MAX_CHOICE_ID_CHARACTERS = 200;

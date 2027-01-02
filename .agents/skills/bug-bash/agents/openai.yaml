@@ -1,7 +1,0 @@
-interface:
-  display_name: "Delino Bug Bash"
-  short_description: "File QA bugs in Triage at https://linear.app/delinoio/team/AI"
-  default_prompt: "Use $bug-bash to run local QA and file each finding in Triage for https://linear.app/delinoio/team/AI as soon as it is verified. Stop discovery at 500 verified findings or one hour, whichever comes first."
-
-policy:
-  allow_implicit_invocation: false

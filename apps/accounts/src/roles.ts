@@ -3,7 +3,7 @@ import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_p
 
 /**
  * Actions that the pages show or hide by the caller's role, according to the
- * role table of docs/servers-accounts-api-foundation.md. The API server still
+ * role rules of the Accounts API. The API server still
  * enforces every permission; this only keeps the pages from offering actions
  * that would fail.
  */

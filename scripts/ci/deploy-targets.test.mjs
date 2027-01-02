@@ -2,8 +2,7 @@
 //
 // Tests for `deploy-targets.sh` against stubbed CLIs.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -53,26 +52,15 @@ const targetsEnv = { ...baseEnv };
 delete targetsEnv.BUILD_VARIABLES;
 delete targetsEnv.SITES_ROOT;
 // `check-pending-changesets.sh` exits early when the host exports
-// `RUNS_ONLY=true`, and `deploy-targets.sh` runs the program in `VPS_DEPLOY`
-// over SSH instead of its default `vps-deploy.sh`. Drop both so the fixtures
-// that spread `targetsEnv` see the documented defaults. Per-test `env`
-// overrides are spread after `targetsEnv` and still reach the scripts.
+// `RUNS_ONLY=true`. Drop it so the fixtures that spread `targetsEnv` see the
+// documented default. Per-test `env` overrides are spread after `targetsEnv`
+// and still reach the scripts.
 delete targetsEnv.RUNS_ONLY;
-delete targetsEnv.VPS_DEPLOY;
 const provider = join(root, "scripts/ci/deploy-provider.sh");
 
 // --- deploy-targets.sh -----------------------------------------------------
 
 const targets = join(root, "scripts/ci/deploy-targets.sh");
-
-const digest = `sha256:${"d".repeat(64)}`;
-const dockerPushSuccess = `printf '%s: digest: %s size: 4527\\n' "\${2##*:}" '${digest}'`;
-
-// The env file that the server env stub prints for the Infisical folder of a
-// server, and the digest that the deploy loop passes to vps-deploy.sh.
-const targetsServerEnv = (dir) => `LOG_LEVEL=info\nSERVICE_DIR=/${dir}\n`;
-const targetsEnvDigest = (dir) =>
-  `sha256:${createHash("sha256").update(targetsServerEnv(dir)).digest("hex")}`;
 
 // Installs a `jq` wrapper that runs the real `jq` for every program except the
 // target enumeration (a program with `@tsv`). Enumeration prints the first
@@ -99,14 +87,12 @@ exec "${realJq}" "$@"
   chmodSync(file, 0o755);
 }
 
-// Runs deploy-targets.sh with stubbed `pnpm`, `docker`, `ssh`, server env
-// command, guard and provider. The provider stub runs the local Pages ID
-// parser and skips polling. The guard fails once `withdrawn` exists, as when a
-// changeset is withdrawn on main. The server env stub prints
-// `targetsServerEnv` for its folder argument. The `ssh` stub saves its
-// standard input (the payload line and the remote script) to `remote-<n>.sh`. The script appends its job summary to `summary.md`
-// in the fixture directory, never to the `GITHUB_STEP_SUMMARY` file that this
-// process may inherit from a CI job; the content is returned as `summary`.
+// Runs deploy-targets.sh with stubbed `pnpm`, `curl`, guard and provider. The
+// provider stub runs the local Pages ID parser and skips polling. The guard
+// fails once `withdrawn` exists, as when a changeset is withdrawn on main. The
+// script appends its job summary to `summary.md` in the fixture directory,
+// never to the `GITHUB_STEP_SUMMARY` file that this process may inherit from a
+// CI job; the content is returned as `summary`.
 function runTargets(
   t,
   command,
@@ -114,11 +100,6 @@ function runTargets(
     env = {},
     pnpmBody = "",
     curlBody = "printf 200",
-    dockerBody = "",
-    dockerPushBody = dockerPushSuccess,
-    flyBody,
-    sshBody = "",
-    serverEnvBody = 'printf "LOG_LEVEL=info\\nSERVICE_DIR=%s\\n" "$1"',
     relativeCdpath,
     guardResponses,
     jqRows,
@@ -146,32 +127,6 @@ function runTargets(
 fi
 ${pnpmBody}`,
   );
-  shellStub(
-    bin,
-    "docker",
-    `if [[ "$1" == push ]]; then
-  ${dockerPushBody}
-else
-  ${
-    dockerBody ||
-    `if [[ "$1 $2" == "buildx imagetools" ]]; then
-    if [[ "$4" == *@* ]]; then
-      echo '{"digest":"${digest}"}'
-    else
-      echo '{"digest":"sha256:${"f".repeat(64)}"}'
-    fi
-  fi`
-  }
-fi`,
-  );
-  shellStub(
-    bin,
-    "ssh",
-    `n=$(ls "$STUB_DIR" | grep -c '^remote-' || true); cat > "$STUB_DIR/remote-$n.sh"\n${sshBody}`,
-  );
-  writeFileSync(join(dir, "ssh_config"), "Host vps\n");
-  if (flyBody) shellStub(bin, "node", flyBody);
-  const serverEnvStub = shellStub(bin, "serverenv", serverEnvBody);
   const guardStub = shellStub(
     bin,
     "guard",
@@ -188,22 +143,9 @@ fi`,
   *) exit 2 ;;
 esac`,
   );
-  mkdirSync(join(dir, "servers"));
   // Site outputs, relative to the working directory, as after a build.
   for (const site of ["console", "docs", "site"]) {
     mkdirSync(join(dir, "apps", site, "dist"), { recursive: true });
-  }
-  for (const name of ["api", "worker"]) {
-    const context = join(dir, `ctx-${name}`);
-    mkdirSync(context);
-    writeFileSync(join(context, "Dockerfile"), "FROM scratch\n");
-    execFileSync("tar", [
-      "-czf",
-      join(dir, "servers", `${name}.tar.gz`),
-      "-C",
-      context,
-      ".",
-    ]);
   }
   const summary = join(dir, "summary.md");
   writeFileSync(summary, "");
@@ -239,37 +181,6 @@ esac`,
       CHANGESET_PLAN_FILE: writeChangesetPlan(dir, blobA, { a: blobA }),
       DEPLOY_PROVIDER: providerStub,
       REAL_DEPLOY_PROVIDER: provider,
-      VPS_REGISTRY: "ghcr.io/delinoio/mono",
-      VPS_SSH_CONFIG: join(dir, "ssh_config"),
-      SERVER_ENV: serverEnvStub,
-      SERVERS: JSON.stringify([
-        {
-          name: "@servers/api",
-          target: "vps",
-          imageName: "api",
-          dir: "servers/api",
-          version: "1.0.0",
-          service: "api",
-          hostname: "api.example.com",
-          hostnames: "api.example.com,api-relay.example.com",
-          port: "8080",
-          upstreamProtocol: "h2c",
-          udpPorts: "3478",
-        },
-        {
-          name: "@servers/worker",
-          target: "vps",
-          imageName: "worker",
-          dir: "servers/worker",
-          version: "1.0.0",
-          service: "worker-svc",
-          hostname: "worker.example.com",
-          hostnames: "worker.example.com",
-          port: "9000",
-          upstreamProtocol: "http1",
-          udpPorts: "none",
-        },
-      ]),
       SITES: JSON.stringify([
         {
           name: "docs",
@@ -446,7 +357,7 @@ test(
   "targets perform no upload when the plan file is missing or invalid",
   { skip },
   (t) => {
-    for (const command of ["servers", "static-sites"]) {
+    for (const command of ["static-sites"]) {
       for (const contents of [
         undefined,
         "{",
@@ -466,9 +377,7 @@ test(
           /CHANGESET_PLAN_FILE is missing|Invalid changeset plan/,
         );
         assert.ok(
-          !result.calls.some((call) =>
-            /^(docker push|pnpm exec wrangler|ssh) /.test(call),
-          ),
+          !result.calls.some((call) => /^pnpm exec wrangler /.test(call)),
         );
       }
     }
@@ -646,18 +555,6 @@ test("targets write the job summary to a fixture-local file", { skip }, (t) => {
       "## Static sites",
       "- docs@1.0.0: Cloudflare Pages project `docs`, deployment `pages-docs`",
       "- site@1.0.0: Cloudflare Pages project `site`, deployment `pages-site`",
-      "",
-    ].join("\n"),
-  );
-  const servers = runTargets(t, "servers");
-  assert.equal(servers.status, 0, servers.stdout + servers.stderr);
-  const registry = "ghcr.io/delinoio/mono";
-  assert.equal(
-    servers.summary,
-    [
-      "## Servers",
-      `- @servers/api@1.0.0: VPS service \`api\` at \`https://api.example.com\`, \`https://api-relay.example.com\`, image \`${registry}/api@${digest}\`, env snapshot \`${targetsEnvDigest("servers/api")}\``,
-      `- @servers/worker@1.0.0: VPS service \`worker-svc\` at \`https://worker.example.com\`, image \`${registry}/worker-svc@${digest}\`, env snapshot \`${targetsEnvDigest("servers/worker")}\``,
       "",
     ].join("\n"),
   );
@@ -901,385 +798,13 @@ test(
   },
 );
 
-test(
-  "targets stop the next server upload when the plan goes stale",
-  { skip },
-  (t) => {
-    const result = runTargets(t, "servers", {
-      sshBody: 'touch "$STUB_DIR/withdrawn"',
-    });
-    assert.equal(result.status, 1);
-    assert.match(result.stdout, /The plan is stale/);
-    const deploys = result.calls.filter((call) => call.startsWith("ssh "));
-    assert.equal(deploys.length, 1);
-    assert.match(deploys[0], / api ghcr\.io\//);
-  },
-);
-
-test(
-  "targets deploy Fly and VPS targets in order and fail closed",
-  { skip },
-  (t) => {
-    const fly = {
-      name: "@servers/accounts-api",
-      imageName: "accounts-api",
-      service: "accounts-api",
-      dir: "servers/accounts-api",
-      version: "1.0.0",
-      target: "fly",
-      hostnames: "accounts.api.delino.io",
-      port: "8080",
-      upstreamProtocol: "http1",
-      udpPorts: "none",
-    };
-    const vps = {
-      ...fly,
-      name: "@servers/ownsand-api",
-      imageName: "ownsand-api",
-      service: "ownsand-api",
-      dir: "servers/ownsand-api",
-      target: "vps",
-      hostnames: "ownsand.api.delino.io",
-      upstreamProtocol: "h2c",
-      udpPorts: "3478",
-    };
-    const env = {
-      SERVERS: JSON.stringify([fly, vps]),
-      FLY_ACCOUNTS_API_TOKEN: "FlyV1 fixture-token",
-    };
-    const flyBody = `[[ "$FLY_API_TOKEN" == "FlyV1 fixture-token" ]] && [[ "$(cat)" == $'LOG_LEVEL=info\nSERVICE_DIR=/servers/accounts-api' ]]`;
-    const mixed = runTargets(t, "servers", { env, flyBody });
-    assert.equal(mixed.status, 0, mixed.stdout + mixed.stderr);
-    const calls = mixed.calls.filter((line) =>
-      /^(guard |ssh |node )/.test(line),
-    );
-    assert.equal(calls.length, 4);
-    assert.equal(calls[0], "guard ");
-    assert.ok(
-      calls[1].endsWith(
-        `fly-deploy.mjs accounts-api 8080 http1 registry.fly.io/delino-accounts-api@${digest}`,
-      ),
-    );
-    assert.equal(calls[2], "guard ");
-    assert.match(calls[3], /^ssh .* ownsand-api ghcr.io/);
-    assert.doesNotMatch(
-      mixed.calls.join("") + mixed.summary,
-      /fixture-token|LOG_LEVEL=info/,
-    );
-    assert.match(mixed.summary, /Fly app .*delino-accounts-api/);
-    const flyIndexDigest = `sha256:${"c".repeat(64)}`;
-    const platformDigest = `sha256:${"b".repeat(64)}`;
-    const amd64 = {
-      platform: { os: "linux", architecture: "amd64" },
-      digest: platformDigest,
-    };
-    const attestation = {
-      platform: { os: "unknown", architecture: "unknown" },
-      digest: `sha256:${"a".repeat(64)}`,
-    };
-    const withIndex = (manifests) =>
-      runTargets(t, "servers", {
-        env,
-        flyBody,
-        dockerPushBody: `if [[ "$2" == registry.fly.io/* ]]; then
-  printf '%s: digest: %s size: 4527\\n' "\${2##*:}" '${flyIndexDigest}'
-else
-  ${dockerPushSuccess}
-fi`,
-        dockerBody: `if [[ "$1 $2" == "buildx imagetools" ]]; then
-  case "$4" in
-    registry.fly.io/delino-accounts-api@${flyIndexDigest}) echo '${JSON.stringify({ digest: flyIndexDigest, manifests })}' ;;
-    *@${digest}) echo '{"digest":"${digest}"}' ;;
-    *) echo '{"digest":"sha256:${"f".repeat(64)}"}' ;;
-  esac
-fi`,
-      });
-    const indexed = withIndex([attestation, amd64]);
-    assert.equal(indexed.status, 0, indexed.stdout + indexed.stderr);
-    assert.deepEqual(
-      indexed.calls.filter((line) => line.startsWith("docker buildx ")),
-      [
-        `docker buildx imagetools inspect registry.fly.io/delino-accounts-api@${flyIndexDigest} --format {{json .Manifest}}`,
-        `docker buildx imagetools inspect ghcr.io/delinoio/mono/ownsand-api@${digest} --format {{json .Manifest}}`,
-      ],
-    );
-    assert.ok(
-      indexed.calls.some((line) =>
-        line.endsWith(`registry.fly.io/delino-accounts-api@${platformDigest}`),
-      ),
-    );
-    assert.ok(
-      indexed.calls.some((line) =>
-        line.includes(`ghcr.io/delinoio/mono/ownsand-api@${digest}`),
-      ),
-    );
-    for (const manifests of [[attestation], [amd64, amd64]]) {
-      const invalid = withIndex(manifests);
-      assert.notEqual(invalid.status, 0);
-      assert.match(invalid.stderr, /expected one linux\/amd64 manifest/);
-      assert.ok(!invalid.calls.some((line) => /^(node|ssh) /.test(line)));
-    }
-    for (const registry of ["ghcr.io/", "registry.fly.io/"]) {
-      const invalid = runTargets(t, "servers", {
-        env,
-        flyBody,
-        dockerPushBody: `if [[ "$2" == ${registry}* ]]; then
-  echo 'Layer already exists'
-else
-  ${dockerPushSuccess}
-fi`,
-      });
-      assert.notEqual(invalid.status, 0);
-      assert.match(
-        invalid.stderr,
-        /did not report exactly one valid manifest digest/,
-      );
-      assert.ok(
-        !invalid.calls.some((call) =>
-          /^(docker buildx|guard|node|ssh) /.test(call),
-        ),
-      );
-    }
-    assert.equal(
-      runTargets(t, "servers", {
-        env: { ...env, SERVERS: JSON.stringify([fly]), VPS_SSH_CONFIG: "" },
-        flyBody,
-      }).status,
-      0,
-    );
-    const failed = runTargets(t, "servers", { env, flyBody: "exit 1" });
-    assert.notEqual(failed.status, 0);
-    assert.ok(!failed.calls.some((line) => line.startsWith("ssh ")));
-    for (const overrides of [
-      { FLY_ACCOUNTS_API_TOKEN: "" },
-      { SERVERS: JSON.stringify([vps, { ...fly, target: "unknown" }]) },
-    ]) {
-      const invalid = runTargets(t, "servers", {
-        env: { ...env, ...overrides },
-        flyBody,
-      });
-      assert.notEqual(invalid.status, 0);
-      assert.deepEqual(invalid.calls, [""]);
-    }
-  },
-);
-
-test(
-  "targets push each server image and deploy it by digest over SSH",
-  { skip },
-  (t) => {
-    const result = runTargets(t, "servers");
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    const sha = "a".repeat(40);
-    const registry = "ghcr.io/delinoio/mono";
-    const apiEnv = targetsEnvDigest("servers/api");
-    const workerEnv = targetsEnvDigest("servers/worker");
-    assert.ok((result.stdout + result.stderr).includes(`digest: ${digest}`));
-    assert.deepEqual(result.calls, [
-      "serverenv /servers/api",
-      `docker load --quiet --input ${result.dir}/servers/api.tar.gz`,
-      `docker tag api:${sha} ${registry}/api:${sha}`,
-      `docker push ${registry}/api:${sha}`,
-      `docker buildx imagetools inspect ${registry}/api@${digest} --format {{json .Manifest}}`,
-      "guard ",
-      `ssh -F ${result.dir}/ssh_config vps bash -s -- api ${registry}/api@${digest} 8080 api.example.com,api-relay.example.com h2c 3478 ${apiEnv}`,
-      "serverenv /servers/worker",
-      `docker load --quiet --input ${result.dir}/servers/worker.tar.gz`,
-      `docker tag worker:${sha} ${registry}/worker-svc:${sha}`,
-      `docker push ${registry}/worker-svc:${sha}`,
-      `docker buildx imagetools inspect ${registry}/worker-svc@${digest} --format {{json .Manifest}}`,
-      "guard ",
-      `ssh -F ${result.dir}/ssh_config vps bash -s -- worker-svc ${registry}/worker-svc@${digest} 9000 worker.example.com http1 none ${workerEnv}`,
-    ]);
-    // The remote side receives the env file as the assignment of an
-    // unexported variable, followed by the deploy script, on standard input.
-    // The env file never appears in a process argument.
-    const script = readFileSync(join(root, "scripts/ci/vps-deploy.sh"), "utf8");
-    for (const [index, dir] of [
-      [0, "servers/api"],
-      [1, "servers/worker"],
-    ]) {
-      const payload = Buffer.from(targetsServerEnv(dir)).toString("base64");
-      assert.equal(
-        readFileSync(join(result.dir, `remote-${index}.sh`), "utf8"),
-        `vps_env_payload='${payload}'\n${script}`,
-      );
-    }
-    assert.ok(!result.calls.some((call) => call.includes("SERVICE_DIR")));
-  },
-);
-
-test(
-  "targets stop before the image push when the server env cannot be read",
-  { skip },
-  (t) => {
-    const result = runTargets(t, "servers", {
-      serverEnvBody: 'echo "::error::the folder has no secrets" >&2; exit 1',
-    });
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /the folder has no secrets/);
-    assert.deepEqual(result.calls, ["serverenv /servers/api"]);
-  },
-);
-
-test(
-  "targets retry only the manifest lookup when a pushed digest is not yet visible",
-  { skip },
-  (t) => {
-    const result = runTargets(t, "servers", {
-      dockerBody: `if [[ "$1 $2" == "buildx imagetools" ]]; then
-  if [[ ! -e "$STUB_DIR/visible" ]]; then
-    touch "$STUB_DIR/visible"
-    echo 'partial output'
-    echo "ERROR: $4: not found" >&2
-    exit 1
-  fi
-  echo '{"digest":"${digest}"}'
-fi`,
-    });
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    const ref = `ghcr.io/delinoio/mono/api:${"a".repeat(40)}`;
-    const inspect = `docker buildx imagetools inspect ghcr.io/delinoio/mono/api@${digest} --format {{json .Manifest}}`;
-    assert.deepEqual(result.calls.slice(3, 8), [
-      `docker push ${ref}`,
-      inspect,
-      "sleep 2",
-      inspect,
-      "guard ",
-    ]);
-    assert.ok(result.calls[8].startsWith("ssh "));
-    assert.ok(
-      result.calls[8].includes(`api ghcr.io/delinoio/mono/api@${digest} `),
-    );
-  },
-);
-
-test(
-  "targets stop before deployment when the pushed digest stays unavailable",
-  { skip },
-  (t) => {
-    const result = runTargets(t, "servers", {
-      dockerBody: `if [[ "$1 $2" == "buildx imagetools" ]]; then
-  echo '{"digest":"${digest}"}'
-  echo "ERROR: $4: not found" >&2
-  exit 1
-fi`,
-    });
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /not found/);
-    assert.match(result.stderr, /after 5 attempts/);
-    const ref = `ghcr.io/delinoio/mono/api:${"a".repeat(40)}`;
-    const inspect = `docker buildx imagetools inspect ghcr.io/delinoio/mono/api@${digest} --format {{json .Manifest}}`;
-    assert.deepEqual(result.calls.slice(3), [
-      `docker push ${ref}`,
-      inspect,
-      "sleep 2",
-      inspect,
-      "sleep 4",
-      inspect,
-      "sleep 8",
-      inspect,
-      "sleep 16",
-      inspect,
-    ]);
-    assert.doesNotMatch(result.summary, /VPS service/);
-  },
-);
-
-test(
-  "targets stop before inspection or deployment without one valid push digest",
-  { skip },
-  (t) => {
-    for (const dockerPushBody of [
-      "echo 'Layer already exists'",
-      `printf '%s: digest: sha256:abc size: 4527\\n' "\${2##*:}"`,
-      `${dockerPushSuccess}\n${dockerPushSuccess}`,
-      `${dockerPushSuccess}\nexit 17`,
-    ]) {
-      const result = runTargets(t, "servers", { dockerPushBody });
-      assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /Docker push.*(?:digest|failed)/);
-      assert.ok(
-        !result.calls.some((call) => /^(docker buildx|guard|ssh) /.test(call)),
-      );
-    }
-  },
-);
-
-test(
-  "targets stop when the registry does not confirm the pushed digest or the remote deploy fails",
-  { skip },
-  (t) => {
-    for (const manifest of [{}, { digest: `sha256:${"f".repeat(64)}` }]) {
-      const mismatch = runTargets(t, "servers", {
-        dockerBody: `[[ "$1 $2" != "buildx imagetools" ]] || echo '${JSON.stringify(manifest)}'`,
-      });
-      assert.notEqual(mismatch.status, 0);
-      assert.match(mismatch.stderr, /expected the pushed manifest digest/);
-      assert.ok(
-        !mismatch.calls.some((call) => /^(sleep|guard|ssh) /.test(call)),
-      );
-    }
-    const failed = runTargets(t, "servers", { sshBody: "exit 1" });
-    assert.equal(failed.status, 1);
-    assert.equal(
-      failed.calls.filter((call) => call.startsWith("ssh ")).length,
-      1,
-    );
-  },
-);
-
-test(
-  "targets require the registry and the SSH configuration for servers",
-  { skip },
-  (t) => {
-    for (const [env, message] of [
-      [{ VPS_REGISTRY: "" }, /VPS_REGISTRY is not/],
-      [{ VPS_REGISTRY: "ghcr.io" }, /VPS_REGISTRY is not/],
-      [{ VPS_REGISTRY: "Registry/x y" }, /VPS_REGISTRY is not/],
-      [{ VPS_SSH_CONFIG: "" }, /VPS_SSH_CONFIG is not/],
-      [{ VPS_SSH_CONFIG: "/nonexistent" }, /VPS_SSH_CONFIG is not/],
-    ]) {
-      const result = runTargets(t, "servers", { env });
-      assert.equal(result.status, 1, JSON.stringify(env));
-      assert.match(result.stderr, message);
-      assert.deepEqual(result.calls, [""]);
-    }
-  },
-);
-
 test("targets reject an empty or malformed target list", { skip }, (t) => {
   for (const [command, env] of [
     ["static-sites", { SITES: "" }],
     ["static-sites", { SITES: "[]" }],
-    ["servers", { SERVERS: "not json" }],
-    ["servers", { SERVERS: '[{"name":"api"}]' }],
-    [
-      "servers",
-      {
-        SERVERS:
-          '[{"name":"api","version":"1.0.0","service":"api","hostname":"a.example.com"}]',
-      },
-    ],
-    // A plan without the `hostnames` list of every host name.
-    [
-      "servers",
-      {
-        SERVERS: JSON.stringify([
-          {
-            name: "@servers/api",
-            imageName: "api",
-            dir: "servers/api",
-            version: "1.0.0",
-            service: "api",
-            hostname: "a.example.com",
-            port: "8080",
-            upstreamProtocol: "http1",
-            udpPorts: "none",
-          },
-        ]),
-      },
-    ],
+    ["static-sites", { SITES: "not json" }],
+    ["static-sites", { SITES: '[{"name":"docs"}]' }],
+    ["build-static-sites", { SITES: '[{"name":"docs","version":"1.0.0"}]' }],
   ]) {
     const result = runTargets(t, command, { env });
     assert.equal(result.status, 1, `${command} ${JSON.stringify(env)}`);
@@ -1295,15 +820,15 @@ test(
   "targets run no build or upload when the target listing fails",
   { skip },
   (t) => {
-    const deployCall = /^(docker|pnpm|ssh|guard|provider)\b/;
-    for (const command of ["servers", "build-static-sites", "static-sites"]) {
+    const deployCall = /^(pnpm|guard|provider)\b/;
+    for (const command of ["build-static-sites", "static-sites"]) {
       for (const jqRows of [0, 1]) {
         const result = runTargets(t, command, { jqRows });
         const label = `${command} after ${jqRows} rows`;
         assert.equal(result.status, 1, label + result.stdout + result.stderr);
         assert.match(
           result.stderr,
-          /::error::jq failed to list the deployables of (SERVERS|SITES)/,
+          /::error::jq failed to list the deployables of SITES/,
           label,
         );
         assert.deepEqual(
@@ -1321,16 +846,16 @@ test(
   { skip },
   (t) => {
     // A producer that exits 0 after a partial list still fails the row count.
-    for (const command of ["servers", "build-static-sites", "static-sites"]) {
+    for (const command of ["build-static-sites", "static-sites"]) {
       const result = runTargets(t, command, { jqRows: 1, jqExit: 0 });
       assert.equal(result.status, 1, command + result.stdout + result.stderr);
       assert.match(
         result.stderr,
-        /::error::jq listed 1 of 2 deployables of (SERVERS|SITES)/,
+        /::error::jq listed 1 of 2 deployables of SITES/,
         command,
       );
       assert.deepEqual(
-        result.calls.filter((call) => /^(docker|pnpm|ssh|guard) /.test(call)),
+        result.calls.filter((call) => /^(pnpm|guard) /.test(call)),
         [],
         command,
       );
@@ -1360,15 +885,6 @@ test(
         .map((call) => call.match(/ --project-name (\S+)/)?.[1]),
       ["docs", "site"],
     );
-    const servers = runTargets(t, "servers", { jqRows: 2, jqExit: 0 });
-    assert.equal(servers.status, 0, servers.stdout + servers.stderr);
-    assert.deepEqual(
-      servers.calls
-        .filter((call) => call.startsWith("docker push "))
-        .map((call) => call.split("/").at(-1).split(":")[0]),
-      ["api", "worker-svc"],
-    );
-
     // A downstream failure of the first target still stops the loop.
     const failedBuild = runTargets(t, "build-static-sites", {
       jqRows: 2,
@@ -1379,16 +895,16 @@ test(
     assert.deepEqual(failedBuild.calls, [
       "pnpm exec turbo run build --filter=docs",
     ]);
-    const failedDeploy = runTargets(t, "servers", {
+    const failedDeploy = runTargets(t, "static-sites", {
       jqRows: 2,
       jqExit: 0,
-      dockerPushBody: "exit 1",
+      pnpmBody: '[[ "$2" != wrangler ]] || exit 1',
     });
     assert.equal(failedDeploy.status, 1);
-    assert.ok(!failedDeploy.calls.some((call) => call.startsWith("ssh ")));
     assert.equal(
-      failedDeploy.calls.filter((call) => call.startsWith("docker push "))
-        .length,
+      failedDeploy.calls.filter((call) =>
+        call.startsWith("pnpm exec wrangler "),
+      ).length,
       1,
     );
   },

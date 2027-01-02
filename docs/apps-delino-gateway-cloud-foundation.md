@@ -22,7 +22,7 @@ The `src/embed.tsx` entry loads the same hosted pages in [Console](apps-console-
 
 Before automatic sign-in, run the [in-app browser script](packages-delino-ui-foundation.md#in-app-browsers). Sign-in callbacks stay in the original browser.
 
-The console calls the [Gateway Cloud API](servers-gateway-api-contract.md) at its absolute origin. `PUBLIC_GATEWAY_API_ORIGIN` replaces the default `https://gateway.api.delino.io`. The API must allow the console origin in `CORS_ORIGINS`.
+The console calls the Gateway Cloud API at its absolute origin. `PUBLIC_GATEWAY_API_ORIGIN` replaces the default `https://gateway.api.delino.io`. The API must allow the console origin in `CORS_ORIGINS`.
 
 On **Provider keys**, treat each credential's `Provider` and `Endpoints` as supported providers for search, filtering and provider counts. Update each row and the active credential count when `Block.Until` passes while the page is open. The overview uses the same active credential count.
 
@@ -44,7 +44,7 @@ On entry, [delino-auth](packages-delino-auth-foundation.md) starts Logto sign-in
 
 - When two or more displayed installations share a name after Unicode NFC normalization, collapsed whitespace runs and trimmed edges, each shows its shortened installation ID in the list, its action names and its dialog titles. Two displayed installations whose shortened IDs match show their full IDs instead. An installation whose name equals the complete generated label of another installation also adds its own ID, repeating until no complete rendered label is shared. An installation with a distinct rendered label keeps its name alone.
 - Registration removes leading and trailing whitespace from the name and sends at most 128 UTF-8 bytes, the limit of the API. The name field is invalid above that limit and explains it before submission; registration does not send a longer name and keeps the input.
-- Registration explains a name that is in use and a reached [installation limit](servers-gateway-api-contract.md#hybrid-management), and keeps the input. While a registration request is pending, **Register** stays focusable and ignores repeated activation. A rejected registration returns focus to the name field unless the user moved focus to another dialog control. When a rejected registration arrives after the form closes, the page shows the error and keeps the submitted input; reopening the form shows the error and that input for correction.
+- Registration explains a name that is in use and a reached installation limit, and keeps the input. While a registration request is pending, **Register** stays focusable and ignores repeated activation. A rejected registration returns focus to the name field unless the user moved focus to another dialog control. When a rejected registration arrives after the form closes, the page shows the error and keeps the submitted input; reopening the form shows the error and that input for correction.
 - Registration and rotation show the token, the base64 signing key and the matching `HYBRID` settings once. Show them also when the user closes the form before the reply arrives. A result whose form was closed waits while another dialog is open. When more than one result is waiting, show one at a time and keep every result until the user dismisses it.
 - Each opening of **Publish policy** fetches the current policy and waits for a successful reply before offering the editor. If the reply reports a revoked installation, show the revocation notice and do not offer the editor or a publication action. When the editor appears, focus moves to the policy editor unless the user has already moved focus. Publishing sends the version from the same reply as the policy text. The editor keeps the original text if formatting would exceed 2 MiB in UTF-8 or change the policy's numeric precision. A version conflict keeps the draft in the open editor. Close it, refresh the list and reopen it to review the current policy. Check that the input is one JSON object of at most 2 MiB in UTF-8. The API and the installation validate the rest.
 - If a list refresh confirms that the installation in the open policy editor is revoked, show a revocation alert. Keep the draft read-only so the user can copy it. Disable confirmation and publication for the rest of that dialog session.
@@ -87,7 +87,7 @@ The self-hosted console package, `@delino/gateway-protos`, Logto, Connect, React
 
 ## Change Triggers
 
-Update this contract when the origin, sign-in, permitted actions or Hybrid management change. Update the [API contract](servers-gateway-api-contract.md) in the same change when the interface changes.
+Update this contract when the origin, sign-in, permitted actions or Hybrid management change. Update the API contract in the same change when the interface changes.
 
 ## References
 

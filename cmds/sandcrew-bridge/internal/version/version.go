@@ -2,7 +2,7 @@
 
 // Package version holds the bridge version, which the build sets with
 // -ldflags "-X". The bridge version is the version of
-// servers/sandcrew-api/package.json plus the commit, because sandcrew-api
+// sandcrew-api plus the commit, because sandcrew-api
 // embeds the bridge binaries of the same commit
 // (docs/cmds-sandcrew-bridge-foundation.md#runtime-and-language).
 package version

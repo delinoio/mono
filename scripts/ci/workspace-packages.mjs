@@ -15,7 +15,7 @@ import { isAbsolute, join, posix, relative, sep } from "node:path";
 // `protos/delino` holds the TypeScript binding packages, one per schema
 // directory. Keep these roots in sync with `pnpm-workspace.yaml`;
 // plan.test.mjs cross-checks them.
-export const workspaceRoots = ["apps", "packages", "protos/delino", "servers"];
+export const workspaceRoots = ["apps", "packages", "protos/delino"];
 
 // Release-only single workspace packages: Go command packages
 // whose manifests declare no package tasks and exist so that Changesets

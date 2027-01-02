@@ -37,8 +37,6 @@ export { readWorkspacePackages };
 
 // Stable deployment target identifiers of the `deploy.target` manifest field.
 export const DeployTarget = Object.freeze({
-  VPS: "vps",
-  Fly: "fly",
   CloudflarePages: "cloudflare-pages",
   GithubRelease: "github-release",
   Npm: "npm",
@@ -48,19 +46,15 @@ export const DeployTarget = Object.freeze({
 // Deployable kinds. Each kind maps to exactly one GitHub deployment
 // environment (see docs/repository-workflow-contract.md).
 export const DeployKind = Object.freeze({
-  Server: "server",
   StaticSite: "static-site",
   Binary: "binary",
   NpmPackage: "npm-package",
   NativeApp: "native-app",
 });
 
-// Kind order of a deployment: servers, then static sites, which call the
-// servers, then binaries, npm packages and the native app, which are published
-// after the release job. There is no database stage: each server applies its own
-// embedded migrations at startup (see the deployment workflow contract).
+// Kind order of a deployment: static sites, then binaries, npm packages and
+// the native app, which are published after the release job.
 const kindOrder = [
-  DeployKind.Server,
   DeployKind.StaticSite,
   DeployKind.Binary,
   DeployKind.NpmPackage,
@@ -76,10 +70,8 @@ const versionedKinds = new Map([
 
 // A Map, not a plain object: `Map.get` matches by SameValueZero, so inherited
 // `Object.prototype` members (`constructor`, `__proto__`, ...) and arrays that
-// coerce to a valid key (`["vps"]`) never resolve to a rule.
+// coerce to a valid key (`["npm"]`) never resolve to a rule.
 const targetRules = new Map([
-  [DeployTarget.Fly, { kind: DeployKind.Server, root: "servers" }],
-  [DeployTarget.VPS, { kind: DeployKind.Server, root: "servers" }],
   [DeployTarget.CloudflarePages, { kind: DeployKind.StaticSite, root: "apps" }],
   [DeployTarget.GithubRelease, { kind: DeployKind.Binary, root: "cmds" }],
   // `npmPackage` has its own rules for the name and the directory.
@@ -350,24 +342,6 @@ function checkReleaseTagName(name, version) {
   }
 }
 
-// The deploy workflow builds the image of a server with
-// `docker build --tag <imageName>:<sha>`, so the unscoped name is a container image
-// repository name: lowercase alphanumeric runs joined by one separator, where
-// a separator is `.`, `_`, `__` or one or more `-`. This is the repository
-// path component grammar of the OCI distribution specification. A static-site
-// deployable has no image and keeps the looser `deployableName` rule.
-const serverImageName = /^[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*$/;
-
-// A VPS service name is a container name, a Docker network alias that
-// the reverse proxy resolves, and a file name on the VPS, so it allows no
-// dots and no other characters that a shell, DNS or a path would interpret.
-const serverServiceName = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-
-// A fully qualified host name of lowercase DNS labels. The reverse proxy
-// requests a certificate for it, so it must have at least two labels.
-const serverHostname =
-  /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
-
 // A Cloudflare Pages project name is passed to `wrangler pages deploy
 // --project-name`. The provider accepts only lowercase letters, digits and
 // hyphens, beginning and ending with a letter or digit, so the planner rejects
@@ -387,24 +361,6 @@ const buildEnvName = /^PUBLIC_[A-Z0-9_]+$/;
 // starting with a digit or the reserved `GITHUB_` prefix. GitHub stores the
 // names in upper case, so the manifest uses upper case too.
 const repositoryVariableName = /^(?!GITHUB_)[A-Z_][A-Z0-9_]*$/;
-
-// The container listens on this port inside its own network namespace. Ports
-// below 1024 need privileges that the non-root server images do not have.
-const minimumVpsPort = 1024;
-const maximumVpsPort = 65535;
-
-// Stable identifiers of the `deploy.upstreamProtocol` manifest field: the
-// protocol that the reverse proxy uses toward the container. `h2c` (HTTP/2
-// without TLS) is for servers whose bidirectional streams need HTTP/2 from end
-// to end; every other server keeps the default `http1`.
-export const UpstreamProtocol = Object.freeze({
-  Http1: "http1",
-  H2c: "h2c",
-});
-
-// `vps-deploy.sh` receives the UDP host ports of a server as one argument:
-// a comma-separated list, or this value when the server publishes none.
-export const noUdpPorts = "none";
 
 export class DeployPlanError extends Error {}
 
@@ -542,7 +498,7 @@ function deployable(pkg) {
   if (rule.kind === DeployKind.NpmPackage) return npmPackage(pkg);
   if (rule.kind === DeployKind.NativeApp) return nativeApp(pkg);
   // Turbo, Changesets and deploy.needs use the full workspace name. Only
-  // app and server packages can carry a scope, and it must match the path.
+  // app packages can carry a scope, and it must match the path.
   const scoped = rule.kind !== DeployKind.Binary && name === `@${pkg.dir}`;
   const localName = scoped ? name.slice(`@${rule.root}/`.length) : name;
   if (!deployableName.test(localName)) {
@@ -570,9 +526,8 @@ function deployable(pkg) {
     );
   }
   const base = { name, dir: pkg.dir, kind: rule.kind, target: deploy.target };
-  // Only a static site build reads `deploy.buildEnv`: a server reads its
-  // configuration from Infisical when it deploys, and a binary build takes
-  // no repository variables.
+  // Only a static site build reads `deploy.buildEnv`: a binary build takes no
+  // repository variables.
   if (
     deploy.target !== DeployTarget.CloudflarePages &&
     deploy.buildEnv !== undefined
@@ -581,126 +536,8 @@ function deployable(pkg) {
       `${name}: deploy.buildEnv is allowed only for the ${DeployTarget.CloudflarePages} target`,
     );
   }
-  // Only the reverse proxy of the VPS routes host names to a deployable.
-  if (
-    deploy.target !== DeployTarget.VPS &&
-    deploy.additionalHostnames !== undefined
-  ) {
-    throw new DeployPlanError(
-      `${name}: deploy.additionalHostnames is allowed only for the ${DeployTarget.VPS} target`,
-    );
-  }
   if (deploy.target === DeployTarget.GithubRelease) {
     return { ...base, ...binaryFields(name, deploy, pkg.dir) };
-  }
-  if (rule.kind === DeployKind.Server) {
-    if (!serverImageName.test(localName)) {
-      throw new DeployPlanError(
-        `${name}: a server package name must be a container image repository name matching ${serverImageName}`,
-      );
-    }
-    if (typeof deploy.service !== "string" || deploy.service === "") {
-      throw new DeployPlanError(`${name}: deploy.service is required`);
-    }
-    if (!serverServiceName.test(deploy.service)) {
-      throw new DeployPlanError(
-        `${name}: deploy.service must match ${serverServiceName}`,
-      );
-    }
-    if (typeof deploy.hostname !== "string" || deploy.hostname === "") {
-      throw new DeployPlanError(`${name}: deploy.hostname is required`);
-    }
-    if (!serverHostname.test(deploy.hostname)) {
-      throw new DeployPlanError(
-        `${name}: deploy.hostname must be a lowercase fully qualified host name`,
-      );
-    }
-    // The same container also serves each additional host name, through the
-    // same reverse proxy site. The primary host name stays first.
-    const additionalHostnames = deploy.additionalHostnames ?? [];
-    if (
-      !Array.isArray(additionalHostnames) ||
-      (deploy.additionalHostnames !== undefined &&
-        additionalHostnames.length === 0) ||
-      !additionalHostnames.every(
-        (h) =>
-          typeof h === "string" &&
-          serverHostname.test(h) &&
-          h !== deploy.hostname,
-      ) ||
-      new Set(additionalHostnames).size !== additionalHostnames.length
-    ) {
-      throw new DeployPlanError(
-        `${name}: deploy.additionalHostnames must be a nonempty list of different lowercase fully qualified host names other than deploy.hostname`,
-      );
-    }
-    if (
-      !Number.isInteger(deploy.port) ||
-      deploy.port < minimumVpsPort ||
-      deploy.port > maximumVpsPort
-    ) {
-      throw new DeployPlanError(
-        `${name}: deploy.port must be an integer from ${minimumVpsPort} to ${maximumVpsPort}`,
-      );
-    }
-    // Default only an omitted field. An explicit `null` is not a protocol, so
-    // it must fail the enum check below like any other unsupported value.
-    const upstreamProtocol =
-      deploy.upstreamProtocol === undefined
-        ? UpstreamProtocol.Http1
-        : deploy.upstreamProtocol;
-    if (!Object.values(UpstreamProtocol).includes(upstreamProtocol)) {
-      throw new DeployPlanError(
-        `${name}: deploy.upstreamProtocol must be one of ${Object.values(UpstreamProtocol).join(", ")}`,
-      );
-    }
-    if (deploy.target === DeployTarget.Fly) {
-      if (deploy.udpPorts !== undefined) {
-        throw new DeployPlanError(
-          `${name}: deploy.udpPorts requires the vps target`,
-        );
-      }
-      // Fly apps have a dedicated deploy token for the matching service.
-      if (
-        !localName.endsWith("-api") ||
-        deploy.service !== localName ||
-        `delino-${localName}`.length > 63
-      ) {
-        throw new DeployPlanError(
-          `${name}: Fly requires deploy.service to match the -api package and delino-<service> to fit a DNS label`,
-        );
-      }
-    }
-    const udpPorts = deploy.udpPorts ?? [];
-    // The VPS publishes each UDP port on the same host port, so ports
-    // below 1024 are excluded like the container port (UDP 443 belongs to
-    // the reverse proxy).
-    if (
-      !Array.isArray(udpPorts) ||
-      (deploy.udpPorts !== undefined && udpPorts.length === 0) ||
-      !udpPorts.every(
-        (p) =>
-          Number.isInteger(p) && p >= minimumVpsPort && p <= maximumVpsPort,
-      ) ||
-      new Set(udpPorts).size !== udpPorts.length
-    ) {
-      throw new DeployPlanError(
-        `${name}: deploy.udpPorts must be a nonempty list of different integers from ${minimumVpsPort} to ${maximumVpsPort}`,
-      );
-    }
-    return {
-      ...base,
-      imageName: localName,
-      service: deploy.service,
-      hostname: deploy.hostname,
-      // `vps-deploy.sh` receives every host name of the server as one
-      // comma-separated argument, the primary host name first.
-      hostnames: [deploy.hostname, ...additionalHostnames].join(","),
-      // Strings, so that the deploy loop can require nonempty string fields.
-      port: String(deploy.port),
-      upstreamProtocol,
-      udpPorts: udpPorts.length > 0 ? udpPorts.join(",") : noUdpPorts,
-    };
   }
   if (typeof deploy.project !== "string" || deploy.project === "") {
     throw new DeployPlanError(`${name}: deploy.project is required`);
@@ -1032,29 +869,17 @@ export function check(repoRoot) {
   return ids;
 }
 
-// Two deployables that name the same server service or Pages project would
-// overwrite each other, while both get a release tag. Two servers
-// with the same host name (primary or additional) would replace each other's
-// reverse proxy route, and
-// two that publish the same UDP port could not run at the same time.
+// Two deployables that name the same Pages project or binary would overwrite
+// each other, while both get a release tag.
 // Checks every deployable of the workspace, selected or not.
 function rejectSharedDestinations(packages) {
   const owners = new Map();
   for (const pkg of packages) {
     const d = deployable(pkg);
     if (!d) continue;
-    const keys = [`${d.target}:${d.service ?? d.project ?? d.binary}`];
-    if (d.imageName) keys.push(`image:${d.imageName}`, `registry:${d.service}`);
+    const keys = [`${d.target}:${d.project ?? d.binary}`];
     if (d.manifestObjectKey)
       keys.push(`${d.target}-manifest:${d.manifestObjectKey}`);
-    if (d.hostnames !== undefined) {
-      for (const hostname of d.hostnames.split(","))
-        keys.push(`server-hostname:${hostname}`);
-    }
-    if (d.udpPorts !== undefined && d.udpPorts !== noUdpPorts) {
-      for (const port of d.udpPorts.split(","))
-        keys.push(`${d.target}-udp:${port}`);
-    }
     for (const key of keys) {
       const owner = owners.get(key);
       if (owner) {
@@ -1069,9 +894,9 @@ function rejectSharedDestinations(packages) {
 
 // `deploy.needs` names the deployables that must deploy before this one when
 // a run deploys both. A deployable that the run does not select is already
-// deployed, so `needs` only orders and never selects. Servers deploy before
-// static sites, so a server cannot need a static site. Checks every
-// deployable of the workspace, selected or not, including cycles.
+// deployed, so `needs` only orders and never selects. Static sites deploy
+// before the other kinds, so a static site cannot need one of them. Checks
+// every deployable of the workspace, selected or not, including cycles.
 function checkNeeds(packages, packagesByName) {
   const kinds = new Map();
   for (const pkg of packages) {
@@ -1192,7 +1017,6 @@ export function plan(status, packages) {
       )
       .map(({ id }) => id),
     releases: releases.sort((a, b) => a.name.localeCompare(b.name)),
-    servers: deployables.filter((d) => d.kind === DeployKind.Server),
     staticSites: deployables.filter((d) => d.kind === DeployKind.StaticSite),
     binaries: deployables.filter((d) => d.kind === DeployKind.Binary),
     npmPackages: deployables
@@ -1244,7 +1068,6 @@ export function main({
       changesets: result.changesets,
       consumedChangesets: result.consumedChangesets,
       releases: result.releases,
-      servers: result.servers.map((d) => d.name),
       staticSites: result.staticSites.map((d) => d.name),
       binaries: result.binaries.map((d) => d.name),
       npmPackages: result.npmPackages.map((d) => d.name),
@@ -1260,14 +1083,12 @@ export function main({
       env.GITHUB_OUTPUT,
       [
         `releases=${JSON.stringify(result.releases)}`,
-        `servers=${JSON.stringify(result.servers)}`,
         `static_sites=${JSON.stringify(result.staticSites)}`,
         `binaries=${JSON.stringify(result.binaries)}`,
         `npm_packages=${JSON.stringify(result.npmPackages)}`,
         // Run the release job for any pending changeset, including one with
         // only `none` releases.
         `has_changesets=${result.changesets.length > 0}`,
-        `has_servers=${result.servers.length > 0}`,
         `has_static_sites=${result.staticSites.length > 0}`,
         `has_binaries=${result.binaries.length > 0}`,
         `has_npm_packages=${result.npmPackages.length > 0}`,
@@ -1292,7 +1113,6 @@ export function main({
       lines.push("| Order | Package | Version | Kind | Target |");
       lines.push("| --- | --- | --- | --- | --- |");
       [
-        ...result.servers,
         ...result.staticSites,
         ...result.binaries,
         ...result.npmPackages,

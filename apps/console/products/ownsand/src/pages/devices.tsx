@@ -147,8 +147,8 @@ function agentText(d: Device, text: Text): string {
 }
 
 /**
- * Virtualization.framework runs at most two macOS guests on one host, as in
- * `servers/ownsand-api/internal/scheduler`.
+ * Virtualization.framework runs at most two macOS guests on one host, and
+ * the control plane applies the same limit.
  */
 const MAX_MACOS_GUESTS = 2;
 

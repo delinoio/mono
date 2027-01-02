@@ -19,7 +19,6 @@
     "preview": "rsbuild preview",
     "lint": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
     "test": "pnpm i18n:check && rstest run",
-    "test:e2e": "node ../../scripts/dev/e2e-api/run.ts console",
     "test:e2e:mock": "e2e run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
     "i18n:check": "node catalogs.mjs check",

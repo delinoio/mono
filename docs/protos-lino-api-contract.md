@@ -12,7 +12,7 @@ Use the repository Buf v2 module, Go protobuf, Connect and protobuf-es toolchain
 
 The caller signs in to the desktop with Logto. Desktop RPCs use the Lino access token with scope `lino:use`. Only the caller's validated subject can own the assistant.
 
-The [mobile share page](servers-lino-api-foundation.md#mobile-sharing) uses a separate registration with `lino:share`. Its `GetHome` response has only `user_id`. Its `SaveMemory` response has only `memory.memory_id`, including on a retry. It cannot use any other procedure.
+The mobile share page uses a separate registration with `lino:share`. Its `GetHome` response has only `user_id`. Its `SaveMemory` response has only `memory.memory_id`, including on a retry. It cannot use any other procedure.
 
 ## Interfaces and Contracts
 
@@ -23,11 +23,11 @@ The [mobile share page](servers-lino-api-foundation.md#mobile-sharing) uses a se
 - The pending count includes turns with sessions. The running count reports turns with a SandCrew session ID. The blocked reason describes the first pending problem. The model and research counters report reservations since midnight UTC.
 - Invalid arguments, missing resources and conflicting request IDs use the Connect codes `invalid_argument`, `not_found` and `already_exists`. Unauthorized callers receive `unauthenticated` or `permission_denied`.
 - A full assistant queue rejects a new `SendMessage` with `resource_exhausted` and leaves its message and request ID unrecorded. An identical retry of an accepted message still succeeds. An `UpdateTask` action that the current task state disallows returns `failed_precondition`.
-- The [Lino request limits](servers-lino-api-foundation.md#request-limits) return `resource_exhausted` (HTTP 429 for unary Connect) with an empty `delino.lino.v1.RateLimitDetail`. Clients identify these rejections by the detail because other failures can use the same code.
+- The Lino request limits return `resource_exhausted` (HTTP 429 for unary Connect) with an empty `delino.lino.v1.RateLimitDetail`. Clients identify these rejections by the detail because other failures can use the same code.
 
 ## Storage
 
-The bindings have no storage. The [service](servers-lino-api-foundation.md) owns the durable records and file limits.
+The bindings have no storage. The service owns the durable records and file limits.
 
 ## Security
 
@@ -43,7 +43,7 @@ Run `scripts/protos.sh generate` after schema edits, then `scripts/protos.sh che
 
 ## Dependencies and Integrations
 
-The generated service describes the interface between [Lino Desktop](apps-lino-foundation.md) and the [Lino API](servers-lino-api-foundation.md).
+The generated service describes the interface between [Lino Desktop](apps-lino-foundation.md) and the Lino API.
 
 ## Change Triggers
 

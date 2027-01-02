@@ -12,7 +12,7 @@ This contract owns the shared parts of the `delino` command, component `delino-c
 - `cmds/delino/internal/sandcrewcmd` and `cmds/delino/internal/sandflowcmd`: session and workflow commands. They share flags and output in `sandcmd` and authenticated Connect clients and request types in `sandapi`.
 - `cmds/delino/internal/version`: the release version.
 
-The credential file is in `cmds/internal/credstore` and the Logto device flow is in `internal/logto`. The command uses Apache-2.0 and must not import code from `servers/`.
+The credential file is in `cmds/internal/credstore` and the Logto device flow is in `internal/logto`. The command uses Apache-2.0.
 
 ## Runtime and Language
 

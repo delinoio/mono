@@ -33,26 +33,26 @@ export const MAX_TTL_MS = 7 * 24 * HOUR_MS;
 export const MAX_QUEUE_WAIT_MS = 24 * HOUR_MS;
 export const MAX_WARM_COUNT = 10;
 
-// Runner profile resource limits from servers/sandrun-api/internal/profile/validate.go.
+// Runner profile resource limits of the SandRun API.
 export const MAX_VCPU_COUNT = 1024;
 export const MAX_MEMORY_MIB = 16_777_216;
 export const MAX_DISK_GIB = 1_048_576;
 
-// Runner profile name length from servers/sandrun-api/internal/profile/validate.go.
+// Runner profile name length limit of the SandRun API.
 export const MAX_PROFILE_NAME_LENGTH = 40;
 const PROFILE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_WORKSPACE_PATH_BYTES = 1024;
 // 255 bytes (the file name limit of the guest filesystems) minus 64 bytes for
 // the longest sibling name that sync and download add. Keep it equal to
-// MaxWorkspaceFinalSegment in servers/sandrun-api/internal/profile/validate.go.
+// the limit of the SandRun API.
 export const MAX_WORKSPACE_FINAL_SEGMENT_BYTES = 191;
 // The macOS guest looks a path up in a buffer of 1,024 bytes (PATH_MAX) that
 // includes the terminating NUL, and sync reads sibling files of the workspace
 // path with suffixes of up to 64 bytes, such as
 // `.sandrun-sync-<uuid>.replace-alias`. The workspace path of a macOS profile
 // therefore has at most 1,024 - 64 - 1 = 959 UTF-8 bytes. Linux and Windows
-// keep MAX_WORKSPACE_PATH_BYTES. Keep it equal to MaxMacOSWorkspacePath in
-// servers/sandrun-api/internal/profile/validate.go.
+// keep MAX_WORKSPACE_PATH_BYTES. Keep it equal to the limit of the
+// SandRun API.
 export const MAX_MACOS_WORKSPACE_PATH_BYTES = 959;
 // The file name limit of the macOS guest file system in UTF-16 code units,
 // the unit in which HFS+ and APFS limit a name component. A native check on
@@ -61,14 +61,12 @@ export const MAX_MACOS_WORKSPACE_PATH_BYTES = 959;
 // Plane. `mkdir -p` fails with ENAMETOOLONG on a longer component, so a macOS
 // workspace path keeps every component before the last at or under it.
 // `String.prototype.length` counts UTF-16 code units, so a surrogate pair
-// counts as 2. Keep it equal to MaxMacOSWorkspaceParentSegment in
-// servers/sandrun-api/internal/profile/validate.go.
+// counts as 2. Keep it equal to the limit of the SandRun API.
 export const MAX_MACOS_WORKSPACE_PARENT_SEGMENT_UTF16_UNITS = 255;
 // The file name limit of the Linux guest file system (ext4) in UTF-8 bytes.
 // `mkdir -p` fails with ENAMETOOLONG on a longer component, so a Linux
 // workspace path keeps every component before the last at or under it. Keep
-// it equal to MaxLinuxWorkspaceParentSegment in
-// servers/sandrun-api/internal/profile/validate.go.
+// it equal to the limit of the SandRun API.
 export const MAX_LINUX_WORKSPACE_PARENT_SEGMENT_BYTES = 255;
 const WORKSPACE_PATH_INVALID_CHARACTER = /[\x00-\x1f\x7f\p{Surrogate}]/u;
 const WINDOWS_DRIVE_ROOT = /^[A-Za-z]:\\/;

@@ -4,8 +4,7 @@
 // runs the sandbox commands of the agent channel through a runtime,
 // enforces the idle and maximum TTLs (also while the agent channel is
 // down) and produces the state reports and sandbox updates with their
-// revisions. The owning contracts are docs/cmds-ownsand-agent-foundation.md
-// and docs/servers-ownsand-api-foundation.md (agent channel, TTL).
+// revisions. The owning contract is docs/cmds-ownsand-agent-foundation.md.
 package sandboxes
 
 import (

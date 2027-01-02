@@ -16,17 +16,10 @@ const entryPoints = [
   "scripts/ci/repository-rules.mjs",
   "scripts/dev/rspress-preview.mjs",
   "scripts/dev/check-changed.mjs",
-  "scripts/dev/qa/run.mjs",
   rootDev,
   "scripts/dev/start-portless-proxy.mjs",
   "scripts/dev/with-infisical.mjs",
   "cmds/sandcrew-bridge/scripts/build.mjs",
-  "servers/accounts-api/scripts/dev.mjs",
-  "servers/lino-api/scripts/dev.mjs",
-  "servers/sandflow-api/scripts/dev.mjs",
-  "servers/sandflow-api/scripts/worker.mjs",
-  "servers/ownsand-api/scripts/dev.mjs",
-  "servers/sandrun-api/scripts/dev.mjs",
 ];
 
 function runCli(args) {
@@ -199,7 +192,6 @@ Object.defineProperty(process.versions, "node", { value: "18.0.0" });`;
     "scripts/ci/imported-skills.mjs",
     "scripts/ci/repository-rules.mjs",
     "scripts/dev/check-changed.mjs",
-    "scripts/dev/qa/run.mjs",
     "scripts/dev/with-infisical.mjs",
   ]) {
     const result = runCli(["--import", preloadUrl, entry, "--help"]);

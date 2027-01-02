@@ -241,12 +241,6 @@ test("deploy.yml packs and unpacks the site archive with deploy-targets.sh", () 
   );
   const mutate = deploy.indexOf("scripts/ci/deploy-targets.sh static-sites");
   assert.ok(unpack >= 0 && mutate > unpack);
-  // The server job waits for the site build, so a packaging failure stops
-  // every deployment of the run.
-  assert.match(
-    workflowJob(workflow, "deploy-servers"),
-    /needs:\n +\[\n(?: +[\w-]+,\n)* +build-static-sites,/,
-  );
 });
 
 test("deploy.yml passes the site build only the mapped repository variables", () => {

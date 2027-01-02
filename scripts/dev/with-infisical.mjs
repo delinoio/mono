@@ -234,7 +234,7 @@ export function parseArguments(argv) {
   const folder = pathOption.value;
   if (!validFolder(folder)) {
     throw new UsageError(
-      `invalid Infisical folder ${JSON.stringify(folder)}; use an absolute path such as /servers/accounts-api`,
+      `invalid Infisical folder ${JSON.stringify(folder)}; use an absolute path such as /apps/console`,
     );
   }
   return { folder, command };

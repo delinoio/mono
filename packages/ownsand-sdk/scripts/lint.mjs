@@ -3,11 +3,10 @@
 // cover (docs/packages-ownsand-sdk-foundation.md):
 // - every hand-written source starts with the Apache-2.0 SPDX header;
 // - the SDK logs nothing by default, so sources do not call `console`;
-// - the SDK never imports code from `servers/`;
 // - `.test.ts` is the only test suffix: Rstest discovers `src/**/*.test.ts`
 //   only, so `.test.mts`, `.test.cts` and `.test.tsx` files would never run.
 import { readdirSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
@@ -17,9 +16,6 @@ import ts from "typescript";
 // can lint fixture trees.
 const sourceRoot = fileURLToPath(new URL("../src/", import.meta.url));
 const root = process.argv[2] ? resolve(process.argv[2]) : sourceRoot;
-const serversRoot = fileURLToPath(
-  new URL("../../../servers/", import.meta.url),
-);
 // The header line ends in LF or CRLF: a checkout with `core.autocrlf=true`
 // converts every source to CRLF.
 const spdxHeader = /^\/\/ SPDX-License-Identifier: Apache-2\.0\r?\n/;
@@ -59,9 +55,6 @@ function check(path) {
   if (!testFile.test(name) && callsConsole(file)) {
     failures.push(`${name}: the SDK must not log through console`);
   }
-  if (importsFromServers(name, file)) {
-    failures.push(`${name}: the SDK must not import from servers/`);
-  }
 }
 
 function callsConsole(file) {
@@ -75,60 +68,6 @@ function callsConsole(file) {
         }
       }
     }
-    return ts.forEachChild(node, visit);
-  }
-
-  return visit(file);
-}
-
-function callsRequire(node) {
-  const callee = ts.skipOuterExpressions(node.expression);
-  return ts.isIdentifier(callee) && callee.text === "require";
-}
-
-function importsFromServers(name, file) {
-  // Resolve paths as if the fixture tree were under the SDK source root.
-  const sourceDir = dirname(resolve(sourceRoot, name));
-
-  function visit(node) {
-    let specifier;
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-      specifier = node.moduleSpecifier;
-    } else if (
-      ts.isImportEqualsDeclaration(node) &&
-      ts.isExternalModuleReference(node.moduleReference)
-    ) {
-      // `import x = require("...")` declarations.
-      specifier = node.moduleReference.expression;
-    } else if (
-      ts.isImportTypeNode(node) &&
-      ts.isLiteralTypeNode(node.argument)
-    ) {
-      specifier = node.argument.literal;
-    } else if (
-      ts.isCallExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ImportKeyword
-    ) {
-      specifier = node.arguments[0];
-    } else if (ts.isCallExpression(node) && callsRequire(node)) {
-      // Direct CommonJS `require("...")` calls, as `.cts` sources can use.
-      specifier = node.arguments[0];
-    }
-
-    if (specifier && ts.isStringLiteralLike(specifier)) {
-      const path = specifier.text;
-      if (path.startsWith("./") || path.startsWith("../") || isAbsolute(path)) {
-        const target = relative(serversRoot, resolve(sourceDir, path));
-        if (
-          target !== ".." &&
-          !target.startsWith(`..${sep}`) &&
-          !isAbsolute(target)
-        ) {
-          return true;
-        }
-      }
-    }
-
     return ts.forEachChild(node, visit);
   }
 

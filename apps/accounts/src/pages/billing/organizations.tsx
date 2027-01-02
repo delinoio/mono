@@ -186,7 +186,7 @@ function subscribeOnline(onChange: () => void): () => void {
   };
 }
 
-// Keep in sync with teamSlug in servers/accounts-api/internal/api/organization.go.
+// Keep in sync with the team slug rule of the Accounts API.
 const DIRECTORY_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 
 const productBillingMutationKey = ["accounts", "setProductBilling"] as const;

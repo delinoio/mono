@@ -6,11 +6,17 @@ import {
   DeployPlanError,
   DeployTarget,
   ReleaseType,
-  UpstreamProtocol,
   plan,
   readWorkspacePackages,
 } from "./deploy-plan.mjs";
-import { root, pkg, vps, workspace, status } from "./deploy-plan-fixtures.mjs";
+import {
+  githubRelease,
+  root,
+  pkg,
+  pages,
+  workspace,
+  status,
+} from "./deploy-plan-fixtures.mjs";
 import { taskPackageDirs } from "./workspace-packages.mjs";
 
 test("no pending changesets select nothing", () => {
@@ -18,7 +24,6 @@ test("no pending changesets select nothing", () => {
     changesets: [],
     consumedChangesets: [],
     releases: [],
-    servers: [],
     staticSites: [],
     binaries: [],
     npmPackages: [],
@@ -29,7 +34,6 @@ test("no pending changesets select nothing", () => {
 test("releases without a deploy field are versioned but not deployed", () => {
   const result = plan(status(["ui", "0.0.1"]), workspace);
   assert.deepEqual(result.releases, [{ name: "ui", version: "0.0.1" }]);
-  assert.deepEqual(result.servers, []);
   assert.deepEqual(result.staticSites, []);
 });
 
@@ -103,7 +107,7 @@ test("changesets with only none releases still need the release job", () => {
   assert.deepEqual(result.changesets, ["change"]);
   assert.deepEqual(result.releases, []);
   assert.deepEqual(
-    result.servers.map((d) => d.name),
+    result.staticSites.map((d) => d.name),
     ["api"],
   );
 });
@@ -120,30 +124,22 @@ test("deployables follow workspace dependency order within each kind", () => {
     workspace,
   );
   assert.deepEqual(
-    result.servers.map((d) => d.name),
-    ["api", "billing"],
-  );
-  // `a-site` sorts first alphabetically but depends on `web`.
-  assert.deepEqual(
+    // `a-site` sorts first alphabetically but depends on `web`.
     result.staticSites.map((d) => d.name),
-    ["web", "a-site"],
+    ["api", "billing", "web", "a-site"],
   );
-  assert.deepEqual(result.servers[0], {
+  assert.deepEqual(result.staticSites[0], {
     name: "api",
-    dir: "servers/api",
-    kind: DeployKind.Server,
-    target: DeployTarget.VPS,
-    imageName: "api",
-    service: "api-svc",
-    hostname: "api-svc.example.com",
-    hostnames: "api-svc.example.com",
-    port: "8080",
-    upstreamProtocol: UpstreamProtocol.Http1,
-    udpPorts: "none",
+    dir: "apps/api",
+    kind: DeployKind.StaticSite,
+    target: DeployTarget.CloudflarePages,
+    project: "api-svc",
+    output: "apps/api/dist",
+    buildEnv: {},
     version: "0.1.0",
   });
-  assert.equal(result.staticSites[0].output, "apps/web/dist");
-  assert.equal(result.staticSites[1].output, "apps/a-site/doc_build");
+  assert.equal(result.staticSites[2].output, "apps/web/dist");
+  assert.equal(result.staticSites[3].output, "apps/a-site/doc_build");
   assert.deepEqual(
     result.releases.map((r) => r.name),
     ["a-site", "api", "billing", "ui", "web"],
@@ -194,68 +190,62 @@ test("ties break alphabetically among packages that are ready", () => {
 
 test("ties break alphabetically within a stage after an earlier stage", () => {
   const mixed = [
-    pkg("servers/z-api", {
-      name: "z-api",
-      deploy: vps("z-api"),
+    pkg("apps/z-site", { name: "z-site", deploy: pages("z-site") }),
+    pkg("cmds/a-tool", {
+      name: "a-tool",
+      dependencies: { "z-site": "workspace:*" },
+      deploy: githubRelease("a-tool"),
     }),
-    pkg("apps/a-site", {
-      name: "a-site",
-      dependencies: { "z-api": "workspace:*" },
-      deploy: { target: DeployTarget.CloudflarePages, project: "a-site" },
-    }),
-    pkg("apps/b-site", {
-      name: "b-site",
-      deploy: { target: DeployTarget.CloudflarePages, project: "b-site" },
-    }),
+    pkg("cmds/b-tool", { name: "b-tool", deploy: githubRelease("b-tool") }),
   ];
   const result = plan(
-    status(["a-site", "1.0.0"], ["b-site", "1.0.0"], ["z-api", "1.0.0"]),
+    status(["a-tool", "1.0.0"], ["b-tool", "1.0.0"], ["z-site", "1.0.0"]),
     mixed,
   );
   assert.deepEqual(
-    result.servers.map((d) => d.name),
-    ["z-api"],
+    result.staticSites.map((d) => d.name),
+    ["z-site"],
   );
   assert.deepEqual(
-    result.staticSites.map((d) => d.name),
-    ["a-site", "b-site"],
+    result.binaries.map((d) => d.name),
+    ["a-tool", "b-tool"],
   );
 });
 
 test("workspace aliases order the aliased package first", () => {
-  const servers = [
-    pkg("servers/a", {
+  const sites = [
+    pkg("apps/a", {
       name: "a",
       dependencies: { provider: "workspace:z@*" },
-      deploy: vps("a"),
+      deploy: pages("a"),
     }),
-    pkg("servers/z", {
+    pkg("apps/z", {
       name: "z",
-      deploy: vps("z"),
+      deploy: pages("z"),
     }),
   ];
-  const result = plan(status(["a", "1.0.0"], ["z", "1.0.0"]), servers);
+  const result = plan(status(["a", "1.0.0"], ["z", "1.0.0"]), sites);
   assert.deepEqual(
-    result.servers.map((d) => d.name),
+    result.staticSites.map((d) => d.name),
     ["z", "a"],
   );
 });
 
 test("workspace aliases fall back to the dependency key for missing targets", () => {
-  const servers = [
-    pkg("servers/a", {
+  const sites = [
+    pkg("apps/a", {
       name: "a",
       dependencies: { z: "workspace:@scope/missing@*" },
-      deploy: vps("a"),
+      deploy: pages("a"),
     }),
-    pkg("servers/z", {
+    pkg("apps/z", {
       name: "z",
-      deploy: vps("z"),
+      deploy: pages("z"),
     }),
   ];
-  const result = plan(status(["a", "1.0.0"], ["z", "1.0.0"]), servers);
+  const result = plan(status(["a", "1.0.0"], ["z", "1.0.0"]), sites);
   assert.deepEqual(
-    result.servers.map((d) => d.name),
+    result.staticSites.map((d) => d.name),
     ["z", "a"],
   );
 });
@@ -280,31 +270,31 @@ test("relative workspace aliases order the linked package first", () => {
 });
 
 test("only workspace: specs link workspace packages", () => {
-  const servers = [
-    pkg("servers/a", {
+  const sites = [
+    pkg("apps/a", {
       name: "a",
       // A registry alias and a plain range under a workspace package name do
       // not link the workspace package (linkWorkspacePackages is off).
       dependencies: { b: "npm:lodash@4.17.21", c: "^1.0.0" },
-      deploy: vps("a"),
+      deploy: pages("a"),
     }),
-    pkg("servers/b", {
+    pkg("apps/b", {
       name: "b",
       dependencies: { a: "workspace:*" },
-      deploy: vps("b"),
+      deploy: pages("b"),
     }),
-    pkg("servers/c", {
+    pkg("apps/c", {
       name: "c",
       dependencies: { a: "workspace:^" },
-      deploy: vps("c"),
+      deploy: pages("c"),
     }),
   ];
   const result = plan(
     status(["a", "1.0.0"], ["b", "1.0.0"], ["c", "1.0.0"]),
-    servers,
+    sites,
   );
   assert.deepEqual(
-    result.servers.map((d) => d.name),
+    result.staticSites.map((d) => d.name),
     ["a", "b", "c"],
   );
 });
@@ -331,15 +321,15 @@ test("dependencies through unselected packages keep their order", () => {
 
 test("a workspace dependency cycle fails", () => {
   const cyclic = [
-    pkg("servers/a", {
+    pkg("apps/a", {
       name: "a",
       dependencies: { b: "workspace:*" },
-      deploy: vps("a"),
+      deploy: pages("a"),
     }),
-    pkg("servers/b", {
+    pkg("apps/b", {
       name: "b",
       dependencies: { a: "workspace:*" },
-      deploy: vps("b"),
+      deploy: pages("b"),
     }),
   ];
   assert.throws(
@@ -355,107 +345,6 @@ test("repository deployables use the documented targets", () => {
     .filter((p) => !taskPackageDirs.includes(p.dir))
     .map((p) => [p.manifest.name, "1.0.0"]);
   const result = plan(status(...all), packages);
-  assert.deepEqual(
-    result.servers.map((d) => d.target),
-    ["fly", "fly", "vps", "fly", "fly", "vps", "vps"],
-  );
-  assert.deepEqual(
-    result.servers.map((d) => [
-      d.name,
-      d.service,
-      d.hostnames,
-      d.port,
-      d.upstreamProtocol,
-      d.udpPorts,
-    ]),
-    [
-      [
-        "@servers/accounts-api",
-        "accounts-api",
-        "accounts.api.delino.io",
-        "8080",
-        "http1",
-        "none",
-      ],
-      [
-        "@servers/gateway-api",
-        "gateway-api",
-        "gateway.api.delino.io",
-        "8080",
-        "http1",
-        "none",
-      ],
-      [
-        "@servers/ownsand-api",
-        "ownsand-api",
-        // The relay host stays DNS-only, so the API host can use a proxy.
-        "ownsand.api.delino.io,ownsand-relay.api.delino.io",
-        "8080",
-        "h2c",
-        "3478",
-      ],
-      [
-        "@servers/sandrun-api",
-        "sandrun-api",
-        "sandrun.api.delino.io",
-        "8080",
-        "h2c",
-        "none",
-      ],
-      [
-        "@servers/sandcrew-api",
-        "sandcrew-api",
-        "sandcrew.api.delino.io",
-        "8080",
-        "h2c",
-        "none",
-      ],
-      [
-        "@servers/lino-api",
-        "lino-api",
-        "lino.api.delino.io",
-        "8080",
-        "h2c",
-        "none",
-      ],
-      [
-        "@servers/sandflow-api",
-        "sandflow-api",
-        "sandflow.api.delino.io",
-        "8080",
-        "h2c",
-        "none",
-      ],
-    ],
-  );
-  // The billing rollout deploys accounts-api before ownsand-api.
-  assert.deepEqual(
-    packages.find((p) => p.manifest.name === "@servers/ownsand-api").manifest
-      .deploy.needs,
-    ["@servers/accounts-api"],
-  );
-  // sandrun-api calls ownsand-api, so ownsand-api deploys first.
-  assert.deepEqual(
-    packages.find((p) => p.manifest.name === "@servers/sandrun-api").manifest
-      .deploy.needs,
-    ["@servers/ownsand-api"],
-  );
-  // SandCrew calls both executors directly and needs both deployed first.
-  assert.deepEqual(
-    packages.find((p) => p.manifest.name === "@servers/sandcrew-api").manifest
-      .deploy.needs,
-    ["@servers/ownsand-api", "@servers/sandrun-api"],
-  );
-  assert.deepEqual(
-    packages.find((p) => p.manifest.name === "@servers/lino-api").manifest
-      .deploy.needs,
-    ["@servers/sandcrew-api"],
-  );
-  assert.deepEqual(
-    packages.find((p) => p.manifest.name === "@servers/sandflow-api").manifest
-      .deploy.needs,
-    ["@servers/ownsand-api", "@servers/sandrun-api", "@servers/sandcrew-api"],
-  );
   assert.deepEqual(
     result.staticSites.map((d) => [d.name, d.project, d.output]),
     [
@@ -547,23 +436,23 @@ test("unnamed non-deployable packages do not break dependency ordering", () => {
       private: true,
       dependencies: { self: "workspace:../unnamed" },
     }),
-    pkg("servers/api", {
+    pkg("apps/api", {
       name: "api",
       dependencies: {
         lodash: "^4.0.0",
         helper: "workspace:../../tools/unnamed",
       },
-      deploy: vps("api-svc"),
+      deploy: pages("api-svc"),
     }),
-    pkg("servers/billing", {
+    pkg("apps/billing", {
       name: "billing",
       dependencies: { api: "workspace:*" },
-      deploy: vps("billing"),
+      deploy: pages("billing"),
     }),
   ];
   const result = plan(status(["api", "1.0.1"], ["billing", "1.0.1"]), packages);
   assert.deepEqual(
-    result.servers.map((d) => d.name),
+    result.staticSites.map((d) => d.name),
     ["api", "billing"],
   );
 });
@@ -574,15 +463,15 @@ test("an unnamed package with a relative workspace link is ignored", () => {
       private: true,
       dependencies: { self: "workspace:../unnamed" },
     }),
-    pkg("servers/api", {
+    pkg("apps/api", {
       name: "api",
       dependencies: { helper: "workspace:../../tools/unnamed" },
-      deploy: vps("api-svc"),
+      deploy: pages("api-svc"),
     }),
   ];
   const result = plan(status(["api", "1.0.1"]), packages);
   assert.deepEqual(
-    result.servers.map((d) => d.name),
+    result.staticSites.map((d) => d.name),
     ["api"],
   );
 });
@@ -590,15 +479,15 @@ test("an unnamed package with a relative workspace link is ignored", () => {
 test("real workspace cycles still fail next to unnamed packages", () => {
   const packages = [
     pkg("tools/unnamed", { private: true }),
-    pkg("servers/a", {
+    pkg("apps/a", {
       name: "a",
       dependencies: { b: "workspace:*" },
-      deploy: vps("a-svc"),
+      deploy: pages("a-svc"),
     }),
-    pkg("servers/b", {
+    pkg("apps/b", {
       name: "b",
       dependencies: { a: "workspace:*" },
-      deploy: vps("b-svc"),
+      deploy: pages("b-svc"),
     }),
   ];
   assert.throws(
@@ -609,11 +498,11 @@ test("real workspace cycles still fail next to unnamed packages", () => {
 
 test("an unnamed deployable still fails beside named packages", () => {
   const packages = [
-    pkg("servers/api", { name: "api", deploy: vps("api-svc") }),
-    pkg("servers/nameless", { deploy: vps("other") }),
+    pkg("apps/api", { name: "api", deploy: pages("api-svc") }),
+    pkg("apps/nameless", { deploy: pages("other") }),
   ];
   assert.throws(
     () => plan(status(["api", "1.0.1"]), packages),
-    /servers\/nameless: a deployable package name must be a string/,
+    /apps\/nameless: a deployable package name must be a string/,
   );
 });

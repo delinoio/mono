@@ -50,7 +50,7 @@ test("planner publishes booleans and records exact comparison and checkout", (t)
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=false\nlino=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ndelidev=false\nlino=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
   const record = JSON.parse(
     readFileSync(summary, "utf8").slice("CI plan: ".length),
@@ -95,9 +95,7 @@ test("planner accepts more than 1 MiB of changed paths", (t) => {
     changesets: false,
     go: false,
     rust: false,
-    sandflowWorker: false,
     e2e: false,
-    e2eApi: false,
     workspace: false,
     workflows: false,
     delidev: false,
@@ -138,7 +136,7 @@ test("planner CLI runs through physical and symlinked script paths", (t) => {
     assert.match(result.stdout, /"event":"ci_plan"/, script);
     assert.equal(
       readFileSync(output, "utf8"),
-      "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=false\nlino=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+      "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ndelidev=false\nlino=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
       script,
     );
   }
@@ -226,14 +224,13 @@ for (const row of eventMatrix) {
     const scheduled = row.schedule === true;
     assert.equal(
       readFileSync(output, "utf8"),
-      `format=true\nfixtures=${mainPush}\nfixtureTests=\nchangesets=${mainPush}\ngo=${mainPush}\nrust=${mainPush}\ne2e=${mainPush}\ne2eApi=${mainPush}\nworkspace=${mainPush}\nworkflows=${mainPush}\ndelidev=${scheduled}\nlino=${scheduled}\nlicenses=${mainPush}\ngoPlatforms=${scheduled}\nrustPlatforms=${scheduled}\nflakyTest=false\nflakyRunners=\n`,
+      `format=true\nfixtures=${mainPush}\nfixtureTests=\nchangesets=${mainPush}\ngo=${mainPush}\nrust=${mainPush}\ne2e=${mainPush}\nworkspace=${mainPush}\nworkflows=${mainPush}\ndelidev=${scheduled}\nlino=${scheduled}\nlicenses=${mainPush}\ngoPlatforms=${scheduled}\nrustPlatforms=${scheduled}\nflakyTest=false\nflakyRunners=\n`,
     );
     const record = JSON.parse(logged.join(""));
     assert.equal(record.go, mainPush);
     assert.equal(record.rust, mainPush);
     assert.equal(record.fixtures, mainPush);
     assert.equal(record.e2e, mainPush);
-    assert.equal(record.e2eApi, mainPush);
     assert.equal(record.workspace, mainPush);
     assert.equal(record.workflows, mainPush);
     const reason = mainPush ? OutputReason.MainPush : OutputReason.Diff;
@@ -242,7 +239,6 @@ for (const row of eventMatrix) {
     assert.equal(record.fixturesReason, reason);
     assert.equal(record.changesetsReason, reason);
     assert.equal(record.e2eReason, reason);
-    assert.equal(record.e2eApiReason, reason);
     assert.equal(record.workspaceReason, reason);
     assert.equal(record.workflowsReason, reason);
     const platformReason = scheduled
@@ -274,9 +270,7 @@ test("a later documentation-only main push still selects the fixtures and e2e of
     changesets: false,
     go: false,
     rust: false,
-    sandflowWorker: false,
     e2e: false,
-    e2eApi: false,
     workspace: false,
     workflows: false,
     delidev: false,
@@ -303,17 +297,17 @@ test("a later documentation-only main push still selects the fixtures and e2e of
   };
   assert.equal(
     run(MAIN_PUSH_EVENT, MAIN_REF),
-    "format=true\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=true\ne2e=true\ne2eApi=true\nworkspace=true\nworkflows=true\ndelidev=false\nlino=false\nlicenses=true\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=true\ne2e=true\nworkspace=true\nworkflows=true\ndelidev=false\nlino=false\nlicenses=true\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
   assert.equal(
     run("pull_request", "refs/pull/1/merge"),
-    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=false\nlino=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ndelidev=false\nlino=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
 test("Go changes select go for every event and keep the diff reason", (t) => {
   const f = fixture(t);
-  f.write("servers/example/main.go");
+  f.write("cmds/example/main.go");
   const head = f.commit();
   for (const row of eventMatrix) {
     const output = join(
@@ -415,85 +409,6 @@ for (const [path, operations, selected] of [
   }
 }
 
-const billingContractDocument = (
-  rows = "| `SandboxService` | `CreateSandbox` |  |  |",
-  transport = "Transport: HTTP/2.",
-) => `# OwnSand protos contract
-
-## Transport
-
-${transport}
-
-### Billing
-
-Status: the control plane meters calls with this classification.
-
-| Service | Class A (1) | Class B (1) | Not billed |
-| --- | --- | --- | --- |
-${rows}
-
-Billing errors:
-
-- A rejected call returns \`resource_exhausted\`.
-
-## Build and Test
-
-Run the checks.
-`;
-
-// `TestClassifyPublishedTable` of ownsand-api reads the RPC classification
-// table under the "### Billing" heading of the OwnSand protos contract, so a
-// change to that table selects the Go checks and a change to another part of
-// the document does not.
-for (const [name, headDocument, selected] of [
-  [
-    "another section",
-    billingContractDocument(undefined, "Transport: WebSocket."),
-    false,
-  ],
-  [
-    "prose under the Billing heading",
-    billingContractDocument().replace(
-      "Status: the control plane meters calls with this classification.",
-      "Status: enforced.",
-    ),
-    false,
-  ],
-  [
-    "table padding",
-    billingContractDocument().replace(
-      "| Service | Class A (1) |",
-      "| Service  |  Class A (1) |",
-    ),
-    false,
-  ],
-  [
-    "a table row",
-    billingContractDocument("| `SandboxService` | `DeleteSandbox` |  |  |"),
-    true,
-  ],
-  [
-    "the Billing heading",
-    billingContractDocument().replace("### Billing", "### Metering"),
-    true,
-  ],
-]) {
-  test(`Go selection for ${name} of the OwnSand protos contract`, (t) => {
-    const f = fixture(t);
-    f.write("docs/protos-ownsand-api-contract.md", billingContractDocument());
-    const base = f.commit();
-    f.write("docs/protos-ownsand-api-contract.md", headDocument);
-    const result = plan(f.cwd, base, f.commit());
-    assert.equal(result.go, selected);
-    assert.equal(result.changesets, false);
-    assert.equal(result.e2e, false);
-    assert.equal(result.fixtures, false);
-    assert.equal(result.rust, false);
-    assert.equal(result.workflows, false);
-    assert.equal(result.workspace, false);
-  });
-}
-
 const cliDiagnostic =
   "interrupted; the command start was not confirmed: it may or may not be running in the sandbox";
 const cliDiagnosticPath =
@@ -560,10 +475,7 @@ test("an OwnSand CLI contract change selects the Go checks when the Go test cann
 
 // A deleted or renamed document can fail the Go test that reads it. An edit
 // to another document stays unselected.
-for (const path of [
-  "docs/cmds-ownsand-cli-foundation.md",
-  "docs/protos-ownsand-api-contract.md",
-]) {
+for (const path of ["docs/cmds-ownsand-cli-foundation.md"]) {
   for (const operation of ["delete", "rename"]) {
     test(`Go selection for ${operation} of ${path}`, (t) => {
       const f = fixture(t);
@@ -610,7 +522,7 @@ for (const operation of ["edit", "delete", "rename"]) {
   });
 }
 
-// The list of documents above is hand-written, so this check derives it from
+// The document above is hand-written, so this check derives it from
 // the Go tests that name a document by a relative path.
 test("every document that a Go test names is a Go input", () => {
   const listing = execFileSync("git", ["ls-files", "-z", "--", "*_test.go"], {
@@ -739,7 +651,7 @@ test("main push selects every whole-suite check for an empty comparison", (t) =>
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "format=false\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=true\ne2e=true\ne2eApi=true\nworkspace=true\nworkflows=true\ndelidev=false\nlino=false\nlicenses=true\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=false\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=true\ne2e=true\nworkspace=true\nworkflows=true\ndelidev=false\nlino=false\nlicenses=true\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -761,7 +673,7 @@ test("scheduled main run selects only the platform jobs for an empty comparison"
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "format=false\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=true\nlino=true\nlicenses=false\ngoPlatforms=true\nrustPlatforms=true\nflakyTest=false\nflakyRunners=\n",
+    "format=false\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ndelidev=true\nlino=true\nlicenses=false\ngoPlatforms=true\nrustPlatforms=true\nflakyTest=false\nflakyRunners=\n",
   );
   const record = JSON.parse(logged.at(-1));
   assert.equal(record.goPlatformsReason, OutputReason.Schedule);
@@ -824,7 +736,7 @@ test("planner CLI forces whole-suite checks for a main push and keeps pull reque
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       readFileSync(output, "utf8"),
-      `format=true\nfixtures=${forced}\nfixtureTests=\nchangesets=${forced}\ngo=${forced}\nrust=${forced}\ne2e=${forced}\ne2eApi=${forced}\nworkspace=${forced}\nworkflows=${forced}\ndelidev=false\nlino=false\nlicenses=${forced}\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n`,
+      `format=true\nfixtures=${forced}\nfixtureTests=\nchangesets=${forced}\ngo=${forced}\nrust=${forced}\ne2e=${forced}\nworkspace=${forced}\nworkflows=${forced}\ndelidev=false\nlino=false\nlicenses=${forced}\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n`,
       event,
     );
   }
@@ -873,7 +785,7 @@ test("planner CLI ignores GIT_* variables set after the suite loaded", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(
     readFileSync(output, "utf8"),
-    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=false\nlino=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ndelidev=false\nlino=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -940,7 +852,7 @@ test("planner CLI fixtures ignore inherited mixed-case runner variables", (t) =>
   assert.equal(documentation.result.status, 0, documentation.result.stderr);
   assert.equal(
     readFileSync(documentation.output, "utf8"),
-    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=false\nlino=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ndelidev=false\nlino=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 
   const missingBase = run({});
@@ -1160,7 +1072,7 @@ test("manifests, lockfiles and the policy select the license check", (t) => {
   }
   for (const path of [
     "apps/console/src/index.tsx",
-    "servers/accounts-api/main.go",
+    "cmds/example/main.go",
     "apps/delidev/src-tauri/src/lib.rs",
     "scripts/ci/dependency-licenses.test.mjs",
     "docs/repository-workflow-contract.md",

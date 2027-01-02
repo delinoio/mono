@@ -786,12 +786,12 @@ test("the builds have no secrets, and the jobs with secrets build nothing", () =
   }
 });
 
-test("DeliDev builds and signing can overlap server and site deployments", () => {
+test("DeliDev builds and signing can overlap site deployments", () => {
   assert.match(
     workflowJob(deployWorkflow, "build-delidev"),
     /^    needs: plan$/m,
   );
-  for (const name of ["deploy-servers", "deploy-static-sites"]) {
+  for (const name of ["deploy-static-sites"]) {
     assert.doesNotMatch(
       workflowJob(deployWorkflow, name),
       /\b(?:build|sign)-delidev\b/,

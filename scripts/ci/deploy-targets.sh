@@ -7,7 +7,6 @@
 # deploys or this target builds stops the upload.
 #
 # Usage:
-#   deploy-targets.sh servers        # SERVERS: plan servers JSON
 #   deploy-targets.sh build-static-sites  # SITES; run without deploy secrets
 #   deploy-targets.sh pack-static-sites   # SITES; packs the site outputs into
 #                                         # $RUNNER_TEMP/static-sites.tar.gz
@@ -18,21 +17,8 @@
 # Environment:
 #   SHA                  deployed revision.
 #   CHANGESET_PLAN_FILE  path to the revision-bound changeset plan JSON.
-#   RUNNER_TEMP          directory with the `servers/<imageName>.tar.gz` images
-#                        that `build-servers` saved as `<imageName>:<SHA>`, and
-#                        room for scratch files.
-#   VPS_REGISTRY     container registry repository prefix for `servers`,
-#                        for example `ghcr.io/<owner>/<repository>`.
-#                        The job must be logged in to the registry.
-#   FLY_<SERVICE>_TOKEN  app-scoped deploy token, e.g. FLY_ACCOUNTS_API_TOKEN.
-#   VPS_SSH_CONFIG   SSH client configuration file for VPS services that
-#                        defines the host alias `vps`.
-#   VPS_DEPLOY       remote deploy script that runs on the VPS
-#                        (default scripts/ci/vps-deploy.sh).
-#   SERVER_ENV       command that prints the env file of one server for
-#                        the Infisical folder `/<package directory>`
-#                        (default scripts/ci/infisical-env.sh), with the
-#                        environment that it needs.
+#   RUNNER_TEMP          directory with room for scratch files and the packed
+#                        site outputs.
 #   GITHUB_STEP_SUMMARY  optional summary file.
 #   DEPLOY_GUARD         stale-plan check command
 #                        (default scripts/ci/check-pending-changesets.sh).
@@ -59,8 +45,6 @@ fi
 here="$(CDPATH='' cd -- "$(dirname "$0")" && pwd)"
 guard="${DEPLOY_GUARD:-$here/check-pending-changesets.sh}"
 provider="${DEPLOY_PROVIDER:-$here/deploy-provider.sh}"
-remote_deploy="${VPS_DEPLOY:-$here/vps-deploy.sh}"
-server_env="${SERVER_ENV:-$here/infisical-env.sh}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 # Requires a nonempty JSON array of objects that have every given field, so
@@ -104,167 +88,6 @@ plan_rows() {
 
 check_plan() {
   CHANGESET_PLAN_FILE="${CHANGESET_PLAN_FILE:-}" "$guard" < /dev/null
-}
-
-# Prints the single manifest digest from Docker's push completion line and
-# sends the full push output to the job log.
-push_image_digest() {
-  local ref="$1" output reported status=0
-  local completion='^([^[:space:]]+): digest: (sha256:[0-9a-f]{64}) size: [0-9]+[[:space:]]*$'
-  output="$(docker push "$ref" < /dev/null)" || status=$?
-  printf '%s\n' "$output" >&2
-  if (( status != 0 )); then
-    echo "::error::Docker push failed for $ref." >&2
-    return "$status"
-  fi
-  reported="$(awk '$2 == "digest:"' <<< "$output")" || return 1
-  if [[ ! "$reported" =~ $completion || "${BASH_REMATCH[1]}" != "${ref##*:}" ]]; then
-    echo "::error::Docker push for $ref did not report exactly one valid manifest digest." >&2
-    return 1
-  fi
-  printf '%s\n' "${BASH_REMATCH[2]}"
-}
-
-# GHCR can report a freshly pushed manifest as missing. Until registries guarantee
-# immediate visibility, retry only the lookup and discard failed attempts'
-# stdout so that only a successful response reaches the digest checks.
-inspect_manifest() {
-  local ref="$1" delay manifest
-  for delay in 0 2 4 8 16; do
-    if (( delay > 0 )); then
-      echo "::warning::Manifest lookup for $ref failed. Retrying in ${delay}s." >&2
-      sleep "$delay" || return 1
-    fi
-    if manifest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' < /dev/null)"; then
-      printf '%s\n' "$manifest"
-      return 0
-    fi
-  done
-  echo "::error::Could not inspect $ref after 5 attempts." >&2
-  return 1
-}
-
-# Pushes each server image to the registry, reads the configuration of the
-# server from Infisical and waits for the selected provider to report health.
-# `vps-deploy.sh` waits for the health check on the VPS, so its exit code is
-# the verdict.
-#
-# The env file reaches the VPS inside the SSH session and never as a process
-# argument or a file on the runner disk: the remote shell reads one assignment
-# of `vps_env_payload` (the base64 env file) and then the deploy script from
-# standard input. The variable is not exported. The seventh argument names the
-# SHA-256 digest of the env file, which `vps-deploy.sh` checks before it
-# stores the snapshot. The fourth argument is the `hostnames` field of the
-# plan: every host name of the server, comma-separated, the primary first.
-deploy_servers() {
-  require_targets SERVERS "${SERVERS:-}" target name imageName dir version service hostnames port upstreamProtocol udpPorts
-  if [[ ! "${VPS_REGISTRY:-}" =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$ ]]; then
-    echo "::error::VPS_REGISTRY is not a registry repository prefix: ${VPS_REGISTRY:-<empty>}" >&2
-    exit 1
-  fi
-  if ! jq -e 'all(.[]; .target == "vps" or
-      (.target == "fly" and .udpPorts == "none" and .service == .imageName and
-        (.service | test("\\A[a-z0-9][a-z0-9-]*-api\\z"))))' <<< "$SERVERS" > /dev/null; then
-    echo "::error::Invalid server deployment target." >&2
-    exit 1
-  fi
-  # The registry push precedes the last stale-plan check for either target.
-  source "$here/changeset-plan.sh"
-  validate_changeset_plan
-  echo "## Servers" >> "$summary"
-  local name image_name dir version service hostnames port protocol udp_ports ref pushed digest image origins
-  local env_content env_digest env_payload rows target token_key destination repository token
-  rows="$(plan_rows SERVERS "$SERVERS" '.[] | [.name, .imageName, .dir, .version, .service, .hostnames, .port, .upstreamProtocol, .udpPorts, .target] | @tsv')" || exit 1
-  while IFS=$'\t' read -r -u 3 name image_name dir version service hostnames port protocol udp_ports target; do
-    if [[ "$target" == fly ]]; then
-      token_key="FLY_${service^^}_TOKEN"
-      token_key="${token_key//-/_}"
-      if [[ -z "${!token_key:-}" ]]; then
-        echo "::error::The servers environment has no $token_key secret." >&2
-        exit 1
-      fi
-    elif [[ ! -f "${VPS_SSH_CONFIG:-}" ]]; then
-      echo "::error::VPS_SSH_CONFIG is not an SSH client configuration file: ${VPS_SSH_CONFIG:-<empty>}" >&2
-      exit 1
-    fi
-  done 3<<< "$rows"
-
-  while IFS=$'\t' read -r -u 3 name image_name dir version service hostnames port protocol udp_ports target; do
-    echo "::group::Deploy $name@$version to $target service $service"
-    # Read the configuration first, so that a missing or invalid secret stops
-    # the run before the image push. The Infisical folder mirrors the package
-    # directory, as in development.
-    env_content="$("$server_env" "/$dir" < /dev/null)"
-    # Command substitution removes the final line feed; every line of the env
-    # file ends with one.
-    env_digest="sha256:$(printf '%s\n' "$env_content" | sha256sum | cut -d ' ' -f 1)"
-    docker load --quiet --input "$RUNNER_TEMP/servers/$image_name.tar.gz" < /dev/null
-    if [[ "$target" == fly && "$service" == sandrun-api ]]; then
-      # Fly has no legacy VPS state or compatibility probe container.
-      # Require all current recovery capabilities before replacing SandRun.
-      if ! docker image inspect "$image_name:$SHA" --format '{{json .Config.Labels}}' < /dev/null |
-        jq -e '."io.delino.sandrun.ownsand-removal" == "rollback-guard-v1" and
-          ."io.delino.sandrun.cursor-start" == "reservation-v1" and
-          ."io.delino.sandrun.surplus-claims" == "recovery-v1" and
-          ."io.delino.sandrun.renewal-recovery" == "durable-v1"' > /dev/null; then
-        echo "::error::SandRun image lacks required Fly recovery capabilities." >&2
-        exit 1
-      fi
-    fi
-    repository="$VPS_REGISTRY/$service"
-    ref="$repository:$SHA"
-    docker tag "$image_name:$SHA" "$ref" < /dev/null
-    pushed="$(push_image_digest "$ref")" || exit 1
-    if [[ "$target" == fly ]]; then
-      # A new GHCR package starts private. Publish the same build to the
-      # app's Fly registry so its first Machine can start without GHCR access.
-      token_key="FLY_${service^^}_TOKEN"
-      token_key="${token_key//-/_}"
-      token="${!token_key}"
-      repository="registry.fly.io/delino-$service"
-      ref="$repository:$SHA"
-      # Docker's password is the token without the HTTP authorization scheme.
-      docker login registry.fly.io --username x --password-stdin <<< "${token#FlyV1 }"
-      docker tag "$image_name:$SHA" "$ref" < /dev/null
-      pushed="$(push_image_digest "$ref")" || exit 1
-    fi
-    ref="$repository@$pushed"
-    # Fly reports the running platform manifest. An index can also include
-    # BuildKit attestations, so only a unique linux/amd64 image can match.
-    digest="$(inspect_manifest "$ref" \
-      | jq -rs --arg pushed "$pushed" --arg target "$target" '
-          if length != 1 or .[0].digest != $pushed then
-            error("expected the pushed manifest digest \($pushed)")
-          else .[0] end
-          | if $target == "fly" and has("manifests") then
-            [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")]
-            | if length == 1 then .[0].digest else error("expected one linux/amd64 manifest") end
-          else $pushed end')"
-    if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-      echo "::error::The registry returned no digest for $ref: ${digest:-<empty>}" >&2
-      exit 1
-    fi
-    image="$repository@$digest"
-    check_plan
-    if [[ "$target" == fly ]]; then
-      printf '%s\n' "$env_content" | FLY_API_TOKEN="$token" \
-        node "$here/fly-deploy.mjs" "$service" "$port" "$protocol" "$image"
-      destination="Fly app \`delino-$service\`"
-    else
-      env_payload="$(printf '%s\n' "$env_content" | base64 -w 0)"
-      # Base64 has no quote, so the single-quoted assignment holds it verbatim.
-      { printf "vps_env_payload='%s'\n" "$env_payload"; cat "$remote_deploy"; } |
-        ssh -F "$VPS_SSH_CONFIG" vps bash -s -- \
-          "$service" "$image" "$port" "$hostnames" "$protocol" "$udp_ports" "$env_digest"
-      env_payload=""
-      destination="VPS service \`$service\`"
-    fi
-    env_content=""
-    echo "::endgroup::"
-    # `hostnames` is the comma-separated list of the plan, the primary first.
-    origins="\`https://${hostnames//,/\`, \`https://}\`"
-    echo "- $name@$version: $destination at $origins, image \`$image\`, env snapshot \`$env_digest\`" >> "$summary"
-  done 3<<< "$rows"
 }
 
 # Prints the build environment of one site as NUL-terminated `NAME=value`
@@ -326,11 +149,9 @@ build_static_sites() {
       echo "::error::The build of $name produced no $output directory."
       exit 1
     fi
-    # Reject unsupported entries here, before the artifact exists and before
-    # `deploy-servers` can start: `deploy-static-sites` runs the same check on
-    # the downloaded copy, but only after the servers are deployed, so a late
-    # failure would leave a partial deployment. Wrangler follows symlinks, and
-    # special files have no place in a site.
+    # Reject unsupported entries here, before the artifact exists.
+    # `deploy-static-sites` runs the same check on the downloaded copy.
+    # Wrangler follows symlinks, and special files have no place in a site.
     local unexpected
     unexpected="$(find "$output" ! -type f ! -type d -print)"
     if [[ -n "$unexpected" ]]; then
@@ -419,13 +240,12 @@ deploy_static_sites() {
 }
 
 case "${1:-}" in
-  servers) deploy_servers ;;
   build-static-sites) build_static_sites ;;
   pack-static-sites) pack_static_sites ;;
   unpack-static-sites) unpack_static_sites ;;
   static-sites) deploy_static_sites ;;
   *)
-    echo "usage: $0 servers | build-static-sites | pack-static-sites | unpack-static-sites | static-sites" >&2
+    echo "usage: $0 build-static-sites | pack-static-sites | unpack-static-sites | static-sites" >&2
     exit 2
     ;;
 esac

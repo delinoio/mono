@@ -372,7 +372,7 @@ func (s *Server) CreateChallenge(ctx context.Context, req *connect.Request[ownsa
 }
 
 // challengeLifetime is the lifetime of a challenge nonce. It matches the
-// production contract in docs/servers-ownsand-api-foundation.md.
+// production control plane.
 const challengeLifetime = time.Minute
 
 func (s *Server) checkSignature(deviceID string, nonce, sig []byte, purpose string) (*device, error) {

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // End-to-end test of the TypeScript SDK against a real control plane and a
-// real device agent over the relay. It runs only when the OwnSand
-// end-to-end suite (servers/ownsand-api/e2e) starts it and sets the
-// OWNSAND_E2E_* variables below; otherwise it is skipped.
+// real device agent over the relay. It runs only when a harness
+// starts those components and sets the OWNSAND_E2E_* variables below; otherwise it is skipped.
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
 import { DataPathService } from "@delino/ownsand-protos/v1/data_path_pb";

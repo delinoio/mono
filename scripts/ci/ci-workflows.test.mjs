@@ -3,11 +3,9 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   copyFileSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -16,10 +14,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { ComparisonEvent } from "./comparison.mjs";
-import { DeployTarget } from "./deploy-plan.mjs";
 import { emptyTreeSha } from "./empty-comparison.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
-import { readWorkspacePackages } from "./workspace-packages.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -430,11 +426,8 @@ const expectedJobOutputs = {
     "rust-test": "rust",
     "rust-platforms": "rustPlatforms",
   },
-  e2e: { e2e: "e2e", "e2e-api": "e2eApi" },
-  workspace: {
-    "workspace-packages": "workspace",
-    "workspace-servers": "workspace",
-  },
+  e2e: { e2e: "e2e" },
+  workspace: { "workspace-packages": "workspace" },
   "flaky-test": { "flaky-test": "flakyTest" },
   workflows: { workflows: "workflows" },
   delidev: {
@@ -979,8 +972,7 @@ test("nightly Rust restores the platform CI caches before testing and never save
 });
 
 // Read-only text check: each Go check runs in its own job. Only the test job
-// starts Postgres and installs the workspace dependencies that the OwnSand
-// end-to-end suite needs, and only it uses the Linux `go.sum` Go cache.
+// starts Postgres, and only it uses the Linux `go.sum` Go cache.
 test("CI workflow runs each Go check in its own job", () => {
   const jobs = validationJobs();
   const fmtJob = jobs.get("go-fmt");
@@ -1005,17 +997,7 @@ test("CI workflow runs each Go check in its own job", () => {
     /if \[\[ "\$SHARD" == gateway \]\]; then\n +race="race-"/,
   );
   assert.match(testJob, /^ {4}services:\n {6}postgres:$/m);
-  assert.match(testJob, /^\s+OWNSAND_E2E: "1"$/m);
-  for (const step of [
-    "uses: pnpm/action-setup@",
-    "uses: actions/setup-node@",
-    "run: pnpm install --frozen-lockfile --ignore-scripts",
-  ]) {
-    assert.ok(
-      testJob.includes(`- if: matrix.shard == 'ownsand'\n        ${step}`),
-      step,
-    );
-  }
+  assert.doesNotMatch(testJob, /pnpm install/);
   for (const job of [fmtJob, vetJob]) {
     assert.doesNotMatch(job, /services:|go test|pnpm install/);
   }
@@ -1061,59 +1043,28 @@ test("Linux Go jobs test each package once and propagate errors", (t) => {
     return t.skip("bash is not installed");
   const job = validationJobs().get("go-test");
   const prefix = "github.com/delinoio/mono/";
-  const groups = {
-    core: ["cmds/ownsand-agent", "new/pkg"],
-    ownsand: [
-      "servers/ownsand-api",
-      "servers/ownsand-api/cmd/ownsand-api",
-      "servers/ownsand-api/e2e",
-      "servers/ownsand-api/internal/api-next",
-    ],
-    "ownsand-api": [
-      "servers/ownsand-api/internal/api",
-      "servers/ownsand-api/internal/api/subpackage",
-    ],
-    sandrun: [
-      "servers/sandrun-api",
-      "servers/sandrun-api/internal/api",
-      "servers/sandrun-api/internal/github",
-      "servers/sandrun-api/internal/layers-next",
-    ],
-    "sandrun-layers": [
-      "servers/sandrun-api/internal/layers",
-      "servers/sandrun-api/internal/layers/subpackage",
-    ],
-    servers: [
-      "servers/accounts-api/internal/billing",
-      "servers/ownsand-api-next",
-      "servers/sandrun-api-next",
-    ],
-  };
-  const packages = Object.values(groups)
-    .flat()
-    .map((path) => prefix + path);
+  const packages = ["cmds/ownsand-agent", "new/pkg"].map(
+    (path) => prefix + path,
+  );
   const run = goTestRunner(job, packages);
   const shards = /shard:\s*\[([^\]]+)\]/
     .exec(job)[1]
     .split(",")
     .map((shard) => shard.trim())
     .filter(Boolean);
-  // The gateway shard runs the Gateway race tests, not a group of packages:
-  // its package step is skipped, so no package belongs to it.
-  assert.deepEqual(shards, [...Object.keys(groups), "gateway"]);
-  for (const shard of Object.keys(groups)) {
-    const result = run(shard);
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(result.stdout.trim().split("\n").slice(1), [
-      "test",
-      "-count=1",
-      "-timeout=15m",
-      ...groups[shard].map((path) => prefix + path),
-    ]);
-  }
-  assert.equal(run("unknown").status, 1);
+  // The gateway shard runs the Gateway race tests, not the listed packages: its
+  // package step is skipped.
+  assert.deepEqual(shards, ["core", "gateway"]);
+  const result = run("core");
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.trim().split("\n").slice(1), [
+    "test",
+    "-count=1",
+    ...packages,
+  ]);
+  assert.equal(goTestRunner(job, [])("core").status, 1);
   assert.equal(run("core", 3).status, 3);
-  assert.equal(run("servers", 0, 4).status, 4);
+  assert.equal(run("core", 0, 4).status, 4);
 });
 
 test("platform Go jobs split the full suite and propagate errors", (t) => {
@@ -1240,7 +1191,7 @@ test("every job that runs the Go tests sets each test database URL", () => {
   );
   assert.equal(found.status, 0, found.stderr);
   const names = [...new Set(found.stdout.split("\n").filter(Boolean))].sort();
-  assert.ok(names.includes("SANDCREW_TEST_DATABASE_URL"));
+  assert.ok(names.includes("DELINO_GATEWAY_TEST_DATABASE_URL"));
   const nightly = readFileSync(
     join(root, ".github/workflows/nightly-tests.yml"),
     "utf8",
@@ -1295,11 +1246,6 @@ test("the repeat job runs both test groups against the planned comparison", () =
   }
   assert.match(job, /^ +run: node scripts\/ci\/flaky-test\.mjs$/m);
   assert.match(job, /^ +run: node scripts\/ci\/flaky-test\.mjs --browser$/m);
-  // The launcher tests time the real server build, so it runs before them.
-  assert.match(
-    job,
-    /^ {8}if: contains\(inputs\.flakyRunners, 'node'\)\n {8}run: go build \.\/servers\/\.\.\.\n[\s\S]*run: node scripts\/ci\/flaky-test\.mjs$/m,
-  );
   assert.doesNotMatch(job, /continue-on-error:/);
 });
 
@@ -1432,7 +1378,7 @@ test("CI workflow runs the Go and Rust checks on macOS and Windows", () => {
     goJob,
     /GOARCH="\$other_arch" CGO_ENABLED=1 go vet \.\/\.\.\.$/m,
   );
-  assert.doesNotMatch(goJob, /services:|OWNSAND_E2E: "1"/);
+  assert.doesNotMatch(goJob, /services:/);
   assert.match(
     rustJob,
     /^\s+run: cargo clippy --workspace --all-targets --locked -- -D warnings$/m,
@@ -1491,142 +1437,22 @@ test("CI checkouts fetch the commits needed for each comparison", () => {
   assert.match(jobs.get("changesets"), /^ {10}fetch-depth: 0$/m);
 });
 
-// Read-only text check: the workspace-packages and workspace-servers filters
-// are complements, so together they select every workspace package.
-test("CI workflow runs every workspace package in the workspace jobs", () => {
+// Read-only text check: the workspace job passes no filter, so it selects every
+// workspace package.
+test("CI workflow runs every workspace package in the workspace job", () => {
   const jobs = validationJobs();
   // Two tasks at a time: the test suites run several times slower when they
   // all share the runner.
   const packages = jobs.get("workspace-packages");
   assert.match(
     packages,
-    /^\s+run: pnpm exec turbo run build lint typecheck test --continue --concurrency=2 '--filter=!\.\/servers\/\*'$/m,
+    /^\s+run: pnpm exec turbo run build lint typecheck test --continue --concurrency=2$/m,
   );
   // The oss-servers/gateway packaging and dev tests run Go, so this job
   // restores the go-test module cache and never saves it.
   assert.match(packages, /^\s+go env GOCACHE GOMODCACHE$/m);
   assert.match(packages, /actions\/cache\/restore@[0-9a-f]{40} # v/);
   assert.doesNotMatch(packages, /actions\/cache\/save@/);
-  // The accounts-api launcher tests build the real server within a time limit,
-  // so the build step must fill the Go build cache before the launcher tests.
-  assert.match(
-    jobs.get("workspace-servers"),
-    /^\s+id: build\n(?:\s+#.*\n)*\s+run: pnpm exec turbo run build --continue '--filter=\.\/servers\/\*'\n\s+- name: .*\n(?:\s+#.*\n)*\s+if: \$\{\{ !cancelled\(\) && steps\.build\.outcome != 'skipped' \}\}\n\s+run: pnpm exec turbo run test:launcher --continue --concurrency=2 '--filter=\.\/servers\/\*'$/m,
-  );
-});
-
-// The workspace-servers job skips the `lint`, `typecheck` and `test` tasks of
-// the server packages, because the go-vet and go-test jobs run the same Go
-// checks. A server package therefore must not add another check to them.
-test("server packages have no check that CI skips", () => {
-  const servers = readdirSync(join(root, "servers"), { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => join(root, "servers", entry.name, "package.json"))
-    .filter((manifest) => existsSync(manifest));
-  assert.notEqual(servers.length, 0);
-  for (const manifest of servers) {
-    const { scripts } = JSON.parse(readFileSync(manifest, "utf8"));
-    assert.equal(scripts.lint, "go vet ./...", manifest);
-    assert.equal(scripts.typecheck, undefined, manifest);
-    assert.deepEqual(
-      scripts.test.split(" && ").sort(),
-      ["go test -count=1 ./...", "pnpm run test:launcher"],
-      manifest,
-    );
-    assert.match(scripts["test:launcher"], /^node --test /, manifest);
-  }
-});
-
-function assertServerArtifactWiring(repoRoot, workflow) {
-  const jobs = workflowJobs(workflow);
-  const build = jobs.get("build-servers");
-  assert.ok(build, "Deploy workflow has no build-servers job");
-  const deploy = jobs.get("deploy-servers");
-  assert.ok(deploy, "Deploy workflow has no deploy-servers job");
-  const selection = deploy.indexOf(
-    "run: scripts/ci/select-deploy-artifacts.sh servers",
-  );
-  const validation = deploy.indexOf(
-    "- name: Check that every server archive was downloaded",
-  );
-  assert.ok(selection >= 0 && validation > selection);
-  const steps = deploy.split(/^ {6}- /mu);
-  const outputs = build.match(/^ {4}outputs:\n((?: {6}.*\n)*)/mu)?.[1] ?? "";
-  const outputLines = outputs.split("\n");
-  for (const { dir, manifest } of readWorkspacePackages(repoRoot)) {
-    if (![DeployTarget.VPS, DeployTarget.Fly].includes(manifest.deploy?.target))
-      continue;
-    const image = manifest.name.replace(/^@servers\//u, "");
-    assert.ok(
-      outputLines.includes(
-        `      ${image}: \${{ matrix.server.imageName == '${image}' && steps.server-artifact.outputs.artifact-id || '' }}`,
-      ),
-      `${dir}/package.json requires a build-servers artifact output for ${image}`,
-    );
-    const id = `needs.build-servers.outputs['${image}']`;
-    const idLine = `          artifact-ids: \${{ ${id} }}`;
-    const downloads = steps.filter((step) => step.split("\n").includes(idLine));
-    const description = `${dir}/package.json requires an isolated artifact download for ${image}`;
-    assert.equal(downloads.length, 1, description);
-    const [download] = downloads;
-    assert.match(
-      download,
-      /^ {8}uses: actions\/download-artifact@/mu,
-      description,
-    );
-    const lines = download.split("\n");
-    for (const line of [
-      `        if: \${{ contains(fromJSON(needs.plan.outputs.servers).*.imageName, '${image}') && ${id} != '' }}`,
-      `          path: \${{ runner.temp }}/server-artifacts/${image}`,
-      "          github-token: ${{ github.token }}",
-      "          run-id: ${{ github.run_id }}",
-    ]) {
-      assert.ok(lines.includes(line), `${description} with ${line.trim()}`);
-    }
-    const position = deploy.indexOf(download);
-    assert.ok(
-      selection < position && position < validation,
-      `${description} between selection and validation`,
-    );
-  }
-}
-
-test("the deploy workflow wires each server artifact to an isolated download", () => {
-  const workflow = readFileSync(
-    join(root, ".github/workflows/deploy.yml"),
-    "utf8",
-  );
-  assertServerArtifactWiring(root, workflow);
-});
-
-test("a server package requires both an artifact output and a download step", (t) => {
-  const repoRoot = mkdtempSync(join(tmpdir(), "server-artifact-outputs-"));
-  t.after(() => rmSync(repoRoot, { recursive: true, force: true }));
-  const dir = join(repoRoot, "servers", "fixture-api");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, "package.json"),
-    JSON.stringify({
-      name: "@servers/fixture-api",
-      deploy: { target: DeployTarget.VPS },
-    }),
-  );
-  const workflow = readFileSync(
-    join(root, ".github/workflows/deploy.yml"),
-    "utf8",
-  );
-  assert.throws(
-    () => assertServerArtifactWiring(repoRoot, workflow),
-    /servers\/fixture-api\/package\.json requires a build-servers artifact output for fixture-api/u,
-  );
-  const withOutput = workflow.replace(
-    /^ {6}accounts-api: .*$/mu,
-    "$&\n      fixture-api: ${{ matrix.server.imageName == 'fixture-api' && steps.server-artifact.outputs.artifact-id || '' }}",
-  );
-  assert.throws(
-    () => assertServerArtifactWiring(repoRoot, withOutput),
-    /servers\/fixture-api\/package\.json requires an isolated artifact download for fixture-api/u,
-  );
 });
 
 // Read-only text check: the license job installs what the check reads.
@@ -1903,7 +1729,7 @@ test("each browser test upload is named by workflow attempt", () => {
   const uploads = source
     .split(/^ {6}- name: /mu)
     .filter((step) => step.startsWith("Upload e2e results\n"));
-  assert.equal(uploads.length, 2);
+  assert.equal(uploads.length, 1);
   const names = [];
   for (const step of uploads) {
     assert.match(step, /^ {8}if: \$\{\{ !cancelled\(\) \}\}$/mu);
@@ -1914,6 +1740,5 @@ test("each browser test upload is named by workflow attempt", () => {
   }
   assert.deepEqual(names, [
     "e2e-results-${{ matrix.suite }}-${{ github.run_attempt }}",
-    "e2e-results-api-${{ github.run_attempt }}",
   ]);
 });

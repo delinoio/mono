@@ -38,7 +38,7 @@ function slugify(value: string): string {
 const teamSlugPattern = "[a-z0-9][a-z0-9\\-]{1,61}[a-z0-9]";
 const teamSlugMatcher = new RegExp(`^(?:${teamSlugPattern})$`);
 
-// Keep in sync with validTeamSlug in servers/accounts-api/internal/api/organization.go.
+// Keep in sync with the team slug rule of the Accounts API.
 const reservedTeamSlugs: Readonly<Record<string, true>> = {
   callback: true,
   invite: true,

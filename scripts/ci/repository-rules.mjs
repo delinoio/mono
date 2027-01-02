@@ -65,7 +65,7 @@ export const RuleKind = Object.freeze({
   NonEnglishComment: "non-english-comment",
   MoneyField: "money-field",
   AgentInstructionBudget: "agent-instruction-budget",
-  GooseDownSection: "goose-down-section",
+  TopLevelDirectory: "top-level-directory",
 });
 
 export const GoModulePath = "github.com/delinoio/mono";
@@ -87,9 +87,31 @@ export const ScopedInstructionBudgetBytes = 0;
 // License zones. Source under these directories is FSL-1.1-ALv2; all other
 // repository source is Apache-2.0.
 export const FslDirectories = Object.freeze([
-  "servers/",
   "cmds/ownsand-agent/",
   "cmds/ownsand-guest/",
+]);
+
+// The top-level directories of the repository. A new one needs an owning
+// contract and a deliberate addition to this list.
+export const TopLevelDirectories = Object.freeze([
+  ".agents",
+  ".changeset",
+  ".claude",
+  ".codex",
+  ".github",
+  ".omp",
+  "apps",
+  "assets",
+  "cmds",
+  "crates",
+  "docs",
+  "go",
+  "internal",
+  "oss-servers",
+  "packages",
+  "patches",
+  "protos",
+  "scripts",
 ]);
 
 export const SpdxLicense = Object.freeze({
@@ -103,18 +125,6 @@ export const SpdxLicense = Object.freeze({
 export const StandardLibraryOnlyPackages = Object.freeze([
   "cmds/ownsand-agent/release-manifest",
   "cmds/ownsand-agent/internal/releasekeys",
-]);
-
-// SQL migrations that a server embeds for goose.
-const ServerMigrationPattern =
-  /^servers\/[^/]+\/internal\/db\/migrations\/[^/]+\.sql$/;
-
-// Migrations that reached `main` with a down section. A migration on `main` is
-// never edited, so these files keep it. Do not add a file to this list.
-export const LegacyGooseDownMigrations = Object.freeze([
-  "servers/sandrun-api/internal/db/migrations/00026_github_runner_registration_group.sql",
-  "servers/sandrun-api/internal/db/migrations/00027_github_runner_label_stale.sql",
-  "servers/sandrun-api/internal/db/migrations/00029_dev_session_profile_snapshot.sql",
 ]);
 
 // Source files that carry an SPDX header, by extension.
@@ -217,7 +227,6 @@ const ComponentRoots = Object.freeze([
   "oss-servers/",
   "packages/",
   "protos/delino/",
-  "servers/",
 ]);
 
 const DocsFileNamePattern =
@@ -818,7 +827,7 @@ export function checkComponentRegistration(repo) {
 export function checkWorkspacePackageNames(repo) {
   const problems = [];
   for (const path of repo.files) {
-    if (!/^(apps|servers)\/[^/]+\/package\.json$/.test(path)) continue;
+    if (!/^apps\/[^/]+\/package\.json$/.test(path)) continue;
     const expected = `@${posix.dirname(path)}`;
     if (JSON.parse(repo.read(path))?.name !== expected) {
       problems.push(
@@ -1047,7 +1056,7 @@ export function checkSpdxHeaders(repo) {
 }
 
 export function checkFslLicenseCopies(repo) {
-  const reference = "servers/LICENSE";
+  const reference = "cmds/ownsand-agent/LICENSE";
   const summary = "LICENSE-FSL";
   const required = [
     ...FslDirectories.map((directory) => `${directory}LICENSE`),
@@ -1356,42 +1365,23 @@ export function checkAgentInstructionBudget(repo) {
   return problems;
 }
 
-// Whether goose reads the line as a down annotation. goose takes a line that
-// starts with `--` and holds `+goose`, drops every `--` and that `+goose`, and
-// compares the rest without case.
-function isGooseDownAnnotation(line) {
-  return (
-    line.trimStart().startsWith("--") &&
-    line.includes("+goose") &&
-    line.replaceAll("--", "").replace("+goose", "").trim().toLowerCase() ===
-      "down"
+// Reports each top-level directory once, by its name.
+export function checkTopLevelDirectories(repo) {
+  const names = new Set(
+    repo.entries
+      .filter((path) => path.includes("/"))
+      .map((path) => path.slice(0, path.indexOf("/"))),
   );
-}
-
-export function checkGooseDownSections(repo) {
-  const problems = [];
-  for (const path of repo.files) {
-    if (
-      !ServerMigrationPattern.test(path) ||
-      LegacyGooseDownMigrations.includes(path)
-    )
-      continue;
-    repo
-      .read(path)
-      .split("\n")
-      .forEach((line, index) => {
-        if (isGooseDownAnnotation(line)) {
-          problems.push(
-            problem(
-              RuleKind.GooseDownSection,
-              `${path}:${index + 1}`,
-              "migrations are forward-only; remove the down section and make a later change in a new migration",
-            ),
-          );
-        }
-      });
-  }
-  return problems;
+  return [...names]
+    .filter((name) => !TopLevelDirectories.includes(name))
+    .sort()
+    .map((name) =>
+      problem(
+        RuleKind.TopLevelDirectory,
+        name,
+        "move the files to a listed top-level directory, or add the directory to TopLevelDirectories in scripts/ci/repository-rules.mjs with its owning contract",
+      ),
+    );
 }
 
 export const Rules = Object.freeze([
@@ -1418,7 +1408,7 @@ export const Rules = Object.freeze([
   checkNonEnglishComments,
   checkMoneyFields,
   checkAgentInstructionBudget,
-  checkGooseDownSections,
+  checkTopLevelDirectories,
 ]);
 
 export function verifyRepositoryRules(root, options = {}) {

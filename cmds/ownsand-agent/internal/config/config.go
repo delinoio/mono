@@ -59,8 +59,7 @@ var EnvNames = []string{
 // DefaultAPIURL is the production control plane origin of the agent: the
 // relay host of ownsand-api. It serves the agent channel, the relay
 // connection and STUN without an HTTP proxy, because they need HTTP/2 from
-// end to end or the VPS address (see the host names rule in
-// docs/servers-ownsand-api-foundation.md).
+// end to end or a direct address.
 const DefaultAPIURL = "https://ownsand-relay.api.delino.io"
 
 // RunAPIURL uses the enrollment origin unless the operator overrides it.

@@ -3,20 +3,10 @@
 // Tests for `.github/workflows/deploy.yml` and `.github/workflows/ownsand-linux-image.yml`.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import {
-  existsSync,
-  linkSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import {
-  baseEnv,
   deployJob,
   readYamlFixture,
   recordingStepName,
@@ -289,17 +279,6 @@ function assertPreflightPrecedesSelection(deploy, target) {
 
 test("deploy.yml connects immutable build artifacts to each consumer", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
-  const builds = deployJob(workflow, "build-servers");
-  assert.ok(builds.includes("NAME: ${{ matrix.server.name }}"));
-  assert.match(
-    builds,
-    /id: server-artifact\n +uses: actions\/upload-artifact@/,
-  );
-  assert.ok(
-    builds.includes(
-      "name: server-${{ needs.plan.outputs.changeset_plan_artifact_id }}-${{ github.run_attempt }}-${{ matrix.server.imageName }}",
-    ),
-  );
   const sites = deployJob(workflow, "build-static-sites");
   assert.ok(
     sites.includes(
@@ -312,12 +291,7 @@ test("deploy.yml connects immutable build artifacts to each consumer", () => {
     ),
   );
   assert.match(sites, /id: site-artifact\n +uses: actions\/upload-artifact@/);
-  assert.ok(
-    deployJob(workflow, "deploy-servers").includes(
-      "SERVER_ARTIFACT_IDS: ${{ toJSON(needs.build-servers.outputs) }}",
-    ),
-  );
-  for (const target of ["servers", "static-sites"]) {
+  for (const target of ["static-sites"]) {
     const deploy = deployJob(workflow, `deploy-${target}`);
     assert.ok(
       deploy.includes(
@@ -329,132 +303,17 @@ test("deploy.yml connects immutable build artifacts to each consumer", () => {
     );
     assertPreflightPrecedesSelection(deploy, target);
     const consume = deploy.indexOf(
-      target === "servers"
-        ? "- name: Check that every server archive was downloaded"
-        : "artifact-ids: ${{ steps.build-artifacts.outputs.ids }}",
+      "artifact-ids: ${{ steps.build-artifacts.outputs.ids }}",
     );
     const mutate = deploy.indexOf(`scripts/ci/deploy-targets.sh ${target}`);
     assert.ok(consume > select && mutate > consume);
-    if (target === "static-sites") {
-      assert.match(
-        deploy,
-        /if: \$\{\{ steps\.build-artifacts\.outputs\.ids != '' \}\}\n +uses: actions\/download-artifact@/,
-      );
-    }
-    assert.doesNotMatch(deploy, /pattern: server-|name: static-sites\n/);
+    assert.match(
+      deploy,
+      /if: \$\{\{ steps\.build-artifacts\.outputs\.ids != '' \}\}\n +uses: actions\/download-artifact@/,
+    );
+    assert.doesNotMatch(deploy, /name: static-sites\n/);
   }
 });
-
-test(
-  "deploy.yml validates isolated server archives before registry login",
-  { skip },
-  async (t) => {
-    const workflow = readYamlFixture(".github/workflows/deploy.yml");
-    const job = deployJob(workflow, "deploy-servers");
-    const step = "Check that every server archive was downloaded";
-    const check = job.indexOf(`- name: ${step}`);
-    const login = job.indexOf("- name: Log in to the registry");
-    assert.ok(check > 0 && check < login);
-    const gate = workflowStepRunScript(workflow, "deploy-servers", step);
-    const accounts = "accounts-api";
-    const ownsand = "ownsand-api";
-    const archive = (dir, image) => join(dir, `${image}.tar.gz`);
-    function prepare(t, names) {
-      const dir = scratch(t);
-      const artifacts = join(dir, "server-artifacts");
-      const servers = join(dir, "servers");
-      for (const name of names) {
-        const download = join(artifacts, name);
-        mkdirSync(download, { recursive: true });
-        writeFileSync(archive(download, name), `fixture for ${name}`);
-      }
-      return { artifacts, dir, servers };
-    }
-    const run = (dir, names) =>
-      spawnSync("bash", ["-eo", "pipefail", "-c", gate], {
-        encoding: "utf8",
-        env: {
-          ...baseEnv,
-          RUNNER_TEMP: dir,
-          SERVERS: JSON.stringify(names.map((imageName) => ({ imageName }))),
-        },
-      });
-    for (const names of [[accounts], [accounts, ownsand]]) {
-      await t.test(
-        `stages exactly ${names.length} valid server archives`,
-        (t) => {
-          const { artifacts, dir, servers } = prepare(t, names);
-          const expected = names.map((name) =>
-            readFileSync(archive(join(artifacts, name), name)),
-          );
-          const result = run(dir, names);
-          assert.equal(result.status, 0, result.stderr);
-          assert.deepEqual(
-            readdirSync(servers).sort(),
-            names.map((name) => `${name}.tar.gz`),
-          );
-          for (const [index, name] of names.entries()) {
-            assert.deepEqual(
-              readFileSync(archive(servers, name)),
-              expected[index],
-            );
-            assert.deepEqual(readdirSync(join(artifacts, name)), []);
-          }
-        },
-      );
-    }
-    await t.test(
-      "rejects a partial download before moving any archive",
-      (t) => {
-        const { dir, servers } = prepare(t, [accounts]);
-        const result = run(dir, [accounts, ownsand]);
-        assert.equal(result.status, 1, result.stderr);
-        assert.match(result.stderr, /Invalid server artifact for ownsand-api/u);
-        assert.ok(!existsSync(servers));
-      },
-    );
-    for (const [label, change] of [
-      [
-        "a foreign archive",
-        (download) =>
-          writeFileSync(archive(download, accounts), "extra fixture"),
-      ],
-      [
-        "a hidden entry",
-        (download) => writeFileSync(join(download, ".extra"), ""),
-      ],
-      [
-        "a symbolic link",
-        (download, source) => {
-          rmSync(archive(download, ownsand));
-          symlinkSync(source, archive(download, ownsand));
-        },
-      ],
-      [
-        "a hard link",
-        (download, source) => {
-          rmSync(archive(download, ownsand));
-          linkSync(source, archive(download, ownsand));
-        },
-      ],
-      [
-        "an empty archive",
-        (download) => writeFileSync(archive(download, ownsand), ""),
-      ],
-    ]) {
-      await t.test(`rejects ${label} before moving any archive`, (t) => {
-        const { artifacts, dir, servers } = prepare(t, [accounts, ownsand]);
-        const source = join(dir, "fixture");
-        writeFileSync(source, "fixture");
-        change(join(artifacts, ownsand), source);
-        const result = run(dir, [accounts, ownsand]);
-        assert.equal(result.status, 1, result.stderr);
-        assert.match(result.stderr, /Invalid server artifact for ownsand-api/u);
-        assert.ok(!existsSync(servers));
-      });
-    }
-  },
-);
 
 test("deploy.yml records the changeset plan only when the plan has changesets", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
@@ -525,10 +384,6 @@ test("deploy.yml passes the immutable artifact ID to every plan consumer", () =>
     /CHANGESET_BLOBS|outputs\.(?:changesets|consumed_changesets|changeset_blobs|consumed_changeset_blobs)\b/,
   );
   for (const [name, scripts] of Object.entries({
-    "deploy-servers": [
-      "check-pending-changesets.sh",
-      "deploy-targets.sh servers",
-    ],
     "deploy-static-sites": [
       "check-pending-changesets.sh",
       "deploy-targets.sh static-sites",

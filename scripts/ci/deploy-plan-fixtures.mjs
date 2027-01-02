@@ -15,25 +15,23 @@ export const root = fileURLToPath(new URL("../..", import.meta.url));
 
 export const pkg = (dir, manifest) => ({ dir, manifest });
 
-// A complete VPS `deploy` field for the service.
-export const vps = (service, fields = {}) => ({
-  target: DeployTarget.VPS,
-  service,
-  hostname: `${service}.example.com`,
-  port: 8080,
+// A complete Cloudflare Pages `deploy` field for the project.
+export const pages = (project, fields = {}) => ({
+  target: DeployTarget.CloudflarePages,
+  project,
   ...fields,
 });
 
 export const workspace = [
   pkg("packages/ui", { name: "ui" }),
-  pkg("servers/api", {
+  pkg("apps/api", {
     name: "api",
-    deploy: vps("api-svc"),
+    deploy: pages("api-svc"),
   }),
-  pkg("servers/billing", {
+  pkg("apps/billing", {
     name: "billing",
     dependencies: { api: "workspace:*" },
-    deploy: vps("billing"),
+    deploy: pages("billing"),
   }),
   pkg("apps/web", {
     name: "web",

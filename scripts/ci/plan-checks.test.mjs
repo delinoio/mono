@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, posix } from "node:path";
+import { join, posix } from "node:path";
 import test from "node:test";
 import {
   namedWorkspaceAlias,
@@ -20,10 +20,8 @@ import {
   MAIN_REF,
   delidevFrontendPackages,
   e2eWorkspacePackages,
-  isE2eApiInput,
   e2eExcludedApps,
   e2eExcludedPackages,
-  isSandflowWorkerTestInput,
   isE2eInput,
   isGoInput,
   isWorkspaceInput,
@@ -31,15 +29,14 @@ import {
   main,
   plan,
   planChecksGoPackages,
-  sandflowWorkerSchemas,
   workspaceGoDependencies,
 } from "./plan.mjs";
 import { root, fixture } from "./plan-fixtures.mjs";
 
-test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs select Go checks", async (t) => {
+test("Go sources, module files and protobuf inputs select Go checks", async (t) => {
   for (const path of [
-    "servers/example/main.go",
-    "servers/example/go.mod",
+    "cmds/example/main.go",
+    "cmds/example/go.mod",
     "cmds/example/go.sum",
     "go.mod",
     "protos/delino/example/v1/example.proto",
@@ -55,10 +52,6 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
     "protos/delino/ownsand/tsconfig.build.json",
     "protos/delino/ownsand/v1/common_pb.ts",
     "packages/ownsand-sdk/package.json",
-    "packages/ownsand-sdk/src/client.ts",
-    "packages/ownsand-sdk/src/e2e.test.ts",
-    "packages/ownsand-sdk/rstest.config.ts",
-    "packages/ownsand-sdk/tsconfig.json",
     "protos/delino/accounts/buf.gen.yaml",
     "protos/delino/accounts/package.json",
     "protos/delino/accounts/v1/credit_pb.ts",
@@ -69,14 +62,7 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
     "package.json",
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
-    "servers/ownsand-api/internal/db/migrations/0001_initial.sql",
-    "servers/accounts-api/internal/db/migrations/00001_billing_accounts.sql",
-    "servers/gateway-api/internal/db/migrations/00001_hybrid.sql",
-    "servers/sandcrew-api/internal/db/migrations/00001_initial.sql",
-    "servers/sandrun-api/internal/db/migrations/00001_core.sql",
-    "servers/ownsand-api/Dockerfile",
     "go/ownsand/relaybinding/testdata/request-digest-vectors.json",
-    "servers/ownsand-api/scripts/dev.mjs",
     ".golangci.yml",
     "cmds/ownsand-agent/images/linux/build-rootfs.sh",
     "cmds/ownsand-agent/images/linux/fetch-kernel-source.sh",
@@ -88,13 +74,10 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
     "cmds/ownsand-agent/images/linux/.gitattributes",
     "cmds/ownsand-agent/package.json",
     "cmds/ownsand-agent/entitlements.plist",
-    "servers/sandflow-api/internal/sje/runtime.ts",
-    "servers/lino-api/internal/share/assets/sw.js",
     "cmds/ownsand-agent/packaging/macos/postinstall",
     "go/example/testdata/case.golden",
     "cmds/example/internal/testdata/input.json",
     "internal/example/testdata/input.txt",
-    "servers/example/testdata/fixture.json",
   ]) {
     await t.test(path, (t) => {
       const f = fixture(t);
@@ -103,20 +86,15 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
     });
   }
   const f = fixture(t);
-  f.write("servers/example/README.md");
-  f.write("servers/example/go.mod.example");
+  f.write("cmds/example/README.md");
+  f.write("cmds/example/go.mod.example");
   f.write("protos/AGENTS.md");
   f.write("protos/delino/ownsand/README.md");
   f.write("protos/delino/ownsand/v1/notes_pb.md");
   f.write("docs/buf.yaml");
-  f.write("packages/ownsand-sdk-example/src/client.ts");
+  f.write("packages/ownsand-sdk/src/client.ts");
   f.write("apps/accounts/src/App.tsx");
   f.write("rstest.config.ts");
-  f.write("servers/ownsand-api/README.md");
-  // Only the ownsand-api launcher is a Go input: its test runs against a
-  // Go-built server. The launcher test and the accounts-api launcher are not.
-  f.write("servers/ownsand-api/scripts/dev.test.mjs");
-  f.write("servers/accounts-api/scripts/dev.mjs");
   // The image scripts that a Go test runs are Go inputs; the kernel
   // configuration, which no Go test reads, and the builder of another image
   // directory are not.
@@ -132,36 +110,11 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
   f.write("go/example/mytestdata/example.json");
   f.write("go/example/testdata.json");
   // Only the root golangci-lint configuration is read.
-  f.write("servers/example/.golangci.yml");
+  f.write("cmds/example/.golangci.yml");
   assert.equal(plan(f.cwd, f.base, f.commit()).go, false);
 });
 
-for (const path of [
-  "servers/ownsand-api/scripts/dev.mjs",
-  // The launchers import them.
-  "servers/internal/devlauncher/coordinator.mjs",
-  "servers/internal/devlauncher/diagnostics.mjs",
-  "servers/internal/devlauncher/env.mjs",
-  "servers/internal/devlauncher/group.mjs",
-  "servers/internal/devlauncher/launcher.mjs",
-  "servers/internal/devlauncher/phase-supervisor.mjs",
-  "servers/internal/devlauncher/supervised-launcher.mjs",
-  // The launcher tests import them.
-  "servers/internal/devlauncher/common-test-fixtures.mjs",
-  "servers/internal/devlauncher/launcher-test-fixtures.mjs",
-  "servers/internal/devlauncher/supervised-launcher-test-fixtures.mjs",
-]) {
-  test(`${path} selects the Go checks and the workspace jobs`, (t) => {
-    const f = fixture(t);
-    f.write(path);
-    const selected = plan(f.cwd, f.base, f.commit());
-    assert.equal(selected.go, true);
-    assert.equal(selected.workspace, true);
-    assert.equal(selected.e2e, false);
-  });
-}
-
-for (const [path, selectsLauncherChecks] of [
+for (const [path, selectsWorkspace] of [
   ["scripts/ci/workspace-node.mjs", true],
   ["scripts/ci/deploy-signing-budget.test.mjs", false],
 ]) {
@@ -169,8 +122,8 @@ for (const [path, selectsLauncherChecks] of [
     const f = fixture(t);
     f.write(path);
     const selected = plan(f.cwd, f.base, f.commit());
-    assert.equal(selected.go, selectsLauncherChecks);
-    assert.equal(selected.workspace, selectsLauncherChecks);
+    assert.equal(selected.go, false);
+    assert.equal(selected.workspace, selectsWorkspace);
     assert.equal(selected.fixtures, true);
   });
 }
@@ -310,14 +263,6 @@ test("Rust sources, Cargo files, toolchain files and Tauri crates select Rust ch
     "Cargo.lock",
     "rust-toolchain",
     ".github/workflows/ci-rust.yml",
-    "servers/sandflow-api/internal/sje/runtime.ts",
-    "servers/sandflow-api/worker/src/manager.txt",
-    "servers/sandflow-api/worker/testdata/continuation.txt",
-    "protos/delino/ownsand/v1/relay.proto",
-    "protos/delino/sandflow/v1/sandflow.proto",
-    "protos/delino/accounts/v1/organization.proto",
-    "protos/delino/sandrun/v1/dev_session.proto",
-    "protos/delino/sandcrew/v1/bridge.proto",
   ]) {
     await t.test(path, (t) => {
       const f = fixture(t);
@@ -331,6 +276,7 @@ test("Rust sources, Cargo files, toolchain files and Tauri crates select Rust ch
   f.write("crates/example/README.md");
   f.write("docs/Cargo.toml.example");
   f.write("crates/rust-toolchain.md");
+  f.write("protos/delino/ownsand/v1/relay.proto");
   assert.equal(plan(f.cwd, f.base, f.commit()).rust, false);
 });
 
@@ -366,30 +312,6 @@ test("the Rust formatter configuration does not select the Rust build jobs", (t)
   assert.match(
     readFileSync(join(root, ".github/workflows/CI.yml"), "utf8"),
     /^  static:\n    uses: \.\/\.github\/workflows\/ci-static\.yml/m,
-  );
-});
-
-test("the schemas that the SandFlow worker compiles select Rust checks", () => {
-  const build = readFileSync(
-    join(root, "servers/sandflow-api/worker/build.rs"),
-    "utf8",
-  );
-  const schemas = new Set(
-    [...build.matchAll(/"(delino\/[^"]+\.proto)"/g)].map((match) => match[1]),
-  );
-  assert.notEqual(schemas.size, 0);
-  // A Set iterator also visits the imports that the loop adds.
-  for (const schema of schemas) {
-    const path = `protos/${schema}`;
-    assert.equal(isRustInput(path), true, path);
-    for (const match of readFileSync(join(root, path), "utf8").matchAll(
-      /^import "(delino\/[^"]+\.proto)";/gm,
-    ))
-      schemas.add(match[1]);
-  }
-  assert.deepEqual(
-    [...sandflowWorkerSchemas(root)].sort(),
-    [...schemas].map((schema) => `protos/${schema}`).sort(),
   );
 });
 
@@ -430,7 +352,7 @@ test("app paths and shared workspace inputs select e2e suites", async (t) => {
   f.write("apps/AGENTS.md");
   f.write("docs/apps-delino-site-foundation.md");
   f.write("patches/README.md");
-  f.write("servers/accounts-api/main.go");
+  f.write("cmds/example/main.go");
   // The OwnSand SDK is not a dependency of an app, and a sibling directory
   // that only shares a package prefix is not the shared UI package.
   f.write("packages/ownsand-sdk/src/client.ts");
@@ -455,79 +377,20 @@ test("Turbo configuration selects jobs that resolve the full package scope", (t)
     const result = plan(f.cwd, base, head);
     assert.equal(result.e2e, true, path);
     assert.equal(result.workspace, true, path);
-    assert.equal(result.e2eApi, path === "turbo.jsonc", path);
     base = head;
   }
   f.git("rm", paths[0]);
   assert.equal(plan(f.cwd, base, f.commit()).e2e, true);
 });
 
-test("console, control plane and agent paths select the real API suite", () => {
-  for (const path of [
-    "apps/console/products/ownsand/src/App.tsx",
-    "apps/console/products/ownsand/e2e-api/console.e2e.ts",
-    "packages/delino-ui/src/dialog.tsx",
-    "protos/delino/ownsand/v1/common_pb.ts",
-    "servers/ownsand-api/internal/api/sandboxes.go",
-    "servers/ownsand-api/internal/db/migrations/00001_init.sql",
-    "servers/internal/weborigin/weborigin.go",
-    "cmds/ownsand-agent/main.go",
-    "cmds/ownsand-guest/guest/exec.go",
-    "go/ownsand/client.go",
-    "go/uuidv7/uuidv7.go",
-    "go/byoa/agent/find.go",
-    "apps/accounts/e2e-api.config.ts",
-    "apps/console/products/sandrun/src/App.tsx",
-    "apps/console/products/sandcrew/e2e-api/organizations.e2e.ts",
-    "scripts/dev/e2e-api/run.ts",
-    "servers/sandrun-api/internal/api/work.go",
-    "protos/delino/sandrun/v1/work.pb.go",
-    "internal/procgroup/procgroup.go",
-    ".github/workflows/ci-e2e.yml",
-    "go.mod",
-    "pnpm-lock.yaml",
-    "patches/example.patch",
-  ]) {
-    assert.equal(isE2eApiInput(path), true, path);
-  }
-  for (const path of [
-    "cmds/delino/main.go",
-    "go/sandrun/client.go",
-    "cmds/ownsandbox/main.go",
-    "docs/project-ownsand.md",
-    "patches/README.md",
-  ]) {
-    assert.equal(isE2eApiInput(path), false, path);
-  }
-});
-
-test("the real API suites cover all console dependencies", () => {
-  const packages = readWorkspacePackages(root);
-  const directories = new Set(["apps/accounts", "apps/console"]);
-  for (const directory of directories) {
-    const { manifest } = packages.find(({ dir }) => dir === directory);
-    assert.ok(isE2eApiInput(`${directory}/package.json`), directory);
-    for (const [name, spec] of Object.entries(manifest.dependencies ?? {})) {
-      if (!spec.startsWith("workspace:")) continue;
-      const dependency = packages.find((entry) => entry.manifest.name === name);
-      directories.add(dependency.dir);
-    }
-  }
-});
-
 // The repository directories of the Go packages that `entries` and their
 // imports use. The scan reads the source text, so it also follows the imports
 // of files for other platforms and needs no Go toolchain.
-function goImportClosure(entries, { testsOfEntries = false } = {}) {
+function goImportClosure(entries) {
   const directories = new Set(entries);
   for (const directory of directories) {
     for (const name of readdirSync(join(root, directory))) {
-      if (!name.endsWith(".go")) continue;
-      if (
-        name.endsWith("_test.go") &&
-        !(testsOfEntries && entries.includes(directory))
-      )
-        continue;
+      if (!name.endsWith(".go") || name.endsWith("_test.go")) continue;
       const source = readFileSync(join(root, directory, name), "utf8");
       for (const [, imported] of source.matchAll(
         /^(?:import)?\s*(?:[\w.]+\s+)?"github\.com\/delinoio\/mono\/([^"]+)"$/gm,
@@ -538,18 +401,10 @@ function goImportClosure(entries, { testsOfEntries = false } = {}) {
   return [...directories];
 }
 
-test("the workspace selection covers the Go packages that its jobs read", () => {
-  // `workspace-servers` builds the command of each server package and
-  // cross-compiles the SandCrew bridge, and the Gateway dependency test of
-  // `workspace-packages` lists the imports of the `delino` Gateway CLI.
-  const commands = [
-    "cmds/sandcrew-bridge",
-    "cmds/delino-gateway",
-    ...readWorkspacePackages(root)
-      .filter(({ dir }) => dir.startsWith("servers/"))
-      .map(({ dir }) => `${dir}/cmd/${posix.basename(dir)}`),
-  ];
-  const directories = goImportClosure(commands);
+test("the workspace selection covers the Go packages that its job reads", () => {
+  // The Gateway dependency test of `workspace-packages` lists the imports of
+  // the Gateway command.
+  const directories = goImportClosure(["cmds/delino-gateway"]);
   const plannerPackages = planChecksGoPackages(root);
   for (const directory of directories) {
     assert.ok(isWorkspaceInput(`${directory}/example.go`), directory);
@@ -564,95 +419,6 @@ test("the workspace selection covers the Go packages that its jobs read", () => 
     "cmds/ownsand-agent/main.go",
   ])
     assert.equal(isWorkspaceInput(path), false, path);
-});
-
-test("the SandFlow worker test selection covers the Go inputs of those tests", () => {
-  const rustWorkflow = readFileSync(
-    join(root, ".github/workflows/ci-rust.yml"),
-    "utf8",
-  );
-  assert.match(
-    rustWorkflow,
-    /SANDFLOW_TEST_WORKER=.* go test -count=1 \.\/servers\/sandflow-api\/\.\.\./,
-  );
-  const server = "servers/sandflow-api";
-  const entries = readdirSync(join(root, server), { recursive: true })
-    .map((name) => posix.join(server, name))
-    .filter((path) => path.endsWith(".go"))
-    .map((path) => posix.dirname(path));
-  assert.ok(entries.includes(`${server}/internal/api`));
-  const directories = goImportClosure([...new Set(entries)], {
-    testsOfEntries: true,
-  });
-  const plannerPackages = planChecksGoPackages(root);
-  for (const directory of directories) {
-    assert.ok(isSandflowWorkerTestInput(`${directory}/example.go`), directory);
-    assert.ok(plannerPackages.has(directory), directory);
-  }
-});
-
-test("SandFlow worker Go inputs select the Linux Rust jobs only", async (t) => {
-  for (const [path, selected] of [
-    ["servers/sandflow-api/cmd/sandflow-api/main.go", true],
-    ["servers/sandflow-api/internal/api/worker_integration_test.go", true],
-    ["servers/sandflow-api/internal/db/migrations/00003_example.sql", true],
-    ["servers/internal/productaccess/client.go", true],
-    ["protos/delino/sandflow/v1/sandflow.pb.go", true],
-    ["protos/delino/ownsand/v1/relay.pb.go", true],
-    ["go/ownsand/relaybinding/request.go", true],
-    ["go/sandrun/client.go", true],
-    ["internal/redaction/redaction.go", true],
-    ["go.mod", true],
-    ["go.sum", true],
-    ["servers/sandflow-api/Dockerfile", false],
-    ["servers/sandrun-api/internal/api/service.go", false],
-    ["go/ownsand/client.go", false],
-    ["cmds/delino/main.go", false],
-  ]) {
-    await t.test(path, (t) => {
-      const f = fixture(t);
-      f.write(path);
-      const head = f.commit();
-      const output = join(f.cwd, "outputs");
-      t.mock.method(console, "log", () => {});
-      main(
-        {
-          CI_BASE: f.base,
-          CI_HEAD: head,
-          GITHUB_OUTPUT: output,
-          GITHUB_STEP_SUMMARY: join(f.cwd, "summary"),
-          GITHUB_EVENT_NAME: "pull_request",
-          GITHUB_REF: "refs/pull/1/merge",
-        },
-        f.cwd,
-      );
-      t.mock.restoreAll();
-      const outputs = readFileSync(output, "utf8");
-      assert.ok(outputs.includes(`\nrust=${selected}\n`), outputs);
-      assert.ok(outputs.includes("\nrustPlatforms=false\n"), outputs);
-      assert.ok(!outputs.includes("sandflowWorker"), outputs);
-    });
-  }
-});
-
-test("the real API suite selection covers the Go packages that it builds", () => {
-  const commands = [
-    "servers/accounts-api/cmd/accounts-api",
-    "servers/ownsand-api/cmd/ownsand-api",
-    "servers/sandrun-api/cmd/sandrun-api",
-    "servers/sandcrew-api/cmd/sandcrew-api",
-    "servers/ownsand-api/e2e/fixtures/accounts",
-    "servers/sandcrew-api/e2e/fixtures/sandrun",
-    "servers/internal/dbfixture/cmd/e2e-db",
-    "cmds/ownsand-agent",
-    "cmds/ownsand-guest",
-  ];
-  const directories = goImportClosure(commands);
-  const plannerPackages = planChecksGoPackages(root);
-  for (const directory of directories) {
-    assert.ok(isE2eApiInput(`${directory}/example.go`), directory);
-    assert.ok(plannerPackages.has(directory), directory);
-  }
 });
 
 // The directories of the workspace packages that one manifest names with

@@ -1,5 +1,4 @@
 ---
-"@servers/gateway-api": patch
 "delino-gateway": patch
 ---
 

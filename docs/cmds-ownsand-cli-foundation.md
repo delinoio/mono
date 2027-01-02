@@ -4,7 +4,7 @@ Follow the [Accounts upgrade path](project-console.md#upgrading-clients). Manage
 
 ## Scope
 
-This contract owns the `delino ownsand` commands, the OwnSand command-line interface (CLI) of [`ownsand`](project-ownsand.md), at `cmds/delino/internal/ownsandcmd`. The [`delino` contract](cmds-delino-cli-foundation.md) owns the program: its entry point, the sign-in, the credential storage and the distribution. The CLI uses Apache-2.0 and must not import code from `servers/`.
+This contract owns the `delino ownsand` commands, the OwnSand command-line interface (CLI) of [`ownsand`](project-ownsand.md), at `cmds/delino/internal/ownsandcmd`. The [`delino` contract](cmds-delino-cli-foundation.md) owns the program: its entry point, the sign-in, the credential storage and the distribution. The CLI uses Apache-2.0.
 
 The device agent has its own commands; the [agent contract](cmds-ownsand-agent-foundation.md#commands) owns them.
 
@@ -22,7 +22,7 @@ The device agent has its own commands; the [agent contract](cmds-ownsand-agent-f
 
 ### Authentication
 
-- The commands use the [shared sign-in](cmds-delino-cli-foundation.md#sign-in) of `delino login`. The access token has the scope `ownsand:use`, which the [control plane](servers-ownsand-api-foundation.md#authentication) requires in every user access token.
+- The commands use the [shared sign-in](cmds-delino-cli-foundation.md#sign-in) of `delino login`. The access token has the scope `ownsand:use`, which the control plane requires in every user access token.
 - When `OWNSAND_API_KEY` is set, the CLI uses the API key and does not read the stored sign-in. Commands that API keys cannot use fail with the server's error: `permission_denied` for a forbidden operation in the key's own organization and for the commands without an organization, and `not_found` when `--org` names another organization.
 - Without an API key and a stored sign-in, a command fails before it sends a request and names both ways to authenticate.
 - `delino ownsand login` and `delino ownsand logout` are usage errors that name `delino login` and `delino logout`.
@@ -109,7 +109,7 @@ The device agent has its own commands; the [agent contract](cmds-ownsand-agent-f
 
 ## Dependencies and Integrations
 
-- Upstream: the [Go SDK](packages-ownsand-sdk-foundation.md), the [control plane](servers-ownsand-api-foundation.md) (API, relay and STUN) and the [shared sign-in](cmds-delino-cli-foundation.md#sign-in).
+- Upstream: the [Go SDK](packages-ownsand-sdk-foundation.md), the control plane (API, relay and STUN) and the [shared sign-in](cmds-delino-cli-foundation.md#sign-in).
 - Dependencies: only the Go standard library, the Go SDK and its dependencies, and `golang.org/x/sys` for platform-specific file operations. The CLI uses the standard `flag` package and no command framework.
 
 ## Change Triggers

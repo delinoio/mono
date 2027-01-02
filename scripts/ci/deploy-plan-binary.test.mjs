@@ -31,7 +31,7 @@ import {
   releaseFixture,
 } from "./deploy-plan-fixtures.mjs";
 
-test("a binary release plans its build fields after servers and static sites", () => {
+test("a binary release plans its build fields after static sites", () => {
   const packages = [
     ...workspace,
     ...binaryWorkspace({
@@ -52,12 +52,8 @@ test("a binary release plans its build fields after servers and static sites", (
     packages,
   );
   assert.deepEqual(
-    result.servers.map((d) => d.name),
-    ["api"],
-  );
-  assert.deepEqual(
     result.staticSites.map((d) => d.name),
-    ["web"],
+    ["api", "web"],
   );
   assert.deepEqual(result.binaries, [
     {
