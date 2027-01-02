@@ -23,7 +23,7 @@ Use o [Delino Console](https://console.delino.io) para alternar entre produtos e
 
 ## Código aberto e código-fonte disponível
 
-A Delino publica seu monorepositório em [github.com/delinoio/mono](https://github.com/delinoio/mono). Os aplicativos cliente, a Delino CLI, os SDKs, o BYOA, os consoles web e o Delino Gateway auto-hospedado usam a **Licença Apache 2.0**. Os serviços hospedados, o agente do OwnSand para dispositivos e seu utilitário auxiliar para máquinas virtuais convidadas usam a **Functional Source License (`FSL-1.1-ALv2`)**, que se converte na Licença Apache 2.0 dois anos após o lançamento de cada versão.
+A Delino publica seu monorepositório em [github.com/delinoio/mono](https://github.com/delinoio/mono). Os aplicativos cliente, a Delino CLI, os SDKs, o BYOA, os consoles web e o Delino Gateway auto-hospedado usam a **Licença Apache 2.0**. O agente do OwnSand para dispositivos e seu utilitário auxiliar para máquinas virtuais convidadas usam a **Functional Source License (`FSL-1.1-ALv2`)**, que se converte na Licença Apache 2.0 dois anos após o lançamento de cada versão.
 
 ## Suporte
 

@@ -81,12 +81,12 @@ In [Delino Console](https://console.delino.io), choose an organization and switc
 
 ## Licensing
 
-All source code lives in [delinoio/mono](https://github.com/delinoio/mono).
+The published source code lives in [delinoio/mono](https://github.com/delinoio/mono).
 
 | Component                                                                     | License                                    |
 | ----------------------------------------------------------------------------- | ------------------------------------------ |
 | Self-hosted Delino Gateway, DeliDev, Delino CLI, SDKs, BYOA, and web consoles | Apache License 2.0                         |
-| Hosted control planes and OwnSand device agent / guest helper                 | Functional Source License (`FSL-1.1-ALv2`) |
+| OwnSand device agent / guest helper                                           | Functional Source License (`FSL-1.1-ALv2`) |
 
 Each version released under `FSL-1.1-ALv2` converts to Apache License 2.0 two years after release.
 

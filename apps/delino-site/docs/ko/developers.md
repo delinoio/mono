@@ -81,12 +81,12 @@ OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI, OpenCode 등의 �
 
 ## 라이선스
 
-모든 소스 코드는 [delinoio/mono](https://github.com/delinoio/mono)에 있습니다.
+공개된 소스 코드는 [delinoio/mono](https://github.com/delinoio/mono)에 있습니다.
 
 | 구성 요소                                                           | 라이선스                                   |
 | ------------------------------------------------------------------- | ------------------------------------------ |
 | 자체 호스팅 Delino Gateway, DeliDev, Delino CLI, SDK, BYOA, 웹 콘솔 | Apache License 2.0                         |
-| 호스팅 제어 영역 및 OwnSand 기기 에이전트 / 게스트 도우미           | Functional Source License (`FSL-1.1-ALv2`) |
+| OwnSand 기기 에이전트 / 게스트 도우미                               | Functional Source License (`FSL-1.1-ALv2`) |
 
 `FSL-1.1-ALv2`로 출시된 각 버전의 라이선스는 출시 2년 후 Apache License 2.0으로 전환됩니다.
 
