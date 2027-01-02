@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { AccountService } from "@delino/accounts-protos/v1/account_pb";
 import {
   ProductBillingAction,
   BillingStatus,
@@ -234,7 +235,19 @@ function ProductBilling({ account }: { account: string }) {
         exact: false,
       });
       if (cancellation) await cancellation;
-      return invalidateServices(client, BillingUsageService);
+      // Linking or unlinking the personal organization changes whether it
+      // blocks account deletion. Mark the deletion checklist stale so
+      // returning to Danger zone reads the new status instead of reusing a
+      // cached one within the freshness window.
+      await Promise.all([
+        invalidateServices(client, BillingUsageService),
+        client.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: AccountService.method.getAccountDeletionStatus,
+            cardinality: undefined,
+          }),
+        }),
+      ]);
     },
   });
   const pendingFilters = {
