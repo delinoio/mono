@@ -15,7 +15,7 @@ Start with a machine you control. Register it once, then use it for a CI job, a 
 
 ### Delino Gateway
 
-Give your applications one endpoint for your model providers. Manage model aliases, workspace keys, credential rotation, budgets, and request visibility without modifying application code. Available as a self-hosted development preview under Apache 2.0 and as a hosted preview (Gateway Cloud).
+Give your applications one endpoint for your model providers. Manage model aliases, virtual keys, credential rotation, budgets, and request logs without modifying application code. Available as a self-hosted development preview under Apache 2.0 and as a hosted preview (Gateway Cloud).
 
 [Read the Delino Gateway guide](https://docs.delino.io/guide/gateway) · [Open Gateway Cloud](https://console.delino.io/products/gateway)
 
@@ -51,10 +51,10 @@ Use one native desktop app to continue a SandCrew conversation, respond to a per
 
 ### Delino CLI
 
-The downloadable CLI does not yet support `delino login`. Use a separate API key for each service:
+Released CLI binaries have no built-in Logto configuration, so `delino login` requires your own Logto CLI settings. Use a separate API key for each service:
 
-- Use a personal or organization OwnSand API key (`OWNSAND_API_KEY`) with `delino ownsand` to list devices and manage sandboxes.
-- Use `delino sandcrew` (`SANDCREW_API_KEY`) to manage coding agent sessions and `delino sandflow` (`SANDFLOW_API_KEY`) to manage workflows.
+- Create a personal or organization OwnSand API key (`OWNSAND_API_KEY`) in Delino Console to list devices and manage sandboxes with `delino ownsand` (and create a personal `SANDRUN_API_KEY` in Console for SandRun dev sessions).
+- Use `delino sandcrew` (`SANDCREW_API_KEY`) to manage coding agent sessions and `delino sandflow` (`SANDFLOW_API_KEY`) to manage workflows with keys created through a configured `delino login` session. Without one, use SandCrew and SandFlow in [Delino Console](https://console.delino.io).
 - Use `delino mcp` to run the shared MCP server across configured services. Check SandRun GitHub Actions jobs in [Delino Console](https://console.delino.io/products/sandrun).
 
 [Install the Delino CLI](https://docs.delino.io/guide/getting-started/downloads) · [Set up API keys](https://docs.delino.io/guide/getting-started/downloads#access)

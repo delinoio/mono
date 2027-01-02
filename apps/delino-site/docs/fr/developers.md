@@ -15,7 +15,7 @@ Commencez avec une machine que vous contrôlez. Enregistrez-la une seule fois, p
 
 ### Delino Gateway
 
-Donnez à vos applications un point de terminaison unique pour tous vos fournisseurs de modèles. Gérez les alias de modèles, les clés d’espace de travail, la rotation des identifiants, les budgets et la visibilité des requêtes sans modifier le code de vos applications. Disponible en version préliminaire auto-hébergée pour le développement sous licence Apache 2.0 et en version préliminaire hébergée (Gateway Cloud).
+Donnez à vos applications un point de terminaison unique pour tous vos fournisseurs de modèles. Gérez les alias de modèles, les clés virtuelles, la rotation des identifiants, les budgets et les journaux de requêtes sans modifier le code de vos applications. Disponible en version préliminaire auto-hébergée pour le développement sous licence Apache 2.0 et en version préliminaire hébergée (Gateway Cloud).
 
 [Consulter le guide de Delino Gateway](https://docs.delino.io/guide/gateway) · [Ouvrir Gateway Cloud](https://console.delino.io/products/gateway)
 
@@ -51,10 +51,10 @@ Utilisez une seule application de bureau native pour poursuivre une conversation
 
 ### Delino CLI
 
-La version téléchargeable de l’interface en ligne de commande ne prend pas encore en charge `delino login`. Utilisez une clé API distincte pour chaque service :
+Les binaires publiés de la CLI n’intègrent pas de configuration Logto : `delino login` nécessite donc vos propres paramètres Logto pour la CLI. Utilisez une clé API distincte pour chaque service :
 
-- Utilisez une clé API OwnSand personnelle ou d’organisation (`OWNSAND_API_KEY`) avec `delino ownsand` pour afficher la liste des appareils et gérer les bacs à sable.
-- Utilisez `delino sandcrew` (`SANDCREW_API_KEY`) pour gérer les sessions d’agents de programmation et `delino sandflow` (`SANDFLOW_API_KEY`) pour gérer les workflows.
+- Créez une clé API OwnSand personnelle ou d’organisation (`OWNSAND_API_KEY`) dans Delino Console pour afficher la liste des appareils et gérer les bacs à sable avec `delino ownsand` (et créez une clé personnelle `SANDRUN_API_KEY` dans la console pour les sessions de développement SandRun).
+- Utilisez `delino sandcrew` (`SANDCREW_API_KEY`) pour gérer les sessions d’agents de programmation et `delino sandflow` (`SANDFLOW_API_KEY`) pour gérer les workflows à l’aide de clés créées via une session `delino login` configurée. Sans cette configuration, utilisez SandCrew et SandFlow dans [Delino Console](https://console.delino.io).
 - Utilisez `delino mcp` pour exécuter le serveur MCP partagé entre les services configurés. Consultez les tâches GitHub Actions de SandRun dans [Delino Console](https://console.delino.io/products/sandrun).
 
 [Installer Delino CLI](https://docs.delino.io/guide/getting-started/downloads) · [Configurer les clés API](https://docs.delino.io/guide/getting-started/downloads#access)

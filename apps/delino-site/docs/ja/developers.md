@@ -15,7 +15,7 @@ outline: false
 
 ### Delino Gateway
 
-アプリケーションから複数のモデルプロバイダーに 1 つのエンドポイントでアクセスできます。アプリケーションコードを変更することなく、モデルのエイリアス、ワークスペースキー、認証情報のローテーション、予算、リクエストの可視化を管理できます。Apache 2.0 ライセンスのセルフホスト型開発プレビュー版と、ホスト型プレビュー版（Gateway Cloud）を提供しています。
+アプリケーションから複数のモデルプロバイダーに 1 つのエンドポイントでアクセスできます。アプリケーションコードを変更することなく、モデルのエイリアス、仮想キー、認証情報のローテーション、予算、リクエストログを管理できます。Apache 2.0 ライセンスのセルフホスト型開発プレビュー版と、ホスト型プレビュー版（Gateway Cloud）を提供しています。
 
 [Delino Gateway ガイドを読む](https://docs.delino.io/guide/gateway) · [Gateway Cloud を開く](https://console.delino.io/products/gateway)
 
@@ -51,10 +51,10 @@ outline: false
 
 ### Delino CLI
 
-ダウンロード版の CLI は、まだ `delino login` に対応していません。サービスごとに別の API キーを使用してください。
+配布されている CLI バイナリには Logto の設定が組み込まれていないため、`delino login` を使用するにはご自身の Logto CLI 設定が必要です。サービスごとに別の API キーを使用してください。
 
-- `delino ownsand` では OwnSand の個人キーまたは組織キー（`OWNSAND_API_KEY`）を使用して、デバイスの一覧表示やサンドボックスの管理ができます。
-- `delino sandcrew`（`SANDCREW_API_KEY`）でコーディングエージェントのセッションを管理し、`delino sandflow`（`SANDFLOW_API_KEY`）でワークフローを管理できます。
+- Delino Console で OwnSand の個人または組織 API キー（`OWNSAND_API_KEY`）を作成し、`delino ownsand` でデバイスの一覧表示やサンドボックスの管理ができます（SandRun 開発セッション用の個人 `SANDRUN_API_KEY` も Console で作成できます）。
+- 設定済みの `delino login` セッションで作成したキーを使用して、`delino sandcrew`（`SANDCREW_API_KEY`）でコーディングエージェントのセッションを管理し、`delino sandflow`（`SANDFLOW_API_KEY`）でワークフローを管理できます。設定がない場合は、[Delino Console](https://console.delino.io) で SandCrew と SandFlow をご利用ください。
 - `delino mcp` を使用して、設定済みの各サービスにまたがる共有 MCP サーバーを実行できます。SandRun の GitHub Actions ジョブは [Delino Console](https://console.delino.io/products/sandrun) で確認してください。
 
 [Delino CLI をインストール](https://docs.delino.io/guide/getting-started/downloads) · [API キーを設定](https://docs.delino.io/guide/getting-started/downloads#access)

@@ -22,13 +22,13 @@ outline: false
 | SandCrew 에이전트 대화                              | SandCrew는 세션 대화 기록을 저장합니다. 에이전트는 샌드박스에서 실행되며 선택한 모델 제공업체에 요청을 보냅니다.                                                                                                                                                         |
 | SandFlow 워크플로                                   | SandFlow는 워크플로 정의, 트리거, 메모리 변경 이력, 승인 및 단계별 결과를 포함한 실행 기록을 저장합니다.                                                                                                                                                                 |
 | 자체 호스팅 Delino Gateway 데이터베이스, 키 및 로그 | 사용자가 직접 운영하는 Delino Gateway 설치 환경 내부에만 유지됩니다.                                                                                                                                                                                                     |
-| Gateway Cloud                                       | 호스팅 서비스는 워크스페이스 설정, 암호화된 제공업체 자격 증명, 사용 기록을 저장합니다.                                                                                                                                                                                  |
+| Gateway Cloud                                       | 호스팅 서비스는 워크스페이스 설정, 암호화된 제공업체 자격 증명, 요청 메타데이터, 사용 기록, 감사 로그를 저장합니다.                                                                                                                                                      |
 | BYOA 에이전트 프롬프트 및 세션                      | 사용자의 컴퓨터와 에이전트가 사용하는 모델 제공업체에만 남습니다. Delino는 아무런 데이터도 받지 않습니다.                                                                                                                                                                |
 | 결제 계정, 크레딧 및 청구서                         | [Delino Accounts](https://accounts.delino.io)에서 관리합니다. Paddle이 결제를 처리하고 결제 정보를 보관합니다.                                                                                                                                                           |
 
 ## 제품별 접근 권한
 
-[Delino Accounts](https://accounts.delino.io)는 조직 멤버십과 제품별 역할을 관리합니다. Delino Console이나 DeliDev에 로그인해도 모든 제품에 대한 접근 권한이 부여되지는 않습니다. Delino CLI는 서비스별로 별도의 API 키를 사용합니다. 각 서비스는 데이터를 반환하기 전에 사용자의 권한을 확인합니다.
+[Delino Accounts](https://accounts.delino.io)는 조직 멤버십과 제품별 역할을 관리합니다. Delino Console이나 DeliDev에 로그인해도 모든 제품에 접근할 수 있는 것은 아닙니다. Delino CLI는 서비스별로 별도의 API 키를 사용합니다. 각 서비스는 데이터를 반환하기 전에 사용자의 권한을 확인합니다.
 
 ## Lino의 명확한 작동 범위
 

@@ -15,7 +15,7 @@ outline: false
 
 ### Delino Gateway
 
-让您的应用通过统一的端点访问各家模型提供商的服务。无需修改应用代码，即可管理模型别名、工作区密钥、凭据轮换、预算和请求可见性。提供采用 Apache 2.0 许可证的自托管开发预览版，以及托管预览版（Gateway Cloud）。
+让您的应用通过统一的端点访问各家模型提供商的服务。无需修改应用代码，即可管理模型别名、虚拟密钥、凭据轮换、预算和请求日志。提供采用 Apache 2.0 许可证的自托管开发预览版，以及托管预览版（Gateway Cloud）。
 
 [阅读 Delino Gateway 指南](https://docs.delino.io/guide/gateway) · [打开 Gateway Cloud](https://console.delino.io/products/gateway)
 
@@ -51,10 +51,10 @@ outline: false
 
 ### Delino CLI
 
-目前可下载的 CLI 尚不支持 `delino login`。请为每项服务使用单独的 API 密钥：
+发布的 CLI 二进制文件未内置 Logto 配置，因此使用 `delino login` 需要您自己的 Logto CLI 设置。请为每项服务使用单独的 API 密钥：
 
-- 使用个人或组织级 OwnSand API 密钥（`OWNSAND_API_KEY`）配合 `delino ownsand` 列出设备并管理沙箱。
-- 使用 `delino sandcrew`（`SANDCREW_API_KEY`）管理编程智能体会话，使用 `delino sandflow`（`SANDFLOW_API_KEY`）管理工作流。
+- 在 Delino Console 中创建个人或组织级 OwnSand API 密钥（`OWNSAND_API_KEY`），配合 `delino ownsand` 列出设备并管理沙箱（您也可以在控制台中创建用于 SandRun 开发会话的个人 `SANDRUN_API_KEY`）。
+- 使用通过已配置的 `delino login` 会话创建的密钥，配合 `delino sandcrew`（`SANDCREW_API_KEY`）管理编程智能体会话，配合 `delino sandflow`（`SANDFLOW_API_KEY`）管理工作流。如果未配置该登录方式，请在 [Delino Console](https://console.delino.io) 中使用 SandCrew 和 SandFlow。
 - 使用 `delino mcp` 在已配置的服务间运行共享 MCP 服务器。请在 [Delino Console](https://console.delino.io/products/sandrun) 中查看 SandRun 的 GitHub Actions 作业。
 
 [安装 Delino CLI](https://docs.delino.io/guide/getting-started/downloads) · [设置 API 密钥](https://docs.delino.io/guide/getting-started/downloads#access)

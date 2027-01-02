@@ -20,16 +20,16 @@ All products share one GitHub Releases list, and each release is tagged `<name>@
 
 ## Repository contents
 
-| Path                               | Contents                                                      |
-| ---------------------------------- | ------------------------------------------------------------- |
-| [`apps/`](apps/)                   | Web apps and the DeliDev and Lino desktop and mobile apps     |
-| [`cmds/`](cmds/)                   | Command-line tools, agents and helpers                        |
-| [`crates/`](crates/)               | Rust crates: the BYOA Tauri plugin and native mobile sign-in  |
-| [`go/`](go/)                       | Public Go packages and SDKs                                   |
-| [`oss-servers/`](oss-servers/)     | Self-hosted Gateway                                           |
-| [`packages/`](packages/)           | Shared libraries and TypeScript SDKs                          |
-| [`protos/delino/`](protos/delino/) | Protocol definitions and generated Go and TypeScript bindings |
-| [`servers/`](servers/)             | Go API servers                                                |
+| Path                               | Contents                                                                 |
+| ---------------------------------- | ------------------------------------------------------------------------ |
+| [`apps/`](apps/)                   | Web apps and the DeliDev and Lino desktop and mobile apps                |
+| [`cmds/`](cmds/)                   | Command-line tools, agents and helpers                                   |
+| [`crates/`](crates/)               | Rust crates: the BYOA Tauri plugin and native desktop and mobile sign-in |
+| [`go/`](go/)                       | Public Go packages and SDKs                                              |
+| [`oss-servers/`](oss-servers/)     | Self-hosted Gateway                                                      |
+| [`packages/`](packages/)           | Shared libraries and TypeScript SDKs                                     |
+| [`protos/delino/`](protos/delino/) | Protocol definitions and generated Go and TypeScript bindings            |
+| [`servers/`](servers/)             | Go API servers                                                           |
 
 ## License
 
