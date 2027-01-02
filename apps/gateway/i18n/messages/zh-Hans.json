@@ -476,6 +476,7 @@
   "models.checking": "正在检查…",
   "models.noSyncedProvidersYet": "暂无已同步的提供商",
   "models.useCheckProviderOrSync": "选择“同步模型”导入提供商的模型列表。“检查提供商”显示其上次同步的状态。",
+  "models.useCheckProviderWhenCannotSync": "选择“检查提供商”查看提供商上次同步的状态。工作区管理员可以同步模型。",
   "models.lastSyncFailed": "上次同步失败",
   "models.synced": "已同步",
   "models.neverSynced": "从未同步",

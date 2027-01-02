@@ -476,6 +476,7 @@
   "models.checking": "Verificando…",
   "models.noSyncedProvidersYet": "Nenhum provedor sincronizado ainda",
   "models.useCheckProviderOrSync": "Selecione “Sincronizar modelos” para importar a lista de modelos de um provedor. “Verificar provedor” mostra o status da última sincronização.",
+  "models.useCheckProviderWhenCannotSync": "Selecione “Verificar provedor” para ver o status da última sincronização de um provedor. Um administrador do espaço de trabalho pode sincronizar os modelos.",
   "models.lastSyncFailed": "A última sincronização falhou",
   "models.synced": "Sincronizado",
   "models.neverSynced": "Nunca sincronizado",

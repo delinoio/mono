@@ -25,7 +25,10 @@ afterEach(() => {
  * provider in `held` stays pending until the test calls its function, and one
  * for a provider in `failing` fails.
  */
-function openSyncStatus(providers: string[]) {
+function openSyncStatus(
+  providers: string[],
+  permissions = ["manage_keys", "manage", "view"],
+) {
   const catalog = {
     providers,
     failing: new Set<string>(),
@@ -45,7 +48,7 @@ function openSyncStatus(providers: string[]) {
         Workspaces: [{ ID: "w", Name: "Workspace one" }],
         Services: [],
         Bindings: [],
-        Permissions: { w: ["manage_keys", "manage", "view"] },
+        Permissions: { w: permissions },
       },
       "config.get": {},
       "model.list": catalog.providers.map((Provider) => ({
@@ -245,9 +248,29 @@ test("a failed status during a two-provider refresh replaces Pending with a fail
   await settled("beta");
 });
 
+test("a viewer without model sync permission sees the Check provider guidance", async () => {
+  openSyncStatus([], ["view"]);
+  await screen.findByText("No synced providers yet");
+
+  expect(
+    screen.getByText(
+      "Select “Check provider” to see the status of a provider’s last sync. A workspace administrator can sync models.",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Check provider" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Sync models" })).toBeNull();
+  expect(screen.queryByText(/Sync models/)).toBeNull();
+});
+
 test("providers that follow an empty catalog get their status", async () => {
   const catalog = openSyncStatus([]);
   await screen.findByText("No synced providers yet");
+  expect(screen.getByRole("button", { name: "Sync models" })).toBeTruthy();
+  expect(
+    screen.getByText(
+      "Select “Sync models” to import a provider’s model list. “Check provider” shows the status of its last sync.",
+    ),
+  ).toBeTruthy();
 
   catalog.providers = ["gamma"];
   refreshWorkspace();
