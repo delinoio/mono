@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
+  createConnectQueryKey,
   createInfiniteQueryOptions,
   useMutation,
   useTransport,
@@ -9,6 +10,7 @@ import {
   type InfiniteData,
   skipToken,
   useInfiniteQuery,
+  useIsMutating,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -278,7 +280,26 @@ export function RequestsPage() {
       queryKey: listOptions.queryKey,
       exact: true,
     });
+  // The mutation cache survives navigation. Match the exact queue attempt
+  // (including zero) so a requeued request can be canceled independently.
+  const cancelInput =
+    canceling === undefined
+      ? undefined
+      : {
+          organizationId,
+          requestId: canceling.requestId,
+          expectedStartAttempts: canceling.startAttempts,
+        };
+  const mutationKey = createConnectQueryKey({
+    schema: WorkService.method.cancelRequest,
+    input: cancelInput,
+    transport,
+    cardinality: "finite",
+  });
+  const cancelFilter = { mutationKey, exact: true };
+  const cancelPending = useIsMutating(cancelFilter) > 0;
   const cancel = useMutation(WorkService.method.cancelRequest, {
+    mutationKey,
     onSuccess: async (response) => {
       // Show the confirmed cancellation in the cached Requests lists before
       // they refetch, so a failed read cannot keep the Cancel action of the row.
@@ -797,16 +818,11 @@ export function RequestsPage() {
             ? undefined
             : cancelActionFor(requestId);
         }}
-        // The start-attempt count is part of the identity: a requeued request
-        // is a new queue entry that can be canceled while the old call runs.
-        pendingKey={
-          canceling === undefined
-            ? undefined
-            : `${canceling.requestId}:${canceling.startAttempts}`
-        }
+        confirmDisabled={cancelPending}
         onConfirm={async (opening) => {
           if (
-            canceling === undefined ||
+            cancelInput === undefined ||
+            queryClient.isMutating(cancelFilter) > 0 ||
             !canCancelSelection(
               requestsById(
                 usableQueryData(
@@ -818,15 +834,10 @@ export function RequestsPage() {
           ) {
             return;
           }
-          const { requestId, startAttempts } = canceling;
+          const { requestId, expectedStartAttempts: startAttempts } =
+            cancelInput;
           try {
-            // Send the confirmed attempt (0 is a value), so the server rejects a
-            // confirmation that a requeue made stale.
-            await cancel.mutateAsync({
-              organizationId,
-              requestId,
-              expectedStartAttempts: startAttempts,
-            });
+            await cancel.mutateAsync(cancelInput);
           } catch (error) {
             if (
               !(error instanceof ConnectError) ||

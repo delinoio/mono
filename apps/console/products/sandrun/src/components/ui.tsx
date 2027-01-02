@@ -713,7 +713,6 @@ export function ConfirmDialog({
   description,
   confirmLabel,
   confirmDisabled = false,
-  pendingKey,
   finalFocus,
   onConfirm,
   onOpenChange,
@@ -723,13 +722,6 @@ export function ConfirmDialog({
   description: ReactNode;
   confirmLabel: string;
   confirmDisabled?: boolean;
-  /**
-   * Identifies the confirmed target. While a request for this key is in
-   * flight, the confirm action stays disabled even if the dialog was closed
-   * and reopened for the same target. Without a key, the pending state is
-   * tied to one opening of the dialog.
-   */
-  pendingKey?: string;
   /** Where focus goes when the confirmation closes. */
   finalFocus?: AlertDialogContentProps["finalFocus"];
   onConfirm: (opening: DialogOpening) => Promise<unknown>;
@@ -740,10 +732,6 @@ export function ConfirmDialog({
   const suspended = workspaceHidden && open;
   const [error, setError] = useState<unknown>();
   const [pending, setPending] = useState(false);
-  // In-flight keys outlive one opening. The ref guards a second click before
-  // the next render and the state re-renders the disabled button.
-  const inFlightRef = useRef(new Set<string>());
-  const [inFlight, setInFlight] = useState<ReadonlySet<string>>(new Set());
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
@@ -763,9 +751,7 @@ export function ConfirmDialog({
     () => true,
   );
   const dialogOpening = useDialogOpening(open);
-  const keyInFlight = pendingKey !== undefined && inFlight.has(pendingKey);
-  const confirmUnavailable =
-    pending || keyInFlight || confirmDisabled || !online;
+  const confirmUnavailable = pending || confirmDisabled || !online;
   useLayoutEffect(() => {
     if (!open) {
       confirmAttempted.current = false;
@@ -799,27 +785,16 @@ export function ConfirmDialog({
   }, [open, confirmUnavailable]);
   const confirm = async () => {
     if (pending || confirmDisabled || !onlineManager.isOnline()) return;
-    if (pendingKey !== undefined && inFlightRef.current.has(pendingKey)) return;
     const opening = dialogOpening.begin();
     confirmAttempted.current = true;
     setPending(true);
     setError(undefined);
-    if (pendingKey !== undefined) {
-      inFlightRef.current.add(pendingKey);
-      setInFlight(new Set(inFlightRef.current));
-    }
     try {
       await onConfirm(opening);
       if (opening.isCurrent()) onOpenChange(false);
     } catch (e) {
       if (opening.isCurrent()) setError(e);
     } finally {
-      if (pendingKey !== undefined) {
-        // Release the key even after the dialog closed, so a later opening
-        // for the same target can confirm once the request has settled.
-        inFlightRef.current.delete(pendingKey);
-        setInFlight(new Set(inFlightRef.current));
-      }
       if (opening.isCurrent()) setPending(false);
     }
   };
