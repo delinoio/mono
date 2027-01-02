@@ -108,7 +108,7 @@ export function recording(transport: Transport) {
 }
 
 export const INCOMPLETE_REPLY_MESSAGE =
-  "The service did not return the new session. Check the session list, then try again.";
+  "The service did not return the new session. If it is listed on the Sessions page, open it there. Starting the restored form again can create another session.";
 
 /**
  * A transport whose reply to one method carries the given session (`undefined`
