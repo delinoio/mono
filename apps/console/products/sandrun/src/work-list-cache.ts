@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
+import { RequestState, RunnerState } from "@delino/sandrun-protos/v1/common_pb";
+import type { DevSession } from "@delino/sandrun-protos/v1/dev_session_pb";
 import {
   type ListRequestsResponse,
   type ListRunnersResponse,
@@ -12,7 +14,7 @@ import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { TERMINAL_REQUEST_STATES, TERMINAL_RUNNER_STATES } from "./format.ts";
 
 /**
- * Applies the request that a successful `CancelRequest` returned to the cached
+ * Applies a canceled request or a deleted dev session to the cached
  * Requests lists of an organization, before the lists refetch, so the row shows
  * the new state and no Cancel action even when the replacement read fails. A
  * row that already ended stays as it is. Other rows, filters and pages do not
@@ -23,7 +25,7 @@ export async function updateCachedRequest(
   queryClient: QueryClient,
   transport: Transport,
   organizationId: string,
-  updated: Request | undefined,
+  updated: Request | DevSession | undefined,
 ): Promise<void> {
   if (updated === undefined) return;
   const queryKey = createConnectQueryKey({
@@ -35,9 +37,21 @@ export async function updateCachedRequest(
   // A read that started before the mutation can finish with the old state
   // after the update below. Cancel it; invalidation restarts the active lists.
   await queryClient.cancelQueries({ queryKey, fetchStatus: "fetching" });
+  const requestId =
+    "devSessionId" in updated ? updated.devSessionId : updated.requestId;
   const match = (request: Request) =>
-    request.requestId === updated.requestId &&
+    request.requestId === requestId &&
     !TERMINAL_REQUEST_STATES.has(request.state);
+  const apply = (request: Request) => {
+    if (!match(request)) return request;
+    if ("requestId" in updated) return updated;
+    return {
+      ...request,
+      state: updated.state,
+      endReason: updated.endReason,
+      endedAt: updated.endedAt,
+    };
+  };
   for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
     queryClient.setQueryData<InfiniteData<ListRequestsResponse>>(
       query.queryKey,
@@ -50,9 +64,7 @@ export async function updateCachedRequest(
               ...data,
               pages: data.pages.map((page) => ({
                 ...page,
-                requests: page.requests.map((request) =>
-                  match(request) ? updated : request,
-                ),
+                requests: page.requests.map(apply),
               })),
             }
           : undefined,
@@ -61,7 +73,7 @@ export async function updateCachedRequest(
 }
 
 /**
- * Applies the runner that a successful `DeleteRunner` returned to the cached
+ * Applies a deleted runner or a deleted dev session to the cached
  * Runners lists of an organization, before the lists refetch, so the row shows
  * the deletion and no Delete action even when the replacement read fails. A
  * row that already ended stays as it is. Other rows, filters and pages do not
@@ -72,9 +84,10 @@ export async function updateCachedRunner(
   queryClient: QueryClient,
   transport: Transport,
   organizationId: string,
-  updated: Runner | undefined,
+  updated: Runner | DevSession | undefined,
 ): Promise<void> {
   if (updated === undefined) return;
+  if ("devSessionId" in updated && updated.state !== RequestState.ENDED) return;
   const queryKey = createConnectQueryKey({
     schema: WorkService.method.listRunners,
     input: { organizationId },
@@ -84,8 +97,18 @@ export async function updateCachedRunner(
   // See updateCachedRequest for the canceled reads and the skipped writes.
   await queryClient.cancelQueries({ queryKey, fetchStatus: "fetching" });
   const match = (runner: Runner) =>
-    runner.runnerId === updated.runnerId &&
+    ("devSessionId" in updated && !updated.runnerId
+      ? runner.requestId === updated.devSessionId
+      : runner.runnerId === updated.runnerId) &&
     !TERMINAL_RUNNER_STATES.has(runner.state);
+  const apply = (runner: Runner) => {
+    if (!match(runner)) return runner;
+    // Session deletion starts cleanup. Only the runner list can confirm
+    // when cleanup finishes.
+    return "devSessionId" in updated
+      ? { ...runner, state: RunnerState.DELETING }
+      : updated;
+  };
   for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
     queryClient.setQueryData<InfiniteData<ListRunnersResponse>>(
       query.queryKey,
@@ -95,9 +118,7 @@ export async function updateCachedRunner(
               ...data,
               pages: data.pages.map((page) => ({
                 ...page,
-                runners: page.runners.map((runner) =>
-                  match(runner) ? updated : runner,
-                ),
+                runners: page.runners.map(apply),
               })),
             }
           : undefined,

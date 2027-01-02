@@ -57,21 +57,12 @@ export function canceledDevSession(request?: {
  * The terminal result of the dev session that a successful `DeleteDevSession`
  * returned, or `undefined` when the response holds no ended session.
  */
-export function deletedDevSession(session?: {
-  devSessionId: string;
-  state: RequestState;
-  endReason: RequestEndReason;
-  endedAt?: Timestamp;
-}): EndedDevSession | undefined {
-  if (session === undefined || !TERMINAL_REQUEST_STATES.has(session.state)) {
-    return undefined;
-  }
-  return {
-    devSessionId: session.devSessionId,
-    state: session.state,
-    endReason: session.endReason,
-    endedAt: session.endedAt,
-  };
+export function deletedDevSession(
+  session?: DevSession,
+): DevSession | undefined {
+  return session && TERMINAL_REQUEST_STATES.has(session.state)
+    ? session
+    : undefined;
 }
 
 /**
