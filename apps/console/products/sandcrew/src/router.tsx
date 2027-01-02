@@ -168,7 +168,9 @@ export function RouterProvider({
   const [search, setSearch] = useState(() => window.location.search);
   const currentVisit = useRef(visit);
   const updateVisit = useCallback((pathname: string, restored = false) => {
-    if (pathname === currentVisit.current.pathname) return;
+    // A restored visit is a new visit even when only its query changed, such
+    // as Back between two categories of the settings page.
+    if (pathname === currentVisit.current.pathname && !restored) return;
     const nextVisit = { pathname, restored };
     currentVisit.current = nextVisit;
     setVisit(nextVisit);
