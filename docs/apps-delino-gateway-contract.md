@@ -157,7 +157,7 @@ The **Requests** total, its estimated or unsettled count, and the **Usage record
 
 An empty Usage breakdown with an applied date bound or provider says that no usage records match the applied filters. An empty breakdown without these filters shows the first-use guidance.
 
-Each timestamp in the Usage ledger includes the year and seconds and uses the browser's local time zone. Each ledger row shows its request ID, and its **Inspect** and **Settle** actions name that ID in their accessible names.
+Each timestamp in the Usage ledger includes the year and seconds and uses the browser's local time zone. Each ledger row shows its request ID, and its **Inspect** and **Settle** actions name that ID in their accessible names. When a settlement removes **Settle** from the refreshed row, closing the result moves keyboard focus to that request's **Inspect** action, or to the Usage records table when that action is gone. A refresh that removes a focused ledger action moves keyboard focus the same way instead of to the document body.
 
 The Request log inspector and Usage records offer settlement for a specific request only when the operator has the settlement grant and the gateway reports that request as eligible for reconciliation. If the refreshed Request log marks the selected request as ineligible, hide **Settle charge** immediately and keep the previous trace visible until the new trace arrives. The form starts with that request's ID. Usage also offers **Settle a request** to operators with the grant; this form starts with an empty request ID and the gateway checks eligibility on submission.
 

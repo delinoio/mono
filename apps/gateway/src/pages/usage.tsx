@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useId, useRef, useState, type SubmitEvent } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type SubmitEvent,
+} from "react";
 import {
   asArray,
   asRecord,
@@ -154,6 +160,12 @@ export function UsagePage({
   const [to, setTo] = useState<UsageBound>("");
   const fromInput = useRef<HTMLInputElement>(null);
   const untilInput = useRef<HTMLInputElement>(null);
+  const ledger = useRef<HTMLDivElement>(null);
+  const inspectButtons = useRef(new Map<string, HTMLButtonElement>());
+  const focusedLedgerAction = useRef<{
+    control: HTMLElement;
+    requestId: string;
+  } | null>(null);
   const dateErrorID = useId();
   const [dateError, setDateError] = useState<
     | "usage.completeFrom"
@@ -356,6 +368,24 @@ export function UsagePage({
       setStmtBusy(false);
     }
   }
+
+  function ledgerFocusTarget(requestId: string): HTMLElement | null {
+    const inspect = inspectButtons.current.get(requestId);
+    if (inspect?.isConnected) return inspect;
+    if (ledger.current?.isConnected) return ledger.current;
+    return document.getElementById("title");
+  }
+
+  // A refresh can remove the row action that currently has keyboard focus,
+  // such as Settle after the request becomes ineligible. Keep focus in the
+  // ledger instead of letting the browser move it to the document body.
+  useLayoutEffect(() => {
+    const previous = focusedLedgerAction.current;
+    if (!previous || previous.control.isConnected) return;
+    focusedLedgerAction.current = null;
+    if (document.activeElement !== document.body) return;
+    ledgerFocusTarget(previous.requestId)?.focus({ preventScroll: true });
+  }, [records]);
 
   const canReconcile = canOperate("usage.reconcile", permissions);
   const canSetBilling = canOperate("billing.set", permissions);
@@ -652,6 +682,7 @@ export function UsagePage({
                 </div>
               </div>
               <div
+                ref={ledger}
                 className="scroll"
                 tabIndex={0}
                 role="region"
@@ -709,10 +740,18 @@ export function UsagePage({
                                     aria-label={t("usage.settleRequest", {
                                       id: reqId,
                                     })}
+                                    onFocus={(event) => {
+                                      focusedLedgerAction.current = {
+                                        control: event.currentTarget,
+                                        requestId: reqId,
+                                      };
+                                    }}
                                     onClick={() =>
                                       open({
                                         action: "usage.reconcile",
                                         initial: { ID: reqId },
+                                        focusFallback: () =>
+                                          ledgerFocusTarget(reqId),
                                       })
                                     }
                                   >
@@ -722,11 +761,23 @@ export function UsagePage({
                               <button
                                 type="button"
                                 className="link"
+                                ref={(node) => {
+                                  if (!reqId) return;
+                                  if (node)
+                                    inspectButtons.current.set(reqId, node);
+                                  else inspectButtons.current.delete(reqId);
+                                }}
                                 aria-label={
                                   reqId
                                     ? t("usage.inspect", { id: reqId })
                                     : undefined
                                 }
+                                onFocus={(event) => {
+                                  focusedLedgerAction.current = {
+                                    control: event.currentTarget,
+                                    requestId: reqId,
+                                  };
+                                }}
                                 onClick={() => open({ row, page: "Usage" })}
                               >
                                 {t("common.inspect")}

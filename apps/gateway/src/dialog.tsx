@@ -83,6 +83,9 @@ export type DialogView =
       // Called with the submitted input after the request succeeds, for page
       // state that a workspace refresh does not load again.
       onSuccess?: (params: Values) => void;
+      // Where to move keyboard focus when a refresh removed the control that
+      // opened the dialog before the dialog closed.
+      focusFallback?: () => HTMLElement | null;
       initialNotice?: string | ManagementError;
       onUnverified?: (params: Values, notice: string | ManagementError) => void;
     }
@@ -836,7 +839,10 @@ export function OperationDialog({
   const noticeAlert = useRef<HTMLParagraphElement>(null);
   const pendingStatus = useRef<HTMLParagraphElement>(null);
   const restoreFocus = useRef<{ control: HTMLElement | null } | null>(null);
-  const opener = useRef<HTMLElement | null>(null);
+  const opener = useRef<{
+    control: HTMLElement;
+    fallback?: () => HTMLElement | null;
+  } | null>(null);
   const noticeId = useId();
   const [notice, setNotice] = useState<string | ManagementError>("");
   const [noticeField, setNoticeField] = useState("");
@@ -995,19 +1001,27 @@ export function OperationDialog({
     const focused = document.activeElement;
     // Return keyboard focus to the control that opened the dialog. Native
     // dialog restoration can miss a control that changed state while the
-    // dialog opened, so keep the reference and restore it here.
+    // dialog opened, so keep the reference and restore it here. A refresh can
+    // remove that control, so the opening view can name another target.
     opener.current =
       focused instanceof HTMLElement &&
       focused !== document.body &&
       !node.contains(focused)
-        ? focused
+        ? {
+            control: focused,
+            fallback: "action" in view ? view.focusFallback : undefined,
+          }
         : null;
     node.showModal();
     return () => {
       active.current?.controller.abort();
       node.close();
-      const target = opener.current;
+      const restore = opener.current;
       opener.current = null;
+      if (!restore) return;
+      const target = restore.control.isConnected
+        ? restore.control
+        : restore.fallback?.();
       if (target?.isConnected) target.focus({ preventScroll: true });
     };
   }, []);
