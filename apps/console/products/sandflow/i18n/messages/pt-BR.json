@@ -119,5 +119,7 @@
   "discardNewAction": "Descartar e começar de novo",
   "continueEditing": "Continuar editando",
   "requestQueued": "Sem conexão. A solicitação fica na fila até a reconexão.",
-  "decisionChanged": "A execução mudou. Revise-a novamente. A solicitação na fila não foi enviada."
+  "decisionChanged": "A execução mudou. Revise-a novamente. A solicitação na fila não foi enviada.",
+  "runStatusChanged": "Status da execução: {status}.",
+  "approvalNeeded": "Aprovação necessária para {step}."
 }

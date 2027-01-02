@@ -899,6 +899,14 @@ export function Timeline({
   const cancelButton = useRef<HTMLButtonElement>(null);
   const timelineSection = useRef<HTMLElement>(null);
   const timelineTitleId = useId();
+  const [runAnnouncement, setRunAnnouncement] = useState<{
+    id: number;
+    text: string;
+  } | null>(null);
+  const announcedRun = useRef<{
+    status: Status;
+    approvals: Set<string>;
+  } | null>(null);
   const query = useQuery(
     methods.getRun,
     { runId },
@@ -1075,6 +1083,53 @@ export function Timeline({
     actionErrorArea.current.scrollIntoView({ block: "nearest" });
   }, [visible, mutationPending, actionError, action.status]);
   const run = query.data?.run;
+  // A poll that changes the run status or adds a waiting approval updates a
+  // persistent polite status region, so assistive technology announces the
+  // transition while focus and any text entry stay where the owner left them.
+  // The first read records the starting state without announcing it.
+  useEffect(() => {
+    if (!run) return;
+    const active = !terminal(run.status);
+    const approvals = new Set(
+      run.steps
+        .filter(
+          (step) =>
+            active &&
+            step.kind === Kind.APPROVAL &&
+            step.status === Status.WAITING,
+        )
+        .map((step) => step.stepId),
+    );
+    const previous = announcedRun.current;
+    announcedRun.current = { status: run.status, approvals };
+    if (previous === null) return;
+    const updates: string[] = [];
+    if (previous.status !== run.status)
+      updates.push(
+        t("runStatusChanged", {
+          status: t(statuses[run.status] ?? "unknown"),
+        }),
+      );
+    for (const step of run.steps) {
+      if (
+        step.kind !== Kind.APPROVAL ||
+        step.status !== Status.WAITING ||
+        !active ||
+        previous.approvals.has(step.stepId)
+      )
+        continue;
+      updates.push(
+        t("approvalNeeded", {
+          step: step.name || t("approval"),
+        }),
+      );
+    }
+    if (updates.length === 0) return;
+    setRunAnnouncement((current) => ({
+      id: (current?.id ?? 0) + 1,
+      text: updates.join(" "),
+    }));
+  }, [run, t]);
   if (!run)
     return query.isPending ? (
       <p role="status">{t("loading")}</p>
@@ -1115,6 +1170,18 @@ export function Timeline({
       tabIndex={-1}
       aria-labelledby={timelineTitleId}
     >
+      {/* Keep the status region mounted across polls so its updates reach
+          assistive technology without moving focus or interrupting entry. */}
+      <p
+        className="dui-sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {runAnnouncement === null ? null : (
+          <span key={runAnnouncement.id}>{runAnnouncement.text}</span>
+        )}
+      </p>
       <div className="row spread">
         <h2 id={timelineTitleId}>{t("timeline")}</h2>
         <State value={run.status} />

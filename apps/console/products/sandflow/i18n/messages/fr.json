@@ -119,5 +119,7 @@
   "discardNewAction": "Abandonner et recommencer",
   "continueEditing": "Continuer la modification",
   "requestQueued": "Hors connexion. La demande reste en attente jusqu’à la reconnexion.",
-  "decisionChanged": "L’exécution a changé. Vérifiez-la à nouveau. La demande en attente n’a pas été envoyée."
+  "decisionChanged": "L’exécution a changé. Vérifiez-la à nouveau. La demande en attente n’a pas été envoyée.",
+  "runStatusChanged": "État de l’exécution : {status}.",
+  "approvalNeeded": "Approbation requise pour {step}."
 }

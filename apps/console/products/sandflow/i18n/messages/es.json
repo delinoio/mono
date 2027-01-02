@@ -119,5 +119,7 @@
   "discardNewAction": "Descartar y empezar de nuevo",
   "continueEditing": "Seguir editando",
   "requestQueued": "Sin conexión. La solicitud queda en cola hasta que vuelva a conectarse.",
-  "decisionChanged": "La ejecución ha cambiado. Revísela de nuevo. No se ha enviado la solicitud en cola."
+  "decisionChanged": "La ejecución ha cambiado. Revísela de nuevo. No se ha enviado la solicitud en cola.",
+  "runStatusChanged": "Estado de la ejecución: {status}.",
+  "approvalNeeded": "Se necesita aprobación para {step}."
 }

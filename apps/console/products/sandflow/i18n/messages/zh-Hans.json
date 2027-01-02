@@ -119,5 +119,7 @@
   "discardNewAction": "丢弃并重新开始",
   "continueEditing": "继续编辑",
   "requestQueued": "当前处于离线状态。请求已排队，等待重新连接。",
-  "decisionChanged": "运行已更改。请重新检查。排队的请求未发送。"
+  "decisionChanged": "运行已更改。请重新检查。排队的请求未发送。",
+  "runStatusChanged": "运行状态：{status}。",
+  "approvalNeeded": "{step} 需要批准。"
 }

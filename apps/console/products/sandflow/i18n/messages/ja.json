@@ -119,5 +119,7 @@
   "discardNewAction": "破棄して新規作成",
   "continueEditing": "編集を続ける",
   "requestQueued": "オフラインです。再接続するまでリクエストは待機中です。",
-  "decisionChanged": "実行が変更されました。もう一度確認してください。待機中のリクエストは送信されませんでした。"
+  "decisionChanged": "実行が変更されました。もう一度確認してください。待機中のリクエストは送信されませんでした。",
+  "runStatusChanged": "実行ステータス: {status}。",
+  "approvalNeeded": "{step} の承認が必要です。"
 }
