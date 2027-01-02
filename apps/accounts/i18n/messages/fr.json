@@ -468,7 +468,7 @@
   "account.connections.disconnectDescription": "Vous ne pourrez plus vous connecter avec {provider}, sauf si vous l’associez à nouveau par la suite.",
   "account.connections.disconnectConfirm": "Dissocier",
   "account.connections.disconnected": "{provider} a été dissocié.",
-  "account.connections.lastMethodGuard": "Conservez au moins un autre moyen de connexion avant de dissocier {provider}.",
+  "account.connections.lastMethodGuard": "Ajoutez une autre méthode de connexion avant de dissocier {provider}.",
   "account.connections.sandrunCalloutTitle": "Vous cherchez à accéder aux dépôts GitHub pour SandRun ?",
   "account.connections.sandrunCalloutDescription": "Les installations de dépôts sont gérées par organisation dans SandRun et sont indépendantes de votre identité de connexion personnelle.",
   "account.preferences.title": "Préférences",

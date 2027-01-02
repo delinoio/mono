@@ -468,7 +468,7 @@
   "account.connections.disconnectDescription": "Ya no podrá iniciar sesión con {provider} a menos que vuelva a conectarlo más adelante.",
   "account.connections.disconnectConfirm": "Desconectar",
   "account.connections.disconnected": "Se ha desconectado {provider}.",
-  "account.connections.lastMethodGuard": "Asegúrese de conservar al menos otro método de inicio de sesión antes de desconectar {provider}.",
+  "account.connections.lastMethodGuard": "Añada otro método de inicio de sesión antes de desconectar {provider}.",
   "account.connections.sandrunCalloutTitle": "¿Busca cómo gestionar el acceso de SandRun a los repositorios de GitHub?",
   "account.connections.sandrunCalloutDescription": "Las instalaciones en repositorios se gestionan por organización en SandRun y son independientes de su identidad personal de inicio de sesión.",
   "account.preferences.title": "Preferencias",

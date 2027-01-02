@@ -468,7 +468,7 @@
   "account.connections.disconnectDescription": "解除关联后，您将无法再使用 {provider} 登录，除非您重新关联该账户。",
   "account.connections.disconnectConfirm": "解除关联",
   "account.connections.disconnected": "已解除与 {provider} 的关联。",
-  "account.connections.lastMethodGuard": "解除与 {provider} 的关联前，请至少保留一种其他登录方式。",
+  "account.connections.lastMethodGuard": "解除与 {provider} 的关联前，请先添加其他登录方式。",
   "account.connections.sandrunCalloutTitle": "想为 SandRun 配置 GitHub 仓库访问权限？",
   "account.connections.sandrunCalloutDescription": "仓库安装配置在 SandRun 中按组织单独管理，与您的个人登录身份相互独立。",
   "account.preferences.title": "偏好设置",
