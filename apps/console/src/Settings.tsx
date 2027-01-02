@@ -548,6 +548,10 @@ export function Settings({
     trigger: HTMLElement;
     index: number | null;
   } | null>(null);
+  // The roster read error count when the open confirmation started. A later
+  // failed read dismisses it, while a confirmation opened during an existing
+  // error stays open until a new read fails.
+  const confirmationErrorBaseline = useRef(0);
   const pendingConfirmationFocus = useRef<{
     trigger: HTMLElement;
     index: number | null;
@@ -760,16 +764,28 @@ export function Settings({
       membership,
       org.kind === OrganizationKind.TEAM,
     );
+  const confirmationUnavailable =
+    confirmation !== null &&
+    !confirmationExecuting &&
+    (membersAccessLost ||
+      (!confirmationFailed &&
+        !change.isPaused &&
+        members.isError &&
+        members.errorUpdateCount !== confirmationErrorBaseline.current));
   useEffect(() => {
     if (confirmation === null) return;
     if (confirmationStale) {
       setConfirmation(null);
       setConfirmationFailed(false);
       setConfirmationClosed(true);
+    } else if (confirmationUnavailable) {
+      setConfirmation(null);
+      setConfirmationFailed(false);
+      confirmationOrigin.current = null;
     } else {
       setConfirmationClosed(false);
     }
-  }, [confirmation, confirmationStale]);
+  }, [confirmation, confirmationStale, confirmationUnavailable]);
   // A confirmed member action can remove the control that opened its dialog
   // with the row or role change. The dialog then has nothing to return focus
   // to and the browser drops it to the document body. Restore it after the
@@ -894,12 +910,13 @@ export function Settings({
     index: number | null,
   ) {
     confirmationOrigin.current = { trigger, index };
+    confirmationErrorBaseline.current = members.errorUpdateCount;
     setConfirmation(next);
   }
 
   async function executeConfirmation() {
     // A click can reach the action before the effect closes a stale dialog.
-    if (!confirmation || confirmationStale) return;
+    if (!confirmation || confirmationStale || confirmationUnavailable) return;
     setConfirmationFailed(false);
     setConfirmationExecuting(true);
     try {
@@ -1844,7 +1861,11 @@ export function Settings({
       ) : null}
 
       <AlertDialog
-        open={confirmation !== null && !confirmationStale}
+        open={
+          confirmation !== null &&
+          !confirmationStale &&
+          !confirmationUnavailable
+        }
         onOpenChange={(next) => {
           if (!next) {
             if (change.isPaused) change.cancelQueued();

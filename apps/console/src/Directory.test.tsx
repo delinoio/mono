@@ -3200,6 +3200,81 @@ test("focuses the Members heading after retrying a failed roster refresh", async
   await waitFor(() => expect(document.activeElement).toBe(heading));
 });
 
+test("does not reopen a remove confirmation after retrying a failed roster refresh", async () => {
+  let phase: "ok" | "fail" = "ok";
+  let memberReads = 0;
+  const removed: unknown[] = [];
+  mount("/orgs/studio/settings/members", {
+    listOrganizationMembers: () => {
+      memberReads += 1;
+      if (phase === "fail") throw new ConnectError("internal", Code.Internal);
+      return {
+        members: [
+          owner,
+          {
+            userId: "synthetic",
+            membershipId: "synthetic-member",
+            role: OrganizationRole.MEMBER,
+          },
+        ],
+      };
+    },
+    removeOrganizationMember: (request) => {
+      removed.push(request);
+      return {};
+    },
+  });
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Remove synthetic" }),
+  );
+  const dialog = within(await screen.findByRole("alertdialog"));
+  expect(
+    dialog.getByRole("heading", { name: "Remove synthetic?" }),
+  ).toBeTruthy();
+  expect(memberReads).toBe(1);
+
+  // A visibility refresh fails with an internal error.
+  phase = "fail";
+  const now = Date.now;
+  Date.now = () => now() + 11_000;
+  try {
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+  } finally {
+    Date.now = now;
+  }
+  const retry = await screen.findByRole("button", { name: messages.retry });
+  await waitFor(() => expect(memberReads).toBe(2));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+
+  // Retrying restores the roster without reopening the prior confirmation.
+  phase = "ok";
+  fireEvent.click(retry);
+  await waitFor(() => expect(memberReads).toBe(3));
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: messages.retry })).toBeNull(),
+  );
+  const restoreHeading = await screen.findByRole("heading", {
+    name: messages.members,
+    level: 1,
+  });
+  await waitFor(() => expect(document.activeElement).toBe(restoreHeading));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(removed).toStrictEqual([]);
+
+  // The restored roster is usable and reopens the confirmation explicitly.
+  fireEvent.click(screen.getByRole("button", { name: "Remove synthetic" }));
+  const reopened = within(await screen.findByRole("alertdialog"));
+  expect(
+    reopened.getByRole("heading", { name: "Remove synthetic?" }),
+  ).toBeTruthy();
+  fireEvent.click(reopened.getByRole("button", { name: messages.cancel }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(removed).toStrictEqual([]);
+});
+
 test("moves keyboard focus to the next member control after a confirmed removal removes its trigger", async () => {
   let roster = [
     owner,
