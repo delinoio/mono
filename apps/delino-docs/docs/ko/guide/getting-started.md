@@ -79,7 +79,7 @@ OwnSand 조직에는 처음부터 결제 계정이 필요합니다. 결제 계�
 
 ## 도움 받기 {#get-help}
 
-문제를 신고하려면 [GitHub 이슈를 등록하세요](https://github.com/delinoio/mono/issues/new). GitHub 이슈는 공개됩니다. 다음 정보를 포함하세요.
+문제를 제보하거나 도움이 필요하시면 [support@delino.io](mailto:support@delino.io)로 이메일을 보내세요. 다음 정보를 포함하세요.
 
 - 제품 이름과 버전 또는 콘솔 이름.
 - 명령줄 도구나 에이전트를 사용하는 경우 운영 체제와 프로세서 아키텍처.
@@ -88,4 +88,4 @@ OwnSand 조직에는 처음부터 결제 계정이 필요합니다. 결제 계�
 
 API 키, 토큰, 초대 링크, 청구서 또는 기타 비공개 데이터는 포함하지 마세요.
 
-보안 문제는 공개 이슈로 등록하지 마세요. 대신 [GitHub에서 비공개로 신고하세요](https://github.com/delinoio/mono/security/advisories/new).
+보안 문제는 공개 채널이나 일반 지원 이메일로 제보하지 마세요. 대신 [GitHub에서 비공개로 신고하세요](https://github.com/delinoio/mono/security/advisories/new).

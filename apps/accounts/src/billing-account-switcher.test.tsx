@@ -436,7 +436,7 @@ describe("billing account switcher", () => {
       });
       await click(
         within(nameField.closest("form")!).getByRole("button", {
-          name: "Save",
+          name: "Save Name",
         }),
       );
       expect(

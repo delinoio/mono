@@ -53,3 +53,5 @@ Für die Lino-Apps gibt es noch keinen öffentlichen Download. Um sie zu nutzen,
 4. Wählen Sie für Hintergrundaufgaben in [Delino Console](https://console.delino.io) eine Organisation mit Zugriff auf OwnSand, SandRun und SandCrew aus und verbinden Sie Ihren KI-Anbieter in SandCrew. Prüfungen können auch nach dem Schließen von Lino Desktop weiterlaufen, solange ein Gerät dieser Organisation mit dem OwnSand-Dienst online bleibt.
 
 Möchten Sie erfahren, wie Delino mit Ihren Dateien, Geräten und Berechtigungen umgeht? Lesen Sie [Datenschutz und Hardware](/de/privacy) oder erkunden Sie die [Entwicklertools](/de/developers), wenn Sie nach Gateways, Sandboxes und CI-Runnern suchen.
+
+Möchten Sie ein Problem melden oder Hilfe anfordern? Senden Sie eine E-Mail an [support@delino.io](mailto:support@delino.io).

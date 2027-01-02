@@ -41,5 +41,6 @@ outline: false
 
 - [Delino Docs](https://docs.delino.io) 提供 Lino 和 Delino 开发者工具的公开指南。
 - 源代码和发布版本的校验和（`SHA256SUMS`）均在 [GitHub](https://github.com/delinoio/mono) 上公布。
+- 如需报告问题或咨询，请发送电子邮件至 [support@delino.io](mailto:support@delino.io)。
 
 进一步[了解 Delino](/zh-Hans/about)、探索 [Lino](/zh-Hans/lino) 或查看[开发者工具](/zh-Hans/developers)。

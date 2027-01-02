@@ -172,4 +172,4 @@ In [Delino Accounts](https://accounts.delino.io), link the organization or renew
 
 ## Get help
 
-If you cannot solve the problem, open an issue in [the GitHub repository](https://github.com/delinoio/mono/issues). Include the agent and operating system versions, the message, and the ID of the sandbox or device. Do not include API keys or enrollment tokens.
+If you cannot solve the problem, email [support@delino.io](mailto:support@delino.io). Include the agent and operating system versions, the message, and the ID of the sandbox or device. Do not include API keys or enrollment tokens.

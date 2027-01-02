@@ -72,4 +72,4 @@ SandRun stellt niemals eine direkte Verbindung zu Ihrem Netzwerk her. Es nutzt d
 
 ## Ein Sicherheitsproblem melden
 
-Erstellen Sie kein öffentliches Issue. [Senden Sie einen privaten Bericht auf GitHub](https://github.com/delinoio/mono/security/advisories/new).
+Melden Sie ein Sicherheitsproblem nicht öffentlich. [Senden Sie einen privaten Bericht auf GitHub](https://github.com/delinoio/mono/security/advisories/new).

@@ -49,7 +49,10 @@ function openOverview(
         { ID: "w", Name: "Workspace one" },
         { ID: "x", Name: "Workspace two" },
       ],
-      Permissions: { w: ["view"], x: ["view"] },
+      Permissions: {
+        w: ["view", "use", "manage", "manage_keys"],
+        x: ["view", "use", "manage", "manage_keys"],
+      },
     },
     "provider.list": [
       { Name: "a", Mock: true },
@@ -508,6 +511,38 @@ test("a confirmed empty provider list asks to register one", async () => {
   openOverview(new Set(), { ...configured, "provider.list": [] });
   expect(await screen.findByText("Register model endpoints")).toBeTruthy();
   expect(await screen.findByText("3 / 6 ready")).toBeTruthy();
+});
+
+test("Overview asks an administrator only for setup actions the viewer cannot perform", async () => {
+  openOverview(new Set(), {
+    "identity.list": {
+      Actor: "viewer",
+      Workspaces: [
+        { ID: "w", Name: "Workspace one" },
+        { ID: "x", Name: "Workspace two" },
+      ],
+      Permissions: { w: ["view", "manage_keys"], x: ["view"] },
+    },
+    "provider.list": [],
+    "credential.list": [],
+    "alias.list": [],
+    "key.list": [],
+  });
+  expect(await screen.findByText("Register model endpoints")).toBeTruthy();
+  expect(screen.getByText("Add upstream credentials")).toBeTruthy();
+  expect(
+    screen.getByText("Ask a workspace administrator to map model names"),
+  ).toBeTruthy();
+  expect(
+    screen.getByText("Ask a workspace administrator to set routing limits"),
+  ).toBeTruthy();
+  expect(
+    screen.getByText("Ask a workspace administrator to issue client tokens"),
+  ).toBeTruthy();
+  expect(screen.getByText("Inspect live traffic")).toBeTruthy();
+  expect(screen.queryByText("Map model names")).toBeNull();
+  expect(screen.queryByText("Set routing limits")).toBeNull();
+  expect(screen.queryByText("Issue client tokens")).toBeNull();
 });
 
 test("a workspace whose only virtual key has expired is not ready for inference", async () => {

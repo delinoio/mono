@@ -172,4 +172,4 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 ## 도움받기
 
-문제를 해결할 수 없다면 [GitHub 저장소](https://github.com/delinoio/mono/issues)에 이슈를 등록하세요. 에이전트와 운영 체제의 버전, 메시지, 샌드박스나 기기의 ID를 함께 적어 주세요. API 키나 등록 토큰은 포함하지 마세요.
+문제를 해결할 수 없다면 [support@delino.io](mailto:support@delino.io)로 이메일을 보내세요. 에이전트와 운영 체제의 버전, 메시지, 샌드박스나 기기의 ID를 함께 적어 주세요. API 키나 등록 토큰은 포함하지 마세요.

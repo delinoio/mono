@@ -13,6 +13,7 @@ import {
 import { pageDefinition, pageLabel, type Page } from "../navigation";
 import { limitsConfigured, policyConfigured } from "../policy-layers";
 import {
+  type Action,
   canOperate,
   execute,
   friendly,
@@ -91,27 +92,43 @@ function workspacePolicyConfigured(data: unknown): boolean {
 const setupSteps: {
   page: Page;
   fallbackHint: MessageKey;
+  viewerHint?: MessageKey;
+  action?: Action;
   check?: keyof ReadinessSummary;
 }[] = [
   {
     page: "Providers",
     fallbackHint: "overview.hintProviders",
+    viewerHint: "overview.hintProvidersViewer",
+    action: "provider.set",
     check: "providers",
   },
   {
     page: "Provider keys",
     fallbackHint: "overview.hintProviderKeys",
+    viewerHint: "overview.hintProviderKeysViewer",
+    action: "credential.set",
     check: "credentials",
   },
-  { page: "Aliases", fallbackHint: "overview.hintAliases", check: "aliases" },
+  {
+    page: "Aliases",
+    fallbackHint: "overview.hintAliases",
+    viewerHint: "overview.hintAliasesViewer",
+    action: "alias.set",
+    check: "aliases",
+  },
   {
     page: "Policies",
     fallbackHint: "overview.hintPolicies",
+    viewerHint: "overview.hintPoliciesViewer",
+    action: "policy.set",
     check: "policyConfigured",
   },
   {
     page: "Virtual keys",
     fallbackHint: "overview.hintVirtualKeys",
+    viewerHint: "overview.hintVirtualKeysViewer",
+    action: "key.issue",
     check: "keys",
   },
   { page: "Requests", fallbackHint: "overview.hintRequests" },
@@ -264,6 +281,8 @@ export function OverviewPage({
   function lastKnownStatus({
     page,
     fallbackHint,
+    viewerHint,
+    action,
   }: (typeof setupSteps)[number]): {
     done: boolean;
     hint: string;
@@ -331,7 +350,11 @@ export function OverviewPage({
     }
     return {
       done: false,
-      hint: t(fallbackHint),
+      hint: t(
+        action && viewerHint && !canOperate(action, permissions)
+          ? viewerHint
+          : fallbackHint,
+      ),
     };
   }
 
