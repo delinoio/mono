@@ -2921,6 +2921,77 @@ test("reuses a delivery ID when retrying a lost start response", async () => {
 });
 
 test.each([
+  ["wide", ""],
+  ["compact", "release"],
+])(
+  "keeps a confirmed retry when both run reads fail on a %s viewport",
+  async (viewport, eventName) => {
+    if (viewport === "compact")
+      stubMatchMedia((query) => query.includes("max-width: 900px"));
+    const requests: StartRunRequest[] = [];
+    const run = {
+      runId: "original-run-12345678",
+      status: Status.SUCCEEDED,
+      outputJson: '"Recovered"',
+    };
+    const nextRun = { runId: "next", status: Status.SUCCEEDED };
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({
+        workflows: [{ workflowId: "one", name: "Check", eventName }],
+      }),
+      listRuns: () => {
+        if (requests.length < 2) return { runs: [] };
+        if (requests.length === 2)
+          throw new ConnectError("list refresh failed");
+        return { runs: [nextRun, run] };
+      },
+      getRun: ({ runId }) => {
+        if (runId === run.runId)
+          throw new ConnectError("detail refresh failed");
+        return { run: { ...nextRun, outputJson: '"Fresh detail"' } };
+      },
+      startRun: (request) => {
+        requests.push(request);
+        if (requests.length === 1)
+          throw new ConnectError("response lost", Code.Unavailable);
+        return { run: requests.length === 2 ? run : nextRun };
+      },
+    });
+    await screen.findByText(messages.noRuns);
+    if (eventName) enter(messages.triggers, "event");
+    const start = screen.getByRole("button", { name: messages.start });
+    fireEvent.click(start);
+    await screen.findByText(/response lost/);
+    fireEvent.click(start);
+    await screen.findByText(/list refresh failed/);
+    await screen.findByText(/detail refresh failed/);
+    expect(screen.queryByText(/response lost/)).toBeNull();
+    expect(requests[0].eventName).toBe(eventName);
+    expect(requests[1]).toEqual(requests[0]);
+    const timeline = screen.getByRole("region", { name: messages.timeline });
+    expect(within(timeline).getByText(run.runId)).toBeTruthy();
+    expect(within(timeline).getByText(messages.succeeded)).toBeTruthy();
+    expect(within(timeline).getByText(run.outputJson)).toBeTruthy();
+    expect(within(timeline).getByRole("alert").textContent).toContain(
+      "detail refresh failed",
+    );
+
+    fireEvent.click(start);
+    await screen.findByText('"Fresh detail"');
+    const next = screen.getByRole("region", { name: messages.timeline });
+    expect(within(next).getByText("next")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(run.outputJson)).toBeNull();
+    expect(requests).toHaveLength(3);
+    expect(requests[2].requestId).not.toBe(requests[0].requestId);
+    expect(requests[2]).toEqual({
+      ...requests[0],
+      requestId: requests[2].requestId,
+    });
+  },
+);
+
+test.each([
   ["wide", false],
   ["compact", true],
 ])(
