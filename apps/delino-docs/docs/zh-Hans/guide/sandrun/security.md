@@ -72,4 +72,4 @@ SandRun 从不直接连接到您的网络，而是使用 OwnSand 设备代理程
 
 ## 报告安全问题
 
-请勿创建公开议题。[在 GitHub 上提交私密报告](https://github.com/delinoio/mono/security/advisories/new)。
+请勿公开报告安全问题。[在 GitHub 上提交私密报告](https://github.com/delinoio/mono/security/advisories/new)。

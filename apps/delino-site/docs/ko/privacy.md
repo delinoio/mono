@@ -41,5 +41,6 @@ outline: false
 
 - [Delino Docs](https://docs.delino.io)에서 Lino와 Delino 개발자 도구의 공개 가이드를 확인할 수 있습니다.
 - 소스 코드와 릴리스 체크섬(`SHA256SUMS`)은 [GitHub](https://github.com/delinoio/mono)에 공개됩니다.
+- 문제를 제보하거나 질문이 있으시면 [support@delino.io](mailto:support@delino.io)로 이메일을 보내세요.
 
 [Delino 소개](/ko/about)에서 자세히 알아보거나 [Lino](/ko/lino) 또는 [개발자 도구](/ko/developers)를 살펴보세요.

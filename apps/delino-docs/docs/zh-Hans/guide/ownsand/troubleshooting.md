@@ -172,4 +172,4 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 ## 获取帮助
 
-如果无法解决问题，请在 [GitHub 仓库](https://github.com/delinoio/mono/issues)中提交 Issue。请提供代理程序和操作系统的版本、消息以及沙箱或设备的 ID。请勿提供 API 密钥或注册令牌。
+如果无法解决问题，请发送电子邮件至 [support@delino.io](mailto:support@delino.io)。请提供代理程序和操作系统的版本、消息以及沙箱或设备的 ID。请勿提供 API 密钥或注册令牌。

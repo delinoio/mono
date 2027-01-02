@@ -53,3 +53,5 @@ The Lino apps have no public download yet, so you need access to a Lino build to
 4. For background work, choose an organization in [Delino Console](https://console.delino.io) with access to OwnSand, SandRun, and SandCrew, and connect your AI provider in SandCrew. Checks can keep running after you close Lino Desktop while a device in that organization stays online with the OwnSand service.
 
 Want to see how Delino handles your files, devices, and permissions? Read [Privacy and hardware](/privacy), or explore [Developer tools](/developers) if you are looking for gateways, sandboxes, and CI runners.
+
+Need to report an issue or ask for help? Email [support@delino.io](mailto:support@delino.io).

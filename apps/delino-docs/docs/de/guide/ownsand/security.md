@@ -82,7 +82,7 @@ Die CLI und das SDK unterliegen der Apache License 2.0. Der Geräteagent und das
 
 ## Ein Sicherheitsproblem melden
 
-Erstellen Sie kein öffentliches Issue. [Senden Sie einen vertraulichen Bericht über GitHub](https://github.com/delinoio/mono/security/advisories/new).
+Melden Sie ein Sicherheitsproblem nicht öffentlich. [Senden Sie einen vertraulichen Bericht über GitHub](https://github.com/delinoio/mono/security/advisories/new).
 
 ## Nächste Schritte
 

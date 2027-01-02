@@ -100,3 +100,4 @@ Chaque version publiée sous la Functional Source License passe sous la licence 
 ## Étapes suivantes
 
 - Consultez la page [Premiers pas](/fr/guide/getting-started) pour choisir un produit et préparer votre compte.
+- Pour signaler un problème ou demander de l’aide, envoyez un e-mail à [support@delino.io](mailto:support@delino.io) ou consultez [Obtenir de l’aide](/fr/guide/getting-started#get-help).

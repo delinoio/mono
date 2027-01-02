@@ -41,5 +41,6 @@ Wenn Sie eine Sandbox auf Ihrem Computer ausführen, bleibt deren Festplatte lok
 
 - [Delino Docs](https://docs.delino.io) bietet öffentlich zugängliche Anleitungen für Lino und die Entwicklertools von Delino.
 - Der Quellcode und die Prüfsummen der veröffentlichten Versionen (`SHA256SUMS`) sind auf [GitHub](https://github.com/delinoio/mono) verfügbar.
+- Um ein Problem zu melden oder eine Frage zu stellen, senden Sie eine E-Mail an [support@delino.io](mailto:support@delino.io).
 
 Erfahren Sie mehr [über Delino](/de/about), entdecken Sie [Lino](/de/lino) oder sehen Sie sich die [Entwicklertools](/de/developers) an.
