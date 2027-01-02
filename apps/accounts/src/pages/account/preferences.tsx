@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  createConnectQueryKey,
-  useMutation,
-  useTransport,
-} from "@connectrpc/connect-query";
+import { useMutation, useTransport } from "@connectrpc/connect-query";
 import {
   AccountAppearance,
   type AccountPreferences,
@@ -131,20 +127,17 @@ export function PreferencesSection() {
   const { lang, locales, setLanguage, t } = i18n;
 
   const transport = useTransport();
-  const query = useQuery(accountPreferencesQueryOptions(transport));
+  const preferencesQuery = accountPreferencesQueryOptions(transport);
+  const query = useQuery(preferencesQuery);
   const update = useMutation(AccountService.method.updatePreferences, {
     mutationKey: updatePreferencesFilter.mutationKey,
-    // The response holds the confirmed preferences. Store them before the page
-    // drops the draft, so a failed confirmation read cannot bring back the
-    // values from before the save.
-    onSuccess: (response) => {
+    onSuccess: async (response) => {
+      // A read from a later visit can still hold the pre-save values. Cancel
+      // it before publishing the confirmed values and allowing another save.
+      const { queryKey } = preferencesQuery;
+      await queryClient.cancelQueries({ queryKey, exact: true });
       queryClient.setQueryData(
-        createConnectQueryKey({
-          schema: AccountService.method.getPreferences,
-          transport,
-          input: {},
-          cardinality: "finite",
-        }),
+        queryKey,
         (previous: GetPreferencesResponse | undefined) =>
           previous === undefined || response.preferences === undefined
             ? previous
