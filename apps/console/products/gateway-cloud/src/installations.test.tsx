@@ -859,6 +859,40 @@ test("details identify each UTC usage hour across daylight saving and calendar y
   ]);
 });
 
+test("details preserve exact 64-bit token counts for each usage hour", async () => {
+  const exactInputs = [9007199254740993n, 9007199254740992n, 5n];
+  const exactOutputs = [9007199254740992n, 9007199254740993n, 5n];
+  open({
+    getInstallation: () => ({
+      installation: installation(),
+      usage: exactInputs.map((inputTokens, index) => ({
+        hourUnix: BigInt(3 - index) * 3600n,
+        inputTokens,
+        outputTokens: exactOutputs[index],
+      })),
+    }),
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Details edge-seoul" }),
+  );
+  const usage = await screen.findByRole("region", {
+    name: "Hourly usage table",
+  });
+  const rows = within(usage).getAllByRole("row").slice(1);
+  const column = (index: number) =>
+    rows.map((row) => within(row).getAllByRole("cell")[index].textContent);
+  expect(column(2)).toEqual([
+    "9,007,199,254,740,993",
+    "9,007,199,254,740,992",
+    "5",
+  ]);
+  expect(column(3)).toEqual([
+    "9,007,199,254,740,992",
+    "9,007,199,254,740,993",
+    "5",
+  ]);
+});
+
 test("details load older usage from the oldest returned hour", async () => {
   const bounds: bigint[] = [];
   open({

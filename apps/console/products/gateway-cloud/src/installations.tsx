@@ -971,7 +971,7 @@ function Details({ installation }: { installation: Installation }) {
     ],
     [
       t("cloud.heldEvents"),
-      status ? formatNumber(Number(status.held)) : t("cloud.noneReported"),
+      status ? formatNumber(status.held) : t("cloud.noneReported"),
     ],
   ];
   return (
@@ -1022,10 +1022,10 @@ function Details({ installation }: { installation: Installation }) {
                       <td className="installation-usage-hour">
                         {formatUsageHour(Number(hour.hourUnix) * 1000)}
                       </td>
-                      <td>{formatNumber(Number(hour.requests))}</td>
-                      <td>{formatNumber(Number(hour.inputTokens))}</td>
-                      <td>{formatNumber(Number(hour.outputTokens))}</td>
-                      <td>{formatMicroUSD(Number(hour.microUsd))}</td>
+                      <td>{formatNumber(hour.requests)}</td>
+                      <td>{formatNumber(hour.inputTokens)}</td>
+                      <td>{formatNumber(hour.outputTokens)}</td>
+                      <td>{formatMicroUSD(hour.microUsd)}</td>
                     </tr>
                   ))}
                 </tbody>
