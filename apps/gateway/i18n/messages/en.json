@@ -504,7 +504,7 @@
   "aliases.sampleInput": "Explain the routing decision.",
   "aliases.aliases": "Aliases ({count})",
   "aliases.simulatorAndCostEstimator": "Simulator & Cost estimator",
-  "aliases.enterAVirtualKeyId": "Enter a virtual key ID, a model alias, and input text.",
+  "aliases.enterAValueFor": "Enter a value for {field}.",
   "aliases.aliasesValue": "Aliases",
   "aliases.mapClientModelNamesTo": "Map client model names to ordered provider routes and fallbacks without changing client code.",
   "aliases.aliasesViews": "Aliases views",

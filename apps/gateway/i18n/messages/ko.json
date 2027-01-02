@@ -503,7 +503,7 @@
   "aliases.sampleInput": "라우팅 결정을 설명해 줘.",
   "aliases.aliases": "별칭({count})",
   "aliases.simulatorAndCostEstimator": "시뮬레이터 및 비용 추정",
-  "aliases.enterAVirtualKeyId": "가상 키 ID, 모델 별칭, 입력 텍스트를 입력해 주세요.",
+  "aliases.enterAValueFor": "{field} 항목에 값을 입력해 주세요.",
   "aliases.aliasesValue": "별칭",
   "aliases.mapClientModelNamesTo": "클라이언트 코드를 바꾸지 않고, 클라이언트 모델 이름을 순서가 정해진 제공업체 라우트와 폴백에 매핑합니다.",
   "aliases.aliasesViews": "별칭 보기",
