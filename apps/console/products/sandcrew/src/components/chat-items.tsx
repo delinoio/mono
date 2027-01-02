@@ -23,6 +23,10 @@ import {
 } from "delino-ui/collapsible";
 import type { ReactNode } from "react";
 import { diffLines, DiffLineKind } from "../diff.ts";
+import {
+  contentScopeToken,
+  ownsFootnoteFragment,
+} from "../footnote-fragment.ts";
 import { labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { Markdown, safeHref } from "../markdown.tsx";
@@ -75,13 +79,15 @@ function RawJson({ label, json }: { label: string; json: string }) {
 /** A section that starts collapsed. */
 function Disclosure({
   label,
+  defaultOpen = false,
   children,
 }: {
   label: string;
+  defaultOpen?: boolean;
   children: ReactNode;
 }) {
   return (
-    <Collapsible className="disclosure">
+    <Collapsible className="disclosure" defaultOpen={defaultOpen}>
       <CollapsibleTrigger size={ButtonSize.Small}>{label}</CollapsibleTrigger>
       <CollapsiblePanel className="disclosure-panel">
         {children}
@@ -90,11 +96,17 @@ function Disclosure({
   );
 }
 
-function ContentBlockView({ block }: { block: ContentBlock }) {
+function ContentBlockView({
+  block,
+  scope,
+}: {
+  block: ContentBlock;
+  scope?: string;
+}) {
   const { t } = useI18n();
   switch (block.block.case) {
     case "text":
-      return <Markdown text={block.block.value} />;
+      return <Markdown text={block.block.value} scope={scope} />;
     case "resourceLink": {
       const link = block.block.value;
       const name =
@@ -127,9 +139,16 @@ function ContentBlockView({ block }: { block: ContentBlock }) {
   }
 }
 
-function MessageBlocks({ blocks }: { blocks: ContentBlock[] }) {
+function MessageBlocks({
+  blocks,
+  scope,
+}: {
+  blocks: ContentBlock[];
+  scope: string;
+}) {
   return (
     <Markdown
+      scope={scope}
       text={blocks.map((block) =>
         block.block.case === "text" ? (
           block.block.value
@@ -190,11 +209,17 @@ function DiffView({ diff }: { diff: Diff }) {
   );
 }
 
-function ToolCallContentView({ content }: { content: ToolCallContent }) {
+function ToolCallContentView({
+  content,
+  scope,
+}: {
+  content: ToolCallContent;
+  scope?: string;
+}) {
   const { rich } = useI18n();
   switch (content.content.case) {
     case "block":
-      return <ContentBlockView block={content.content.value} />;
+      return <ContentBlockView block={content.content.value} scope={scope} />;
     case "diff":
       return <DiffView diff={content.content.value} />;
     case "terminal":
@@ -281,12 +306,28 @@ function toolStatusTone(status: ToolCallStatus): BadgeVariant {
   return BadgeVariant.Neutral;
 }
 
-function ToolCallView({ item }: { item: ToolCallItem }) {
+function toolContentScope(itemKey: string, contentKey: string): string {
+  return `${itemKey}-tool-${contentScopeToken(contentKey)}`;
+}
+
+function ToolCallView({
+  item,
+  fragmentIds,
+}: {
+  item: ToolCallItem;
+  fragmentIds?: readonly string[];
+}) {
   const { t } = useI18n();
   const title = item.title.trim() !== "" ? item.title : undefined;
   const keyed = keyedContent(item.content);
   const diffs = keyed.filter((entry) => entry.content.content.case === "diff");
   const others = keyed.filter((entry) => entry.content.content.case !== "diff");
+  const detailsOpen = others.some((entry) =>
+    ownsFootnoteFragment(
+      toolContentScope(item.key, entry.key),
+      fragmentIds ?? [],
+    ),
+  );
   const hasDetails =
     others.length > 0 ||
     item.locations.length > 0 ||
@@ -314,7 +355,7 @@ function ToolCallView({ item }: { item: ToolCallItem }) {
         <ToolCallContentView key={entry.key} content={entry.content} />
       ))}
       {hasDetails ? (
-        <Disclosure label={t("chat.tool.details")}>
+        <Disclosure label={t("chat.tool.details")} defaultOpen={detailsOpen}>
           {item.locations.length > 0 ? (
             <ul className="chat-tool-locations">
               {item.locations.map((l, index) => (
@@ -328,7 +369,11 @@ function ToolCallView({ item }: { item: ToolCallItem }) {
             </ul>
           ) : null}
           {others.map((entry) => (
-            <ToolCallContentView key={entry.key} content={entry.content} />
+            <ToolCallContentView
+              key={entry.key}
+              content={entry.content}
+              scope={toolContentScope(item.key, entry.key)}
+            />
           ))}
           <RawJson label={t("chat.tool.input")} json={item.rawInput} />
           <RawJson label={t("chat.tool.output")} json={item.rawOutput} />
@@ -380,6 +425,9 @@ function optionKind(kind: PermissionOptionKind): ByoaOptionKind {
   }
 }
 
+// A rendered label collapses whitespace runs.
+const renderedText = (text: string) => text.replace(/\s+/g, " ").trim();
+
 function permissionOptionLabel(
   option: Pick<PermissionOption, "kind" | "name">,
   t: ReturnType<typeof useI18n>["t"],
@@ -399,6 +447,64 @@ function permissionOptionLabel(
   }
 }
 
+/** The scope of a permission choice, or undefined for an unknown kind. */
+function permissionOptionScope(
+  option: Pick<PermissionOption, "kind">,
+  t: ReturnType<typeof useI18n>["t"],
+): string | undefined {
+  switch (option.kind) {
+    case PermissionOptionKind.ALLOW_ONCE:
+    case PermissionOptionKind.REJECT_ONCE:
+      return t("chat.permission.scope.once");
+    case PermissionOptionKind.ALLOW_ALWAYS:
+    case PermissionOptionKind.REJECT_ALWAYS:
+      return t("chat.permission.scope.always");
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The visible and accessible labels of the permission choices, by option ID.
+ * When choices share a rendered label, each one adds the scope of its kind in
+ * parentheses, and its option ID when the scope does not separate them, until
+ * no two labels match. A choice with a unique label keeps it. The option value
+ * stays the option ID.
+ */
+function permissionOptionLabels(
+  options: readonly PermissionOption[],
+  t: ReturnType<typeof useI18n>["t"],
+): Map<string, string> {
+  let labels = options.map((option) =>
+    renderedText(permissionOptionLabel(option, t)),
+  );
+  const scopes = options.map((option) => permissionOptionScope(option, t));
+  for (let round = 0; round <= options.length; round += 1) {
+    const counts = new Map<string, number>();
+    for (const label of labels) {
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    const shared = new Set<string>();
+    for (const [label, count] of counts) {
+      if (count > 1) shared.add(label);
+    }
+    if (shared.size === 0) break;
+    labels = labels.map((label, index) => {
+      if (!shared.has(label)) return label;
+      const option = options[index]!;
+      const detail =
+        round === 0 && scopes[index] !== undefined && scopes[index] !== ""
+          ? scopes[index]!
+          : renderedText(option.optionId) ||
+            t("chat.permission.option.unknown");
+      return `${label} (${detail})`;
+    });
+  }
+  return new Map(
+    options.map((option, index) => [option.optionId, labels[index]!]),
+  );
+}
+
 function PermissionView({
   item,
   actions,
@@ -409,6 +515,11 @@ function PermissionView({
   const { t } = useI18n();
   const { answer, acceptedOption, pendingOption, ended } = actions;
   const accepted = acceptedOption?.(item.permissionRequestId);
+  const options = answerableOptions(item.options);
+  const optionLabels = permissionOptionLabels(options, t);
+  const optionLabel = (option: PermissionOption) =>
+    optionLabels.get(option.optionId) ??
+    renderedText(permissionOptionLabel(option, t));
   const subject =
     item.toolTitle.trim() !== ""
       ? item.toolTitle
@@ -436,9 +547,7 @@ function PermissionView({
             />
           ) : null}{" "}
           {t("chat.permission.answer", {
-            option: option
-              ? permissionOptionLabel(option, t)
-              : response.optionId,
+            option: option ? optionLabel(option) : response.optionId,
           })}
         </p>
       );
@@ -473,7 +582,7 @@ function PermissionView({
                 const option = item.options.find(
                   (o) => o.optionId === accepted,
                 );
-                return option ? permissionOptionLabel(option, t) : accepted;
+                return option ? optionLabel(option) : accepted;
               })(),
             })}
           </p>
@@ -484,9 +593,9 @@ function PermissionView({
         ) : (
           <Run.PermissionOptions
             className="chat-permission-options"
-            options={answerableOptions(item.options).map((option) => ({
+            options={options.map((option) => ({
               id: option.optionId,
-              label: permissionOptionLabel(option, t),
+              label: optionLabel(option),
               kind: optionKind(option.kind),
             }))}
             onAnswer={(id) => answer(item.permissionRequestId, id)}
@@ -516,9 +625,11 @@ function PermissionView({
 export function ChatItemView({
   item,
   actions,
+  fragmentIds,
 }: {
   item: ChatItem;
   actions: PermissionActions;
+  fragmentIds?: readonly string[];
 }) {
   const { t } = useI18n();
   switch (item.kind) {
@@ -529,7 +640,7 @@ export function ChatItemView({
           className="chat-message chat-user"
           aria-label={t("chat.userMessage")}
         >
-          <MessageBlocks blocks={item.blocks} />
+          <MessageBlocks blocks={item.blocks} scope={item.key} />
         </article>
       );
     case ChatItemKind.AgentMessage:
@@ -539,19 +650,22 @@ export function ChatItemView({
           className="chat-message chat-agent"
           aria-label={t("chat.agentMessage")}
         >
-          <MessageBlocks blocks={item.blocks} />
+          <MessageBlocks blocks={item.blocks} scope={item.key} />
         </article>
       );
     case ChatItemKind.AgentThought:
       return (
         <div {...chatRow} className="chat-thought">
-          <Disclosure label={t("chat.thought")}>
-            <MessageBlocks blocks={item.blocks} />
+          <Disclosure
+            label={t("chat.thought")}
+            defaultOpen={ownsFootnoteFragment(item.key, fragmentIds ?? [])}
+          >
+            <MessageBlocks blocks={item.blocks} scope={item.key} />
           </Disclosure>
         </div>
       );
     case ChatItemKind.ToolCall:
-      return <ToolCallView item={item} />;
+      return <ToolCallView item={item} fragmentIds={fragmentIds} />;
     case ChatItemKind.Plan:
       return (
         <article className="chat-plan" aria-label={t("chat.plan")}>

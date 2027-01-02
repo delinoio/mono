@@ -608,3 +608,76 @@ test("a failed check is visible and keeps the model list", async () => {
   await screen.findByText(/^Could not check for price changes\./);
   screen.getByRole("region", { name: "Models table" });
 });
+
+test("a pending decision names its proposal and action, keeps focus and locks the table", async () => {
+  const models = Array.from({ length: 20 }, (_, index) => ({
+    Provider: "opencode-go",
+    ID: `model-${index}`,
+  }));
+  const reviews = models.map((model, index) => ({
+    ...review,
+    Model: model.ID,
+    Proposal: `p${index}`,
+  }));
+  let finishDecision!: (result: Response) => void;
+  const { calls } = openModels({
+    "model.list": models,
+    "model.review": reviews,
+    "model.resolve": new Promise<Response>((resolve) => {
+      finishDecision = resolve;
+    }),
+  });
+  const table = await screen.findByRole("region", {
+    name: "Price changes table",
+  });
+  const accept = within(table).getByRole<HTMLButtonElement>("button", {
+    name: "Accept new price of model-19 from opencode-go",
+  });
+  accept.focus();
+  expect(document.activeElement).toBe(accept);
+  fireEvent.click(accept);
+  await waitFor(() =>
+    expect(
+      calls.filter((call) => call.action === "model.resolve"),
+    ).toHaveLength(1),
+  );
+
+  const status = await screen.findByText(
+    "Accepting the new price of model-19 from opencode-go…",
+  );
+  expect(status.getAttribute("role")).toBe("status");
+  expect(status.hidden).toBe(false);
+  expect(accept.textContent).toBe("Accepting…");
+  expect(accept.getAttribute("aria-label")).toBe(
+    "Accepting the new price of model-19 from opencode-go…",
+  );
+  expect(accept.disabled).toBe(false);
+  expect(accept.getAttribute("aria-disabled")).toBe("true");
+  expect(accept.getAttribute("aria-busy")).toBe("true");
+  expect(document.activeElement).toBe(accept);
+  expect(accept.closest("tr")?.getAttribute("aria-busy")).toBe("true");
+  expect(table.getAttribute("aria-busy")).toBe("true");
+  const buttons = within(table).getAllByRole<HTMLButtonElement>("button");
+  expect(buttons).toHaveLength(40);
+  expect(buttons.filter((button) => button.disabled)).toHaveLength(39);
+  fireEvent.click(accept);
+  expect(calls.filter((call) => call.action === "model.resolve")).toHaveLength(
+    1,
+  );
+
+  await act(async () => {
+    finishDecision(
+      Response.json(
+        { code: "internal", requestId: "req-9685" },
+        { status: 500 },
+      ),
+    );
+  });
+  await screen.findByRole("alert");
+  await waitFor(() =>
+    expect(screen.queryByText(/^Accepting the new price/)).toBeNull(),
+  );
+  expect(accept.textContent).toBe("Accept");
+  expect(accept.disabled).toBe(false);
+  expect(document.activeElement).toBe(accept);
+});

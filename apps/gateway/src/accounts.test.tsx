@@ -950,6 +950,55 @@ test("connecting an account sends the key once and clears its input", async () =
   await waitFor(() => expect(sent(calls, "account.usage")).toHaveLength(2));
 });
 
+test("Connect account limits the renewal date to years 2000 through 2200", async () => {
+  const { calls } = openAccounts({
+    "account.usage": { Accounts: [], Pools: [] },
+    "account.connect": { Replaced: false },
+  });
+  await screen.findByRole("heading", { name: "No accounts yet" });
+  fireEvent.click(button("+ Connect account"));
+  await screen.findByRole("option", { name: "OpenCode Go" });
+  enter("Service", "opencode-go");
+  enter("Account name", "renewal-1");
+  enter("Pool", "coding-pool");
+  enter("Key", "renewal-key");
+  fireEvent.click(screen.getByText("Optional plan, fee & renewal date"));
+  const renewalLabel = "Next renewal (optional)";
+  const renewal = screen.getByLabelText<HTMLInputElement>(renewalLabel);
+  expect(renewal.min).toBe("2000-01-01");
+  expect(renewal.max).toBe("2200-12-31");
+  fireEvent.click(
+    screen.getByLabelText(
+      "This is my own account, and the provider's terms allow this use",
+    ),
+  );
+
+  for (const invalid of ["1999-12-31", "2201-01-01"]) {
+    enter(renewalLabel, invalid);
+    expect(renewal.value).toBe(invalid);
+    fireEvent.click(button("Connect account"));
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Check Next renewal (optional).",
+    );
+    expect(sent(calls, "account.connect")).toEqual([]);
+  }
+
+  enter(renewalLabel, "2032-04-05");
+  fireEvent.click(button("Connect account"));
+  await waitFor(() =>
+    expect(sent(calls, "account.connect")).toEqual([
+      {
+        Service: "opencode-go",
+        Name: "renewal-1",
+        Pool: "coding-pool",
+        Secret: "renewal-key",
+        OwnAccount: true,
+        Plan: { CycleStart: "2032-04-05T00:00:00Z" },
+      },
+    ]),
+  );
+});
+
 test("changing the subscription clears billing fields and requires a new acknowledgment", async () => {
   const { calls } = openAccounts({
     "account.usage": { Accounts: [], Pools: [] },

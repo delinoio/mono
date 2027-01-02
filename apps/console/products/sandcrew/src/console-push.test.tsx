@@ -18,6 +18,7 @@ import { create } from "@bufbuild/protobuf";
 import type { Window as HappyDOMWindow } from "happy-dom";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { shortIdText } from "delino-ui/short-id";
+import { ToastRegion } from "delino-ui/toast";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   afterEach,
@@ -65,6 +66,7 @@ describe("web push opt-in", () => {
     env: PushEnvironment,
     transport = createMockTransport({ agentStepMs: 5 }),
     queryClient?: QueryClient,
+    showToasts = false,
   ) {
     const organization = create(OrganizationSchema, {
       organizationId: ACME,
@@ -88,6 +90,7 @@ describe("web push opt-in", () => {
                 }}
               >
                 <UserSettingsPage pushEnvironment={env} />
+                {showToasts ? <ToastRegion aria-label="Notifications" /> : null}
               </OrgContextProvider>
             </RouterProvider>
           </QueryClientProvider>
@@ -1025,6 +1028,97 @@ describe("web push opt-in", () => {
     expect(screen.queryByRole("button", { name: turnOnName })).toBeNull();
     expect(calls).toEqual([]);
   });
+
+  test.each([1280, 320])(
+    "does not confirm notifications are on when permission is revoked during registration at %ipx",
+    async (width) => {
+      // The happy-dom Window exposes its viewport controls on window.happyDOM.
+      const viewport = (window as unknown as HappyDOMWindow).happyDOM;
+      const originalWidth = window.innerWidth;
+      viewport.setViewport({ width });
+      const held = holdResponse();
+      try {
+        const listeners = new Set<() => void>();
+        let permissionRequests = 0;
+        const notification = {
+          permission: "granted" as NotificationPermission,
+          requestPermission: async () => {
+            permissionRequests++;
+            return "granted" as NotificationPermission;
+          },
+        };
+        const env: PushEnvironment = {
+          hasPushManager: true,
+          notification,
+          serviceWorker: {
+            register: async () =>
+              ({
+                active: {},
+                pushManager: {
+                  getSubscription: async () => null,
+                  subscribe: async () => ({
+                    endpoint: "https://push.example.com/send/revoked",
+                    getKey: () => new Uint8Array([1, 2, 3]).buffer,
+                  }),
+                },
+              }) as unknown as ServiceWorkerRegistration,
+          },
+          watchPermission: (onChange) => {
+            listeners.add(onChange);
+            return () => listeners.delete(onChange);
+          },
+        };
+        let registrationRequested = false;
+        const base = createMockTransport({ agentStepMs: 5 });
+        const transport: Transport = {
+          ...base,
+          async unary(method, ...args) {
+            if (
+              method.name ===
+              NotificationService.method.registerPushSubscription.name
+            ) {
+              // The browser step is complete; hold the registration reply
+              // until the test revokes the permission.
+              registrationRequested = true;
+              await held.promise;
+            }
+            return base.unary(method, ...args);
+          },
+        };
+        renderSettings(env, transport, undefined, true);
+        expect(
+          await screen.findByText("No browsers receive notifications"),
+        ).toBeTruthy();
+        await click(screen.getByRole("button", { name: turnOnName }));
+        await waitFor(() => expect(registrationRequested).toBe(true));
+        notification.permission = "denied";
+        await act(async () => {
+          for (const listener of [...listeners]) listener();
+        });
+        await act(async () => {
+          held.resolve();
+        });
+        await settle();
+        expect(
+          await screen.findByText(/Notifications are blocked for this site/),
+        ).toBeTruthy();
+        const list = await screen.findByRole("list", {
+          name: "Notification subscriptions",
+        });
+        expect(
+          within(list).getByText(/https:\/\/push.example.com/),
+        ).toBeTruthy();
+        expect(screen.queryByRole("button", { name: turnOnName })).toBeNull();
+        expect(
+          screen.queryByText("Notifications are on for this browser"),
+        ).toBeNull();
+        expect(permissionRequests).toBe(1);
+      } finally {
+        held.resolve();
+        viewport.setViewport({ width: originalWidth });
+      }
+    },
+  );
 
   test("replaces a dismissed opt-in warning when the user blocks the site", async () => {
     const { env, change } = watchedEnvironment("default", "default");

@@ -177,6 +177,8 @@
   "chat.permission.option.rejectOnce": "Reject",
   "chat.permission.option.rejectAlways": "Always reject",
   "chat.permission.option.unknown": "Permission option",
+  "chat.permission.scope.once": "one time",
+  "chat.permission.scope.always": "always",
   "chat.permission.cancelled": "The request was canceled.",
   "chat.permission.autoApprovedBadge": "Auto-approved",
   "chat.permission.answer": "Answer: {option}",
