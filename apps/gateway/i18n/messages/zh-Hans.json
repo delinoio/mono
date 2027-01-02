@@ -1354,5 +1354,8 @@
   "browser.open": "在浏览器中打开",
   "browser.continue": "在此处继续",
   "browser.help": "如果页面未打开，请从应用菜单中选择“在浏览器中打开”。",
-  "form.tooManyPasswordAttempts": "尝试次数过多。请稍候再试。"
+  "form.tooManyPasswordAttempts": "尝试次数过多。请稍候再试。",
+  "access.teamCreated": "已创建团队",
+  "access.workspaceCreated": "已创建工作区",
+  "access.directoryRefreshFailed": "无法刷新目录。请选择“刷新”以查看新条目。您无需重新创建该条目。"
 }

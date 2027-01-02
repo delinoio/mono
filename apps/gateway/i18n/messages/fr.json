@@ -1354,5 +1354,8 @@
   "browser.open": "Ouvrir dans le navigateur",
   "browser.continue": "Continuer ici",
   "browser.help": "Si la page ne s’ouvre pas, sélectionnez « Ouvrir dans le navigateur » dans le menu de l’application.",
-  "form.tooManyPasswordAttempts": "Trop de tentatives. Patientez un instant, puis réessayez."
+  "form.tooManyPasswordAttempts": "Trop de tentatives. Patientez un instant, puis réessayez.",
+  "access.teamCreated": "Équipe créée",
+  "access.workspaceCreated": "Espace de travail créé",
+  "access.directoryRefreshFailed": "Impossible d’actualiser le répertoire. Sélectionnez Actualiser pour voir la nouvelle entrée. Vous n’avez pas besoin de la recréer."
 }

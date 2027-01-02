@@ -752,11 +752,18 @@ function oneTime(method: Method) {
   ].includes(method);
 }
 
+function creationTitle(method: Method) {
+  if (method === "team.create") return "access.teamCreated";
+  if (method === "workspace.create") return "access.workspaceCreated";
+}
+
 function title(view: DialogView) {
   if ("row" in view)
     return String(view.row.Name || view.row.ID || pageLabel(view.page));
   if ("action" in view)
     return view.initial?.Title ?? t(operations[view.action].title);
+  const created = creationTitle(view.method);
+  if (created) return t(created);
   if (oneTime(view.method)) return t("dialog.copyYourTokenNow");
   return view.method === "config.apply" || view.applied
     ? t("dialog.result")
@@ -784,7 +791,8 @@ interface Props {
   permissions: string[];
   onOpen: (view: DialogView) => void;
   onClose: () => void;
-  onRefresh: () => void;
+  onRefresh: (created?: ReturnType<typeof creationTitle>) => void;
+  refreshProblem?: string;
   onReset: (message?: string) => void;
 }
 
@@ -808,6 +816,7 @@ export function OperationDialog({
   onOpen,
   onClose,
   onRefresh,
+  refreshProblem,
   onReset,
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -1069,7 +1078,7 @@ export function OperationDialog({
           : undefined;
       const applied = Boolean(params.Confirmation);
       onOpen({ method, result, confirmation: next, applied });
-      if (!next && needsRefresh(method)) onRefresh();
+      if (!next && needsRefresh(method)) onRefresh(creationTitle(method));
     } catch (error) {
       if (controller.signal.aborted) return;
       if (error instanceof ManagementError && error.code === "unauthenticated")
@@ -1486,6 +1495,11 @@ export function OperationDialog({
                 })}
               </Badge>
             </div>
+            {refreshProblem && creationTitle(view.method) && (
+              <p className="notice" role="alert">
+                {refreshProblem}
+              </p>
+            )}
             <ResultContent
               method={view.method}
               data={view.result.data}

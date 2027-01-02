@@ -32,6 +32,8 @@ On **Models**, show an unknown context capacity until a positive token limit is 
 
 On **Access**, the organization row shows the host organization name for the selected organization together with its identifier. Without a distinct name, the row shows the identifier once.
 
+After a team or workspace is created, [Access](apps-delino-gateway-contract.md) confirms creation even if the directory refresh fails. The operator can select **Refresh** to see the new entry without creating it again.
+
 In the hosted **Provider presets** catalog, local loopback defaults are unavailable. Their endpoint must be replaced with a supported public HTTPS endpoint before registration.
 
 Offer only the management actions in `src/actions.ts`. The API must permit each of them. Agent runs, Health, Configuration, invitations, member roles, service accounts and local sessions are unavailable. In the standalone test fixture (without an organization ID), the top bar shows `Cloud` and links to [Delino Accounts](https://accounts.delino.io).

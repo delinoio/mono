@@ -1354,5 +1354,8 @@
   "browser.open": "ブラウザで開く",
   "browser.continue": "ここで続ける",
   "browser.help": "ページが開かない場合は、アプリのメニューから「ブラウザで開く」を選択してください。",
-  "form.tooManyPasswordAttempts": "試行回数が多すぎます。しばらく待ってからもう一度お試しください。"
+  "form.tooManyPasswordAttempts": "試行回数が多すぎます。しばらく待ってからもう一度お試しください。",
+  "access.teamCreated": "チームを作成しました",
+  "access.workspaceCreated": "ワークスペースを作成しました",
+  "access.directoryRefreshFailed": "ディレクトリを更新できませんでした。新しい項目を表示するには「更新」を選択してください。もう一度作成する必要はありません。"
 }
