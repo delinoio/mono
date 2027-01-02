@@ -168,6 +168,14 @@ export function ModelsPage({
     );
   }
 
+  function clearSelection(button: HTMLButtonElement) {
+    // Clearing removes the focused Clear button and the toolbar around it.
+    // Keep focus on the catalog's first filter control instead of the body.
+    const restoreFocus = document.activeElement === button;
+    updateSelection([]);
+    if (restoreFocus) document.getElementById("filter-models")?.focus();
+  }
+
   // A pending comparison must not replace a dialog that opened after it began.
   function show(view: DialogView) {
     const controller = compareAbort.current;
@@ -445,7 +453,9 @@ export function ModelsPage({
                         <button
                           type="button"
                           className="ghost small"
-                          onClick={() => updateSelection([])}
+                          onClick={(event) =>
+                            clearSelection(event.currentTarget)
+                          }
                         >
                           {t("models.clear")}
                         </button>

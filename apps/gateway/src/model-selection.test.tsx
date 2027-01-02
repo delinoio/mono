@@ -193,6 +193,33 @@ test("Clear removes hidden selections and a row changes only itself", async () =
   expect(box("Select m2 from b for comparison").checked).toBe(false);
 });
 
+test("Clear moves focus from the removed button to the catalog filter", async () => {
+  await openCatalog();
+  const selectAll = header();
+  selectAll.focus();
+  fireEvent.click(selectAll);
+  selected(2);
+  const compare = screen.getByRole("button", { name: "Compare selected (2)" });
+  compare.focus();
+  fireEvent.click(compare);
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Compare models" }),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.activeElement).toBe(compare);
+
+  const clear = screen.getByRole("button", { name: "Clear" });
+  clear.focus();
+  expect(document.activeElement).toBe(clear);
+  fireEvent.click(clear);
+
+  expect(screen.queryByText("2 selected")).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("searchbox", { name: "Filter models" }),
+  );
+});
+
 test("Clear removes the comparison failure and its request ID", async () => {
   await openCatalog(
     ["a", "b"],
