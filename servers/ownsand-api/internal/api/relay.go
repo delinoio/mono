@@ -513,13 +513,13 @@ func (h RelayHandler) ReadFile(ctx context.Context, req *connect.Request[ownsand
 	if err != nil {
 		return err
 	}
+	startRelayEgress(ctx, c.grant.OrgID)
 	frame, err := c.fileRequestFrame(m)
 	if err != nil {
 		c.stream.Close(true)
 		h.logCall(ctx, c, err)
 		return err
 	}
-	startRelayEgress(ctx, c.grant.OrgID)
 	send := func(e *ownsandv1.FileReadEvent) error { return stream.Send(&ownsandv1.ReadFileResponse{Event: e}) }
 	return h.serveStream(ctx, c, deadline, frame, streamEvents{
 		payload: func(f *ownsandv1.DataFrame) (any, bool, bool) {
