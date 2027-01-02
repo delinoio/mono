@@ -242,7 +242,7 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
         name: value.name,
         description: value.description,
       })),
-      [t("chat.agentDefaultMode")],
+      [t("chat.agentDefaultModel")],
     );
     const label =
       agentOptionLabel({
@@ -621,7 +621,7 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
                           }}
                         >
                           <SelectOption value={AGENT_DEFAULT}>
-                            {t("chat.agentDefaultMode")}
+                            {t("chat.agentDefaultModel")}
                           </SelectOption>
                           {valueChoices.map(
                             ({ value, optionValue, disabled }, index) => (

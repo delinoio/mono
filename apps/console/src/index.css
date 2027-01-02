@@ -995,6 +995,13 @@ a:where(:not(.dui-button)):focus-visible {
   margin-top: 16px;
 }
 
+/* The organization URL preview and guidance can contain a 63-character slug
+   with no break opportunity, which would widen the form past the dialog. */
+.console-dialog-form .dui-text-field-description,
+.console-dialog-form .dui-text-field-error {
+  overflow-wrap: anywhere;
+}
+
 /* Loading Skeletons */
 .console-loading-page,
 .console-loading-stack {
