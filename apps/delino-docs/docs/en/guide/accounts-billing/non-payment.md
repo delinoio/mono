@@ -4,23 +4,24 @@ An OwnSand organization needs a linked billing account with an active subscripti
 
 ## Phases
 
-| Phase         | Starts                                                                          | Effect                                                                                       |
-| ------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| **Blocked**   | Immediately                                                                     | OwnSand rejects new sandboxes, snapshots, templates and devices. Running sandboxes continue. |
-| **Suspended** | 3 days after the block starts, or immediately on a repeat unlink within 30 days | OwnSand also pauses the running sandboxes and rejects commands and file transfers.           |
+| Phase         | Starts                                                                          | Effect                                                                                                   |
+| ------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| **Blocked**   | Immediately                                                                     | OwnSand rejects new sandboxes, warm pools, snapshots, templates and devices. Running sandboxes continue. |
+| **Suspended** | 3 days after the block starts, or immediately on a repeat unlink within 30 days | OwnSand also pauses the running sandboxes and rejects commands and file transfers.                       |
 
 This table shows what you can do in each phase:
 
-| Action                                                       | Blocked | Suspended |
-| ------------------------------------------------------------ | ------- | --------- |
-| Create or resume a sandbox                                   | No      | No        |
-| Create or export a snapshot, create a template               | No      | No        |
-| Create an enrollment token, enroll a device                  | No      | No        |
-| Run a command, read or write a file                          | Yes     | No        |
-| Pause a sandbox                                              | Yes     | Yes       |
-| List and get resources                                       | Yes     | Yes       |
-| Delete sandboxes, snapshots and templates, remove devices    | Yes     | Yes       |
-| Change the billing link, transfer or delete the organization | Yes     | Yes       |
+| Action                                                                    | Blocked | Suspended |
+| ------------------------------------------------------------------------- | ------- | --------- |
+| Create or resume a sandbox                                                | No      | No        |
+| Create a warm pool or increase its target size                            | No      | No        |
+| Create or export a snapshot, create a template                            | No      | No        |
+| Create an enrollment token, approve browser enrollment or enroll a device | No      | No        |
+| Run a command, read or write a file                                       | Yes     | No        |
+| Pause a sandbox                                                           | Yes     | Yes       |
+| List and get resources                                                    | Yes     | Yes       |
+| Delete sandboxes, snapshots and templates, remove devices                 | Yes     | Yes       |
+| Change the billing link, transfer or delete the organization              | Yes     | Yes       |
 
 - A new organization without a billing account is blocked from the moment it is created, and suspended 3 days later.
 - Removing a billing link again less than 30 days after the last removal suspends the organization immediately. Otherwise, an organization in good standing has 72 hours before suspension.

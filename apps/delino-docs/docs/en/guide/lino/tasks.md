@@ -12,6 +12,6 @@ Open **Briefing** to inspect the evidence for meaningful changes. Marking an ite
 
 - Edit an inaccurate condition, pause tracking temporarily or resume it. Stop tracking to end a task without deleting its memories. Switching execution profiles pauses active model tasks. Check them before resuming.
 - Turn on research only if you want suggestions. Set topics to narrow it. Without topics, research uses recent material. Turn it off to discard pending research results.
-- Limit concurrent turns and set daily turn budgets. Delegated turns and new attempts count. Research uses both the research and overall budgets. Zero blocks new turns of that kind. Limits reset at midnight UTC and do not cap the provider's price per turn.
+- Limit concurrent turns and set daily turn budgets. Delegated turns and new attempts count. Research uses both the research and overall budgets. Setting a daily limit to 0 blocks new turns of that kind. Limits reset at midnight UTC and do not cap the provider's price per turn.
 
 Lino retains up to 128 tasks with 40 history events each. If all task slots are active, stop a task you no longer need before adding another.

@@ -57,6 +57,8 @@ Das Abrechnungskonto wird geöffnet. Wenn Sie sich mit einem Konto mit einer and
 
 Unter **Mitglieder** können Inhaber und Administratoren für jedes andere Mitglied die Rolle **Administrator** oder **Leseberechtigt** auswählen. Die Änderung wird sofort wirksam. Um eine Person zu entfernen, wählen Sie **Entfernen** und dann **Mitglied entfernen** aus.
 
+Wenn ein Mitglied entfernt wird (einschließlich beim eigenen Verlassen des Kontos) oder die Rolle eines Administrators auf **Leseberechtigt** geändert wird, werden auch alle ausstehenden, noch nicht abgelaufenen Einladungen dieses Mitglieds im Abrechnungskonto widerrufen. Eine spätere erneute Heraufstufung stellt widerrufene Einladungen nicht wieder her.
+
 Änderungen an der Mitgliedschaft haben keine Auswirkungen auf die verknüpften Organisationen. Sie bleiben auch dann verknüpft, wenn die Person, die sie verknüpft hat, das Abrechnungskonto verlässt.
 
 Niemand kann die Rolle des Inhabers ändern oder den Inhaber entfernen.

@@ -12,7 +12,7 @@ Delino を使うと、モデルプロバイダーへの接続や、お使いの�
 | [SandCrew](/ja/guide/sandcrew)                 | サンドボックスでコーディングエージェントと作業し、チャットで変更内容を確認します。                                                           |
 | [SandFlow](/ja/guide/sandflow)                 | コマンド、エージェント、承認を組み合わせて、繰り返し実行できるワークフローを作成します。                                                     |
 | [DeliDev](/ja/guide/delidev)                   | デスクトップからセッション、実行、環境を管理します。                                                                                         |
-| [Lino](/ja/guide/lino)                         | Lino へのアクセス権があれば、メモリの保存やタスクの進捗管理ができます。                                                                      |
+| [Lino](/ja/guide/lino)                         | メモリの保存とタスクの進捗管理を行います（Lino へのアクセス権のあるユーザー向け）。                                                          |
 | [BYOA](/ja/guide/byoa)                         | デスクトップアプリケーションにコーディングエージェントを組み込みます。エージェントはユーザーのログイン情報とプランを使って動作します。       |
 | [アカウントと請求](/ja/guide/accounts-billing) | 1 つのアカウントでホスト型サービスを利用し、前払いクレジットで利用料金を支払います。                                                         |
 
@@ -49,7 +49,7 @@ Codex や Claude Code などのコーディングエージェントを実行す�
 - Delino Gateway は単独で動作します。ご自身でホストするゲートウェイには Delino アカウントは不要です。
 - OwnSand も単独で動作します。Delino アカウント、組織、請求先アカウント、1 台以上のデバイスが必要です。
 - SandRun は OwnSand を利用します。すべての作業を 1 つのキューで管理するため、CI ジョブと開発セッションで同じデバイスを利用できます。
-- SandCrew は SandRun の開発セッションを利用します。SandFlow は SandRun のコマンド実行と SandCrew のエージェントの両方をリクエストできます。進捗を確認するには、作業を開始した製品を開いてください。
+- SandCrew は OwnSand サンドボックスまたは SandRun の開発セッションで動作します。SandFlow は OwnSand 上または SandRun 経由でコマンドやスクリプトを実行し、SandCrew エージェントに作業を依頼できます。進捗を確認するには、作業を開始した製品を開いてください。
 - [Delino Console](/ja/guide/getting-started/console) ではチームのアクセス権を管理します。[Delino CLI](/ja/guide/getting-started/cli) を使うと、スクリプトから OwnSand、SandRun、SandCrew、SandFlow、および共通の MCP サーバーにアクセスできます。
 - BYOA は単独で動作します。Delino アカウントは不要です。
 
@@ -79,7 +79,7 @@ Codex や Claude Code などのコーディングエージェントを実行す�
 | SandCrew の会話とチャットに表示されたファイルの変更内容          | サンドボックスの終了後も、SandCrew は[会話記録](/ja/guide/sandcrew/sessions)を保持します。エージェントはモデルプロバイダーにもコンテキストを送信します。  |
 | SandFlow のワークフロー定義、メモリ、ステップの結果              | SandFlow はワークフローのオーナー向けに[実行履歴](/ja/guide/sandflow/runs)を保持します。                                                                  |
 | Lino の原本と生成されたドキュメント                              | Lino はこれらをお使いのアカウントに保存します。モデルとのやり取りの際に、[抜粋](/ja/guide/lino/memories)がプロバイダーに送信されることがあります。        |
-| 組織、メンバー、デバイス、サンドボックスの一覧                   | Delino Accounts、OwnSand、SandRun                                                                                                                         |
+| 組織、メンバー、デバイス、サンドボックスの一覧                   | Delino Accounts とご利用の製品サービス（OwnSand、SandRun、SandCrew、SandFlow、Gateway Cloud）                                                             |
 | 請求先アカウント、使用量、クレジット、請求書                     | Delino Accounts です。Paddle が決済を処理し、決済情報を保持します。                                                                                       |
 
 ## ソースコードとライセンス

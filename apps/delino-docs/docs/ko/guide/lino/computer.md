@@ -5,14 +5,14 @@ macOS 또는 Windows에서 **내 컴퓨터**를 사용하면 채팅 사용 여�
 ## 조직 준비
 
 1. [Delino Console](https://console.delino.io)에 로그인하세요. 작업을 실행할 기기가 속한 조직을 선택하세요. 다른 OwnSand 멤버도 해당 기기의 리소스를 사용할 수 있습니다.
-2. 해당 조직에서 OwnSand, SandRun, SandCrew에 대한 액세스 권한이 있는지 확인하세요. SandRun은 [해당 조직의 OwnSand 기기를 사용](/ko/guide/sandrun/ownsand-link)하므로 둘을 따로 연결할 필요가 없습니다. 설정 과정에서 팀이 생성되지는 않습니다.
-3. 소유자에게 [결제 연동](/ko/guide/accounts-billing#set-up-billing)을 요청하세요. [Delino Accounts](https://accounts.delino.io)에서 구독 상태와 잔액이 0보다 큰지 확인하세요. 기기는 OwnSand 소유자 또는 관리자가 등록해야 합니다.
+2. 해당 조직에서 OwnSand, SandRun, SandCrew에 대한 접근 권한이 있는지 확인하세요. SandRun은 [해당 조직의 OwnSand 기기를 사용](/ko/guide/sandrun/ownsand-link)하므로 둘을 따로 연결할 필요가 없습니다. 설정 과정에서 팀이 생성되지는 않습니다.
+3. 소유자에게 [결제 연결](/ko/guide/accounts-billing#set-up-billing)을 요청하세요. [Delino Accounts](https://accounts.delino.io)에서 구독 상태와 잔액이 0보다 큰지 확인하세요. 기기는 OwnSand 소유자 또는 관리자가 등록해야 합니다.
 
 ## 컴퓨터 테스트
 
 조직을 직접 선택하세요. 안내가 표시되면 OwnSand를 설치하거나 복구하세요. 리소스 한도를 적용하기 전에 설정값을 확인하세요. 새 기기의 기본값은 vCPU 2개, 메모리 4,096 MiB, 디스크 32 GiB입니다. 설정 과정에서 Linux 이미지를 준비하고 이 컴퓨터에서 임시 샌드박스를 시작합니다. 테스트가 끝날 때까지 기다리세요.
 
-설정에는 아웃바운드 네트워크 연결이 허용되고 최대 실행 시간 제한이 없는 `lino-assistant` Linux 개발 세션 프로필이 사용됩니다. SandCrew에서 이 프로필을 허용하고 본인의 [에이전트 자격 증명](/ko/guide/sandcrew/setup)을 연결하세요. 설정이 중단되면 다시 시도하기 전에 선택한 조직, 기기 상태, 이미지 및 프로필을 확인하세요. 관련 없는 기기의 등록 정보를 덮어쓰지 마세요.
+설정에는 아웃바운드 네트워크 연결이 허용되고 최대 실행 시간 제한이 없는 `lino-assistant` Linux 개발 세션 프로필이 사용됩니다. 권한이 있으면 설정 과정에서 SandCrew에 `lino-assistant`가 자동으로 허용되며, 권한이 없으면 SandCrew 소유자나 관리자에게 허용을 요청하세요. SandCrew에서 본인의 [에이전트 자격 증명](/ko/guide/sandcrew/setup)을 연결하세요. 설정이 중단되면 다시 시도하기 전에 선택한 조직, 기기 상태, 이미지 및 프로필을 확인하세요. 관련 없는 기기의 등록 정보를 덮어쓰지 마세요.
 
 ## 일시 중지 또는 제거
 

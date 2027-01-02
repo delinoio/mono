@@ -12,7 +12,7 @@ Mit Delino können Sie Modellanbieter anbinden, Builds und Coding-Agenten auf Ih
 | [SandCrew](/de/guide/sandcrew)                      | Arbeiten Sie mit einem Coding-Agenten in einer Sandbox und prüfen Sie Änderungen im Chat.                                           |
 | [SandFlow](/de/guide/sandflow)                      | Kombinieren Sie Befehle, Agenten und Genehmigungen in einem wiederholbaren Workflow.                                                |
 | [DeliDev](/de/guide/delidev)                        | Verwalten Sie Sitzungen, Ausführungen und Umgebungen von Ihrem Desktop aus.                                                         |
-| [Lino](/de/guide/lino)                              | Speichern Sie Erinnerungen und verfolgen Sie Aufgaben, wenn Sie Zugriff auf Lino haben.                                             |
+| [Lino](/de/guide/lino)                              | Speichern Sie Erinnerungen und verfolgen Sie Aufgaben (für Benutzer mit Lino-Zugriff).                                              |
 | [BYOA](/de/guide/byoa)                              | Integrieren Sie einen Coding-Agenten in eine Desktopanwendung. Er nutzt die Anmeldung und den Tarif des Benutzers.                  |
 | [Konten und Abrechnung](/de/guide/accounts-billing) | Nutzen Sie ein gemeinsames Konto für die gehosteten Dienste und bezahlen Sie die Nutzung mit im Voraus erworbenem Guthaben.         |
 
@@ -49,7 +49,7 @@ Verwenden Sie BYOA von Delino („Bring Your Own Agent“), wenn Sie eine Deskto
 - Delino Gateway funktioniert eigenständig. Für ein selbst gehostetes Gateway benötigen Sie kein Delino-Konto.
 - OwnSand funktioniert ebenfalls eigenständig. Sie benötigen ein Delino-Konto, eine Organisation, ein Abrechnungskonto und mindestens ein Gerät.
 - SandRun verwendet OwnSand. Es verwaltet alle Aufträge in einer gemeinsamen Warteschlange, sodass CI-Jobs und Entwicklungssitzungen dieselben Geräte nutzen können.
-- SandCrew verwendet Entwicklungssitzungen von SandRun. SandFlow kann sowohl SandRun-Befehle als auch SandCrew-Agenten anfordern. Öffnen Sie das Produkt, das die Arbeit gestartet hat, um den Fortschritt zu sehen.
+- SandCrew läuft auf OwnSand-Sandboxes oder in SandRun-Entwicklungssitzungen. SandFlow kann Befehle und Skripte auf OwnSand oder über SandRun ausführen und SandCrew-Agenten anfordern. Öffnen Sie das Produkt, das die Arbeit gestartet hat, um den Fortschritt zu sehen.
 - In der [Delino Console](/de/guide/getting-started/console) verwalten Sie den Teamzugriff. Die [Delino CLI](/de/guide/getting-started/cli) ermöglicht Skripten den Zugriff auf OwnSand, SandRun, SandCrew, SandFlow und den gemeinsamen MCP-Server.
 - BYOA funktioniert eigenständig. Es benötigt kein Delino-Konto.
 
@@ -79,7 +79,7 @@ Am Monatsende zeigt das Abrechnungskonto die OwnSand-Nutzung für all diese Arbe
 | SandCrew-Unterhaltungen und im Chat angezeigte Dateiänderungen              | SandCrew bewahrt das [Gesprächsprotokoll](/de/guide/sandcrew/sessions) auch nach dem Ende der Sandbox auf. Der Agent sendet außerdem Kontext an den Modellanbieter.          |
 | Workflow-Definitionen, Gedächtnis und Schrittergebnisse von SandFlow        | SandFlow bewahrt den [Ausführungsverlauf](/de/guide/sandflow/runs) für den Inhaber des Workflows auf.                                                                        |
 | Originale und generierte Dokumente in Lino                                  | Lino speichert sie in Ihrem Konto. Bei einer Modellanfrage können [Auszüge](/de/guide/lino/memories) an den Anbieter gesendet werden.                                        |
-| Organisationen, Mitglieder, Geräte und Sandbox-Liste                        | Delino Accounts, OwnSand, SandRun                                                                                                                                            |
+| Organisationen, Mitglieder, Geräte und Sandbox-Liste                        | Delino Accounts und die von Ihnen genutzten Produktdienste (OwnSand, SandRun, SandCrew, SandFlow, Gateway Cloud)                                                             |
 | Abrechnungskonten, Nutzung, Guthaben und Rechnungen                         | Delino Accounts. Paddle wickelt Zahlungen ab und speichert die Zahlungsdaten.                                                                                                |
 
 ## Quellcode und Lizenzen

@@ -12,7 +12,7 @@ Delino를 사용하면 모델 제공업체를 연결하고, 보유한 하드웨�
 | [SandCrew](/ko/guide/sandcrew)             | 샌드박스에서 코딩 에이전트와 함께 작업하고 채팅에서 변경 사항을 검토합니다.                                            |
 | [SandFlow](/ko/guide/sandflow)             | 명령어, 에이전트, 승인 절차를 조합해 반복 실행할 수 있는 워크플로를 만듭니다.                                          |
 | [DeliDev](/ko/guide/delidev)               | 데스크톱에서 세션, 실행 내역, 환경을 관리합니다.                                                                       |
-| [Lino](/ko/guide/lino)                     | Lino에 접근할 수 있는 경우 기억을 저장하고 할 일을 추적합니다.                                                         |
+| [Lino](/ko/guide/lino)                     | 기억을 저장하고 할 일을 추적합니다(Lino 접근 권한이 있는 사용자 대상).                                                 |
 | [BYOA](/ko/guide/byoa)                     | 데스크톱 애플리케이션에 코딩 에이전트를 추가합니다. 에이전트는 사용자의 로그인 정보와 요금제를 사용해 실행됩니다.      |
 | [계정 및 결제](/ko/guide/accounts-billing) | 하나의 계정으로 호스팅 서비스를 이용하고 선불 크레딧으로 사용료를 결제합니다.                                          |
 
@@ -49,7 +49,7 @@ Codex나 Claude Code 같은 코딩 에이전트를 실행해야 하는 데스크
 - Delino Gateway는 독립적으로 작동합니다. 직접 호스팅하는 게이트웨이에는 Delino 계정이 필요하지 않습니다.
 - OwnSand도 독립적으로 작동합니다. Delino 계정, 조직, 결제 계정, 기기 한 대 이상이 필요합니다.
 - SandRun은 OwnSand를 사용합니다. 모든 작업을 하나의 대기열에서 관리하므로 CI 작업과 개발 세션이 같은 기기를 사용할 수 있습니다.
-- SandCrew는 SandRun 개발 세션을 사용합니다. SandFlow는 SandRun 명령어 실행과 SandCrew 에이전트 작업을 모두 요청할 수 있습니다. 진행 상황을 확인하려면 작업을 시작한 제품을 여세요.
+- SandCrew는 OwnSand 샌드박스 또는 SandRun 개발 세션에서 실행됩니다. SandFlow는 OwnSand에서 직접 또는 SandRun을 통해 명령과 스크립트를 실행하고 SandCrew 에이전트 작업을 요청할 수 있습니다. 진행 상황을 확인하려면 작업을 시작한 제품을 여세요.
 - [Delino Console](/ko/guide/getting-started/console)에서 팀의 접근 권한을 관리합니다. [Delino CLI](/ko/guide/getting-started/cli)를 사용하면 스크립트에서 OwnSand, SandRun, SandCrew, SandFlow 및 공용 MCP 서버에 접근할 수 있습니다.
 - BYOA는 독립적으로 작동합니다. Delino 계정이 필요하지 않습니다.
 
@@ -79,7 +79,7 @@ Codex나 Claude Code 같은 코딩 에이전트를 실행해야 하는 데스크
 | SandCrew 대화와 채팅에 표시된 파일 변경 사항                    | SandCrew는 샌드박스가 종료된 후에도 [대화 기록](/ko/guide/sandcrew/sessions)을 보관합니다. 에이전트는 모델 제공업체에도 컨텍스트를 전송합니다.  |
 | SandFlow 워크플로 정의, 메모리, 단계별 결과                     | SandFlow는 워크플로 소유자를 위해 [실행 기록](/ko/guide/sandflow/runs)을 보관합니다.                                                            |
 | Lino 원본 자료와 생성된 문서                                    | Lino는 사용자의 계정에 저장합니다. 모델 요청 시 제공업체에 [발췌문](/ko/guide/lino/memories)이 전송될 수 있습니다.                              |
-| 조직, 멤버, 기기, 샌드박스 목록                                 | Delino Accounts, OwnSand, SandRun                                                                                                               |
+| 조직, 멤버, 기기, 샌드박스 목록                                 | Delino Accounts 및 사용 중인 제품 서비스(OwnSand, SandRun, SandCrew, SandFlow, Gateway Cloud)                                                   |
 | 결제 계정, 사용량, 크레딧, 청구서                               | Delino Accounts에 보관됩니다. Paddle이 결제를 처리하고 결제 정보를 보관합니다.                                                                  |
 
 ## 소스 코드 및 라이선스

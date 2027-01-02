@@ -17,7 +17,7 @@ delino sandrun help
 - [SandRun コマンド](/ja/guide/sandrun/cli)では、開発セッション用に `SANDRUN_API_KEY` に個人用のキーを設定して使用します。`SANDRUN_ORG` には組織 ID を設定してください。`delino sandrun session profiles` で動作を確認してください。管理作業にはコンソールを使用してください。
 - [SandCrew コマンド](/ja/guide/sandcrew)では、`SANDCREW_API_KEY` と `SANDCREW_ORG` を使用します。
 - [SandFlow コマンド](/ja/guide/sandflow)では、`SANDFLOW_API_KEY` と `SANDFLOW_ORG` を使用します。
-- [Delino MCP サーバー](/ja/guide/sandrun/mcp)（`delino mcp`）は、有効になっている各サービスの API キーを使用します。
+- [Delino MCP サーバー](/ja/guide/sandrun/mcp)（`delino mcp`）は、Gateway（デフォルトは読み取り専用）と設定済みの Sand サービスを提供します。各サービスの API キー（または Sand サービスでは `delino login`、Gateway では Gateway の認証情報）を使用し、対応クライアントへの登録用に `delino mcp install` をサポートしています。
 
 キーをコマンドラインに貼り付けないでください。[入力内容を画面に表示せずにキーを読み込む](/ja/guide/getting-started/downloads#access)か、自動化システムのシークレットストアからキーを渡してください。ある製品のキーでは、別の製品に対する権限は付与されません。
 

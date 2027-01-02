@@ -44,6 +44,8 @@ Top-ups need an active subscription. They are charged to the payment method of t
 
 The page confirms that Paddle accepted the top-up. The credit appears in **Balance** when Paddle confirms the payment.
 
+New billing accounts have lower top-up limits until 14 days after their first recorded paid credit grant. These limits also apply whenever a recorded credit grant has an open dispute or an unreversed chargeback: each manual or automatic top-up is capped at 100,000 credits ($100), and combined manual and automatic top-ups are capped at 200,000 credits ($200) per calendar month (UTC).
+
 If the result of the payment is unknown, open **Top up** again and select **Retry top-up**. The retry checks the same top-up and does not charge you again. You can retry for 24 hours while you stay on the page. If the 24-hour period ends or a retry reports that the top-up can no longer be retried, no new charge was started; check **Invoices** before you select **Make another top-up**, because another top-up creates a new charge.
 
 ## Set up automatic top-up {#automatic-top-up}
@@ -63,9 +65,9 @@ Automatic top-up buys credit when usage makes the balance low. It is off by defa
 
 **Example:** The threshold is 20,000 credits, the amount is 50,000 credits and the cap is 150,000 credits. When a usage charge reduces the balance from 20,100 to 19,900 credits, Delino buys 50,000 credits for $50 before tax, and the balance becomes 69,900 credits. This can happen three times in a month. A fourth top-up would exceed the cap, so it does not start, and the balance can fall to 0 credits and below.
 
-- The subscription and manual top-ups do not count toward the cap. **Monthly cap usage** shows this month's amount.
+- The subscription and manual top-ups do not count toward the **Monthly cap** setting. **Monthly cap usage** shows this month's automatic top-up amount. While new-account limits apply, however, manual and automatic top-ups share the 200,000-credit monthly limit, and turning on automatic top-up with a **Top-up amount** above 100,000 credits or a **Monthly cap** above 200,000 credits fails.
 - Only one automatic top-up runs at a time.
-- After 2 failed top-ups in a row, Delino turns off automatic top-up and sends an email. Fix the payment method, and then turn it on again.
+- After 2 failed top-ups in a row, Delino turns off automatic top-up and sends an email. Fix the payment method, and then turn it on again. Automatic top-ups blocked by new-account limits or an open dispute do not count toward the 2-failure limit and send no email.
 
 ## Credit expiry and usage order {#expiry}
 

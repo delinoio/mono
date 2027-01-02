@@ -18,21 +18,21 @@ Select the product for your task, prepare your account and hardware, and then co
 
 ## Check the requirements
 
-| Product        | Delino account | Billing account      | Other requirements                                                                                                                                                   |
-| -------------- | -------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Delino Gateway | No             | No                   | A Linux host and a PostgreSQL database                                                                                                                               |
-| Gateway Cloud  | Yes            | For hosted inference | Your own provider credentials for hosted inference, or a local gateway for hybrid mode                                                                               |
-| OwnSand        | Yes            | Yes                  | A Linux, macOS or Windows computer that supports hardware virtualization                                                                                             |
-| SandRun        | Yes            | Through OwnSand      | An OwnSand organization with at least one device. GitHub Actions jobs also need a GitHub organization and [linked services](/guide/accounts-billing#set-up-billing). |
-| SandCrew       | Yes            | Through OwnSand      | An allowed SandRun dev session profile and a vendor credential                                                                                                       |
-| SandFlow       | Yes            | Through OwnSand      | A Linux runner profile, [linked services](/guide/accounts-billing#set-up-billing), SJE for scripts and SandCrew setup for agent work                                 |
-| DeliDev        | Yes            | By product           | A desktop installer and access to the products you use                                                                                                               |
-| Lino           | Yes            | By task              | A Lino build. Setting up a computer for AI tasks requires OwnSand billing.                                                                                           |
-| BYOA           | No             | No                   | An installed coding agent. Building an application also requires Rust, Node.js and Tauri 3.                                                                          |
+| Product        | Delino account | Billing account      | Other requirements                                                                                                                                                                                                     |
+| -------------- | -------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Delino Gateway | No             | No                   | A Linux host and a PostgreSQL database                                                                                                                                                                                 |
+| Gateway Cloud  | Yes            | For hosted inference | Your own provider credentials for hosted inference, or a local gateway for hybrid mode                                                                                                                                 |
+| OwnSand        | Yes            | Yes                  | A Linux, macOS or Windows computer that supports hardware virtualization                                                                                                                                               |
+| SandRun        | Yes            | Through OwnSand      | An OwnSand organization with at least one device. GitHub Actions jobs also need a GitHub organization and [linked services](/guide/accounts-billing#set-up-billing).                                                   |
+| SandCrew       | Yes            | Through OwnSand      | A vendor credential, plus either an allowed SandRun dev session profile or an OwnSand sandbox (via the CLI or MCP)                                                                                                     |
+| SandFlow       | Yes            | Through OwnSand      | [Linked services](/guide/accounts-billing#set-up-billing), a Linux runner profile (with the SJE JavaScript runtime in the Linux image for TypeScript workflows) or OwnSand directly, and SandCrew setup for agent work |
+| DeliDev        | Yes            | By product           | A desktop installer and access to the products you use                                                                                                                                                                 |
+| Lino           | Yes            | For AI tasks         | A Lino build. Setting up a computer for AI tasks requires OwnSand billing.                                                                                                                                             |
+| BYOA           | No             | No                   | An installed coding agent. Building an application also requires Rust, Node.js and Tauri 3.                                                                                                                            |
 
 A billing account needs a subscription that costs $10 per month. [Accounts and billing](/guide/accounts-billing) describes the billing account, and [Prices and usage](/guide/accounts-billing/prices) lists the prices.
 
-For self-hosted Gateway or BYOA, go directly to the product guide. For hosted products, check [Delino Console access](/guide/getting-started/console). Only follow the OwnSand billing steps if your organization needs devices.
+For self-hosted Gateway or BYOA, go directly to the product guide. For hosted products, check [Delino Console access](/guide/getting-started/console). Only follow the billing steps if your organization uses OwnSand, SandRun, SandFlow or Gateway Cloud hosted inference.
 
 ## Sign in {#sign-in}
 

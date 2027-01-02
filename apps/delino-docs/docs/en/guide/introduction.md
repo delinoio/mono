@@ -12,7 +12,7 @@ Use Delino to connect model providers, run builds and coding agents on your hard
 | [SandCrew](/guide/sandcrew)                     | Work with a coding agent in a sandbox and review changes in chat.                                 |
 | [SandFlow](/guide/sandflow)                     | Combine commands, agents and approvals in a repeatable workflow.                                  |
 | [DeliDev](/guide/delidev)                       | Manage sessions, runs and environments from your desktop.                                         |
-| [Lino](/guide/lino)                             | Save memories and track tasks if you have access to Lino.                                         |
+| [Lino](/guide/lino)                             | Store memories and track tasks (for users with Lino access).                                      |
 | [BYOA](/guide/byoa)                             | Add a coding agent to a desktop application. It runs with the user's login and plan.              |
 | [Accounts and billing](/guide/accounts-billing) | Use one account for the hosted services and pay for usage from prepaid credit.                    |
 
@@ -49,7 +49,7 @@ Use BYOA by Delino ("Bring Your Own Agent") when you develop a desktop applicati
 - Delino Gateway works on its own. A gateway that you host does not need a Delino account.
 - OwnSand also works on its own. You need a Delino account, an organization, a billing account and at least one device.
 - SandRun uses OwnSand. It keeps one queue for all its work, so a CI job and a dev session can use the same devices.
-- SandCrew uses SandRun dev sessions. SandFlow can request both SandRun commands and SandCrew agents. Open the product that started the work to see its progress.
+- SandCrew runs on OwnSand sandboxes or SandRun dev sessions. SandFlow can run commands and scripts on OwnSand or through SandRun, and request SandCrew agents. Open the product that started the work to see its progress.
 - [Delino Console](/guide/getting-started/console) manages team access. The [Delino CLI](/guide/getting-started/cli) gives scripts access to OwnSand, SandRun, SandCrew, SandFlow and the shared MCP server.
 - BYOA works on its own. It does not need a Delino account.
 
@@ -79,7 +79,7 @@ At the end of the month, the billing account shows the OwnSand usage for all thi
 | SandCrew conversations and file changes shown in chat      | SandCrew keeps the [transcript](/guide/sandcrew/sessions) after the sandbox ends. The agent also sends context to the model provider.           |
 | SandFlow workflow definitions, memory and step results     | SandFlow keeps [run history](/guide/sandflow/runs) for the workflow owner.                                                                      |
 | Lino originals and generated documents                     | Lino stores them in your account. A model request can send [excerpts](/guide/lino/memories) to the provider.                                    |
-| Organizations, members, devices and sandbox list           | Delino Accounts, OwnSand, SandRun                                                                                                               |
+| Organizations, members, devices and sandbox list           | Delino Accounts and the product services you use (OwnSand, SandRun, SandCrew, SandFlow, Gateway Cloud)                                          |
 | Billing accounts, usage, credit and invoices               | Delino Accounts. Paddle processes payments and keeps the payment details.                                                                       |
 
 ## Source code and licenses
