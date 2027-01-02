@@ -762,6 +762,53 @@ describe("runner profiles", () => {
     ).toBeNull();
   });
 
+  test("keeps the idle TTL comparison error after a typed idle TTL still exceeds the maximum", async () => {
+    const mock = createMockTransport();
+    const saves: CreateRunnerProfileRequest[] = [];
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (
+          method.name === RunnerProfileService.method.createRunnerProfile.name
+        ) {
+          saves.push(args[3] as CreateRunnerProfileRequest);
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, { transport });
+    await click(
+      await screen.findByRole("button", { name: "Create runner profile" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Create a runner profile",
+    });
+    const form = within(dialog);
+    await type(form.getByRole("textbox", { name: "Name" }), "typed-ttl-check");
+    const idleTtl = form.getByLabelText<HTMLInputElement>("Idle TTL (minutes)");
+    const maxTtl = form.getByLabelText<HTMLInputElement>("Maximum TTL (hours)");
+    const warning = "The idle TTL must not be longer than the maximum TTL.";
+
+    await type(idleTtl, "90");
+    await type(maxTtl, "1");
+    await click(form.getByRole("button", { name: "Create profile" }));
+    expect(form.getByText(warning)).toBeTruthy();
+    expect(idleTtl.getAttribute("aria-invalid")).toBe("true");
+    expect(saves).toHaveLength(0);
+
+    // Replacing 90 with 80 passes through 8, which fits the maximum.
+    await type(idleTtl, "8");
+    await type(idleTtl, "80");
+    expect(form.getByText(warning)).toBeTruthy();
+    expect(idleTtl.getAttribute("aria-invalid")).toBe("true");
+    expect(saves).toHaveLength(0);
+
+    // A value within the maximum clears the warning.
+    await type(idleTtl, "60");
+    expect(form.queryByText(warning)).toBeNull();
+    expect(idleTtl.getAttribute("aria-invalid")).not.toBe("true");
+  });
+
   test("updates the idle TTL explanation when a dev session maximum TTL is added or removed", async () => {
     const mock = createMockTransport();
     const updates: UpdateRunnerProfileRequest[] = [];
