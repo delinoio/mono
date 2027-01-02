@@ -114,5 +114,7 @@
   "discardNew": "この下書きを破棄しますか？",
   "discardNewConfirm": "新しいワークフローを開始すると、現在の下書きと保存エラーは破棄されます。下書きを残すには編集を続けてください。",
   "discardNewAction": "破棄して新規作成",
-  "continueEditing": "編集を続ける"
+  "continueEditing": "編集を続ける",
+  "requestQueued": "オフラインです。再接続するまでリクエストは待機中です。",
+  "decisionChanged": "実行が変更されました。もう一度確認してください。待機中のリクエストは送信されませんでした。"
 }

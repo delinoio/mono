@@ -214,6 +214,92 @@ test("a shadow comparison shows error rates and costs for both groups", async ()
   expect(within(costRow!).getByText("$2.40")).toBeTruthy();
 });
 
+test("a shadow comparison marks metrics without samples as unavailable", async () => {
+  await openShadowComparison([
+    Response.json({
+      requestId: "request-2",
+      resultJson: JSON.stringify({
+        Primary: {
+          Requests: 1,
+          Successes: 0,
+          Tokens: 120,
+          MicroUSD: 1_000,
+          SuccessRate: 0,
+          MeanDurationMS: 120,
+        },
+        Shadow: {
+          Requests: 0,
+          Successes: 0,
+          Tokens: 0,
+          MicroUSD: 0,
+          Unsettled: 0,
+          SuccessRate: 0,
+          MeanDurationMS: 0,
+        },
+      }),
+    }),
+  ]);
+
+  submitShadowComparison();
+  const errorRow = (
+    await screen.findByRole("rowheader", { name: "Error rate" })
+  ).closest("tr");
+  expect(errorRow).not.toBeNull();
+  expect(
+    within(errorRow!)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent),
+  ).toEqual(["100%", "Unavailable"]);
+  const latencyRow = screen
+    .getByRole("rowheader", { name: "Latency" })
+    .closest("tr");
+  expect(latencyRow).not.toBeNull();
+  expect(
+    within(latencyRow!)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent),
+  ).toEqual(["120 ms", "Unavailable"]);
+  expect(screen.queryByText("No comparable traffic")).toBeNull();
+});
+
+test("a shadow comparison explains when the range contains no comparable traffic", async () => {
+  await openShadowComparison([
+    Response.json({
+      requestId: "request-2",
+      resultJson: JSON.stringify({
+        Primary: {
+          Requests: 0,
+          Successes: 0,
+          Tokens: 0,
+          MicroUSD: 0,
+          Unsettled: 0,
+          SuccessRate: 0,
+          MeanDurationMS: 0,
+        },
+        Shadow: {
+          Requests: 0,
+          Successes: 0,
+          Tokens: 0,
+          MicroUSD: 0,
+          Unsettled: 0,
+          SuccessRate: 0,
+          MeanDurationMS: 0,
+        },
+      }),
+    }),
+  ]);
+
+  submitShadowComparison();
+  expect(await screen.findByText("No comparable traffic")).toBeTruthy();
+  expect(
+    screen.getByText(
+      "No primary or shadow requests were recorded in the selected range. Adjust the range or wait for requests to complete, then compare again.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.getByText("Raw JSON")).toBeTruthy();
+});
+
 test("a shadow comparison marks costs with unsettled requests as partial", async () => {
   await openShadowComparison([
     Response.json({
