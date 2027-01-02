@@ -1974,44 +1974,234 @@ test.each([
   },
 );
 
-test("keeps a save conflict when editing after a failed refresh", async () => {
-  const tab = (name: string) =>
-    fireEvent.click(screen.getByRole("button", { name }));
-  let reads = 0;
+test.each([
+  ["wide", false],
+  ["compact", true],
+])(
+  "keeps conflict recovery in Edit after a failed refresh (%s)",
+  async (_label, compact) => {
+    if (compact) stubMatchMedia((query) => query === "(max-width: 900px)");
+    let head = create(WorkflowSchema, {
+      workflowId: "one",
+      revision: 1,
+      name: "First",
+      source: "First goal",
+      mode: Mode.GOAL,
+      organizationId: "studio",
+      runnerProfileId: "linux",
+    });
+    let offline = false;
+    const saves: number[] = [];
+    mount(
+      <AppShellNavProvider>
+        <AppTopBar />
+        <Workflows organizationId="studio" />
+      </AppShellNavProvider>,
+      {
+        listWorkflows: () => {
+          if (offline)
+            throw new ConnectError("list unavailable", Code.Unavailable);
+          return { workflows: [head] };
+        },
+        listRunnerProfiles: () => ({
+          profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+        }),
+        listRuns: () => ({ runs: [] }),
+        saveWorkflow: ({ workflow }) => {
+          if (!workflow) throw new Error("missing workflow");
+          saves.push(workflow.revision);
+          if (workflow.revision === 1) {
+            head = create(WorkflowSchema, {
+              ...head,
+              revision: 2,
+              name: "Author B",
+              source: "Updated goal",
+            });
+            offline = true;
+            throw new ConnectError("workflow changed", Code.Aborted);
+          }
+          head = create(WorkflowSchema, {
+            ...workflow,
+            revision: workflow.revision + 1,
+          });
+          return { workflow: head };
+        },
+      },
+    );
+    await screen.findByRole("heading", { name: "First" });
+    fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+    enter(messages.goal, "Stale change");
+    fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    await screen.findByText(messages.saveConflict);
+    await screen.findByText(messages.workflowConflictNotRefreshed);
+    expect(
+      (
+        screen.getByRole("button", {
+          name: messages.save,
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+
+    // Follow the conflict instructions to leave Edit for Runs and then return.
+    fireEvent.click(screen.getByRole("button", { name: messages.runs }));
+    await screen.findByText(messages.noRuns);
+    fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+    expect(
+      screen.getByText(messages.workflowConflictNotRefreshed),
+    ).toBeTruthy();
+    const save = screen.getByRole("button", {
+      name: messages.save,
+    }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(
+      screen.getAllByRole("button", { name: messages.retry }),
+    ).toHaveLength(1);
+    fireEvent.submit(save.closest("form") as HTMLFormElement);
+    await act(async () => {});
+    expect(saves).toEqual([1]);
+
+    offline = false;
+    fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+    await screen.findByDisplayValue("Updated goal");
+    expect(
+      screen.queryByText(messages.workflowConflictNotRefreshed),
+    ).toBeNull();
+    expect(
+      (screen.getByLabelText(messages.name) as HTMLInputElement).value,
+    ).toBe("Author B");
+    const recovered = screen.getByRole("button", {
+      name: messages.save,
+    }) as HTMLButtonElement;
+    expect(recovered.disabled).toBe(false);
+    fireEvent.click(recovered);
+    await waitFor(() => expect(saves).toEqual([1, 2]));
+    await waitFor(() => expect(head.revision).toBe(3));
+  },
+);
+
+test("keeps failed conflict recovery separate for each workflow", async () => {
+  let first = savedWorkflow("one", "First");
+  let second = savedWorkflow("two", "Second");
   let offline = false;
-  const workflow = create(WorkflowSchema, {
-    workflowId: "one",
-    revision: 1,
-    name: "Check",
-    source: "Check the branch",
-    mode: Mode.GOAL,
-    runnerProfileId: "linux",
-  });
+  const saves: string[] = [];
   mount(<Workflows organizationId="studio" />, {
     listWorkflows: () => {
-      reads += 1;
       if (offline) throw new ConnectError("list unavailable", Code.Unavailable);
-      return { workflows: [workflow] };
+      return { workflows: [first, second] };
     },
     listRunnerProfiles: () => ({
       profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
     }),
     listRuns: () => ({ runs: [] }),
-    saveWorkflow: () => {
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      saves.push(workflow.workflowId);
       offline = true;
       throw new ConnectError("workflow changed", Code.Aborted);
     },
   });
-  await screen.findByRole("heading", { name: "Check" });
-  tab(messages.edit);
-  enter(messages.goal, "Stale change");
-  tab(messages.save);
-  await screen.findByText(messages.saveConflict);
-  await waitFor(() => expect(reads).toBeGreaterThanOrEqual(2));
-  await screen.findByText(/list unavailable/);
+  await screen.findByRole("heading", { name: "First" });
+  for (const id of ["one", "two"]) {
+    fireEvent.click(screen.getByTitle(id));
+    tab(messages.edit);
+    tab(messages.save);
+    await screen.findByText(messages.saveConflict);
+    tab(messages.runs);
+    await screen.findByText(/list unavailable/);
+  }
 
-  enter(messages.goal, "Edited again");
-  expect(screen.getByText(messages.saveConflict)).toBeTruthy();
+  const reopenConflict = async (id: string) => {
+    fireEvent.click(screen.getByTitle(id));
+    tab(messages.edit);
+    expect(
+      screen.getByText(messages.workflowConflictNotRefreshed),
+    ).toBeTruthy();
+    const save = screen.getByRole("button", {
+      name: messages.save,
+    }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.submit(save.closest("form") as HTMLFormElement);
+    await act(async () => {});
+    expect(saves).toEqual(["one", "two"]);
+  };
+  await reopenConflict("one");
+
+  // A successful read only recovers workflows with a newer revision.
+  offline = false;
+  first = create(WorkflowSchema, { ...first, revision: 2, name: "First v2" });
+  tab(messages.retry);
+  await screen.findByDisplayValue("First v2");
+  expect(screen.queryByText(messages.workflowConflictNotRefreshed)).toBeNull();
+  await reopenConflict("two");
+  second = create(WorkflowSchema, {
+    ...second,
+    revision: 2,
+    name: "Second v2",
+  });
+  tab(messages.retry);
+  await screen.findByDisplayValue("Second v2");
+  expect(screen.queryByText(messages.workflowConflictNotRefreshed)).toBeNull();
+});
+
+test("blocks a stale save while conflict recovery is still pending", async () => {
+  let head = create(WorkflowSchema, {
+    workflowId: "one",
+    revision: 1,
+    name: "First",
+    source: "First goal",
+    mode: Mode.GOAL,
+    organizationId: "studio",
+    runnerProfileId: "linux",
+  });
+  let offline = false;
+  let failRefresh: (() => void) | undefined;
+  const saves: number[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => {
+      if (offline)
+        return new Promise((_, reject) => {
+          failRefresh = () =>
+            reject(new ConnectError("list unavailable", Code.Unavailable));
+        });
+      return { workflows: [head] };
+    },
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      saves.push(workflow.revision);
+      head = create(WorkflowSchema, {
+        ...head,
+        revision: 2,
+        name: "Author B",
+        source: "Updated goal",
+      });
+      offline = true;
+      throw new ConnectError("workflow changed", Code.Aborted);
+    },
+  });
+  await screen.findByRole("heading", { name: "First" });
+  fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+  enter(messages.goal, "Stale change");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() => expect(failRefresh).toBeDefined());
+
+  // Leave Edit for Runs and return while the recovery read is pending.
+  fireEvent.click(screen.getByRole("button", { name: messages.runs }));
+  await screen.findByText(messages.noRuns);
+  fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  fireEvent.submit(save.closest("form") as HTMLFormElement);
+  await act(async () => {});
+  expect(saves).toEqual([1]);
+
+  failRefresh?.();
+  await screen.findByText(messages.workflowConflictNotRefreshed);
   expect(
     (
       screen.getByRole("button", {
@@ -2019,13 +2209,6 @@ test("keeps a save conflict when editing after a failed refresh", async () => {
       }) as HTMLButtonElement
     ).disabled,
   ).toBe(true);
-
-  tab(messages.runs);
-  tab(messages.edit);
-  expect(screen.queryByText(messages.saveConflict)).toBeNull();
-  expect(
-    (screen.getByLabelText(messages.goal) as HTMLTextAreaElement).value,
-  ).toBe("Check the branch");
 });
 
 test("flags a draft that a newer revision made stale before another save", async () => {
