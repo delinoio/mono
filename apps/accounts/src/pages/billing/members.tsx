@@ -1065,7 +1065,13 @@ function Invitations() {
           <>
             <TextField
               label={t("invitations.dialog.email")}
-              type="email"
+              // A text input keeps the browser from converting an
+              // internationalized domain to punycode for an ASCII local part
+              // before the app reads the address. The API compares primary
+              // emails with ASCII case folding only, so the converted address
+              // would not match the invitee. The input hint keeps email
+              // keyboards on mobile devices.
+              inputMode="email"
               value={email}
               disabled={pending}
               onChange={(event) => {
