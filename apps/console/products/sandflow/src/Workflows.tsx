@@ -216,6 +216,7 @@ export function Workflows({
   // Whether the editor of a new workflow holds edits that starting another New
   // would discard.
   const [newDraftDirty, setNewDraftDirty] = useState(false);
+  const [newCreatePending, setNewCreatePending] = useState(false);
   const [confirmDiscardNew, setConfirmDiscardNew] = useState(false);
   // Remounts the new-workflow editor to start a clean draft.
   const [newDraftRevision, setNewDraftRevision] = useState(0);
@@ -332,6 +333,9 @@ export function Workflows({
   // New starts a clean draft. When the new-workflow editor holds edits, ask
   // before discarding them instead of keeping the old draft or losing it.
   function chooseNew() {
+    // A pending create owns the current draft until it settles, so New cannot
+    // replace it yet. Opening a saved workflow still shows the guarded editor.
+    if (newWorkflowShown && newCreatePending) return;
     // The compact drawer closes itself only for choices in its list, not for
     // actions in its header.
     nav?.setOpen(false);
@@ -384,6 +388,7 @@ export function Workflows({
                   <Button
                     variant={ButtonVariant.Secondary}
                     size={ButtonSize.Small}
+                    disabled={newWorkflowShown && newCreatePending}
                     onClick={chooseNew}
                   >
                     + {t("new")}
@@ -548,6 +553,8 @@ export function Workflows({
                   uncertain={uncertainCreate}
                   setUncertain={setUncertainCreate}
                   setDirty={setNewDraftDirty}
+                  createPending={newCreatePending}
+                  setCreatePending={setNewCreatePending}
                 />
               </Card>
             </>
@@ -591,6 +598,7 @@ export function Workflows({
               variant={ButtonVariant.Danger}
               action={() => {
                 setConfirmDiscardNew(false);
+                if (newCreatePending) return;
                 resetNewDraft();
               }}
             >
@@ -639,6 +647,8 @@ function Editor({
   uncertain: retainedUncertain,
   setUncertain: retainUncertain,
   setDirty,
+  createPending,
+  setCreatePending,
 }: {
   initial?: Workflow;
   organizationId: string;
@@ -651,6 +661,10 @@ function Editor({
   uncertain?: boolean;
   setUncertain?(uncertain: boolean): void;
   setDirty?(dirty: boolean): void;
+  // The owner also keeps a pending create, so a replacement editor cannot send
+  // a second create before the first request settles.
+  createPending?: boolean;
+  setCreatePending?(pending: boolean): void;
 }) {
   const { t, lang } = useI18n();
   const refresh = useRefresh();
@@ -700,9 +714,13 @@ function Editor({
     setAlternative(undefined);
     setIntervalDraft(undefined);
   }, []);
+  const alternativeDirty = Boolean(
+    alternative &&
+    alternative.source !== (alternative.mode === Mode.TYPESCRIPT ? sample : ""),
+  );
   useEffect(() => {
-    setDirty?.(Boolean(edits));
-  }, [edits, setDirty]);
+    setDirty?.(Boolean(edits) || alternativeDirty);
+  }, [edits, alternativeDirty, setDirty]);
   const goal = draft.mode === Mode.GOAL;
   const sourceTooLong =
     new TextEncoder().encode(draft.source).length > sourceByteLimit;
@@ -771,6 +789,7 @@ function Editor({
   const [confirmCopy, setConfirmCopy] = useState(false);
   const save = useMutation(methods.saveWorkflow, {
     onSuccess: ({ workflow }) => {
+      setCreatePending?.(false);
       // A successful response without the saved workflow cannot confirm the
       // create. Refresh the list; warn even when this editor unmounted, so that
       // another create needs the owner's confirmation.
@@ -778,6 +797,7 @@ function Editor({
       return refresh();
     },
     onError: (error, request) => {
+      setCreatePending?.(false);
       // A conflict means that the cached revision is stale. Read the newer one,
       // so that the next editor starts from it.
       if (error.code === Code.Aborted) return reload();
@@ -787,12 +807,14 @@ function Editor({
       void refresh();
     },
   });
+  const pending = save.isPending || Boolean(createPending);
   function send() {
     drafting?.();
     // A save of the unchanged form still submits the loaded revision. Pin that
     // draft so a conflict keeps the submitted definition for copying instead of
     // replacing it with a newer revision before the owner leaves Edit.
     if (!edits) edit({ base, draft });
+    setCreatePending?.(true);
     save.mutate(
       {
         workflow: {
@@ -872,7 +894,7 @@ function Editor({
       onSubmit={(event) => {
         event.preventDefault();
         if (
-          save.isPending ||
+          pending ||
           conflicted ||
           profileMissing ||
           sourceTooLong ||
@@ -1153,7 +1175,7 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
           <Button
             type="submit"
             disabled={
-              save.isPending ||
+              pending ||
               profileMissing ||
               conflicted ||
               entryMissing ||

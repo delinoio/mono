@@ -1929,6 +1929,12 @@ test.each([Code.Internal, undefined])(
     fireEvent.click(screen.getByRole("button", { name: `+ ${messages.new}` }));
     await screen.findByRole("heading", { name: messages.newWorkflow });
     fillDraft();
+    // The replacement editor holds the draft but cannot send another create
+    // while the first request is unresolved.
+    expect(
+      (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
 
     await act(async () => release?.());
     await screen.findByText(messages.saveUncertain);
@@ -5701,6 +5707,97 @@ test.each(["wide", "compact"])(
     ).toBe(true);
   },
 );
+
+test("keeps the new-workflow draft while a create is pending", async () => {
+  let release: (() => void) | undefined;
+  let sent = 0;
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: async () => {
+      sent += 1;
+      await new Promise<void>((resolve) => (release = resolve));
+      throw new ConnectError("response lost", Code.Internal);
+    },
+  });
+  await screen.findByRole("heading", { name: messages.newWorkflow });
+  await screen.findByText("Linux dev");
+  enter(messages.name, "Release check");
+  enter(messages.goal, "Check the branch");
+  enter(messages.profile, "linux");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() => expect(release).toBeDefined());
+  expect(sent).toBe(1);
+  const newButton = screen.getByRole("button", {
+    name: `+ ${messages.new}`,
+  }) as HTMLButtonElement;
+  expect(newButton.disabled).toBe(true);
+  fireEvent.click(newButton);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(field(messages.name)).toBe("Release check");
+  expect(field(messages.goal)).toBe("Check the branch");
+
+  await act(async () => release?.());
+  await screen.findByText(messages.saveUncertain);
+  expect(newButton.disabled).toBe(false);
+  expect(field(messages.name)).toBe("Release check");
+});
+
+test("confirms before discarding a retained source from the other authoring mode", async () => {
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByRole("heading", { name: messages.newWorkflow });
+  const mode = () => screen.getByLabelText(messages.mode) as HTMLSelectElement;
+  const newButton = () =>
+    screen.getByRole("button", {
+      name: `+ ${messages.new}`,
+    }) as HTMLButtonElement;
+  fireEvent.change(mode(), {
+    target: { value: String(Mode.TYPESCRIPT) },
+  });
+  enter("TypeScript", "export default async function workflow() {}");
+  fireEvent.change(mode(), { target: { value: String(Mode.GOAL) } });
+  expect(field(messages.goal)).toBe("");
+  fireEvent.click(newButton());
+  const dialog = screen.getByRole("alertdialog", {
+    name: messages.discardNew,
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.continueEditing }),
+  );
+  fireEvent.change(mode(), {
+    target: { value: String(Mode.TYPESCRIPT) },
+  });
+  expect(field("TypeScript")).toBe(
+    "export default async function workflow() {}",
+  );
+  fireEvent.change(mode(), { target: { value: String(Mode.GOAL) } });
+  fireEvent.click(newButton());
+  const confirm = screen.getByRole("alertdialog", {
+    name: messages.discardNew,
+  });
+  await act(async () => {
+    fireEvent.click(
+      within(confirm).getByRole("button", {
+        name: messages.discardNewAction,
+      }),
+    );
+  });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(mode().value).toBe(String(Mode.GOAL));
+  expect(field(messages.goal)).toBe("");
+  // The discarded editor is clean, so New replaces it without another prompt.
+  fireEvent.click(newButton());
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
 
 test("closes the compact navigation drawer for New and for a workflow", async () => {
   stubMatchMedia((query) => query === "(max-width: 900px)");
