@@ -36,6 +36,26 @@ type Recorder struct {
 	// closed is set by the final sealBatch: the final snapshot of the process
 	// was taken, so a later Add can no longer reach Postgres.
 	closed bool
+	// sealSeq increments every time sealBatch moves non-empty live counters
+	// into pending. Readers compare it around a Postgres query to detect
+	// whether live counters could have been sealed and flushed concurrently.
+	sealSeq uint64
+}
+
+// PendingBatchQuantity is one sealed pending flush batch's receipt ID and its
+// quantity for a queried organization, meter, and time cutoff.
+type PendingBatchQuantity struct {
+	BatchID  string
+	Quantity int64
+}
+
+// PendingSnapshot is a point-in-time snapshot of unflushed in-memory usage for
+// one organization, meter, and window cutoff, together with the recorder's
+// seal sequence number.
+type PendingSnapshot struct {
+	SealSeq uint64
+	Live    int64
+	Pending []PendingBatchQuantity
 }
 
 // NewRecorder returns an empty recorder.
@@ -105,6 +125,7 @@ func (r *Recorder) sealBatch(closeRecorder bool, now time.Time) error {
 	}
 	r.pending = append(r.pending, &flushBatch{id: id, counts: r.counts, created: now})
 	r.counts = map[counterKey]int64{}
+	r.sealSeq++
 	return nil
 }
 
@@ -137,4 +158,59 @@ func (r *Recorder) Pending() int {
 		n += len(b.counts)
 	}
 	return n
+}
+
+// SealSeq returns the number of non-empty flush batches sealed by this
+// recorder so far.
+func (r *Recorder) SealSeq() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.sealSeq
+}
+
+// PendingSnapshotSince returns the live counter total and per-batch pending
+// quantities for orgID and meter in windows starting at or after since,
+// saturating at math.MaxInt64, together with the current seal sequence number.
+func (r *Recorder) PendingSnapshotSince(orgID string, meter ownsandv1.BillingMeter, since time.Time) PendingSnapshot {
+	id, err := uuidv7.Parse(orgID)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	snap := PendingSnapshot{SealSeq: r.sealSeq}
+	if err != nil {
+		return snap
+	}
+	org := id.String()
+	sinceUTC := since.UTC()
+	for k, v := range r.counts {
+		if k.org == org && k.meter == meter && !k.windowStart().Before(sinceUTC) {
+			snap.Live = saturatingAdd(snap.Live, v)
+		}
+	}
+	for _, b := range r.pending {
+		var qty int64
+		for k, v := range b.counts {
+			if k.org == org && k.meter == meter && !k.windowStart().Before(sinceUTC) {
+				qty = saturatingAdd(qty, v)
+			}
+		}
+		if qty > 0 {
+			snap.Pending = append(snap.Pending, PendingBatchQuantity{
+				BatchID:  b.id,
+				Quantity: qty,
+			})
+		}
+	}
+	return snap
+}
+
+// PendingQuantitySince returns the sum of unflushed in-memory quantities for
+// orgID and meter in windows starting at or after since, saturating at
+// math.MaxInt64. It includes both live counters and pending flush batches.
+func (r *Recorder) PendingQuantitySince(orgID string, meter ownsandv1.BillingMeter, since time.Time) int64 {
+	snap := r.PendingSnapshotSince(orgID, meter, since)
+	total := snap.Live
+	for _, b := range snap.Pending {
+		total = saturatingAdd(total, b.Quantity)
+	}
+	return total
 }

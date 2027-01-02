@@ -445,6 +445,86 @@ test.each([
   },
 );
 
+test.each([
+  {
+    action: "team.create",
+    button: "+ Create team",
+    submit: "Create team",
+    parent: { Organization: "org-1" },
+  },
+  {
+    action: "workspace.create",
+    button: "+ Create workspace",
+    submit: "Create workspace",
+    parent: { Team: "team-1" },
+  },
+])(
+  "$action clears an obsolete Access name error after correction",
+  async ({ action, button, submit, parent }) => {
+    const label = action === "team.create" ? "Create team" : "Create workspace";
+    const onDirectoryFailure = rs.fn();
+    setHost({ ...getHost()!, organizationId: "org-1", onDirectoryFailure });
+    open("#!/access/scopes");
+    fireEvent.click(await screen.findByRole("button", { name: button }));
+    const dialog = within(screen.getByRole("dialog", { name: label }));
+    const name = dialog.getByLabelText<HTMLInputElement>("Name");
+
+    fireEvent.change(name, { target: { value: "   " } });
+    fireEvent.click(dialog.getByRole("button", { name: submit }));
+    expect(dialog.getByRole("alert").textContent).toBe("Check Name.");
+    expect(calls.some((call) => call.action === action)).toBe(false);
+
+    fireEvent.change(name, { target: { value: "Study" } });
+    fireEvent.blur(name);
+    expect(dialog.queryByRole("alert")).toBeNull();
+    expect(dialog.queryByText("Check Name.")).toBeNull();
+
+    const tooLong = "a".repeat(129);
+    const shortened = "a".repeat(128);
+    results[action] = Response.json(
+      {
+        code: "invalid_argument",
+        requestId: "name-request-1",
+        details: [
+          {
+            debug: {
+              field: "/Name",
+              message: "The name must have 1 to 128 bytes.",
+            },
+          },
+        ],
+      },
+      { status: 400 },
+    );
+    fireEvent.change(name, { target: { value: tooLong } });
+    fireEvent.click(dialog.getByRole("button", { name: submit }));
+    expect((await dialog.findByRole("alert")).textContent).toBe(
+      "The name must have 1 to 128 bytes. (/Name) Request ID name-request-1",
+    );
+
+    fireEvent.change(name, { target: { value: shortened } });
+    fireEvent.blur(name);
+    expect(dialog.queryByRole("alert")).toBeNull();
+    expect(dialog.queryByText(/The name must have/)).toBeNull();
+    expect(dialog.getByText("Request ID name-request-1")).toBeTruthy();
+
+    results[action] = Response.json({
+      requestId: "created-request",
+      resultJson: JSON.stringify({ ID: "new-id", Name: shortened }),
+    });
+    fireEvent.click(dialog.getByRole("button", { name: submit }));
+    await waitFor(() =>
+      expect(calls.filter((call) => call.action === action)).toHaveLength(2),
+    );
+    expect(calls.filter((call) => call.action === action)[1]?.input).toEqual({
+      Name: shortened,
+      ...parent,
+    });
+    expect(dialog.queryByText("Request ID name-request-1")).toBeNull();
+    expect(onDirectoryFailure).not.toHaveBeenCalled();
+  },
+);
+
 test("a failed workspace creation keeps keyboard focus inside the Access dialog", async () => {
   results["identity.list"] = {
     ...directory,
@@ -763,6 +843,44 @@ test("Overview links only to the pages that the host offers", async () => {
   expect(screen.queryByRole("button", { name: /Requests/ })).toBeNull();
 });
 
+test("a view-only Overview offers administrator guidance and keeps each setup tile", async () => {
+  results["identity.list"] = {
+    ...directory,
+    Permissions: { ...directory.Permissions, w: ["view"] },
+  };
+  results["provider.list"] = [];
+  results["credential.list"] = [];
+  results["alias.list"] = [];
+  results["key.list"] = [];
+  results["policy.get"] = {};
+  results["usage.get"] = { Requests: 0 };
+  open();
+  const steps = [
+    ["Providers", "Ask a workspace administrator to register model endpoints"],
+    [
+      "Provider keys",
+      "Ask a workspace administrator to add upstream credentials",
+    ],
+    ["Aliases", "Ask a workspace administrator to map model names"],
+    ["Policies", "Ask a workspace administrator to set routing limits"],
+    ["Virtual keys", "Ask a workspace administrator to issue client tokens"],
+    ["Requests", "Inspect live traffic"],
+  ] as const;
+  for (const [page, hint] of steps) {
+    const tile = await screen.findByRole("button", {
+      name: new RegExp(`${page}.*${hint}`),
+    });
+    fireEvent.click(tile);
+    await screen.findByRole("heading", { level: 1, name: page });
+    window.history.back();
+    await screen.findByRole("heading", { level: 1, name: "Overview" });
+    await screen.findByRole("button", {
+      name: new RegExp(`${page}.*${hint}`),
+    });
+  }
+  expect(await screen.findByText("0 / 6 ready")).toBeTruthy();
+});
+
 test("Overview setup failures show the request ID and unavailable guidance", async () => {
   const setupResults: Values = {
     "provider.list": [
@@ -819,6 +937,76 @@ test("Overview setup failures show the request ID and unavailable guidance", asy
   expect(screen.getByText("1 active credential")).toBeTruthy();
   expect(screen.getByText("1 active key")).toBeTruthy();
   expect(screen.getByText("Effective policy active")).toBeTruthy();
+});
+
+test("Overview announces a readiness change when a key version expires without moving focus", async () => {
+  const now = Date.parse("2027-01-02T00:00:00Z");
+  rs.useFakeTimers({ now, toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const revokedAt = new Date(now + 3000).toISOString();
+  results = {
+    ...results,
+    "provider.list": [{ Name: "openai" }],
+    "credential.list": [
+      {
+        ID: "credential-1",
+        Provider: "openai",
+        Status: { LastAttempt: new Date(now).toISOString(), Verified: true },
+      },
+    ],
+    "alias.list": [
+      { Name: "chat", Routes: [{ Provider: "openai", Model: "m" }] },
+    ],
+    "policy.get": { Inherited: [{ Limits: { RPM: 60 } }] },
+    "key.list": [
+      {
+        ID: "primary",
+        Name: "primary",
+        Owner: "alice",
+        Versions: [{ ID: "v1", RevokedAt: revokedAt }],
+      },
+      {
+        ID: "derived",
+        Name: "derived",
+        Owner: "alice",
+        ParentID: "primary",
+        Versions: [{ ID: "v1" }],
+      },
+    ],
+    "usage.get": {},
+  };
+  open();
+  // Settle the directory and Overview requests while timers stay fake.
+  for (
+    let round = 0;
+    round < 5 && !screen.queryByText("5 / 6 ready");
+    round++
+  ) {
+    await act(async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    });
+  }
+  expect(screen.getByText("2 active keys")).toBeTruthy();
+  expect(screen.getByText("5 / 6 ready")).toBeTruthy();
+  const readiness = screen
+    .getByText("5 / 6 ready")
+    .closest<HTMLElement>('[role="status"]');
+  expect(readiness).not.toBeNull();
+  expect(readiness?.getAttribute("aria-live")).toBe("polite");
+
+  const providers = screen.getByRole("button", {
+    name: "Providers 1 configured",
+  });
+  providers.focus();
+  expect(document.activeElement).toBe(providers);
+
+  act(() => rs.advanceTimersByTime(3000));
+  expect(screen.getByText("Issue client tokens")).toBeTruthy();
+  expect(screen.getByText("4 / 6 ready")).toBeTruthy();
+  expect(screen.getByText("4 / 6 ready").closest('[role="status"]')).toBe(
+    readiness,
+  );
+  expect(readiness?.textContent).toBe("4 / 6 ready");
+  expect(document.activeElement).toBe(providers);
 });
 
 test("a run trace links to a request only if the host offers Requests", async () => {

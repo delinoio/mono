@@ -12,7 +12,7 @@ Use o Delino para conectar provedores de modelos, executar builds e agentes de p
 | [SandCrew](/pt-BR/guide/sandcrew)                     | Trabalhe com um agente de programação em um sandbox e revise as alterações no chat.                                           |
 | [SandFlow](/pt-BR/guide/sandflow)                     | Combine comandos, agentes e aprovações em um fluxo de trabalho que você pode repetir.                                         |
 | [DeliDev](/pt-BR/guide/delidev)                       | Gerencie sessões, execuções e ambientes pelo computador.                                                                      |
-| [Lino](/pt-BR/guide/lino)                             | Salve memórias e acompanhe tarefas se você tiver acesso ao Lino.                                                              |
+| [Lino](/pt-BR/guide/lino)                             | Armazene memórias e acompanhe tarefas (para usuários com acesso ao Lino).                                                     |
 | [BYOA](/pt-BR/guide/byoa)                             | Adicione um agente de programação a um aplicativo para desktop. Ele usa o login e o plano do usuário.                         |
 | [Contas e faturamento](/pt-BR/guide/accounts-billing) | Use uma única conta para os serviços hospedados e pague pelo uso com crédito pré-pago.                                        |
 
@@ -49,7 +49,7 @@ Use o BYOA by Delino ("Bring Your Own Agent", ou "Traga seu próprio agente") ao
 - O Delino Gateway funciona de forma independente. Um gateway que você hospeda não exige uma conta Delino.
 - O OwnSand também funciona de forma independente. Você precisa de uma conta Delino, uma organização, uma conta de faturamento e pelo menos um dispositivo.
 - O SandRun usa o OwnSand. Ele mantém uma única fila para todo o trabalho, de modo que um job de CI e uma sessão de desenvolvimento possam usar os mesmos dispositivos.
-- O SandCrew usa sessões de desenvolvimento do SandRun. O SandFlow pode solicitar tanto comandos do SandRun quanto agentes do SandCrew. Abra o produto que iniciou o trabalho para acompanhar o progresso.
+- O SandCrew é executado em sandboxes do OwnSand ou em sessões de desenvolvimento do SandRun. O SandFlow pode executar comandos e scripts no OwnSand ou por meio do SandRun e solicitar agentes do SandCrew. Abra o produto que iniciou o trabalho para acompanhar o progresso.
 - O [Delino Console](/pt-BR/guide/getting-started/console) gerencia o acesso da equipe. A [Delino CLI](/pt-BR/guide/getting-started/cli) permite que scripts acessem o OwnSand, o SandRun, o SandCrew, o SandFlow e o servidor MCP compartilhado.
 - O BYOA funciona de forma independente. Ele não exige uma conta Delino.
 
@@ -79,7 +79,7 @@ No fim do mês, a conta de faturamento mostra o uso do OwnSand referente a todo 
 | Conversas do SandCrew e alterações em arquivos exibidas no chat               | O SandCrew mantém a [transcrição](/pt-BR/guide/sandcrew/sessions) após o encerramento do sandbox. O agente também envia contexto ao provedor de modelos.       |
 | Definições de fluxos de trabalho, memória e resultados das etapas do SandFlow | O SandFlow mantém o [histórico de execuções](/pt-BR/guide/sandflow/runs) para o proprietário do fluxo de trabalho.                                             |
 | Originais e documentos gerados pelo Lino                                      | O Lino os armazena na sua conta. A cada interação com o modelo, [trechos](/pt-BR/guide/lino/memories) podem ser enviados ao provedor.                          |
-| Organizações, membros, dispositivos e lista de sandboxes                      | Delino Accounts, OwnSand, SandRun                                                                                                                              |
+| Organizações, membros, dispositivos e lista de sandboxes                      | Delino Accounts e os serviços de produto que você usa (OwnSand, SandRun, SandCrew, SandFlow, Gateway Cloud)                                                    |
 | Contas de faturamento, uso, crédito e faturas                                 | Delino Accounts. A Paddle processa os pagamentos e mantém os dados de pagamento.                                                                               |
 
 ## Código-fonte e licenças
@@ -100,3 +100,4 @@ Cada versão sob a Functional Source License passa a ser licenciada sob a Apache
 ## Próximas etapas
 
 - Acesse [Primeiros passos](/pt-BR/guide/getting-started) para selecionar um produto e preparar sua conta.
+- Para relatar um problema ou pedir ajuda, envie um e-mail para [support@delino.io](mailto:support@delino.io) ou consulte [Obtenha ajuda](/pt-BR/guide/getting-started#get-help).

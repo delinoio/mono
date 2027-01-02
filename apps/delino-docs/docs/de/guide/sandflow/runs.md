@@ -13,3 +13,7 @@ Prüfen Sie bei einem Timer oder einer ausstehenden Abfrage, wann die Ausführun
 3. Wenn die Aktion erfolgreich war, wählen Sie stattdessen **Ergebnis eingeben**. Geben Sie das überprüfte Ergebnis als JSON mit einer Größe von bis zu 64 KiB ein. Ein erfolgreicher Befehl kann beispielsweise `{"exitCode":0,"stdout":"Linux","stderr":""}` zurückgeben. Bei einem Agenten darf `text` nicht leer sein und `sessionId` muss leer sein. Der Fehler bleibt im Verlauf erhalten und der neue Versuch wird als manuell gekennzeichnet.
 
 Sie können keine Entscheidung eines Managers oder Skripts eingeben. Wenn die [Wiedergabe](/de/guide/sandflow/typescript) fehlschlägt, weil der Code nicht deterministisch ist, korrigieren Sie den Workflow und starten Sie eine neue Ausführung. Änderungen wirken sich nicht auf die Definition eines laufenden Workflows aus. **Ausführung abbrechen** verhindert die Zuweisung weiterer Aufgaben, stoppt aber keine bereits übermittelten Aufgaben und kann externe Auswirkungen nicht rückgängig machen.
+
+## Hilfe erhalten
+
+Wenn das Problem weiterhin besteht, senden Sie eine E-Mail an [support@delino.io](mailto:support@delino.io). Geben Sie die Workflow- und Ausführungs-IDs, den fehlgeschlagenen Schritt und die Fehlermeldung an. Fügen Sie keine Zugangsdaten, Secrets oder privaten Workflow-Eingaben bei. Allgemeine Hinweise zur Problemberichterstattung finden Sie unter [Hilfe erhalten](/de/guide/getting-started#get-help).

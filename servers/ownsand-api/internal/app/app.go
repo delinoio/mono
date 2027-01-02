@@ -85,6 +85,8 @@ type Options struct {
 	AllowTestRuntimePlacement bool
 	// Timing overrides the contract durations (tests).
 	Timing *api.Timing
+	// NewOrgQuotas overrides the default new-organization quotas (tests).
+	NewOrgQuotas *api.NewOrgQuotas
 	// ExportVerifyTicks overrides the verifier ticker for tests.
 	ExportVerifyTicks <-chan time.Time
 	// InstanceID names this instance in the lease; empty selects a new
@@ -197,6 +199,10 @@ func build(opts Options, setup func(*api.Service)) (*App, error) {
 	if opts.Timing != nil {
 		timing = *opts.Timing
 	}
+	newOrgQuotas := api.DefaultNewOrgQuotas()
+	if opts.NewOrgQuotas != nil {
+		newOrgQuotas = *opts.NewOrgQuotas
+	}
 	if opts.InstanceID == "" {
 		id, err := uuidv7.NewString()
 		if err != nil {
@@ -223,6 +229,7 @@ func build(opts Options, setup func(*api.Service)) (*App, error) {
 		RelayOrigin:           opts.RelayOrigin,
 		SnapshotPartSizeBytes: opts.SnapshotPartSizeBytes,
 		Timing:                timing,
+		NewOrgQuotas:          newOrgQuotas,
 		BillingUnlinkContext:  opts.BillingUnlinkContext,
 
 		AllowTestRuntimePlacement: opts.AllowTestRuntimePlacement,

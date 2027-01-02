@@ -36,6 +36,8 @@ type Notice struct {
 	BillingAccountID   string
 	BillingAccountName string
 	To                 string
+	// Subject overrides the default subject of Kind when non-empty.
+	Subject string
 	// Link is the billing account page of the web app.
 	Link string
 	// Lines are the plain sentences of the body, in order. They hold only
@@ -87,6 +89,9 @@ func NoticeMessage(n Notice) (Message, error) {
 	subject, ok := subjects[n.Kind]
 	if !ok {
 		return Message{}, fmt.Errorf("unknown notice kind %q", n.Kind)
+	}
+	if n.Subject != "" {
+		subject = n.Subject
 	}
 	data := noticeData{Name: n.BillingAccountName, Lines: n.Lines, Link: n.Link}
 	var text, html strings.Builder

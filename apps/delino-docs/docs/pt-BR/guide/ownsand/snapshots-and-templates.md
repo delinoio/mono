@@ -50,7 +50,7 @@ No console, abra o sandbox e selecione **Criar snapshot**. Em seguida, abra **Sn
 
 - Um snapshot contém o disco inteiro. Um novo sandbox criado a partir dele é inicializado pelo disco, como um computador que você liga, portanto ainda não há programas em execução nele.
 - Em um sandbox Linux, `/tmp`, `/run` e `/dev/shm` ficam na memória. Por isso, seus arquivos deixam de existir após uma nova inicialização.
-- Um sandbox em execução é pausado por um curto período enquanto o dispositivo copia o disco e, em seguida, volta a funcionar. Arquivos que um programa ainda não gravou no disco podem não estar no snapshot. No caso de bancos de dados, interrompa o programa primeiro.
+- Um sandbox em execução é pausado por um curto período enquanto o dispositivo copia o disco e, em seguida, volta a funcionar. Em dispositivos Linux no modo `OUTBOUND`, snapshots apenas de disco executam uma sincronização de melhor esforço e congelam o sistema de arquivos raiz convidado por meio do `ownsand-guest`. Isso exige uma imagem Linux com um auxiliar convidado compatível; caso contrário, a captura falha com `FAILED_PRECONDITION`. Arquivos que um programa ainda não gravou no disco ainda podem não estar no snapshot. Para consistência em nível de aplicativo em bancos de dados, interrompa o programa primeiro.
 - Você pode criar um snapshot de um sandbox em execução ou pausado.
 
 ### Estado da memória
@@ -78,18 +78,19 @@ Um novo snapshot fica no dispositivo que o criou. Somente esse dispositivo pode 
 2. Aguarde até que o console mostre **Exportado**. Na CLI, o valor de `export_state` é `SNAPSHOT_EXPORT_STATE_EXPORTED`.
 3. Crie um sandbox a partir do snapshot ou do modelo dele. Se o dispositivo selecionado não tiver uma cópia, ele baixará o snapshot primeiro. O sandbox permanece no estado de criação durante o download. O download deve ser concluído em até 2 horas e, se o sandbox tiver um TTL máximo, antes que ele expire.
 
-| Estado da exportação                | Significado                                                                                   |
-| ----------------------------------- | --------------------------------------------------------------------------------------------- |
-| **Apenas no dispositivo de origem** | O snapshot é local                                                                            |
-| **Exportando**                      | O dispositivo está enviando o snapshot                                                        |
-| **Exportado**                       | A cópia está completa                                                                         |
-| **Falha na exportação**             | O envio foi interrompido, por exemplo, porque o dispositivo estava offline. Exporte novamente |
+| Estado da exportação                | Significado                                                                                                                              |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| **Apenas no dispositivo de origem** | O snapshot é local                                                                                                                       |
+| **Exportando**                      | O dispositivo está enviando o snapshot                                                                                                   |
+| **Exportado**                       | A cópia está completa                                                                                                                    |
+| **Falha na exportação**             | O envio foi interrompido, por exemplo, porque o dispositivo estava offline ou a exportação ficou inacabada por 7 dias. Exporte novamente |
 
 Antes de exportar, considere estes pontos:
 
 - Um snapshot exportado só funciona em dispositivos com o mesmo sistema operacional e a mesma arquitetura do dispositivo de origem. Um snapshot do macOS também exige um Mac compatível com o modelo de hardware do snapshot.
 - O tamanho da exportação corresponde ao tamanho total do disco, não apenas à parte usada. Um snapshot de um sandbox com um disco de 20 GiB ocupa pelo menos 20 GiB. Você paga pelo [armazenamento](/pt-BR/guide/accounts-billing/prices) até excluir o snapshot, e por no mínimo 24 horas a cada exportação. Para modelos que você pretende exportar, use um disco pequeno.
 - O dispositivo precisa de espaço livre em disco para uma cópia temporária durante a exportação ou o download.
+- Exportações de snapshot inacabadas falham automaticamente após 7 dias, e o OwnSand limpa as partes enviadas.
 - Um snapshot exportado é mantido quando o dispositivo de origem é removido. Um snapshot local é perdido com a remoção do dispositivo.
 
 Não é possível excluir apenas a cópia exportada. Em vez disso, exclua o snapshot.

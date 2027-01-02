@@ -57,6 +57,8 @@ A conta de faturamento será aberta. Se você entrou com uma conta que tem outro
 
 Em **Membros**, proprietários e administradores podem selecionar **Administrador** ou **Visualizador** para qualquer outro membro. A alteração entra em vigor imediatamente. Para remover uma pessoa, selecione **Remover** e depois **Remover membro**.
 
+Remover um membro (inclusive quando ele sai da conta) ou alterar a função de um administrador para **Visualizador** também revoga os convites pendentes e não expirados desse membro na conta de faturamento. Promovê-lo novamente mais tarde não restaura os convites revogados.
+
 Alterações nos membros não afetam as organizações vinculadas. Elas permanecem vinculadas mesmo que a pessoa que as vinculou saia da conta.
 
 Ninguém pode alterar a função do proprietário nem removê-lo.

@@ -91,3 +91,5 @@ Der gesamte Quellcode befindet sich in [delinoio/mono](https://github.com/delino
 Für jede unter `FSL-1.1-ALv2` veröffentlichte Version gilt zwei Jahre nach der Veröffentlichung die Apache-Lizenz 2.0.
 
 Suchen Sie einen persönlichen KI-Assistenten für Notizen, Links und Überwachungsaufgaben im Alltag? [Lernen Sie Lino kennen](/de/lino) oder erfahren Sie unter [Datenschutz und Hardware](/de/privacy), wo Ihre Daten verbleiben.
+
+Möchten Sie ein Problem melden oder Hilfe anfordern? Senden Sie eine E-Mail an [support@delino.io](mailto:support@delino.io).

@@ -75,17 +75,17 @@ Los siguientes motivos tienen el código `failed_precondition`. Modifique la sol
 
 Los siguientes motivos tienen el código `unavailable`. Vuelva a intentarlo más tarde:
 
-| Motivo                                                                                                                              | Solución                                                                                                                       |
-| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `the device is offline`                                                                                                             | Consulte [El dispositivo está sin conexión](#offline)                                                                          |
-| `the device paused new work`                                                                                                        | El dispositivo tiene en pausa los trabajos nuevos. Reanúdelo cuando vuelva a estar listo para aceptar sandboxes                |
-| `running sandboxes hold the vCPU capacity` y los mensajes equivalentes para la memoria y el disco                                   | Espere o elimine sandboxes. Los sandboxes en pausa también consumen capacidad                                                  |
-| `the device does not have enough free disk space`                                                                                   | Elimine instantáneas o libere espacio en el disco del dispositivo                                                              |
-| `the host has insufficient available memory`                                                                                        | El equipo tiene menos memoria libre de la que necesita el sandbox. Cierre programas en el dispositivo o solicite menos memoria |
-| `the device already runs two macOS guests`                                                                                          | Espere o elimine un sandbox de macOS                                                                                           |
-| `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | Solo se puede ejecutar a la vez un sandbox de macOS derivado del mismo original. Espere o elimine el otro                      |
-| `the device has not reported its capabilities`                                                                                      | El agente se ha conectado hace poco. Vuelva a intentarlo en un minuto                                                          |
-| `the device is draining for an agent update`, `the device is installing an agent update`, `the device runs a revoked agent version` | Espere a que finalicen los sandboxes actuales y se instale la [actualización](/es/guide/ownsand/manage-devices#updates)        |
+| Motivo                                                                                                                               | Solución                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `the device is offline`                                                                                                              | Consulte [El dispositivo está sin conexión](#offline)                                                                                                                                                       |
+| `the device paused new work`                                                                                                         | El dispositivo ha pausado localmente los trabajos nuevos (por ejemplo, desde una aplicación de escritorio local como Lino). Reanúdelo en ese dispositivo cuando vuelva a estar listo para aceptar sandboxes |
+| `running sandboxes hold the vCPU capacity`, `running sandboxes hold the memory capacity`, `running sandboxes hold the disk capacity` | Espere o elimine sandboxes. Los sandboxes en pausa también consumen capacidad                                                                                                                               |
+| `the device does not have enough free disk space`                                                                                    | Elimine instantáneas o libere espacio en el disco del dispositivo                                                                                                                                           |
+| `the host has insufficient available memory`                                                                                         | El equipo tiene menos memoria libre de la que necesita el sandbox. Cierre programas en el dispositivo o solicite menos memoria                                                                              |
+| `the device already runs two macOS guests`                                                                                           | Espere o elimine un sandbox de macOS                                                                                                                                                                        |
+| `a running sandbox uses the macOS machine identifier of the snapshot`                                                                | Solo se puede ejecutar a la vez un sandbox de macOS derivado del mismo original. Espere o elimine el otro                                                                                                   |
+| `the device has not reported its capabilities`                                                                                       | El agente se ha conectado hace poco. Vuelva a intentarlo en un minuto                                                                                                                                       |
+| `the device is draining for an agent update`, `the device is installing an agent update`, `the device runs a revoked agent version`  | Espere a que finalicen los sandboxes actuales y se instale la [actualización](/es/guide/ownsand/manage-devices#updates)                                                                                     |
 
 El error `device not found` significa que `--device` especifica un dispositivo que no existe en esta organización.
 
@@ -103,7 +103,7 @@ Causas habituales:
 - **El sistema invitado no responde.** El sandbox permanece un tiempo en estado de creación y después falla. En su propia imagen de Linux, compruebe que `/sbin/init` sea el programa auxiliar del sistema invitado, que dicho programa sea un ejecutable estático para la arquitectura del dispositivo y que la imagen no tenga tabla de particiones.
 - **No se puede preparar la jail.** En Linux, el directorio de estado está en un sistema de archivos montado con `noexec` o `nodev`, o Firecracker no es un ejecutable estático. Consulte [Jail de Firecracker](/es/guide/ownsand/linux-devices#jail).
 - **No se puede iniciar la red.** En Linux, una interfaz del dispositivo usa una dirección del intervalo `172.30.0.0/16` o `nft` ha notificado un error. Pruebe con `--network none`.
-- **El dispositivo no tiene espacio libre en disco** o se ha modificado un límite al mismo tiempo.
+- **El dispositivo no tiene espacio libre en disco o se ha modificado un límite.** Compruebe el espacio libre en disco y los límites del dispositivo.
 - **Ha fallado la descarga de una instantánea exportada.** Compruebe que el dispositivo pueda conectarse a `*.r2.cloudflarestorage.com`.
 
 ## El sandbox finaliza de forma inesperada {#ended}
@@ -135,16 +135,16 @@ Causas habituales:
 
 ## Pausa, reanudación, instantáneas y plantillas {#snapshots}
 
-| Mensaje                                                                              | Causa y solución                                                                                     |
-| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| `the agent did not confirm the sandbox command`                                      | El dispositivo no ha respondido en 60 segundos. Consulte el estado del sandbox y vuelva a intentarlo |
-| `the sandbox's device is offline`                                                    | Consulte [El dispositivo está sin conexión](#offline)                                                |
-| `PauseSandbox is not allowed in state ...` y mensajes similares                      | El sandbox no está en ejecución ni en pausa                                                          |
-| `only a ready snapshot can be exported`, `only a ready snapshot can back a template` | Espere a que la instantánea esté lista. Si ha fallado, cree una nueva                                |
-| `a template references the snapshot`                                                 | Elimine primero la plantilla                                                                         |
-| `a template with this name already exists`                                           | Use otro nombre                                                                                      |
-| `no device that holds the snapshot has a live agent channel`                         | El dispositivo que contiene la instantánea está sin conexión                                         |
-| `invalid resources.disk_gib: must be at least the snapshot's disk size`              | Solicite un disco más grande                                                                         |
+| Mensaje                                                                                                  | Causa y solución                                                                                     |
+| -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `the agent did not confirm the sandbox command`, `the agent did not confirm the requested sandbox state` | El dispositivo no ha respondido en 60 segundos. Consulte el estado del sandbox y vuelva a intentarlo |
+| `the sandbox's device is offline`, `the sandbox's device has no live agent channel`                      | Consulte [El dispositivo está sin conexión](#offline)                                                |
+| `PauseSandbox is not allowed in state ...` y mensajes similares                                          | El sandbox no está en ejecución ni en pausa                                                          |
+| `only a ready snapshot can be exported`, `only a ready snapshot can back a template`                     | Espere a que la instantánea esté lista. Si ha fallado, cree una nueva                                |
+| `a template references the snapshot`                                                                     | Elimine primero la plantilla                                                                         |
+| `a template with this name already exists`                                                               | Use otro nombre                                                                                      |
+| `no device that holds the snapshot has a live agent channel`                                             | El dispositivo que contiene la instantánea está sin conexión                                         |
+| `invalid resources.disk_gib: must be at least the snapshot's disk size`                                  | Solicite un disco más grande                                                                         |
 
 ## Acceso {#access}
 
@@ -172,4 +172,4 @@ En [Delino Accounts](https://accounts.delino.io), vincule la organización o ren
 
 ## Obtener ayuda
 
-Si no puede solucionar el problema, abra una incidencia en [el repositorio de GitHub](https://github.com/delinoio/mono/issues). Incluya las versiones del agente y del sistema operativo, el mensaje y el ID del sandbox o del dispositivo. No incluya claves de API ni tokens de registro.
+Si no puede solucionar el problema, envíe un correo electrónico a [support@delino.io](mailto:support@delino.io). Incluya las versiones del agente y del sistema operativo, el mensaje y el ID del sandbox o del dispositivo. No incluya claves de API ni tokens de registro.

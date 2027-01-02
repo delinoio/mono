@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, expect, rs, test } from "@rstest/core";
-import { act, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, rs, test } from "@rstest/core";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
@@ -19,9 +19,48 @@ import {
   OWNER,
   VIEWER,
 } from "./testing/fake-api.ts";
+import { createDeferralRegistry } from "./testing/form-submit-deferral.ts";
 import { settle } from "./testing/render.tsx";
 
 setupBillingTest();
+
+const deferrals = createDeferralRegistry();
+
+afterEach(async () => {
+  deferrals.releaseAll();
+  await settle(0);
+});
+
+const TABBABLE_SELECTOR = [
+  "a[href]",
+  "button",
+  "input:not([type='hidden'])",
+  "select",
+  "textarea",
+  "summary",
+  "[tabindex]",
+].join(",");
+
+function tabbableElements() {
+  return Array.from(
+    document.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR),
+  ).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.hasAttribute("disabled") &&
+      !element.closest("[hidden], [inert], [aria-hidden='true']"),
+  );
+}
+
+async function pressTab() {
+  const elements = tabbableElements();
+  const active = document.activeElement;
+  const index = active instanceof HTMLElement ? elements.indexOf(active) : -1;
+  const next = elements[(index + 1) % elements.length] ?? document.body;
+  await act(async () => {
+    next.focus();
+  });
+}
 
 describe("settings", () => {
   test("shows a queued automatic top-up as monthly cap usage", async () => {
@@ -90,7 +129,9 @@ describe("settings", () => {
       [threshold, amount, cap].map(
         (field) => field.getAttribute("aria-invalid") === "true",
       );
-    await click(within(form).getByRole("button", { name: "Save" }));
+    await click(
+      within(form).getByRole("button", { name: "Save Automatic top-up" }),
+    );
     expect(invalid()).toEqual([true, true, true]);
 
     await type(threshold, "10000");
@@ -125,7 +166,9 @@ describe("settings", () => {
     });
     const cap = screen.getByRole("textbox", { name: "Monthly cap (credits)" });
     const form = threshold.closest("form")!;
-    const save = within(form).getByRole("button", { name: "Save" });
+    const save = within(form).getByRole("button", {
+      name: "Save Automatic top-up",
+    });
     await type(threshold, "9990");
     await type(amount, "24990");
     await click(save);
@@ -246,7 +289,9 @@ describe("settings", () => {
     });
     const cap = screen.getByRole("textbox", { name: "Monthly cap (credits)" });
     const form = threshold.closest("form")!;
-    const save = within(form).getByRole("button", { name: "Save" });
+    const save = within(form).getByRole("button", {
+      name: "Save Automatic top-up",
+    });
     await type(threshold, "10000");
     await type(amount, "15000000");
     await type(cap, "20000000");
@@ -287,7 +332,9 @@ describe("settings", () => {
     await type(cap, "20000000");
 
     await click(
-      within(threshold.closest("form")!).getByRole("button", { name: "Save" }),
+      within(threshold.closest("form")!).getByRole("button", {
+        name: "Save Automatic top-up",
+      }),
     );
 
     expect(amount.getAttribute("aria-invalid")).toBe("true");
@@ -310,7 +357,7 @@ describe("settings", () => {
     });
     const cap = screen.getByRole("textbox", { name: "Monthly cap (credits)" });
     const save = within(threshold.closest("form")!).getByRole("button", {
-      name: "Save",
+      name: "Save Automatic top-up",
     });
     await type(threshold, "99999999999999000");
     await type(amount, "25000");
@@ -342,7 +389,7 @@ describe("settings", () => {
       name: "Alert threshold (credits)",
     });
     const save = within(input.closest("form")!).getByRole("button", {
-      name: "Save",
+      name: "Save Low-balance alert",
     });
     await type(input, "9223372036854780");
     await click(save);
@@ -361,7 +408,7 @@ describe("settings", () => {
     });
     expect((input as HTMLInputElement).value).toBe("10000");
     const save = within(input.closest("form")!).getByRole("button", {
-      name: "Save",
+      name: "Save Low-balance alert",
     });
     await type(input, "-1");
     await click(save);
@@ -378,6 +425,69 @@ describe("settings", () => {
         }),
       }),
     ]);
+  });
+
+  test("restores keyboard focus to the failed settings form after a save fails", async () => {
+    const api = createFakeApi();
+    await renderAccount(OWNER, { api });
+    await openTab("Settings");
+    const cases = [
+      { name: "Name", method: "UpdateBillingAccount" },
+      { name: "Automatic top-up", method: "UpdateAutoTopUpSettings" },
+      { name: "Low-balance alert", method: "UpdateAlertSettings" },
+    ] as const;
+    for (const { name, method } of cases) {
+      const form = await screen.findByRole("form", { name });
+      const save = within(form).getByRole("button", {
+        name: `Save ${name}`,
+      }) as HTMLButtonElement;
+      await act(async () => save.focus());
+      const deferred = deferrals.deferNextCall(api, method);
+      await act(async () => {
+        // A browser activates a focused button with Enter by dispatching click.
+        fireEvent.keyDown(save, { key: "Enter" });
+        fireEvent.click(save);
+      });
+      expect(calls(api, method)).toHaveLength(1);
+      expect(save.disabled).toBe(true);
+      // A browser drops focus to the page body when the focused button
+      // becomes disabled; happy-dom keeps focus on the button.
+      await act(async () => {
+        const other = document.createElement("button");
+        document.body.append(other);
+        other.focus();
+        other.remove();
+      });
+      expect(document.activeElement).toBe(document.body);
+      deferred.fail(new ConnectError("internal", Code.Internal));
+      await settle(60);
+      expect(within(form).getByRole("alert")).toBeTruthy();
+      expect(save.disabled).toBe(false);
+      expect(form.contains(document.activeElement)).toBe(true);
+      await pressTab();
+      expect(document.activeElement).toBe(save);
+    }
+  });
+
+  test("keeps the user's focus when another control is focused during a failed save", async () => {
+    const api = createFakeApi();
+    await renderAccount(OWNER, { api });
+    await openTab("Settings");
+    const form = await screen.findByRole("form", { name: "Name" });
+    const save = within(form).getByRole("button", {
+      name: "Save Name",
+    }) as HTMLButtonElement;
+    const other = screen.getByRole("switch", { name: "Automatic top-up" });
+    await act(async () => save.focus());
+    const deferred = deferrals.deferNextCall(api, "UpdateBillingAccount");
+    await act(async () => {
+      fireEvent.keyDown(save, { key: "Enter" });
+      fireEvent.click(save);
+    });
+    await act(async () => other.focus());
+    deferred.fail(new ConnectError("internal", Code.Internal));
+    await settle(60);
+    expect(document.activeElement).toBe(other);
   });
 
   test("a viewer does not see submission errors from drafts they cannot edit", async () => {
@@ -414,9 +524,13 @@ describe("settings", () => {
     api.failNext.set("UpdateBillingAccount", failure);
     api.failNext.set("UpdateAutoTopUpSettings", failure);
     api.failNext.set("UpdateAlertSettings", failure);
-    for (const field of [name, threshold, alert]) {
+    for (const [field, saveName] of [
+      [name, "Save Name"],
+      [threshold, "Save Automatic top-up"],
+      [alert, "Save Low-balance alert"],
+    ] as const) {
       await click(
-        within(field.closest("form")!).getByRole("button", { name: "Save" }),
+        within(field.closest("form")!).getByRole("button", { name: saveName }),
       );
       await settle(60);
     }
@@ -429,7 +543,7 @@ describe("settings", () => {
     await changeRoleAndRefetch(api, OWNER, BillingAccountRole.VIEWER);
 
     expect(screen.getByText("Your role: Viewer")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Save / })).toBeNull();
     expect(screen.queryByText("Something went wrong. Try again.")).toBeNull();
     expect(name.disabled).toBe(true);
     expect(name.value).toBe("Acme Robotics");
@@ -467,7 +581,7 @@ describe("settings", () => {
         }) as HTMLInputElement
       ).disabled,
     ).toBe(true);
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Save / })).toBeNull();
     expect(
       screen.getAllByText("Only owners and admins can change these settings.")
         .length,

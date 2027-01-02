@@ -284,12 +284,14 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 		t.Fatalf("marker read after resume: output %q, terminal event %v", out, ex)
 	}
 	checkRPCMarker(sb.GetSandboxId(), "after resume")
+	checkWrite := hcsrt.InjectBufferedWrite(t, rt, []string{"cmd.exe", "/c", `echo temporary>C:\late.txt`})
 	snapID, _ := uuidv7.NewString()
 	start = time.Now()
 	snap, err := m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: sb.GetSandboxId()})
 	if err != nil {
 		t.Fatalf("snapshot %v %v", snap, err)
 	}
+	checkWrite()
 	t.Logf("snapshot took %v (memory state: %v, %d bytes)", time.Since(start), snap.GetHasMemoryState(), snap.GetSizeBytes())
 	if snap.GetHasMemoryState() {
 		t.Fatal("Hyper-V snapshots are disk-only in this version")
@@ -316,6 +318,16 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 		t.Fatalf("marker read in the sandbox from the snapshot: output %q, terminal event %v", out, ex)
 	}
 	checkRPCMarker(cold.GetSandboxId(), "in the sandbox from the snapshot")
+	if got := string(e.readFile(cold.GetSandboxId(), `C:\late.txt`)); got != "temporary\r\n" {
+		t.Fatalf("temporary pause marker = %q", got)
+	}
+	e.checkExplicitSnapshot(rt, sb.GetSandboxId(), true, func(snapshotID string) string {
+		restored, err := create(snapshotID, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return restored.GetSandboxId()
+	})
 
 	for _, id := range []string{sb.GetSandboxId(), cold.GetSandboxId()} {
 		if en, err := m.Delete(context.Background(), &ownsandv1.DeleteSandboxCommand{SandboxId: id}); err != nil || en.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {

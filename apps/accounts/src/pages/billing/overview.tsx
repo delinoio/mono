@@ -48,6 +48,7 @@ import {
   usd,
 } from "../../money.ts";
 import {
+  type CheckoutNavigation,
   forgetOpenedCheckout,
   hasOpenedCheckout,
   rememberOpenedCheckout,
@@ -457,7 +458,12 @@ function SubscriptionCard() {
   // access, changes accounts, or unmounts. Keep the guard in the scope so
   // repeated presses are blocked before React updates the button.
   const checkoutScope = useRef<
-    { controller: AbortController; starting: boolean } | undefined
+    | {
+        controller: AbortController;
+        starting: boolean;
+        navigation?: CheckoutNavigation;
+      }
+    | undefined
   >(undefined);
   useLayoutEffect(() => {
     setStartingCheckout(false);
@@ -488,8 +494,16 @@ function SubscriptionCard() {
       // failed read only leaves stale data.
       void refresh().catch(() => undefined);
       if (signal.aborted || !stillStartable.current) return;
-      checkout.open(res.checkoutUrl, currentI18n.current.lang);
+      const navigation = checkout.open(
+        res.checkoutUrl,
+        currentI18n.current.lang,
+        signal,
+      );
       rememberOpenedCheckout(billingAccountId);
+      if (navigation) {
+        scope.navigation = navigation;
+        await navigation.returned;
+      }
     } catch (error) {
       // The server already has a subscription, so the cached status that
       // offered this action is stale. Read it again, even for an abandoned
@@ -500,6 +514,7 @@ function SubscriptionCard() {
       if (!signal.aborted) setStartError(error);
     } finally {
       if (checkoutScope.current === scope) {
+        scope.navigation = undefined;
         scope.starting = false;
         setStartingCheckout(false);
       }
@@ -608,6 +623,13 @@ function SubscriptionCard() {
               disabled={startingCheckout}
               focusableWhenDisabled
               onClick={startCheckout}
+              onKeyDown={(event) => {
+                // A 204 response or a browser without the Navigation API can
+                // leave the page in place without reporting a cancellation.
+                if (event.key === "Escape" && !event.defaultPrevented) {
+                  checkoutScope.current?.navigation?.stop();
+                }
+              }}
             >
               {t(
                 status === SubscriptionStatus.PENDING

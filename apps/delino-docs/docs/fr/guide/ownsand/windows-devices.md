@@ -62,7 +62,7 @@ Effectuez toutes les étapes dans PowerShell en tant qu’administrateur.
 8. Vérifiez l’état de l’appareil avec `.\ownsand-agent.exe status`. La connexion doit afficher `connected` et la vérification `hyper-v` doit afficher `passed`.
 9. Dans la console, ouvrez **Appareils**, sélectionnez l’appareil et définissez ses limites.
 
-La commande `service install` copie l’agent dans `C:\Program Files\OwnSand Agent`. Le service exécute cette copie et les mises à jour la remplacent.
+La commande `service install` installe le lanceur de récupération (`ownsand-service.exe`) et une copie versionnée de l’agent dans `C:\Program Files\OwnSand Agent`. Le service démarre le lanceur, et les mises à jour remplacent la charge utile de l’agent.
 
 ## Ajouter l’image de base Linux
 

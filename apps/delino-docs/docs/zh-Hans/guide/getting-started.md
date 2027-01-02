@@ -18,21 +18,21 @@
 
 ## 检查使用要求
 
-| 产品           | Delino 账户 | 结算账户          | 其他要求                                                                                                                                   |
-| -------------- | ----------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Delino Gateway | 不需要      | 不需要            | 一台 Linux 主机和一个 PostgreSQL 数据库                                                                                                    |
-| Gateway Cloud  | 需要        | 托管推理需要      | 托管推理需要您自己的提供商凭据，混合模式需要本地网关                                                                                       |
-| OwnSand        | 需要        | 需要              | 一台支持硬件虚拟化的 Linux、macOS 或 Windows 计算机                                                                                        |
-| SandRun        | 需要        | 通过 OwnSand 结算 | 一个至少有一台设备的 OwnSand 组织。GitHub Actions 作业还需要一个 GitHub 组织和[关联服务](/zh-Hans/guide/accounts-billing#set-up-billing)。 |
-| SandCrew       | 需要        | 通过 OwnSand 结算 | 一个获准使用的 SandRun 开发会话配置文件和一个供应商凭据                                                                                    |
-| SandFlow       | 需要        | 通过 OwnSand 结算 | 一个 Linux 运行器配置文件和[关联服务](/zh-Hans/guide/accounts-billing#set-up-billing)；运行脚本需要 SJE，执行智能体任务需要配置 SandCrew   |
-| DeliDev        | 需要        | 视产品而定        | 桌面应用安装程序以及您所用产品的访问权限                                                                                                   |
-| Lino           | 需要        | 视任务而定        | 一个 Lino 构建版本。配置用于模型交互的计算机需要启用 OwnSand 结算。                                                                        |
-| BYOA           | 不需要      | 不需要            | 已安装的编程智能体。构建应用还需要 Rust、Node.js 和 Tauri 3。                                                                              |
+| 产品           | Delino 账户 | 结算账户          | 其他要求                                                                                                                                                                                                    |
+| -------------- | ----------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Delino Gateway | 不需要      | 不需要            | 一台 Linux 主机和一个 PostgreSQL 数据库                                                                                                                                                                     |
+| Gateway Cloud  | 需要        | 托管推理需要      | 托管推理需要您自己的提供商凭据，混合模式需要本地网关                                                                                                                                                        |
+| OwnSand        | 需要        | 需要              | 一台支持硬件虚拟化的 Linux、macOS 或 Windows 计算机                                                                                                                                                         |
+| SandRun        | 需要        | 通过 OwnSand 结算 | 一个至少有一台设备的 OwnSand 组织。GitHub Actions 作业还需要一个 GitHub 组织和[关联服务](/zh-Hans/guide/accounts-billing#set-up-billing)。                                                                  |
+| SandCrew       | 需要        | 通过 OwnSand 结算 | 供应商凭据，以及获准使用的 SandRun 开发会话配置文件或 OwnSand 沙箱（通过 CLI 或 MCP）                                                                                                                       |
+| SandFlow       | 需要        | 通过 OwnSand 结算 | [关联服务](/zh-Hans/guide/accounts-billing#set-up-billing)、Linux 运行器配置文件（在 Linux 镜像中包含用于 TypeScript 工作流的 SJE JavaScript 运行时）或直接使用 OwnSand，以及用于智能体任务的 SandCrew 配置 |
+| DeliDev        | 需要        | 视产品而定        | 桌面应用安装程序以及您所用产品的访问权限                                                                                                                                                                    |
+| Lino           | 需要        | 用于 AI 任务      | 一个 Lino 构建版本。配置用于 AI 任务的计算机需要启用 OwnSand 结算。                                                                                                                                         |
+| BYOA           | 不需要      | 不需要            | 已安装的编程智能体。构建应用还需要 Rust、Node.js 和 Tauri 3。                                                                                                                                               |
 
 结算账户需要开通每月 10 美元的订阅。[账户与结算](/zh-Hans/guide/accounts-billing)介绍了结算账户，[价格与用量](/zh-Hans/guide/accounts-billing/prices)列出了各项价格。
 
-如果您使用自托管的 Gateway 或 BYOA，请直接查看相应产品的指南。如果您使用托管产品，请查看 [Delino Console 访问指南](/zh-Hans/guide/getting-started/console)。仅当您的组织需要使用设备时，才需要按照 OwnSand 的结算步骤操作。
+如果您使用自托管的 Gateway 或 BYOA，请直接查看相应产品的指南。如果您使用托管产品，请查看 [Delino Console 访问指南](/zh-Hans/guide/getting-started/console)。仅当您的组织使用 OwnSand、SandRun、SandFlow 或 Gateway Cloud 托管推理时，才需要按照结算步骤操作。
 
 ## 登录 {#sign-in}
 
@@ -79,7 +79,7 @@ OwnSand 组织从一开始就需要结算账户。如果没有结算账户，Own
 
 ## 获取帮助 {#get-help}
 
-如需报告问题，请[在 GitHub 上提交议题](https://github.com/delinoio/mono/issues/new)。GitHub 议题是公开的。请提供以下信息：
+如需报告问题或寻求帮助，请发送电子邮件至 [support@delino.io](mailto:support@delino.io)。请提供以下信息：
 
 - 产品名称及版本，或控制台名称。
 - 如果您使用命令行工具或代理程序，请提供操作系统和处理器架构。
@@ -88,4 +88,4 @@ OwnSand 组织从一开始就需要结算账户。如果没有结算账户，Own
 
 请勿包含 API 密钥、令牌、邀请链接、发票或其他私密数据。
 
-请勿针对安全问题提交公开议题。请改为[在 GitHub 上提交私密报告](https://github.com/delinoio/mono/security/advisories/new)。
+请勿通过公开渠道或普通支持邮件报告安全问题。请改为[在 GitHub 上提交私密报告](https://github.com/delinoio/mono/security/advisories/new)。

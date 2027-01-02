@@ -6,17 +6,17 @@
 
 다음 항목이 필요합니다.
 
-- `amd64` 또는 `arm64` 프로세서, `systemd`, 루트 권한, 하드웨어 가상화 기능을 갖춘 Linux 머신. 클라우드 가상 머신은 중첩 가상화를 지원하는 경우에만 사용할 수 있습니다.
-- 기본 이미지를 빌드하기 위한 Git, Docker, Go 1.26.1 이상. 다른 컴퓨터에서 이미지를 빌드한 후 복사해도 됩니다. Delino가 제공하는 [이미지를 내려받는](/ko/guide/ownsand/base-images#download-the-linux-image) 경우에는 이 도구들이 필요하지 않습니다.
+- `amd64` 또는 `arm64` 프로세서, `systemd`, 루트 권한, 하드웨어 가상화 기능을 갖춘 Linux 컴퓨터. 클라우드 가상 머신은 중첩 가상화를 지원하는 경우에만 사용할 수 있습니다.
+- 기본 이미지를 빌드하기 위한 Git, Docker, Go 1.26.1 이상. 다른 컴퓨터에서 이미지를 빌드한 후 복사해도 됩니다. Delino가 제공하는 [이미지를 다운로드](/ko/guide/ownsand/base-images#download-the-linux-image)하는 경우에는 이 도구들이 필요하지 않습니다.
 - Delino 계정. 로그인할 때 만들 수 있습니다.
 
-머신에서 KVM에 접근할 수 있는지 확인하세요.
+기기에서 KVM에 접근할 수 있는지 확인하세요.
 
 ```sh
 test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 ```
 
-이 명령은 루트 권한으로 실행하세요. 아무것도 출력되지 않으면 머신의 펌웨어나 하이퍼바이저 설정에서 가상화를 활성화하세요.
+이 명령은 루트 권한으로 실행하세요. 아무것도 출력되지 않으면 기기의 펌웨어나 하이퍼바이저 설정에서 가상화를 활성화하세요.
 
 ## 1. 조직 선택 {#create-an-organization}
 
@@ -36,10 +36,10 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 
 ## 3. 기기 에이전트 설치하기 {#install-the-agent}
 
-Linux 머신에서 다음 단계를 진행하세요. 콘솔의 **기기** 페이지에서 **기기 추가**를 선택해도 다운로드 링크와 에이전트를 설치하고 등록하는 명령을 확인할 수 있습니다.
+Linux 기기에서 다음 단계를 진행하세요. 콘솔의 **기기** 페이지에서 **기기 추가**를 선택해도 다운로드 링크와 에이전트를 설치하고 등록하는 명령을 확인할 수 있습니다.
 
 1. `ip`와 `nft`를 설치하세요. 대부분의 배포판에서는 각각 `iproute2`(또는 `iproute`)와 `nftables` 패키지에 포함되어 있습니다.
-2. [Firecracker](https://github.com/firecracker-microvm/firecracker/releases/tag/v1.17.0) `v1.17.0`을 설치하세요. `arm64` 머신에서는 `x86_64`를 `aarch64`로 바꾸세요.
+2. [Firecracker](https://github.com/firecracker-microvm/firecracker/releases/tag/v1.17.0) `v1.17.0`을 설치하세요. `arm64` 기기에서는 `x86_64`를 `aarch64`로 바꾸세요.
 
    ```sh
    curl -fLO https://github.com/firecracker-microvm/firecracker/releases/download/v1.17.0/firecracker-v1.17.0-x86_64.tgz
@@ -61,7 +61,7 @@ Linux 머신에서 다음 단계를 진행하세요. 콘솔의 **기기** 페이
 
 Delino는 Debian, `apt-get`, Git, `curl`이 포함된 서명된 Linux 이미지도 제공합니다. 이 이미지를 사용하려면 이 단계를 건너뛰세요. 5단계에서 이미지 디렉터리를 만들고 파일을 복사하는 두 명령 대신 `sudo ownsand-agent image install`을 실행하세요.
 
-빌드 과정에서 Linux 커널을 다운로드하고 컴파일하므로 사양이 낮은 머신에서는 시간이 오래 걸릴 수 있습니다.
+빌드 과정에서 Linux 커널을 다운로드하고 컴파일하므로 사양이 낮은 기기에서는 시간이 오래 걸릴 수 있습니다.
 
 ```sh
 git clone https://github.com/delinoio/mono.git

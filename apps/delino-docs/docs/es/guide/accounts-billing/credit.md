@@ -44,6 +44,8 @@ Las recargas requieren una suscripción activa y se cobran en el método de pago
 
 La página confirma que Paddle ha aceptado la recarga. El crédito aparece en **Saldo** cuando Paddle confirma el pago.
 
+Las cuentas de facturación nuevas tienen límites de recarga más bajos hasta 14 días después de su primera concesión de crédito de pago registrada. Estos límites también se aplican siempre que una concesión de crédito registrada tenga una disputa abierta o un contracargo no revertido: cada recarga manual o automática tiene un límite de 100.000 créditos ($100), y las recargas manuales y automáticas combinadas tienen un límite de 200.000 créditos ($200) por mes natural (UTC).
+
 Si se desconoce el resultado del pago, vuelva a abrir **Recargar saldo** y seleccione **Reintentar recarga**. El reintento comprueba la misma recarga y no vuelve a cobrarle. Puede reintentarla durante 24 horas mientras permanezca en la página. Si termina el plazo de 24 horas o un reintento indica que la recarga ya no se puede reintentar, no se ha iniciado ningún cargo nuevo; consulte **Facturas** antes de seleccionar **Hacer otra recarga**, porque otra recarga genera un nuevo cargo.
 
 ## Configurar la recarga automática {#automatic-top-up}
@@ -63,9 +65,9 @@ La recarga automática compra crédito cuando el uso deja el saldo bajo. Está d
 
 **Ejemplo:** El umbral es de 20.000 créditos, el importe es de 50.000 créditos y el límite es de 150.000 créditos. Cuando un cargo por uso reduce el saldo de 20.100 créditos a 19.900 créditos, Delino compra 50.000 créditos y el saldo pasa a ser de 69.900 créditos. Esto puede ocurrir tres veces en un mes. Una cuarta recarga superaría el límite, por lo que no se inicia, y el saldo puede bajar a 0 créditos o menos.
 
-- La suscripción y las recargas manuales no cuentan para el límite. **Uso del límite mensual** muestra el importe del mes en curso.
+- La suscripción y las recargas manuales no cuentan para el ajuste **Límite mensual**. **Uso del límite mensual** muestra el importe de recargas automáticas del mes en curso. Sin embargo, mientras se aplican los límites para cuentas nuevas, las recargas manuales y automáticas comparten el límite mensual de 200.000 créditos, y activar la recarga automática con un **Importe de la recarga** superior a 100.000 créditos o un **Límite mensual** superior a 200.000 créditos produce un error.
 - Solo se realiza una recarga automática a la vez.
-- Después de 2 recargas fallidas consecutivas, Delino desactiva la recarga automática y envía un correo electrónico. Corrija el método de pago y vuelva a activarla.
+- Después de 2 recargas fallidas consecutivas, Delino desactiva la recarga automática y envía un correo electrónico. Corrija el método de pago y vuelva a activarla. Las recargas automáticas bloqueadas por los límites para cuentas nuevas o por una disputa abierta no cuentan para el límite de 2 fallos ni envían ningún correo electrónico.
 
 ## Caducidad del crédito y orden de uso {#expiry}
 

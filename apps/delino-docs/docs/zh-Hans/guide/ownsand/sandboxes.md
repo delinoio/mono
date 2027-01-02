@@ -42,20 +42,22 @@ sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096
 | 磁盘         | `--disk`                                | 是   | 单位为 GiB。不得小于基础镜像或快照磁盘的大小                                               |
 | 空闲 TTL     | `--idle-ttl`                            | 是   | 不得超过最大 TTL。未设置最大 TTL 时，最长为 7 天                                           |
 | 最大 TTL     | `--max-ttl`                             | 否   | 最长为 7 天（`7d` 或 `168h`）。不指定此选项时，沙箱[没有最长生存时间限制](#no-maximum-ttl) |
-| 优先级       | `--priority`                            | 否   | `high`、`normal`（默认）或 `low`。优先级更高的排队请求先启动。                             |
-| 排队等待     | `--max-queue-wait`                      | 否   | 等待容量的时长，最长为 `24h`。不指定时只尝试立即放置。                                     |
+| 优先级       | `--priority`                            | 否   | `high`、`normal`（默认）或 `low`。优先级更高的排队请求先启动。仅限 CLI 和 SDK              |
+| 排队等待     | `--max-queue-wait`                      | 否   | 等待容量的时长，最长为 `24h`。不指定时只尝试立即放置。仅限 CLI 和 SDK                      |
 | 网络         | `--network`                             | 否   | `outbound`（默认）或 `none`。Windows 沙箱必须使用 `none`                                   |
 | 设备         | `--device`                              | 否   | 要使用的设备的 ID                                                                          |
 | 设备筛选条件 | `--os`、`--arch`                        | 否   | 操作系统为 `linux`、`macos` 或 `windows`，架构为 `amd64` 或 `arm64`                        |
 | 标签         | `--label <key>=<value>`                 | 否   | 最多 32 个。键的长度为 1 至 63 字节，值的长度最多为 255 字节                               |
 
-CLI 接受 `90s`、`30m`、`8h` 和 `7d` 等时长格式。
+CLI 接受 `90s`、`30m`、`8h` 和 `7d` 等时长格式。优先级（`--priority`）和排队等待（`--max-queue-wait`）为 CLI 和 SDK 专用选项，不会出现在控制台的**创建沙箱**对话框中。
 
 **警告：**请勿在标签中放入机密。所有成员和 API 密钥都可以读取标签。
 
 创建沙箱后，您无法更改其资源、时间限制、网络或标签。CLI 不支持按标签筛选。在控制台中，**沙箱**页面的搜索范围也包括标签。
 
 ## OwnSand 如何选择设备 {#placement}
+
+在冷放置之前，`CreateSandbox` 会先检查组织预热池中是否有匹配的正在运行的虚拟机。如果没有匹配项，OwnSand 会为冷放置选择一台设备。
 
 如果未指定 `--device`，OwnSand 会考虑所有满足以下条件的设备：
 

@@ -113,6 +113,34 @@ describe("Markdown", () => {
     ).toBe(false);
   });
 
+  test("shares definitions without extending code fences across resources", () => {
+    const { container, getByText } = render(
+      <Markdown
+        text={[
+          "First[^n]\n\n```\n[^fake]: code",
+          <span key="resource">Report</span>,
+          "Again[^N] and [^fake]\n\n[^n]: Actual note",
+        ]}
+      />,
+    );
+    expect(container.querySelector("pre")?.textContent).toBe("[^fake]: code\n");
+    expect(getByText("Report").previousElementSibling?.tagName).toBe("PRE");
+    expect(getByText("Report").nextElementSibling?.textContent).toContain(
+      "[^fake]",
+    );
+    const refs = [...container.querySelectorAll("a[data-footnote-ref]")];
+    const notes = container.querySelectorAll(".footnotes li");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.textContent).toContain("Actual note");
+    expect(refs).toHaveLength(2);
+    expect(refs[0]!.id).not.toBe(refs[1]!.id);
+    expect(
+      [...notes[0]!.querySelectorAll("a[data-footnote-backref]")].map((link) =>
+        link.getAttribute("href"),
+      ),
+    ).toEqual(refs.map((ref) => `#${ref.id}`));
+  });
+
   test("scopes generated footnote links to each message", () => {
     const { container } = render(
       <>
@@ -219,6 +247,30 @@ describe("Markdown", () => {
       [`#${references[1]?.id}`, `#${references[3]?.id}`],
     ]);
     expect(container.textContent).toContain("unresolved[^missing]");
+  });
+
+  test("keeps a footnote target when an earlier definition streams in", () => {
+    const first =
+      "First[^one] and second[^two].\n\n[^two]: Second explanation.";
+    const { container, rerender } = render(<Markdown text={first} />);
+    const target = container
+      .querySelector("a[data-footnote-ref]")
+      ?.getAttribute("href");
+    expect(target).toMatch(/^#/);
+    expect(container.querySelector(target!)?.textContent).toContain(
+      "Second explanation.",
+    );
+    rerender(
+      <Markdown
+        text={`${first}\n\nPlain text.\n\n[^one]: First explanation.`}
+      />,
+    );
+    expect(container.querySelector(target!)?.textContent).toContain(
+      "Second explanation.",
+    );
+    const references = [...container.querySelectorAll("a[data-footnote-ref]")];
+    expect(references).toHaveLength(2);
+    expect(references[1]?.getAttribute("href")).toBe(target);
   });
 
   test("does not render raw HTML", () => {

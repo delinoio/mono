@@ -84,7 +84,7 @@ Save the value in a secret manager and supply it to every gateway process as `MA
 
 ## Create the owner {#bootstrap}
 
-1. Supply the database URL and the installation key as environment variables, from your secret manager. To enter them by hand in Bash:
+1. Supply the database URL and the installation key as environment variables, from your secret manager. To enter them manually in Bash:
 
    ```bash
    read -rs -p 'Database URL: ' DATABASE_URL

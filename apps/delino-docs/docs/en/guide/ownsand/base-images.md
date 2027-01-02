@@ -4,7 +4,7 @@ A base image is the disk that a new sandbox starts from. Each device has at most
 
 ## Available images
 
-| Image   | Devices               | How you get it                                                                                 | Smallest sandbox disk |
+| Image   | Devices               | Source                                                                                         | Smallest sandbox disk |
 | ------- | --------------------- | ---------------------------------------------------------------------------------------------- | --------------------- |
 | Linux   | Linux, macOS, Windows | `ownsand-agent image install`, a build script in the source repository, or your own disk image | Size of the image     |
 | macOS   | macOS                 | [`ownsand-agent image build`](/guide/ownsand/macos-devices#macos-base-image)                   | 64 GiB by default     |
@@ -35,7 +35,7 @@ On the device, run this command. On Windows, run `.\ownsand-agent.exe image inst
 sudo ownsand-agent image install
 ```
 
-The agent downloads the image for the device's processor, verifies it, and prints `Linux base image ready`. If the device already has a Linux image, the command keeps it.
+The agent downloads the image for the device's processor, verifies it, and prints `Linux base image ready`. If the device already has a Linux image, `ownsand-agent image install` keeps it and does not upgrade it in place. To refresh an older image (for example, to get guest filesystem freeze support for Firecracker disk-only snapshots), replace or remove the old files first.
 
 The image is a Debian system with Bash, `apt-get`, Git, `curl` and TLS certificates. A sandbox from it needs at least 1 GiB of disk.
 
@@ -71,7 +71,6 @@ A new image affects only new sandboxes. Existing sandboxes, snapshots and templa
 To replace the Linux image on a Linux device, copy the new file next to the old one, then rename it. That way, a sandbox that starts at the same moment never reads a partial file.
 
 ```sh
-cd /
 sudo install -m 0600 "$HOME/ownsand-image/rootfs.ext4" /var/lib/ownsand-agent/images/linux/rootfs.ext4.new
 sudo mv /var/lib/ownsand-agent/images/linux/rootfs.ext4.new /var/lib/ownsand-agent/images/linux/rootfs.ext4
 ```

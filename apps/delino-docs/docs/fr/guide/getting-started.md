@@ -18,21 +18,21 @@ Sélectionnez le produit adapté à votre tâche, préparez votre compte et votr
 
 ## Vérifier les prérequis
 
-| Produit        | Compte Delino | Compte de facturation     | Autres prérequis                                                                                                                                                                                          |
-| -------------- | ------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Delino Gateway | Non           | Non                       | Un hôte Linux et une base de données PostgreSQL                                                                                                                                                           |
-| Gateway Cloud  | Oui           | Pour l’inférence hébergée | Vos propres identifiants de fournisseur pour l’inférence hébergée ou une passerelle locale pour le mode hybride                                                                                           |
-| OwnSand        | Oui           | Oui                       | Un ordinateur sous Linux, macOS ou Windows prenant en charge la virtualisation matérielle                                                                                                                 |
-| SandRun        | Oui           | Via OwnSand               | Une organisation OwnSand disposant d’au moins un appareil. Les tâches GitHub Actions nécessitent également une organisation GitHub et des [services associés](/fr/guide/accounts-billing#set-up-billing). |
-| SandCrew       | Oui           | Via OwnSand               | Un profil de session de développement SandRun autorisé et un identifiant de fournisseur                                                                                                                   |
-| SandFlow       | Oui           | Via OwnSand               | Un profil d’exécuteur Linux, des [services associés](/fr/guide/accounts-billing#set-up-billing), SJE pour les scripts et une configuration SandCrew pour les tâches confiées aux agents                   |
-| DeliDev        | Oui           | Selon le produit          | Un programme d’installation de l’application de bureau et un accès aux produits que vous utilisez                                                                                                         |
-| Lino           | Oui           | Selon la tâche            | Une version de Lino. La configuration d’un ordinateur pour les échanges avec les modèles nécessite l’activation de la facturation OwnSand.                                                                |
-| BYOA           | Non           | Non                       | Un agent de programmation installé. La création d’une application nécessite également Rust, Node.js et Tauri 3.                                                                                           |
+| Produit        | Compte Delino | Compte de facturation     | Autres prérequis                                                                                                                                                                                                                                                                             |
+| -------------- | ------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Delino Gateway | Non           | Non                       | Un hôte Linux et une base de données PostgreSQL                                                                                                                                                                                                                                              |
+| Gateway Cloud  | Oui           | Pour l’inférence hébergée | Vos propres identifiants de fournisseur pour l’inférence hébergée ou une passerelle locale pour le mode hybride                                                                                                                                                                              |
+| OwnSand        | Oui           | Oui                       | Un ordinateur sous Linux, macOS ou Windows prenant en charge la virtualisation matérielle                                                                                                                                                                                                    |
+| SandRun        | Oui           | Via OwnSand               | Une organisation OwnSand disposant d’au moins un appareil. Les tâches GitHub Actions nécessitent également une organisation GitHub et des [services associés](/fr/guide/accounts-billing#set-up-billing).                                                                                    |
+| SandCrew       | Oui           | Via OwnSand               | Un identifiant de fournisseur, ainsi qu’un profil de session de développement SandRun autorisé ou un bac à sable OwnSand (via la CLI ou MCP)                                                                                                                                                 |
+| SandFlow       | Oui           | Via OwnSand               | Des [services associés](/fr/guide/accounts-billing#set-up-billing), un profil d’exécuteur Linux (avec l’environnement d’exécution JavaScript SJE dans l’image Linux pour les workflows TypeScript) ou OwnSand directement, et une configuration SandCrew pour les tâches confiées aux agents |
+| DeliDev        | Oui           | Selon le produit          | Un programme d’installation de l’application de bureau et un accès aux produits que vous utilisez                                                                                                                                                                                            |
+| Lino           | Oui           | Pour les tâches d’IA      | Une version de Lino. La configuration d’un ordinateur pour les tâches d’IA nécessite la facturation OwnSand.                                                                                                                                                                                 |
+| BYOA           | Non           | Non                       | Un agent de programmation installé. La création d’une application nécessite également Rust, Node.js et Tauri 3.                                                                                                                                                                              |
 
 Un compte de facturation nécessite un abonnement de 10 $ par mois. La page [Comptes et facturation](/fr/guide/accounts-billing) décrit le compte de facturation et la page [Tarifs et utilisation](/fr/guide/accounts-billing/prices) présente les tarifs.
 
-Pour Gateway en auto-hébergement ou BYOA, consultez directement le guide du produit. Pour les produits hébergés, consultez la page [Accès à Delino Console](/fr/guide/getting-started/console). Ne suivez les étapes de configuration de la facturation OwnSand que si votre organisation a besoin d’appareils.
+Pour Gateway en auto-hébergement ou BYOA, consultez directement le guide du produit. Pour les produits hébergés, consultez la page [Accès à Delino Console](/fr/guide/getting-started/console). Ne suivez les étapes de facturation que si votre organisation utilise OwnSand, SandRun, SandFlow ou l’inférence hébergée de Gateway Cloud.
 
 ## Se connecter {#sign-in}
 
@@ -79,7 +79,7 @@ La page [Téléchargements](/fr/guide/getting-started/downloads) répertorie les
 
 ## Obtenir de l’aide {#get-help}
 
-Pour signaler un problème, [ouvrez un ticket sur GitHub](https://github.com/delinoio/mono/issues/new). Les tickets GitHub sont publics. Fournissez les informations suivantes :
+Pour signaler un problème ou demander de l’aide, envoyez un e-mail à [support@delino.io](mailto:support@delino.io). Fournissez les informations suivantes :
 
 - Le produit et sa version, ou le nom de la console.
 - Le système d’exploitation et l’architecture du processeur, si vous utilisez un outil en ligne de commande ou un agent.
@@ -88,4 +88,4 @@ Pour signaler un problème, [ouvrez un ticket sur GitHub](https://github.com/del
 
 N’incluez pas de clés API, de jetons, de liens d’invitation, de factures ni d’autres données privées.
 
-N’ouvrez pas de ticket public pour un problème de sécurité. [Envoyez plutôt un signalement privé sur GitHub](https://github.com/delinoio/mono/security/advisories/new).
+Ne signalez pas un problème de sécurité en public ni par e-mail d’assistance ordinaire. [Envoyez plutôt un signalement privé sur GitHub](https://github.com/delinoio/mono/security/advisories/new).

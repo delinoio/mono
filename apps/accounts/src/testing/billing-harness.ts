@@ -29,7 +29,7 @@ export async function type(element: Element, value: string) {
 
 export async function openTab(name: string) {
   const nav = await screen.findByRole("navigation", {
-    name: "Billing account sections",
+    name: "Accounts navigation",
   });
   await click(await within(nav).findByRole("link", { name }));
 }

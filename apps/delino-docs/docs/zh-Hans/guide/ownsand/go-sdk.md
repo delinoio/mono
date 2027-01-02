@@ -138,7 +138,8 @@ go run .
 - 使用沙箱前，请调用 `WaitStable`。当沙箱进入运行中、已暂停、失败或已删除状态时，该方法会返回。它本身没有时间限制，因此请使用设有截止时间的上下文。
 - 如果未设置 `MaxTTL` 或将其设为 0，沙箱就[没有最长生命周期限制](/zh-Hans/guide/ownsand/sandboxes#no-maximum-ttl)。始终必须设置 `IdleTTL`。
 - 务必将沙箱状态与 `SANDBOX_STATE_RUNNING` 进行比较。沙箱失败时，`WaitStable` 不会返回错误。
-- `client.Sandbox("", sandboxID)` 返回现有沙箱的句柄。
+- 在 `CreateSandboxParams` 中设置 `Priority` 和 `MaxQueueWait`，可在容量暂时不足时将请求放入队列。调用 `CreateSandboxParams.WarmPoolRequest` 可构造对应的 `CreateWarmPoolRequest`。
+- `client.Sandbox("", sandboxID)` 为现有沙箱返回 `(*Sandbox, error)`。
 - `Pause`、`Resume`、`Snapshot`、`Get` 和 `Delete` 都是句柄的方法。
 - `Close` 会关闭与设备的连接。它不会删除沙箱，也不会停止命令。
 
@@ -169,6 +170,8 @@ go run .
 | `WriteFileBytes` | 将 `[]byte` 写入文件                                                               |
 | `ReadFile`       | 将文件内容读入 `io.Writer`，并返回文件大小                                         |
 | `ReadFileBytes`  | 将文件读入内存                                                                     |
+| `ReadFileFrom`   | 从指定偏移量（`FileReadParams`）流式读取文件，支持断点续读                         |
+| `OpenFileWrite`  | 打开分块 `*FileWrite` 句柄（`FileWriteParams`），用于可恢复的流式写入              |
 
 路径规则与 [CLI](/zh-Hans/guide/ownsand/commands-and-files#copy-files) 相同。
 
@@ -176,13 +179,16 @@ go run .
 
 客户端还允许访问各组 API。请求和响应类型位于 `github.com/delinoio/mono/protos/delino/ownsand/v1` 包中。
 
-| 方法                 | 资源                   | API 密钥权限     |
-| -------------------- | ---------------------- | ---------------- |
-| `client.Sandboxes()` | 沙箱                   | 支持             |
-| `client.WarmPools()` | 预热池                 | 支持             |
-| `client.Snapshots()` | 快照和模板             | 支持             |
-| `client.Devices()`   | 设备和代理程序版本策略 | 只读             |
-| `client.Billing()`   | 计费状态               | 仅限 `GetStatus` |
+| 方法                     | 资源                     | API 密钥权限       |
+| ------------------------ | ------------------------ | ------------------ |
+| `client.Sandboxes()`     | 沙箱                     | 支持               |
+| `client.WarmPools()`     | 预热池                   | 支持               |
+| `client.Snapshots()`     | 快照和模板               | 支持               |
+| `client.Devices()`       | 设备和代理程序版本策略   | 只读               |
+| `client.Billing()`       | 计费状态                 | 仅限 `GetStatus`   |
+| `client.Organizations()` | 组织                     | 不支持（仅限用户） |
+| `client.APIKeys()`       | 组织 API 密钥            | 不支持（仅限用户） |
+| `client.DataPath()`      | 自定义数据路径信令与中继 | 支持               |
 
 此示例读取设备列表的所有分页：
 

@@ -123,6 +123,20 @@ func (s *Service) recordUsage(orgID string, meter ownsandv1.BillingMeter, quanti
 	}
 }
 
+// recordRelayEgress records relay egress bytes in the shared new-organization
+// egress tracker before forwarding them to s.Usage, preserving the tracker's
+// invariant that local writes are reflected in recorded before Usage.Add.
+func (s *Service) recordRelayEgress(orgID string, quantity int64) {
+	s.recordRelayEgressAt(orgID, s.now(), quantity)
+}
+
+func (s *Service) recordRelayEgressAt(orgID string, at time.Time, quantity int64) {
+	s.relayEgress.recordIfTracked(orgID, at, quantity)
+	if s.Usage != nil {
+		s.Usage.Add(orgID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, at, quantity)
+	}
+}
+
 // meterInterceptor counts each billed RPC that ends with an OK status once
 // for its organization, in the class of the billing classification. It runs
 // inside the logging interceptor, whose RPC fields carry the principal that
@@ -250,10 +264,25 @@ func (m *meterInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFun
 	}
 }
 
+// errEgressQuotaExceeded is returned by egressWriter.Write when writing the
+// next streaming envelope would exceed a new organization's shared UTC-day
+// relay egress quota. Writing stops before any byte of that envelope reaches
+// the underlying ResponseWriter so Connect can still write a clean
+// resource_exhausted end-of-stream envelope after the handler returns.
+var errEgressQuotaExceeded = errors.New("relay egress quota exceeded")
+
+type relayEgressQuotaExceededInfo struct {
+	streamBytes int64
+	frameBytes  int64
+	usedBytes   int64
+	limitBytes  int64
+}
+
 // relayEgress counts the response bytes of one relay RPC toward the caller
 // once the handler has matched the request to its grant (startRelayEgress).
 // It also holds the call count of a server stream until the response writer
-// wrote the OK end-of-stream envelope.
+// wrote the OK end-of-stream envelope, and enforces new-organization daily
+// relay egress quotas against actual encoded wire bytes while streaming.
 type relayEgress struct {
 	s   *Service
 	org atomic.Pointer[string]
@@ -264,6 +293,16 @@ type relayEgress struct {
 	// stream follows the envelope boundaries of the bytes that the Connect
 	// handler wrote.
 	stream connectEnvelopeScanner
+
+	// quotaBudget and quotaActive enable wire-byte quota enforcement during
+	// serveStream sends (accepted events, keepalives, and payload frames) and
+	// are disarmed before Connect writes the end-of-stream status envelope.
+	quotaBudget     *relayEgressBudget
+	quotaActive     bool
+	quotaReserveDay time.Time
+	quotaReserved   int64
+	quotaWritten    int64
+	quotaExceeded   *relayEgressQuotaExceededInfo
 }
 
 type relayEgressKey struct{}
@@ -272,6 +311,69 @@ func relayEgressFrom(ctx context.Context) *relayEgress {
 	meter, _ := ctx.Value(relayEgressKey{}).(*relayEgress)
 	return meter
 }
+
+// armQuota enables wire-byte egress quota enforcement on this stream for the
+// duration of serveStream.
+func (r *relayEgress) armQuota(budget *relayEgressBudget) {
+	if r == nil || budget == nil {
+		return
+	}
+	r.mu.Lock()
+	r.quotaBudget = budget
+	r.quotaActive = true
+	r.mu.Unlock()
+}
+
+// disarmQuota disables wire-byte quota enforcement so Connect's final
+// end-of-stream status envelope is always written cleanly, and releases any
+// unreleased in-flight reservation.
+func (r *relayEgress) disarmQuota() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.quotaActive = false
+	budget := r.quotaBudget
+	day := r.quotaReserveDay
+	rem := r.quotaReserved
+	r.quotaReserved = 0
+	r.quotaReserveDay = time.Time{}
+	r.mu.Unlock()
+	if budget != nil && rem > 0 {
+		budget.release(day, rem)
+	}
+}
+
+func (r *relayEgress) releaseQuotaReservation() {
+	r.mu.Lock()
+	budget := r.quotaBudget
+	day := r.quotaReserveDay
+	rem := r.quotaReserved
+	r.quotaReserved = 0
+	r.quotaReserveDay = time.Time{}
+	r.mu.Unlock()
+	if budget != nil && rem > 0 {
+		budget.release(day, rem)
+	}
+}
+
+func (r *relayEgress) takeQuotaExceeded() (relayEgressQuotaExceededInfo, bool) {
+	if r == nil {
+		return relayEgressQuotaExceededInfo{}, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.quotaExceeded == nil {
+		return relayEgressQuotaExceededInfo{}, false
+	}
+	info := *r.quotaExceeded
+	r.quotaExceeded = nil
+	return info, true
+}
+
+// connectEnvelopePrefixLen is the five-byte prefix (one flag byte and a
+// four-byte big-endian length) of each Connect, gRPC, and gRPC-Web envelope.
+const connectEnvelopePrefixLen = 5
 
 // connectEndStreamFlag is the envelope flag of the Connect end-of-stream
 // message. Connect writes each envelope as a five-byte prefix (one flag byte
@@ -374,11 +476,81 @@ type egressWriter struct {
 }
 
 func (w *egressWriter) Write(p []byte) (int, error) {
-	n, err := w.ResponseWriter.Write(p)
-	if n > 0 {
-		if org := w.meter.org.Load(); org != nil {
-			w.meter.s.recordUsage(*org, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, int64(n))
+	var orgID string
+	if org := w.meter.org.Load(); org != nil {
+		orgID = *org
+	}
+	if len(p) > 0 && orgID != "" {
+		w.meter.mu.Lock()
+		active := w.meter.quotaActive && w.meter.quotaBudget != nil
+		budget := w.meter.quotaBudget
+		alreadyReserved := w.meter.quotaReserved
+		atEnvelopeBoundary := w.meter.stream.prefixLen == 0 && w.meter.stream.remaining == 0
+		streamWritten := w.meter.quotaWritten
+		w.meter.mu.Unlock()
+		if active {
+			var reserveNeed int64
+			if alreadyReserved == 0 {
+				if atEnvelopeBoundary && len(p) >= connectEnvelopePrefixLen {
+					payloadLen := int64(binary.BigEndian.Uint32(p[1:connectEnvelopePrefixLen]))
+					reserveNeed = max(int64(len(p)), connectEnvelopePrefixLen+payloadLen)
+				} else {
+					reserveNeed = int64(len(p))
+				}
+			} else if int64(len(p)) > alreadyReserved {
+				reserveNeed = int64(len(p)) - alreadyReserved
+			}
+			if reserveNeed > 0 {
+				dayStart, used, limit, ok := budget.reserve(reserveNeed)
+				if !ok {
+					w.meter.mu.Lock()
+					w.meter.quotaExceeded = &relayEgressQuotaExceededInfo{
+						streamBytes: streamWritten,
+						frameBytes:  reserveNeed,
+						usedBytes:   used,
+						limitBytes:  limit,
+					}
+					w.meter.mu.Unlock()
+					return 0, errEgressQuotaExceeded
+				}
+				w.meter.mu.Lock()
+				if w.meter.quotaReserved == 0 {
+					w.meter.quotaReserveDay = dayStart
+				}
+				w.meter.quotaReserved += reserveNeed
+				w.meter.mu.Unlock()
+			}
 		}
+	}
+	n, err := w.ResponseWriter.Write(p)
+	if n > 0 && orgID != "" {
+		now := w.meter.s.now()
+		w.meter.mu.Lock()
+		w.meter.quotaWritten += int64(n)
+		var budget *relayEgressBudget
+		var rDay time.Time
+		var consumed int64
+		if w.meter.quotaReserved > 0 && w.meter.quotaBudget != nil {
+			budget = w.meter.quotaBudget
+			rDay = w.meter.quotaReserveDay
+			consumed = min(int64(n), w.meter.quotaReserved)
+			w.meter.quotaReserved -= consumed
+			if w.meter.quotaReserved == 0 {
+				w.meter.quotaReserveDay = time.Time{}
+			}
+		}
+		w.meter.mu.Unlock()
+		if budget != nil {
+			budget.commit(rDay, consumed, now, int64(n))
+			if w.meter.s.Usage != nil {
+				w.meter.s.Usage.Add(orgID, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, now, int64(n))
+			}
+		} else {
+			w.meter.s.recordRelayEgressAt(orgID, now, int64(n))
+		}
+	}
+	if err != nil {
+		w.meter.releaseQuotaReservation()
 	}
 	// Keep the call count after the byte count, so the bytes of the final
 	// write are in the usage recorder first.

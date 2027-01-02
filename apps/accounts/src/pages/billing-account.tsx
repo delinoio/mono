@@ -260,7 +260,11 @@ function BillingAccountBody({
             ? t("members.pageDescription")
             : section === BillingSection.Invoices
               ? t("invoices.description")
-              : t("settings.description");
+              : can(role, Permission.DeleteAccount)
+                ? t("settings.description.owner")
+                : can(role, Permission.ManageMembers)
+                  ? t("settings.description.admin")
+                  : t("settings.description.viewer");
 
   return (
     <>

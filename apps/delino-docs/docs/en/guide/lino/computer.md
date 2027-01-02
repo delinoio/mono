@@ -12,7 +12,7 @@ Use **My computer** on macOS or Windows to run tasks, with or without chat. Choo
 
 Select the organization explicitly. Install or repair OwnSand when prompted. Check the limits before accepting them. The defaults for a new device are two vCPUs, 4,096 MiB of memory and 32 GiB of disk. Setup prepares the Linux image and starts a temporary sandbox on this computer. Wait for the test to finish.
 
-Setup uses the `lino-assistant` Linux dev session profile with outbound networking and no maximum lifetime. Allow it in SandCrew and connect your own [agent credential](/guide/sandcrew/setup). If setup stops, check the selected organization, device status, image and profile before retrying. Do not replace an unrelated device registration.
+Setup uses the `lino-assistant` Linux dev session profile with outbound networking and no maximum lifetime. Setup allows `lino-assistant` in SandCrew automatically if you have permission; otherwise, ask a SandCrew owner or admin to allow it. Connect your own [agent credential](/guide/sandcrew/setup) in SandCrew. If setup stops, check the selected organization, device status, image and profile before retrying. Do not replace an unrelated device registration.
 
 ## Pause or remove
 

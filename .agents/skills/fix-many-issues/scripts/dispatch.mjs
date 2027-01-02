@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -14,6 +15,7 @@ import {
   availableParallelism,
   cpus,
   freemem,
+  loadavg,
   platform,
   tmpdir,
   totalmem,
@@ -73,6 +75,12 @@ function text(value) {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+// Short tick windows on macOS can report 0% idle or 100% idle during a brief
+// scheduling gap. Average over two seconds so the reading reflects sustained
+// load, while the load average caps idle headroom when the host is saturated.
+const cpuSampleMs = 2000;
+const reclaimableVmPages = ["free", "inactive", "speculative"];
+
 function cpuTimes() {
   const times = cpus().map((cpu) => cpu.times);
   return {
@@ -81,21 +89,87 @@ function cpuTimes() {
   };
 }
 
+// Parse macOS `vm_stat` output. Only free, inactive and speculative pages are
+// counted: macOS keeps almost all unused RAM in reclaimable page cache, so
+// os.freemem() alone understates available memory. Purgeable pages can overlap
+// these states and are left out to avoid double counting.
+export function parseVmStat(output) {
+  const pageSize = Number(output.match(/page size of (\d+) bytes/)?.[1]);
+  if (!Number.isSafeInteger(pageSize) || pageSize <= 0) return null;
+  const pages = new Map();
+  for (const line of output.split(/\r?\n/)) {
+    const match = line.match(/^Pages ([^:]+):\s+(\d+)\.?\s*$/);
+    if (match) pages.set(match[1].trim().toLowerCase(), Number(match[2]));
+  }
+  if (
+    !reclaimableVmPages.every((state) =>
+      Number.isSafeInteger(pages.get(state)),
+    )
+  )
+    return null;
+  return (
+    reclaimableVmPages.reduce((total, state) => total + pages.get(state), 0) *
+    pageSize
+  );
+}
+
+export function availableMemoryBytes({
+  currentPlatform = platform(),
+  readVmStat = () =>
+    execFileSync("vm_stat", [], { encoding: "utf8", timeout: 1000 }),
+  fallback = freemem,
+} = {}) {
+  if (currentPlatform === "darwin") {
+    try {
+      const bytes = parseVmStat(readVmStat());
+      if (bytes !== null) return bytes;
+    } catch {
+      // Keep freemem() as the fallback when vm_stat is missing or fails.
+    }
+  }
+  return fallback();
+}
+
+// Bound sampled idle headroom by the 1-minute load average. Sampling alone can
+// catch a lull while many runnable threads are still queued; os.loadavg()
+// returns zeros on Windows and is ignored there. The load average reports the
+// host-wide run queue, so callers pass a matching CPU count when
+// availableParallelism() is limited by CPU affinity or a cgroup quota.
+export function effectiveIdleFraction(sampledIdle, load1, cpu, loadCpu = cpu) {
+  if (!Number.isFinite(sampledIdle)) return null;
+  const idle = Math.min(1, Math.max(0, sampledIdle));
+  if (
+    !Number.isFinite(load1) ||
+    !Number.isFinite(loadCpu) ||
+    loadCpu <= 0 ||
+    load1 <= 0
+  )
+    return idle;
+  return Math.min(idle, Math.max(0, 1 - load1 / loadCpu));
+}
+
 async function probe() {
   const before = cpuTimes();
-  await delay(500);
+  await delay(cpuSampleMs);
   const after = cpuTimes();
   const elapsed = after.total - before.total;
   const disk = statfsSync(".");
   const gib = (bytes) => Math.floor(bytes / 2 ** 20) / 1024;
+  const cpu = availableParallelism();
+  // os.cpus() lists the host CPUs in the load average's scope even when this
+  // process is restricted to fewer CPUs by affinity or a cgroup quota.
+  const loadCpu = cpus().length || cpu;
+  const sampledIdle = elapsed > 0 ? (after.idle - before.idle) / elapsed : null;
+  const load1 = loadavg()[0];
   return {
     at: Date.now(),
     platform: platform(),
     arch: arch(),
-    cpu: availableParallelism(),
-    idleFraction: elapsed > 0 ? (after.idle - before.idle) / elapsed : null,
+    cpu,
+    idleFraction: effectiveIdleFraction(sampledIdle, load1, cpu, loadCpu),
+    load1: Number.isFinite(load1) ? Math.round(load1 * 100) / 100 : null,
     totalGiB: gib(totalmem()),
-    freeGiB: gib(freemem()),
+    freeGiB: gib(availableMemoryBytes()),
     diskGiB: gib(disk.bavail * disk.bsize),
   };
 }
@@ -168,7 +242,7 @@ function candidate(row) {
 const probeLifetimeMs = 5 * 60 * 1000;
 
 function measuredBudget(sample, now) {
-  const { at, cpu, idleFraction, freeGiB, diskGiB } = sample;
+  const { at, cpu, idleFraction, load1, freeGiB, diskGiB } = sample;
   check(
     Number.isSafeInteger(at) &&
       at > 0 &&
@@ -179,6 +253,9 @@ function measuredBudget(sample, now) {
         (Number.isFinite(idleFraction) &&
           idleFraction >= 0 &&
           idleFraction <= 1)) &&
+      (load1 === undefined ||
+        load1 === null ||
+        (Number.isFinite(load1) && load1 >= 0)) &&
       [freeGiB, diskGiB].every((n) => Number.isFinite(n) && n >= 0),
     "Invalid machine probe",
   );
@@ -292,6 +369,7 @@ function capacity(jobs, machines) {
         load: {
           at: latest.at,
           idleFraction: latest.idleFraction,
+          ...(latest.load1 !== undefined && { load1: latest.load1 }),
           freeGiB: latest.freeGiB,
           diskGiB: latest.diskGiB,
         },

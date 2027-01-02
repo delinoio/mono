@@ -16,7 +16,7 @@
 
 ## 시작하기 전에
 
-Git, Docker, Go 1.26.1 이상이 필요합니다. 기기에 아직 Linux 이미지가 없다면 먼저 [이미지를 내려받거나 빌드](/ko/guide/ownsand/base-images#linux-image)하세요. 그 이미지의 `vmlinux`가 필요합니다.
+Git, Docker, Go 1.26.1 이상이 필요합니다. 기기에 아직 Linux 이미지가 없다면 먼저 [이미지를 다운로드하거나 빌드](/ko/guide/ownsand/base-images#linux-image)하세요. 그 이미지의 `vmlinux`가 필요합니다.
 
 예제 명령에서는 `amd64`를 사용합니다. `arm64` 기기에서는 각 명령의 `amd64`를 `arm64`로 바꾸세요.
 
@@ -104,20 +104,20 @@ delino ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --i
 delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'head -2 /etc/os-release; df -h /; git --version'
 ```
 
-출력에는 배포판 이름, 약 10GiB 크기의 루트 파일 시스템, Git 버전이 표시됩니다. 네트워크와 패키지 관리자를 확인하려면 다음 명령을 실행하세요.
+출력에는 배포판 이름, 약 10 GiB 크기의 루트 파일 시스템, Git 버전이 표시됩니다. 네트워크와 패키지 관리자를 확인하려면 다음 명령을 실행하세요.
 
 ```sh
 delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
 ```
 
-샌드박스가 `failed` 상태로 종료되면 [문제 해결](/ko/guide/ownsand/troubleshooting#create-failed)을 참조하세요.
+샌드박스가 `failed` 상태로 종료되면 [문제 해결](/ko/guide/ownsand/troubleshooting#create-failed)을 참고하세요.
 
 ## 직접 설치한 시스템과의 차이점
 
 - `systemd`가 실행되지 않습니다. `systemctl`과 같은 명령은 실패하며, 패키지가 자체 서비스를 시작하지 않습니다. 서비스는 해당 실행 명령으로 직접 시작하세요.
 - `HOME`은 `/root`입니다. 에이전트 버전 0.4.3 이하의 게스트 도우미는 `/`로 설정합니다. 이런 도우미를 사용할 때 프로그램에 루트 사용자의 홈 디렉터리가 필요하면 `--env HOME=/root`를 사용하세요.
 - 명령은 `root` 사용자로 실행됩니다. 다른 사용자로 프로그램을 실행하려면 Dockerfile에서 사용자를 만들고 `runuser`와 같은 명령을 사용하세요.
-- 커널은 이전과 같으며 모듈이 없습니다. Docker, FUSE 파일 시스템, 커널 모듈이 필요한 VPN 프로그램은 작동하지 않습니다.
+- 커널은 변경되지 않으며 로드 가능한 모듈이 없습니다. Docker, FUSE 파일 시스템, 커널 모듈이 필요한 VPN 프로그램은 작동하지 않습니다.
 - `/tmp`는 메모리에 있으며 최대 용량은 샌드박스 메모리의 절반입니다. 대용량 임시 파일을 사용하려면 `TMPDIR`을 `/var/tmp`와 같이 디스크에 있는 디렉터리로 설정하세요.
 
 ## 나중에 도구 추가하기

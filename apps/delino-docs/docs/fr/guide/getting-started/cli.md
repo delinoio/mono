@@ -17,7 +17,7 @@ delino sandrun help
 - Les [commandes SandRun](/fr/guide/sandrun/cli) utilisent une clé personnelle définie dans `SANDRUN_API_KEY` pour les sessions de développement. Définissez `SANDRUN_ORG` sur l’ID de l’organisation. Testez la configuration avec `delino sandrun session profiles`. Utilisez la console pour les tâches d’administration.
 - Les [commandes SandCrew](/fr/guide/sandcrew) utilisent `SANDCREW_API_KEY` et `SANDCREW_ORG`.
 - Les [commandes SandFlow](/fr/guide/sandflow) utilisent `SANDFLOW_API_KEY` et `SANDFLOW_ORG`.
-- Le [serveur MCP Delino](/fr/guide/sandrun/mcp) (`delino mcp`) utilise la clé API de chaque service activé.
+- Le [serveur MCP Delino](/fr/guide/sandrun/mcp) (`delino mcp`) sert Gateway (en lecture seule par défaut) et les services Sand configurés. Il utilise la clé API de chaque service (ou `delino login` pour les services Sand et les identifiants Gateway pour Gateway), et prend en charge `delino mcp install` pour enregistrer les clients compatibles.
 
 Ne collez pas de clé dans une ligne de commande. [Saisissez-la sans l’afficher à l’écran](/fr/guide/getting-started/downloads#access) ou fournissez-la via le gestionnaire de secrets de votre système d’automatisation. La clé d’un produit n’autorise pas l’accès à un autre produit.
 

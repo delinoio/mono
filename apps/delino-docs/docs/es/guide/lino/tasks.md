@@ -12,6 +12,6 @@ Abra **Resumen** para examinar las pruebas de los cambios relevantes. Marcar un 
 
 - Modifique una condición imprecisa, pause temporalmente el seguimiento o reanúdelo. Detenga el seguimiento para finalizar una tarea sin eliminar sus recuerdos. Al cambiar de perfil de ejecución, se pausan las tareas activas del modelo. Revíselas antes de reanudarlas.
 - Active la investigación solo si desea recibir sugerencias. Defina temas para acotar la investigación. Si no se definen temas, la investigación utiliza material reciente. Desactívela para descartar los resultados de investigación pendientes.
-- Limite los turnos simultáneos y establezca presupuestos diarios de turnos. Los turnos delegados y los nuevos intentos cuentan. La investigación consume tanto el presupuesto de investigación como el presupuesto general. Un límite de cero impide iniciar nuevos turnos de ese tipo. Los límites se restablecen a medianoche UTC y no limitan el precio que cobra el proveedor por turno.
+- Limite los turnos simultáneos y establezca presupuestos diarios de turnos. Los turnos delegados y los nuevos intentos cuentan. La investigación consume tanto el presupuesto de investigación como el presupuesto general. Establecer un límite diario en 0 impide iniciar nuevos turnos de ese tipo. Los límites se restablecen a medianoche UTC y no limitan el precio que cobra el proveedor por turno.
 
 Lino conserva hasta 128 tareas con 40 eventos de historial cada una. Si todas las plazas disponibles están ocupadas por tareas activas, detenga una tarea que ya no necesite antes de añadir otra.

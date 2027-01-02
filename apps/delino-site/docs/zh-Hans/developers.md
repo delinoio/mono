@@ -91,3 +91,5 @@ outline: false
 根据 `FSL-1.1-ALv2` 发布的每个版本都会在发布两年后转为采用 Apache License 2.0。
 
 正在寻找一款能帮您管理日常笔记和链接、执行监控任务的个人 AI 助手？[认识 Lino](/zh-Hans/lino)，或查看[隐私与硬件](/zh-Hans/privacy)，了解数据保存在何处。
+
+需要报告问题或寻求帮助吗？请发送电子邮件至 [support@delino.io](mailto:support@delino.io)。

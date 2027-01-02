@@ -12,6 +12,7 @@ import { language, type MessageKey, t, useLanguage } from "./i18n";
 import { LanguageSelect } from "./language";
 import { pageDefinition, pageLabel, type Page } from "./navigation";
 import {
+  canAccess,
   execute,
   friendly,
   getHost,
@@ -166,6 +167,33 @@ function pushRoute(page: Page, tab?: string) {
   // The new entry keeps the workspace selection of the current one.
   if (window.location.hash !== hash)
     window.history.pushState(window.history.state, "", hash);
+}
+
+// Guide a person without a workspace to the actions that Access offers them.
+function noWorkspaceGuidance(directory: Directory) {
+  const sessions = canAccess("session.list", directory);
+  if (canAccess("workspace.create", directory)) {
+    return {
+      title: t("workspace.selectOrCreateAWorkspace"),
+      description: sessions
+        ? t("workspace.openAccessToViewYour")
+        : t("workspace.openAccessCreateWorkspace"),
+    };
+  }
+  if (canAccess("team.create", directory)) {
+    return {
+      title: t("workspace.createFirstTeam"),
+      description: sessions
+        ? t("workspace.openAccessCreateFirstTeamWithSessions")
+        : t("workspace.openAccessCreateFirstTeam"),
+    };
+  }
+  return {
+    title: t("workspace.askManagerForAccess"),
+    description: sessions
+      ? t("workspace.openAccessAskManagerWithSessions")
+      : t("workspace.openAccessAskManager"),
+  };
 }
 
 function LoadingSkeleton({ overview }: { overview: boolean }) {
@@ -568,6 +596,10 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
   // The directory lists workspaces, but not the selected one. Keep the empty
   // option during a refresh so the picker never displays the first workspace.
   const selectionLost = Boolean(directory?.Workspaces?.length) && !workspace;
+  const emptyWorkspaceGuidance =
+    directory && noWorkspace && !selectionLost
+      ? noWorkspaceGuidance(directory)
+      : undefined;
   const activity = loading
     ? t("workspace.loadingPage", { page: pageLabel(page) })
     : stale && snapshot?.updated
@@ -806,8 +838,14 @@ function WorkspaceContent({ session, onSignOut, onReset }: Props) {
                   />
                 ) : (
                   <EmptyState
-                    title={t("workspace.selectOrCreateAWorkspace")}
-                    description={t("workspace.openAccessToViewYour")}
+                    title={
+                      emptyWorkspaceGuidance?.title ??
+                      t("workspace.selectOrCreateAWorkspace")
+                    }
+                    description={
+                      emptyWorkspaceGuidance?.description ??
+                      t("workspace.openAccessToViewYour")
+                    }
                     action={
                       <button
                         type="button"

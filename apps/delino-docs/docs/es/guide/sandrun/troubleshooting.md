@@ -92,4 +92,4 @@ SandRun lo intentó tres veces. La consola no muestra la causa detallada. Cree u
 
 ## Obtener ayuda
 
-Si el problema persiste, abra una incidencia en el [repositorio de Delino en GitHub](https://github.com/delinoio/mono/issues). Indique la versión de la CLI, el ID de la solicitud o del ejecutor y la hora. La página **Ejecutores** y `delino sandrun session get` muestran los ID. No incluya claves ni salidas con datos confidenciales.
+Si el problema persiste, envíe un correo electrónico a [support@delino.io](mailto:support@delino.io). Indique la versión de la CLI, el ID de la solicitud o del ejecutor y la hora. La página **Ejecutores** y `delino sandrun session get` muestran los ID. No incluya claves ni salidas con datos confidenciales.

@@ -57,6 +57,8 @@ The billing account opens. If you signed in with an account that has another ema
 
 In **Members**, owners and admins can select **Admin** or **Viewer** for any other member. The change applies immediately. To remove a person, select **Remove** and then **Remove member**.
 
+Removing a member (including when they leave) or changing an admin's role to **Viewer** also revokes that member's pending, unexpired invitations in the billing account. Promoting them again later does not restore revoked invitations.
+
 Changes to the members do not affect the linked organizations. They stay linked even if the person who linked them leaves.
 
 Nobody can change the owner's role or remove the owner.

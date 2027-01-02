@@ -82,7 +82,7 @@ CLI と SDK には Apache License 2.0 が適用されます。デバイスエー
 
 ## セキュリティ上の問題の報告
 
-公開 Issue を作成しないでください。[GitHub で非公開の報告を送信してください](https://github.com/delinoio/mono/security/advisories/new)。
+セキュリティ上の問題は公開の場で報告しないでください。[GitHub で非公開の報告を送信してください](https://github.com/delinoio/mono/security/advisories/new)。
 
 ## 次のステップ
 

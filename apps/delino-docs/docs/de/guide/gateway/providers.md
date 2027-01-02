@@ -12,13 +12,13 @@ Um Anbieter und Anbieterschlüssel zu ändern, benötigen Sie die Berechtigung `
 2. Suchen Sie nach dem Anbieter. Ein Anbieter mit Standardwerten für die Einrichtung zeigt seine Basis-URL und **Vorlage verwenden** an. Wählen Sie bei den anderen Einträgen **Manuell einrichten**.
 3. Prüfen Sie die Werte und ändern Sie sie bei Bedarf:
 
-   | Feld                                  | Bedeutung                                                                                                                                           |
-   | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | **Name**                              | Der Name, den Routen verwenden. Er darf kein `/` enthalten.                                                                                         |
-   | **Basis-URL**                         | Der API-Ursprung ohne den Operationspfad. Zum Beispiel `https://api.openai.com`.                                                                    |
-   | **Selbst gehosteter Anbieter**        | Kennzeichnet den Anbieter als lokal. Nur [rein lokale Aliasse](/de/guide/gateway/routing#local-only) und Richtlinien verwenden diese Kennzeichnung. |
-   | **Anbieterschlüssel verlangen**       | Lehnt Routen ohne Anbieterschlüssel ab.                                                                                                             |
-   | **Erlaubte API-Pfade, kommagetrennt** | Die Operationen, die das Gateway an diesen Anbieter senden darf.                                                                                    |
+   | Feld                                  | Bedeutung                                                                                                                                      |
+   | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+   | **Name**                              | Der Name, den Routen verwenden. Er darf kein `/` enthalten.                                                                                    |
+   | **Basis-URL**                         | Der API-Ursprung ohne den Operationspfad. Zum Beispiel `https://api.openai.com`.                                                               |
+   | **Selbst gehosteter Anbieter**        | Kennzeichnet den Anbieter als lokal. Nur [rein lokale Aliasse](/de/guide/gateway/routing#local-only) und Richtlinien prüfen diese Einstellung. |
+   | **Anbieterschlüssel verlangen**       | Lehnt Routen ohne Anbieterschlüssel ab.                                                                                                        |
+   | **Erlaubte API-Pfade, kommagetrennt** | Die Operationen, die das Gateway an diesen Anbieter senden darf.                                                                               |
 
 4. Wählen Sie **Anbieter hinzufügen**.
 
@@ -216,7 +216,7 @@ Das Gateway kennzeichnet eine Route nie als kostenlos, nur weil ein Preis im Kat
 
 Für ein Modell können ein Außerbetriebnahmedatum und ein Ersatzmodell angegeben sein. Ab diesem Datum lehnt das Gateway das Modell mit der Begründung `retired_model` ab.
 
-Öffnen Sie die Registerkarte **Anstehende Abschaltungen** oder verwenden Sie `model.retirements` mit `{"Days":90}`. Das Ergebnis zeigt für jedes Modell die Aliasse, die es verwenden, die Schlüssel, mit denen es aufgerufen werden kann, und die Anfragen der letzten 30 Tage. Eine [Alarmregel](/de/guide/gateway/monitoring#alerts) kann vor diesem Datum einen Webhook senden.
+Öffnen Sie die Registerkarte **Anstehende Abschaltungen** oder verwenden Sie `model.retirements` mit `{"Days":90}`. Das Ergebnis zeigt für jedes Modell die Aliasse, die es verwenden, die Anfragen der letzten 30 Tage und zwei getrennte Schlüssellisten: `RecentKeys` für Schlüssel, die das Modell in den letzten 30 Tagen aufgerufen haben (einschließlich widerrufener Schlüssel), und `PotentialKeys` für aktive Schlüssel, deren aktuelle statische Berechtigungen eine konfigurierte Route zulassen. Eine [Alarmregel](/de/guide/gateway/monitoring#alerts) kann vor diesem Datum einen Webhook senden.
 
 ## Mock-Anbieter verwenden {#mock}
 

@@ -213,6 +213,7 @@ function Input({
   pending,
   selectedValue,
   onSelectedValueChange,
+  onEdit,
 }: {
   field: Field;
   initial?: string;
@@ -221,6 +222,7 @@ function Input({
   pending?: boolean;
   selectedValue?: string;
   onSelectedValueChange?: (value: string) => void;
+  onEdit?: (value: string) => void;
 }) {
   const optional = key.endsWith("?");
   const title = optional ? t("form.optional", { label: t(label) }) : t(label);
@@ -240,6 +242,7 @@ function Input({
           type="checkbox"
           disabled={pending}
           defaultChecked={props.defaultValue === "on"}
+          onChange={(event) => onEdit?.(String(event.currentTarget.checked))}
         />
       </label>
     );
@@ -256,11 +259,11 @@ function Input({
           {...(selectedValue === undefined
             ? { defaultValue: props.defaultValue }
             : { value: selectedValue })}
-          onChange={
-            onSelectedValueChange
-              ? (event) => onSelectedValueChange(event.currentTarget.value)
-              : undefined
-          }
+          onChange={(event) => {
+            onSelectedValueChange?.(event.currentTarget.value);
+            onEdit?.(event.currentTarget.value);
+          }}
+          onBlur={(event) => onEdit?.(event.currentTarget.value)}
         >
           <option value="">—</option>
           {choices.map(({ value, label }) => (
@@ -270,7 +273,12 @@ function Input({
           ))}
         </select>
       ) : Array.isArray(kind) ? (
-        <select {...props} disabled={pending}>
+        <select
+          {...props}
+          disabled={pending}
+          onChange={(event) => onEdit?.(event.currentTarget.value)}
+          onBlur={(event) => onEdit?.(event.currentTarget.value)}
+        >
           {kind.map((value) => (
             <option key={value}>{value}</option>
           ))}
@@ -280,6 +288,8 @@ function Input({
           {...props}
           readOnly={Boolean(readOnly || pending)}
           className={kind === "json" ? "code-input" : undefined}
+          onChange={(event) => onEdit?.(event.currentTarget.value)}
+          onBlur={(event) => onEdit?.(event.currentTarget.value)}
         />
       ) : (
         <input
@@ -290,6 +300,8 @@ function Input({
           }
           min={kind === "number" ? 0 : undefined}
           max={kind === "number" ? max : undefined}
+          onChange={(event) => onEdit?.(event.currentTarget.value)}
+          onBlur={(event) => onEdit?.(event.currentTarget.value)}
         />
       )}
     </label>
@@ -772,6 +784,8 @@ export function OperationDialog({
   const restoreFocus = useRef<{ control: HTMLElement | null } | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const [notice, setNotice] = useState<string | ManagementError>("");
+  const [noticeField, setNoticeField] = useState("");
+  const [noticeReference, setNoticeReference] = useState("");
   const [selectedScopeParent, setSelectedScopeParent] = useState("");
   const [pendingOperation, setPendingOperation] =
     useState<PendingOperation | null>(null);
@@ -939,6 +953,8 @@ export function OperationDialog({
 
   useLayoutEffect(() => {
     setNotice("");
+    setNoticeField("");
+    setNoticeReference("");
     const target = dialog.current?.querySelector<HTMLElement>(
       "form input:not([readonly]), form select, form textarea, form button.primary, form button.danger, #confirm",
     );
@@ -999,6 +1015,8 @@ export function OperationDialog({
     };
     setPendingOperation(request);
     setNotice("");
+    setNoticeField("");
+    setNoticeReference("");
     try {
       const result = await execute(session, method, params, controller.signal);
       if (controller.signal.aborted) return;
@@ -1022,8 +1040,14 @@ export function OperationDialog({
       if (controller.signal.aborted) return;
       if (error instanceof ManagementError && error.code === "unauthenticated")
         onReset(friendly(error));
-      else
+      else {
         setNotice(error instanceof ManagementError ? error : friendly(error));
+        setNoticeField(
+          error instanceof ManagementError
+            ? (error.field?.replace(/^\//, "") ?? "")
+            : "",
+        );
+      }
     } finally {
       active.current = null;
       if (!controller.signal.aborted) {
@@ -1076,8 +1100,10 @@ export function OperationDialog({
               : directory.Teams
           )?.some(({ ID }) => ID === parent)
         ) {
-          if (!scopeParentNotice)
+          if (!scopeParentNotice) {
             setNotice(t("form.accessDeniedAskAWorkspace"));
+            setNoticeField("");
+          }
           return;
         }
       }
@@ -1093,8 +1119,30 @@ export function OperationDialog({
       setNotice(
         error instanceof Error ? error.message : t("dialog.checkYourInput"),
       );
+      setNoticeField(error instanceof FormInputError ? error.field : "");
       focusInvalidField(formElement, error);
     }
+  }
+
+  // A name error describes the submitted value. Clear it once an edited
+  // team or workspace name fits the server limit, and keep any request
+  // reference from the failed submission visible separately.
+  function editField(field: string, value: string) {
+    if (
+      pending ||
+      !("action" in view) ||
+      (view.action !== "team.create" && view.action !== "workspace.create") ||
+      field !== "Name" ||
+      noticeField !== field ||
+      !notice
+    )
+      return;
+    const name = value.trim();
+    if (!name || new TextEncoder().encode(name).length > 128) return;
+    if (notice instanceof ManagementError && notice.requestId)
+      setNoticeReference(notice.requestId);
+    setNotice("");
+    setNoticeField("");
   }
 
   const inactiveNotice =
@@ -1159,7 +1207,8 @@ export function OperationDialog({
     providerChangedNotice ||
     workspaceUnavailableNotice ||
     modelUnavailableNotice ||
-    notice ? (
+    notice ||
+    noticeReference ? (
     <>
       {inactiveNotice}
       {scopeParentUnavailableNotice}
@@ -1170,6 +1219,11 @@ export function OperationDialog({
       {notice && (
         <p ref={noticeAlert} className="notice" role="alert" tabIndex={-1}>
           {typeof notice === "string" ? notice : notice.message}
+        </p>
+      )}
+      {noticeReference && (
+        <p className="dialog-help">
+          {t("dialog.requestId", { id: noticeReference })}
         </p>
       )}
     </>
@@ -1278,7 +1332,11 @@ export function OperationDialog({
               pending={pending}
               blocked={workspaceUnavailable}
               statusFeedback={statusFeedback}
-              onTargetChange={() => setNotice("")}
+              onTargetChange={() => {
+                setNotice("");
+                setNoticeField("");
+                setNoticeReference("");
+              }}
               onCancel={() => dialog.current?.close()}
               onSubmitParams={(params) => void perform("policy.set", params)}
             />
@@ -1318,6 +1376,7 @@ export function OperationDialog({
                         }
                       : undefined
                   }
+                  onEdit={(value) => editField(field[0], value)}
                   readOnly={
                     (editsModel && modelIdentity.includes(field[0])) ||
                     ((view.action === "provider.delete" ||

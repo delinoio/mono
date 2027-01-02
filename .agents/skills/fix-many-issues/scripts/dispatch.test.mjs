@@ -4,7 +4,12 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { main } from "./dispatch.mjs";
+import {
+  availableMemoryBytes,
+  effectiveIdleFraction,
+  main,
+  parseVmStat,
+} from "./dispatch.mjs";
 
 const cost = { tier: "standard", cpu: 1, memoryGiB: 2, diskGiB: 3, tags: [] };
 function issue(id, priority = 3, overrides = {}) {
@@ -1555,6 +1560,7 @@ test("measured free capacity accounts for running work once and guards invalid s
   for (const samples of [
     [sample(1002000, { freeGiB: -1 })],
     [sample(1002000, { idleFraction: 1.1 })],
+    [sample(1002000, { load1: -1 })],
     [sample(1002000), sample(1002000)],
   ]) {
     await assert.rejects(plan([{ ...host, samples }], []), /probe/);
@@ -2350,6 +2356,85 @@ test("batch applies chained wake transitions and report atomically", async (t) =
   assert.equal(saved[a.key].state, "launching");
   assert.equal(saved[a.key].version, nextLaunch.launch[0].version);
   assert.equal(saved[b.key].state, "running");
+});
+
+test("macOS probes count reclaimable memory and fall back to os.freemem", () => {
+  const vmStat = [
+    "Mach Virtual Memory Statistics: (page size of 16384 bytes)",
+    "Pages free:                               1000.",
+    "Pages active:                             5000.",
+    "Pages inactive:                           2000.",
+    "Pages speculative:                         300.",
+    "Pages throttled:                             0.",
+    "Pages wired down:                         4000.",
+    "Pages purgeable:                           700.",
+    "",
+  ].join("\n");
+  assert.equal(parseVmStat(vmStat), (1000 + 2000 + 300) * 16384);
+  assert.equal(parseVmStat("Mach Virtual Memory Statistics:"), null);
+  assert.equal(
+    parseVmStat(
+      "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 10.\n",
+    ),
+    null,
+  );
+
+  assert.equal(
+    availableMemoryBytes({
+      currentPlatform: "darwin",
+      readVmStat: () => vmStat,
+      fallback: () => 123,
+    }),
+    (1000 + 2000 + 300) * 16384,
+  );
+  assert.equal(
+    availableMemoryBytes({
+      currentPlatform: "darwin",
+      readVmStat: () => {
+        throw new Error("vm_stat missing");
+      },
+      fallback: () => 456,
+    }),
+    456,
+  );
+  assert.equal(
+    availableMemoryBytes({
+      currentPlatform: "darwin",
+      readVmStat: () => "unexpected output",
+      fallback: () => 789,
+    }),
+    789,
+  );
+  let called = false;
+  assert.equal(
+    availableMemoryBytes({
+      currentPlatform: "linux",
+      readVmStat: () => {
+        called = true;
+        return vmStat;
+      },
+      fallback: () => 321,
+    }),
+    321,
+  );
+  assert.equal(called, false);
+});
+
+test("CPU idle headroom is sampled over time and capped by the load average", () => {
+  assert.equal(effectiveIdleFraction(null, 0, 8), null);
+  assert.equal(effectiveIdleFraction(0.8, 0, 8), 0.8);
+  assert.equal(effectiveIdleFraction(0.8, 4, 8), 0.5);
+  assert.equal(effectiveIdleFraction(0.2, 4, 8), 0.2);
+  assert.equal(effectiveIdleFraction(0.9, 16, 8), 0);
+  assert.equal(effectiveIdleFraction(0.75, 0.5, 8), 0.75);
+  assert.equal(effectiveIdleFraction(1.2, 0, 8), 1);
+  assert.equal(effectiveIdleFraction(-0.2, 0, 8), 0);
+  assert.equal(effectiveIdleFraction(0.8, Number.POSITIVE_INFINITY, 8), 0.8);
+  assert.equal(effectiveIdleFraction(0.8, 4, 0), 0.8);
+  // Host-wide load is normalized by the host CPU count, not a restricted
+  // worker's availableParallelism() ceiling.
+  assert.equal(effectiveIdleFraction(0.9, 8, 4, 64), 0.875);
+  assert.equal(effectiveIdleFraction(0.9, 80, 4, 64), 0);
 });
 
 test("batch rolls back all mutations on error and enforces stopped fence", async (t) => {

@@ -127,62 +127,67 @@ export function BillingAccountsPage() {
               />
             </div>
           ) : null}
-          {accounts.items.length === 0 ? null : filtered.length === 0 ? (
-            accounts.isExhausted ? (
-              <Empty title={t("billingAccounts.noMatches")} />
-            ) : null
-          ) : (
-            <ul
-              className="list"
-              role="list"
-              aria-label={t("billingAccounts.title")}
-            >
-              {filtered.map((account) => (
-                <li key={account.billingAccountId} className="list-row">
-                  <Link
-                    to={routePath({
-                      id: RouteId.BillingAccount,
-                      billingAccountId: account.billingAccountId,
-                    })}
-                    className="list-link"
-                  >
-                    <div className="list-main">
-                      <span className="list-title">
-                        {billingAccountLabel(account)}
-                      </span>
-                      {account.createTime !== undefined ? (
-                        <span className="muted">
-                          {t("billingAccounts.created", {
-                            date: formatDate(account.createTime, lang),
-                          })}
-                        </span>
-                      ) : null}
-                      {sharedNameIds.has(account.billingAccountId) ? (
-                        <span className="muted account-id">
-                          {t("billingAccounts.accountId", {
-                            id: account.billingAccountId,
-                          })}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="list-actions">
-                      <Badge
-                        variant={
-                          account.callerRole === BillingAccountRole.OWNER
-                            ? BadgeVariant.AccentSubtle
-                            : BadgeVariant.Neutral
-                        }
+          {accounts.items.length === 0 ? null : (
+            <>
+              <div role="status" aria-live="polite">
+                {filtered.length === 0 && accounts.isExhausted ? (
+                  <Empty title={t("billingAccounts.noMatches")} />
+                ) : null}
+              </div>
+              {filtered.length === 0 ? null : (
+                <ul
+                  className="list"
+                  role="list"
+                  aria-label={t("billingAccounts.title")}
+                >
+                  {filtered.map((account) => (
+                    <li key={account.billingAccountId} className="list-row">
+                      <Link
+                        to={routePath({
+                          id: RouteId.BillingAccount,
+                          billingAccountId: account.billingAccountId,
+                        })}
+                        className="list-link"
                       >
-                        {t(labels.role(account.callerRole))}
-                      </Badge>
-                      <span className="chevron" aria-hidden="true">
-                        ›
-                      </span>
-                    </div>
-                  </Link>
-                </li>
-              ))}
-            </ul>
+                        <div className="list-main">
+                          <span className="list-title">
+                            {billingAccountLabel(account)}
+                          </span>
+                          {account.createTime !== undefined ? (
+                            <span className="muted">
+                              {t("billingAccounts.created", {
+                                date: formatDate(account.createTime, lang),
+                              })}
+                            </span>
+                          ) : null}
+                          {sharedNameIds.has(account.billingAccountId) ? (
+                            <span className="muted account-id">
+                              {t("billingAccounts.accountId", {
+                                id: account.billingAccountId,
+                              })}
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="list-actions">
+                          <Badge
+                            variant={
+                              account.callerRole === BillingAccountRole.OWNER
+                                ? BadgeVariant.AccentSubtle
+                                : BadgeVariant.Neutral
+                            }
+                          >
+                            {t(labels.role(account.callerRole))}
+                          </Badge>
+                          <span className="chevron" aria-hidden="true">
+                            ›
+                          </span>
+                        </div>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
           )}
           <MorePages pages={accounts} />
           <p className="pricing-callout muted">

@@ -182,6 +182,52 @@ for (const lang of ["ko", "fr"]) {
   });
 }
 
+for (const { lang, newWorkflow } of [
+  { lang: "ko", newWorkflow: "새 워크플로" },
+  { lang: "es", newWorkflow: "Nuevo flujo de trabajo" },
+] as const) {
+  test(`re-selecting ${lang} retries a failed SandFlow translation and keeps the draft`, async () => {
+    rs.spyOn(console, "error").mockImplementation(() => {});
+    document.documentElement.lang = "en";
+    const view = render(embed("en"));
+    fireEvent.change(await screen.findByLabelText("Workflow name"), {
+      target: { value: "Draft check" },
+    });
+
+    // The Console shell translates while only the SandFlow catalog fails.
+    document.documentElement.lang = lang;
+    view.rerender(embed(lang));
+    await screen.findByText("The language could not be loaded.", {
+      exact: false,
+    });
+    expect(screen.getByText("New workflow")).toBeTruthy();
+    expect(screen.getByDisplayValue("Draft check")).toBeTruthy();
+
+    // Restore the download and choose the same language again in Console.
+    network.offline = false;
+    view.rerender(embed(lang));
+    await screen.findByText(newWorkflow);
+    expect(screen.getByDisplayValue("Draft check")).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        screen.queryByText("The language could not be loaded.", {
+          exact: false,
+        }),
+      ).toBeNull(),
+    );
+
+    // Switching away and back still applies the language and keeps the draft.
+    document.documentElement.lang = "en";
+    view.rerender(embed("en"));
+    await screen.findByText("New workflow");
+    expect(screen.getByDisplayValue("Draft check")).toBeTruthy();
+    document.documentElement.lang = lang;
+    view.rerender(embed(lang));
+    await screen.findByText(newWorkflow);
+    expect(screen.getByDisplayValue("Draft check")).toBeTruthy();
+  });
+}
+
 for (const {
   lang,
   tabs: [runsLabel, editLabel, memoryLabel],

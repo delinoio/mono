@@ -126,7 +126,7 @@ describe("billing account name", () => {
       const field = screen.getByRole("textbox", "Billing account name");
       const save = screen
         .getByRole("region", "Name")
-        .getByRole("button", "Save");
+        .getByRole("button", "Save Name");
       const refetch = api.holdNext("GetBillingAccount");
       try {
         await field.fill("  Alpha  ");
@@ -161,7 +161,9 @@ describe("billing account name", () => {
     await app.open(ACCOUNT_PATH);
     await screen.getByRole("link", "Settings").click();
     const field = screen.getByRole("textbox", "Billing account name");
-    const save = screen.getByRole("region", "Name").getByRole("button", "Save");
+    const save = screen
+      .getByRole("region", "Name")
+      .getByRole("button", "Save Name");
     const refetch = api.holdNext("GetBillingAccount");
     try {
       await field.fill("  Alpha  ");

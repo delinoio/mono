@@ -41,5 +41,6 @@ Running a sandbox on your machine keeps its disk local. It does not mean every r
 
 - [Delino Docs](https://docs.delino.io) has public guides for Lino and the Delino developer tools.
 - Source code and release checksums (`SHA256SUMS`) are published on [GitHub](https://github.com/delinoio/mono).
+- To report an issue or ask a question, email [support@delino.io](mailto:support@delino.io).
 
 Learn more [about Delino](/about), explore [Lino](/lino), or view [Developer tools](/developers).

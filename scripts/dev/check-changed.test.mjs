@@ -111,6 +111,70 @@ test("native Windows reports the skipped protobuf check", (t) => {
   );
 });
 
+test("documentation-only snapshots run local document checks even with --e2e", (t) => {
+  const { root, run } = fixtureRepository(t);
+  writeFileSync(join(root, "README.md"), "initial\n");
+  run(["add", "-A"]);
+  run(["commit", "-qm", "init"]);
+  const base = run(["rev-parse", "HEAD"]).trim();
+  const dryRun = () => {
+    let output = "";
+    assert.equal(
+      main(["--base", base, "--dry-run", "--e2e"], {
+        cwd: root,
+        stdout: { write: (text) => (output += text) },
+      }),
+      0,
+    );
+    return output;
+  };
+  mkdirSync(join(root, "docs"));
+  mkdirSync(join(root, "apps/console"), { recursive: true });
+  for (const path of [
+    "docs/protos-ownsand-api-contract.md",
+    "docs/repository-workflow-contract.md",
+    "apps/console/README.md",
+    "AGENTS.md",
+  ])
+    writeFileSync(join(root, path), "text\n");
+  const docs = dryRun();
+  const { steps, selection } = JSON.parse(docs.split("\n")[0]);
+  assert.equal(selection.go, true);
+  assert.equal(selection.e2e, true);
+  assert.deepEqual(steps, [Step.RepositoryRules, Step.Format]);
+  assert.doesNotMatch(docs, /check_changed_note/);
+
+  writeFileSync(join(root, "apps/console/app.ts"), "export {};\n");
+  const mixed = JSON.parse(dryRun().split("\n")[0]);
+  for (const step of [
+    Step.ChangeCoverage,
+    Step.Tooling,
+    Step.GoTest,
+    Step.Workspace,
+    Step.E2e,
+  ])
+    assert.ok(mixed.steps.includes(step), step);
+});
+
+test("Markdown changesets, skills and test data retain their checks", () => {
+  for (const [path, selection, step] of [
+    ["packages/demo/README.md", { changesets: true }, Step.Changesets],
+    [".changeset/fix.md", { changesets: true }, Step.Changesets],
+    [".agents/skills/demo/SKILL.md", { fixtures: true }, Step.Tooling],
+    ["cmds/x/testdata/README.md", { go: true }, Step.GoTest],
+    ["cmds/x/testdata/input.md", { go: true }, Step.GoTest],
+  ]) {
+    const steps = selectSteps(
+      { ...none, ...selection },
+      { paths: [path], goPackages: ["./..."] },
+    );
+    assert.ok(
+      steps.some((entry) => entry.step === step),
+      path,
+    );
+  }
+});
+
 test("repository rules always run, other steps follow the planner", () => {
   assert.deepEqual(
     selectSteps(none, { base: "b", paths: [], goPackages: [] }).map(
@@ -267,6 +331,8 @@ test("other Go inputs and deleted packages select the whole module", () => {
     "go.mod",
     "go/ownsand/relaybinding/testdata/request-digest-vectors.json",
     "servers/sandrun-api/internal/db/migrations/0001_init.sql",
+    "docs/protos-ownsand-api-contract.md",
+    "docs/cmds-ownsand-cli-foundation.md",
   ]) {
     assert.deepEqual(
       changedGoPackages(["cmds/a/main.go", path], () => true),

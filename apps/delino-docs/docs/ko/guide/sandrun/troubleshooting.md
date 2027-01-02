@@ -92,4 +92,4 @@ SandRun이 세 번 시도했습니다. 콘솔은 자세한 원인을 보여 주�
 
 ## 도움 받기
 
-문제가 계속되면 [GitHub의 Delino 저장소](https://github.com/delinoio/mono/issues)에 이슈를 등록하세요. CLI 버전, 요청이나 러너의 ID, 발생 시각을 적어 주세요. **러너** 페이지와 `delino sandrun session get`에서 ID를 확인할 수 있습니다. 키나 시크릿이 포함된 출력은 넣지 마세요.
+문제가 계속되면 [support@delino.io](mailto:support@delino.io)로 이메일을 보내세요. CLI 버전, 요청이나 러너의 ID, 발생 시각을 적어 주세요. **러너** 페이지와 `delino sandrun session get`에서 ID를 확인할 수 있습니다. 키나 시크릿이 포함된 출력은 넣지 마세요.

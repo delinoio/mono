@@ -138,7 +138,8 @@ go run .
 - 샌드박스를 사용하기 전에 `WaitStable`을 호출하세요. 샌드박스가 실행 중, 일시 중지, 실패 또는 삭제 상태가 되면 반환됩니다. 자체 시간 제한이 없으므로 기한이 설정된 컨텍스트를 사용하세요.
 - `MaxTTL`을 지정하지 않거나 0으로 설정하면 샌드박스의 [최대 수명에 제한이 없습니다](/ko/guide/ownsand/sandboxes#no-maximum-ttl). `IdleTTL`은 항상 필수입니다.
 - 항상 상태를 `SANDBOX_STATE_RUNNING`과 비교하세요. 샌드박스가 실패 상태여도 `WaitStable`은 오류를 반환하지 않습니다.
-- `client.Sandbox("", sandboxID)`는 기존 샌드박스의 핸들을 반환합니다.
+- 용량이 일시적으로 부족할 때 요청을 대기열에 넣으려면 `CreateSandboxParams`에 `Priority`와 `MaxQueueWait`를 설정하세요. 일치하는 `CreateWarmPoolRequest`를 만들려면 `CreateSandboxParams.WarmPoolRequest`를 호출하세요.
+- `client.Sandbox("", sandboxID)`는 기존 샌드박스에 대해 `(*Sandbox, error)`를 반환합니다.
 - `Pause`, `Resume`, `Snapshot`, `Get`, `Delete`는 핸들의 메서드입니다.
 - `Close`는 기기와의 연결을 닫습니다. 샌드박스를 삭제하거나 명령을 중지하지는 않습니다.
 
@@ -148,11 +149,11 @@ go run .
 
 `Exec`는 명령이 종료되면 반환됩니다. `OnEvent`는 명령이 실행되는 동안 출력을 받습니다.
 
-| `result.Kind`            | 설명                                                           |
-| ------------------------ | -------------------------------------------------------------- |
-| `ExecResultExited`       | 명령이 종료됨. `ExitCode` 또는 `Signal`과 함께 `TimedOut` 확인 |
-| `ExecResultFailed`       | 명령을 시작하지 못함. `FailureReason`과 `FailureMessage` 확인  |
-| `ExecResultSandboxEnded` | 샌드박스가 먼저 종료됨. `EndReason` 확인                       |
+| `result.Kind`            | 설명                                                                           |
+| ------------------------ | ------------------------------------------------------------------------------ |
+| `ExecResultExited`       | 명령이 종료되었습니다. `ExitCode` 또는 `Signal`과 함께 `TimedOut`을 확인하세요 |
+| `ExecResultFailed`       | 명령을 시작하지 못했습니다. `FailureReason`과 `FailureMessage`를 확인하세요    |
+| `ExecResultSandboxEnded` | 샌드박스가 먼저 종료되었습니다. `EndReason`을 확인하세요                       |
 
 - 0이 아닌 종료 코드는 오류가 아니라 실행 결과입니다.
 - `Incomplete`가 true이면 출력의 일부가 유실된 것입니다.
@@ -163,12 +164,14 @@ go run .
 
 ## 파일 {#files}
 
-| 메서드           | 용도                                                                                        |
-| ---------------- | ------------------------------------------------------------------------------------------- |
-| `WriteFile`      | `io.Reader`의 내용을 파일에 씁니다. `WriteOptions.Mode`로 권한을 설정합니다(기본값 `0644`). |
-| `WriteFileBytes` | `[]byte`를 파일에 씁니다.                                                                   |
-| `ReadFile`       | 파일을 읽어 `io.Writer`에 쓰고 파일 크기를 반환합니다.                                      |
-| `ReadFileBytes`  | 파일을 메모리로 읽어 들입니다.                                                              |
+| 메서드           | 용도                                                                                          |
+| ---------------- | --------------------------------------------------------------------------------------------- |
+| `WriteFile`      | `io.Reader`의 내용을 파일에 씁니다. `WriteOptions.Mode`로 권한을 설정합니다(기본값 `0644`).   |
+| `WriteFileBytes` | `[]byte`를 파일에 씁니다.                                                                     |
+| `ReadFile`       | 파일을 읽어 `io.Writer`에 쓰고 파일 크기를 반환합니다.                                        |
+| `ReadFileBytes`  | 파일을 메모리로 읽어 들입니다.                                                                |
+| `ReadFileFrom`   | 지정한 오프셋(`FileReadParams`)부터 파일을 스트리밍하며 이어받기를 지원합니다.                |
+| `OpenFileWrite`  | 이어쓰기 가능한 스트리밍 쓰기를 위한 청크 단위 `*FileWrite` 핸들(`FileWriteParams`)을 엽니다. |
 
 경로 규칙은 [CLI](/ko/guide/ownsand/commands-and-files#copy-files)와 동일합니다.
 
@@ -176,15 +179,18 @@ go run .
 
 클라이언트로 각 API 호출 그룹도 사용할 수 있습니다. 요청과 응답은 `github.com/delinoio/mono/protos/delino/ownsand/v1` 패키지에 정의되어 있습니다.
 
-| 메서드               | 리소스                     | API 키             |
-| -------------------- | -------------------------- | ------------------ |
-| `client.Sandboxes()` | 샌드박스                   | 사용 가능          |
-| `client.WarmPools()` | 웜 풀                      | 사용 가능          |
-| `client.Snapshots()` | 스냅샷 및 템플릿           | 사용 가능          |
-| `client.Devices()`   | 기기 및 에이전트 버전 정책 | 읽기 전용          |
-| `client.Billing()`   | 결제 상태                  | `GetStatus`만 가능 |
+| 메서드                   | 리소스                                     | API 키             |
+| ------------------------ | ------------------------------------------ | ------------------ |
+| `client.Sandboxes()`     | 샌드박스                                   | 사용 가능          |
+| `client.WarmPools()`     | 웜 풀                                      | 사용 가능          |
+| `client.Snapshots()`     | 스냅샷 및 템플릿                           | 사용 가능          |
+| `client.Devices()`       | 기기 및 에이전트 버전 정책                 | 읽기 전용          |
+| `client.Billing()`       | 결제 상태                                  | `GetStatus`만 가능 |
+| `client.Organizations()` | 조직                                       | 불가(사용자 전용)  |
+| `client.APIKeys()`       | 조직 API 키                                | 불가(사용자 전용)  |
+| `client.DataPath()`      | 사용자 지정 데이터 경로 시그널링 및 릴레이 | 사용 가능          |
 
-다음 예제는 기기 목록의 모든 페이지를 읽습니다.
+다음 예제는 기기 목록의 모든 페이지를 조회합니다.
 
 ```go
 var pageToken string
@@ -222,7 +228,7 @@ default:
 
 - 매개변수가 잘못된 경우 `github.com/delinoio/mono/go/ownsand/validate`의 `validate.IsValidationError(err)`가 true를 반환합니다. 이 경우 SDK는 요청을 보내지 않았습니다.
 - `DataPathError`가 발생하면 명령을 다시 실행하기 전에 먼저 확인하세요. `OutcomeUnknown`이 true이면 SDK는 명령이 종료되었는지 알 수 없습니다.
-- 오류 메시지에 대한 설명은 [문제 해결](/ko/guide/ownsand/troubleshooting)을 참조하세요.
+- 오류 메시지에 대한 설명은 [문제 해결](/ko/guide/ownsand/troubleshooting)을 참고하세요.
 
 ## 다음 단계
 

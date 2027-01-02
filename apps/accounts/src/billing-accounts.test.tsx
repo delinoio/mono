@@ -205,7 +205,7 @@ describe("billing accounts", () => {
     const name = screen.getByRole("textbox", { name: "Billing account name" });
     await type(name, "Acme Labs");
     const form = name.closest("form")!;
-    await click(within(form).getByRole("button", { name: "Save" }));
+    await click(within(form).getByRole("button", { name: "Save Name" }));
     await settle(60);
     expect(calls(api, "UpdateBillingAccount")).toEqual([
       expect.objectContaining({ name: "Acme Labs" }),
@@ -226,7 +226,7 @@ describe("billing accounts", () => {
 
   function saveNameButton() {
     return within(nameField().closest("form")!).getByRole("button", {
-      name: "Save",
+      name: "Save Name",
     }) as HTMLButtonElement;
   }
 
@@ -246,7 +246,7 @@ describe("billing accounts", () => {
     expect(nameField().value).toBe("Beta");
     await click(
       within(nameField().closest("form")!).getByRole("button", {
-        name: "Save",
+        name: "Save Name",
       }),
     );
     await settle(60);
@@ -279,7 +279,7 @@ describe("billing accounts", () => {
     expect(nameField().value).toBe("Acme Robotics");
     expect(
       within(nameField().closest("form")!).queryByRole("button", {
-        name: "Save",
+        name: "Save Name",
       }),
     ).toBeNull();
 
@@ -322,7 +322,7 @@ describe("billing accounts", () => {
     const field = (name: string) =>
       screen.getByRole("textbox", { name }) as HTMLInputElement;
     expect(screen.getByText("Your role: Viewer")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Save / })).toBeNull();
     expect(field("Alert threshold (credits)").disabled).toBe(true);
     expect(field("Alert threshold (credits)").value).toBe("10000");
     expect(field("Threshold (credits)").disabled).toBe(true);
@@ -362,7 +362,7 @@ describe("billing accounts", () => {
     expect(nameField().value).toBe("Draft");
     await click(
       within(nameField().closest("form")!).getByRole("button", {
-        name: "Save",
+        name: "Save Name",
       }),
     );
     await settle(60);
@@ -483,7 +483,7 @@ describe("billing accounts", () => {
 
       await click(trigger());
       const nav = screen.getByRole("navigation", {
-        name: "Billing account sections",
+        name: "Accounts navigation",
       });
       await click(within(nav).getByRole("link", { name: "Billing accounts" }));
       expect(

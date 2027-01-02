@@ -129,3 +129,7 @@ Transfer the returned `.credentials.token` and base64 `.credentials.signingKey` 
 Check local readiness and `delino-gateway rpc hybrid.status`. Run `delino-gateway cloud list` to find your installations. Use `delino-gateway cloud get "$installation" --json` to inspect the published policy, last reported status and hourly usage. A reported status can be stale. Check its receipt time and lease expiry. To see older usage, pass the oldest returned hour in Unix seconds after the installation ID.
 
 For an update, run `delino-gateway cloud publish "$installation" VERSION --input policy.json` with the current version and complete policy. The local registry must still match. Use `cloud rotate ID` to replace both credentials, then update every local replica. Use `cloud revoke ID` to permanently stop renewals and event deliveries. The last policy can remain active for up to five minutes. See [Hybrid recovery](OPERATIONS.md#hybrid-installations).
+
+## Support
+
+To report a problem with Gateway Cloud or Hybrid, email [support@delino.io](mailto:support@delino.io). Include the version, request IDs, expected and observed behavior, and a minimal reproduction with synthetic data. Exclude credentials, tokens, prompts and customer content.

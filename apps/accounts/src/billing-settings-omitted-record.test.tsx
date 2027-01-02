@@ -81,9 +81,12 @@ describe("settings responses without the settings record", () => {
       new ConnectError("blocked", Code.Unavailable),
     );
     api.failNext.set(SAVE_ALERT, new ConnectError("blocked", Code.Unavailable));
-    for (const name of ["Threshold (credits)", "Alert threshold (credits)"]) {
+    for (const [name, saveName] of [
+      ["Threshold (credits)", "Save Automatic top-up"],
+      ["Alert threshold (credits)", "Save Low-balance alert"],
+    ] as const) {
       const form = screen.getByRole("textbox", { name }).closest("form")!;
-      await click(within(form).getByRole("button", { name: "Save" }));
+      await click(within(form).getByRole("button", { name: saveName }));
     }
     expect(calls(api, SAVE_AUTO_TOP_UP)).toEqual([
       expect.objectContaining({

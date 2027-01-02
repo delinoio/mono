@@ -4,16 +4,151 @@ import { expect } from "e2e";
 import { CHAIN_KEY } from "./run-fixture.ts";
 
 const cases = [
-  { width: 1280, lang: "ko", option: "한국어", scrolled: true },
-  { width: 1280, lang: "es", option: "Español", scrolled: false },
-  { width: 390, lang: "ko", option: "한국어", scrolled: true },
-  { width: 390, lang: "es", option: "Español", scrolled: false },
+  {
+    width: 1280,
+    lang: "ko",
+    option: "한국어",
+    scrolled: true,
+    name: "워크플로 이름",
+    tabs: ["실행 기록", "편집", "메모리"],
+  },
+  {
+    width: 1280,
+    lang: "es",
+    option: "Español",
+    scrolled: false,
+    name: "Nombre del flujo",
+    tabs: ["Ejecuciones", "Editar", "Memoria"],
+  },
+  {
+    width: 390,
+    lang: "ko",
+    option: "한국어",
+    scrolled: true,
+    name: "워크플로 이름",
+    tabs: ["실행 기록", "편집", "메모리"],
+  },
+  {
+    width: 390,
+    lang: "es",
+    option: "Español",
+    scrolled: false,
+    name: "Nombre del flujo",
+    tabs: ["Ejecuciones", "Editar", "Memoria"],
+  },
 ] as const;
 
 const name = "Draft check";
 
 describe("SandFlow translation failure", () => {
-  for (const { width, lang, option, scrolled } of cases) {
+  for (const {
+    width,
+    lang,
+    option,
+    scrolled,
+    name: nameLabel,
+    tabs,
+  } of cases) {
+    test(`re-selecting ${option} loads the failed translation at ${width}px and keeps the draft`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 600 });
+      let offline = true;
+      await browser.route(
+        `**/*products_sandflow_i18n_messages_${lang}_json.js`,
+        (route) => (offline ? route.abort() : route.continue()),
+      );
+      const chooseLanguage = async (label: string) => {
+        if (width <= 900) {
+          await browser.evaluate(() => {
+            const trigger = document.querySelector<HTMLButtonElement>(
+              ".console-mobile-account-trigger",
+            );
+            if (!trigger) throw new Error("Missing account trigger");
+            trigger.click();
+            return null;
+          });
+          await expect(screen.getByRole("dialog")).toBeVisible();
+          await browser.evaluate(() => {
+            const select = document.querySelector<HTMLButtonElement>(
+              ".console-account-drawer .dui-select",
+            );
+            if (!select) throw new Error("Missing language select");
+            select.click();
+            return null;
+          });
+        } else {
+          await browser.evaluate(() => {
+            const select = document.querySelector<HTMLButtonElement>(
+              ".console-topbar-right .dui-select",
+            );
+            if (!select) throw new Error("Missing language select");
+            select.click();
+            return null;
+          });
+        }
+        await screen.getByRole("option", label, { exact: true }).click();
+        if (width <= 900) {
+          await browser.keyboard.press("Escape");
+          await expect(screen.getByRole("dialog")).toBeHidden();
+        }
+      };
+
+      await app.open("/");
+      await browser.evaluate((key) => {
+        sessionStorage.setItem(key, "two");
+        return null;
+      }, CHAIN_KEY);
+      await app.open("/orgs/acme/sandflow");
+      const edit = screen.getByRole("button", {
+        name: "Edit",
+        exact: true,
+      });
+      await expect(edit).toBeVisible();
+      await edit.click();
+      const nameInput = screen.getByLabel("Workflow name", {
+        exact: true,
+      });
+      await nameInput.fill(name);
+
+      await chooseLanguage(option);
+      const alert = browser.locator(".dui-host-banner [role=alert]");
+      await expect(alert).toBeVisible();
+      await expect(
+        screen.getByLabel("Workflow name", { exact: true }),
+      ).toHaveValue(name);
+
+      offline = false;
+      await chooseLanguage(option);
+      await expect(alert).toHaveCount(0);
+      for (const tab of tabs) {
+        await expect(
+          screen.getByRole("button", { name: tab, exact: true }),
+        ).toBeVisible();
+      }
+      await expect(screen.getByLabel(nameLabel, { exact: true })).toHaveValue(
+        name,
+      );
+
+      await chooseLanguage("English");
+      await expect(
+        screen.getByRole("button", { name: "Edit", exact: true }),
+      ).toBeVisible();
+      await expect(
+        screen.getByLabel("Workflow name", { exact: true }),
+      ).toHaveValue(name);
+
+      await chooseLanguage(option);
+      await expect(
+        screen.getByRole("button", { name: tabs[0], exact: true }),
+      ).toBeVisible();
+      await expect(screen.getByLabel(nameLabel, { exact: true })).toHaveValue(
+        name,
+      );
+    });
+
     test(`stays visible at the ${width}px viewport with the Edit ${scrolled ? "scrolled" : "at the top"}`, async ({
       app,
       browser,
