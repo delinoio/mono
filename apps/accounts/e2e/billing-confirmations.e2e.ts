@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { setTimeout as delay } from "node:timers/promises";
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
 import { SubscriptionStatus } from "@delino/accounts-protos/v1/credit_pb";
 import { describe, test, type WebFixtures } from "@e2e-dev/web";
@@ -1315,6 +1316,84 @@ describe("direct top-up", () => {
 });
 
 describe("subscription checkout launch", () => {
+  for (const [width, stop] of [
+    [320, true],
+    [1280, false],
+  ] as const) {
+    test(`blocks a second Enter during hosted checkout navigation at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 900 });
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let navigations = 0;
+      await browser.route(`${FIRST_CHECKOUT}*`, async (route) => {
+        if (++navigations === 1) {
+          await held;
+          await route.fulfill({ status: 204 });
+          return;
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: "text/html",
+          body: "<h1>Hosted checkout</h1>",
+        });
+      });
+      await app.open(`${FIXTURE}?checkout=hosted&owner`);
+      const start = screen.getByRole("button", "Start subscription");
+      const continuation = screen.getByRole("button", "Continue checkout");
+      await start.focus();
+      // Stop the navigation in the page. The browser driver waits for
+      // navigation to settle before it can evaluate another script.
+      await browser.evaluate((stop) => {
+        let presses = 0;
+        window.addEventListener("keyup", (event) => {
+          if (event.key !== "Enter" || ++presses !== 2) return;
+          const action = document.activeElement;
+          document.body.dataset.checkoutDisabled =
+            action?.getAttribute("aria-disabled") ?? "false";
+          if (stop) window.stop();
+        });
+        return null;
+      }, stop);
+      try {
+        await browser.keyboard.press("Enter");
+        await expect.poll(() => navigations).toBe(1);
+        // Repeat the reported key press while the destination is still loading.
+        await delay(750);
+        await browser.keyboard.press("Enter");
+      } finally {
+        release();
+      }
+      expect(
+        await browser.evaluate(
+          () => document.body.dataset.checkoutDisabled ?? null,
+        ),
+      ).toBe("true");
+      if (!stop) {
+        // A 204 response leaves the document in place without an abort event.
+        await expect(continuation).toBeDisabled();
+        await browser.keyboard.press("Escape");
+      }
+      await expect(continuation).toBeEnabled();
+      expect(
+        await browser.evaluate(() =>
+          window.billingConfirmations.actionRequests("StartSubscription"),
+        ),
+      ).toHaveLength(1);
+      expect(navigations).toBe(1);
+      await continuation.click();
+      await expect(
+        screen.getByRole("heading", "Hosted checkout"),
+      ).toBeVisible();
+      expect(navigations).toBe(2);
+    });
+  }
+
   test("opens the checkout while a post-start credit read is pending", async ({
     app,
     browser,

@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import {
   act,
   cleanup,
@@ -21,7 +28,7 @@ import {
   createFakeApi,
   numbered,
 } from "./testing/fake-api.ts";
-import type { Checkout } from "./checkout.tsx";
+import { type Checkout, hostedCheckout } from "./checkout.tsx";
 import { deferNextCall } from "./testing/form-submit-deferral.ts";
 import {
   fakeCheckout,
@@ -116,6 +123,39 @@ describe("subscription checkout", () => {
       expect(startCount()).toBe(2);
     });
   }
+
+  test("ignores the initial pageshow and releases a hosted launch on page restoration", async () => {
+    const { api } = startableApi();
+    const assign = rs
+      .spyOn(window.location, "assign")
+      .mockImplementation(() => {});
+    const showPage = (persisted: boolean) =>
+      act(async () => {
+        window.dispatchEvent(
+          Object.assign(new Event("pageshow"), { persisted }),
+        );
+      });
+    try {
+      renderApp(`/billing/${ACCOUNT_ID}`, { api, checkout: hostedCheckout });
+      await startSubscription();
+      const continuation = await screen.findByRole("button", {
+        name: "Continue checkout",
+      });
+      await showPage(false);
+      expect(continuation.getAttribute("aria-disabled")).toBe("true");
+      await act(async () => fireEvent.click(continuation));
+      expect(assign).toHaveBeenCalledTimes(1);
+
+      await showPage(true);
+      await waitFor(() =>
+        expect(continuation.getAttribute("aria-disabled")).not.toBe("true"),
+      );
+      await act(async () => fireEvent.click(continuation));
+      await waitFor(() => expect(assign).toHaveBeenCalledTimes(2));
+    } finally {
+      assign.mockRestore();
+    }
+  });
 
   for (const stage of ["request", "checkout"] as const) {
     test(`allows a retry when the ${stage} fails`, async () => {
