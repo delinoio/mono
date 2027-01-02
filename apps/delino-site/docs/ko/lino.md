@@ -53,3 +53,5 @@ Lino 앱은 아직 공개 배포되지 않아, 사용하려면 Lino 빌드에 �
 4. 백그라운드 작업을 실행하려면 [Delino Console](https://console.delino.io)에서 OwnSand, SandRun, SandCrew에 대한 접근 권한이 있는 조직을 선택하고 SandCrew에서 AI 제공업체를 연결하세요. 해당 조직의 기기가 OwnSand 서비스를 실행하며 온라인 상태를 유지하면 Lino Desktop을 닫은 후에도 확인 작업이 계속 실행됩니다.
 
 Delino가 파일, 기기, 권한을 어떻게 처리하는지 궁금하십니까? [개인정보 보호 및 하드웨어](/ko/privacy)를 읽어 보세요. 게이트웨이, 샌드박스, CI 러너를 찾고 계시다면 [개발자 도구](/ko/developers)를 살펴보세요.
+
+문제를 제보하거나 도움이 필요하십니까? [support@delino.io](mailto:support@delino.io)로 이메일을 보내세요.

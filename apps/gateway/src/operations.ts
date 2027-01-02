@@ -1323,7 +1323,7 @@ export class ManagementError extends Error {
   constructor(
     readonly code: string,
     private readonly reason: ManagementErrorReason,
-    private readonly requestId?: string,
+    readonly requestId?: string,
     readonly field?: string,
   ) {
     super(formatManagementError(reason, requestId));

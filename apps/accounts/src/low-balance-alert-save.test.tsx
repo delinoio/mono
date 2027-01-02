@@ -49,7 +49,7 @@ function alertInput(): HTMLInputElement {
 
 function saveButton(input: HTMLInputElement): HTMLButtonElement {
   return within(input.closest("form")!).getByRole("button", {
-    name: "Save",
+    name: "Save Low-balance alert",
   }) as HTMLButtonElement;
 }
 
